@@ -18,7 +18,7 @@ pub const INSTANCE_SCHEMA: u32 = 1;
 pub const TRASH_RETENTION_SECS: i64 = 30 * 24 * 3600;
 const TRASH_SEPARATOR: &str = "__";
 /// Folder, inside the instance in the trash, with its backups.
-const TRASH_BACKUPS: &str = ".backups";
+pub(crate) const TRASH_BACKUPS: &str = ".backups";
 /// Prefix of the folders of `instances/` (and `backups/`) where an import or a modpack is prepared,
 /// of `hosting/` for a new server, and of what goes to the trash or comes back from another disk.
 const IMPORT_STAGING: &str = ".importando-";
@@ -443,12 +443,14 @@ impl std::ops::Deref for Staging {
 
 /// Whether the staging folder `dir`, created at `created`, was left by an import or a modpack
 /// interrupted more than a day before `now`.
-fn is_stale_staging(dir: &Path, created: i64, now: i64) -> bool {
+pub(crate) fn is_stale_staging(dir: &Path, created: i64, now: i64) -> bool {
     let old = |t: i64| now - t >= IMPORT_STAGING_MAX_SECS;
     if !old(created) {
         return false;
     }
-    match std::fs::File::open(dir.join(IMPORT_STAGING_LOCK)) {
+    let lock = dir.join(IMPORT_STAGING_LOCK);
+    // For writing: NFS does not lock a file that is only open for reading.
+    match std::fs::File::options().write(true).open(lock) {
         // First the lock and then its date: `Staging::release` does them the other way round.
         Ok(file) => {
             file.try_lock().is_ok()
@@ -1681,7 +1683,7 @@ fn colocar_recuperada(
 
 /// Moves the backups `de` that an instance brings (from the trash or the import), if any, to
 /// `backups`.
-fn colocar_backups(de: &Path, backups: &Path) -> Result<()> {
+pub(crate) fn colocar_backups(de: &Path, backups: &Path) -> Result<()> {
     if de.exists() {
         if let Some(padre) = backups.parent() {
             std::fs::create_dir_all(padre).map_err(|e| Error::io(padre, e))?;
