@@ -723,7 +723,8 @@ impl Content {
                 root,
                 format!(
                     "'{}' is a modpack: install it with \
-                     `shard modpack install <file or URL>`",
+                     `shard modpack install <file or URL>`, with its .mrpack or zip or the \
+                     download URL of that file, not its page",
                     project.title
                 ),
             );
