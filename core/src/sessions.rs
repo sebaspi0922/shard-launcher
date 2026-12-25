@@ -852,7 +852,9 @@ pub(crate) fn game_in_group(pid: u32, game_dir: &Path) -> bool {
     sys.processes().iter().any(|(p, process)| {
         process.status() != ProcessStatus::Zombie
             && unsafe { libc::getpgid(p.as_u32() as i32) } == pid
-            && has_game_dir(process.cmd(), game_dir)
+            // macOS denies the arguments for a moment while a process forks (see `sondear`).
+            && (has_game_dir(process.cmd(), game_dir)
+                || cfg!(target_os = "macos") && process.cmd().is_empty())
     })
 }
 

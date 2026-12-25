@@ -1445,7 +1445,7 @@ struct RestoreJob {
 
 struct Extracted {
     files: u64,
-    /// There was some entry under the prefix (even if it was only the directory).
+    /// There was some entry under the prefix. The directory alone does not count.
     matched: bool,
 }
 
