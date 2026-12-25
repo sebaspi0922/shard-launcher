@@ -104,6 +104,8 @@ half is played once, with the lab as it ends here.
 - The machine had no theme of cursors, which every desktop has.
 - If a game closes inside GLFW on Linux, one more try is made with the next version of that library
   (`with_newer_glfw`). Like the one with 8 GB, it tells the reason and does not count.
+- Mods keep other screens in the object of the game. The probe reads the field of the game itself; before, a player
+  who was already walking could count as still waiting for the world.
 - FancyMenu moves the buttons without changing their fields: the probe asks the button where it is. Before,
   half of the packs with it needed the lab to open the list of worlds.
 - A mod can load a second copy of the classes of the game that never runs: the probe takes the one that runs.

@@ -245,23 +245,37 @@ public class Probe {
         }
     }
 
+    /** The field of the game that holds its screen: official, Fabric's, Forge's and old Forge's name. */
+    static final List<String> SCREEN_FIELD = Arrays.asList("screen", "field_1755", "f_91080_", "field_71462_r");
+
+    /** Mods add fields of theirs with other screens, like the last one: the one of the game goes first. */
+    static Object screen(Object mc) {
+        if (screenClass == null) return null;
+        List<Object[]> places = new ArrayList<>();
+        places.add(new Object[] {mc, mcClass});
+        // Newer games may keep it one step inside.
+        for (Field f : fields(mcClass, mcClass)) {
+            String t = f.getType().getName();
+            Object in = t.endsWith(".Gui") || t.endsWith("ScreenManager") ? get(mc, f) : null;
+            if (in != null) places.add(new Object[] {in, f.getType()});
+        }
+        for (Object[] p : places)
+            for (Field f : fields((Class<?>) p[1], (Class<?>) p[1]))
+                if (SCREEN_FIELD.contains(f.getName()) && screenClass.isAssignableFrom(f.getType())) return get(p[0], f);
+        for (Object[] p : places) {
+            Object s = ofType(p[0], (Class<?>) p[1], screenClass);
+            if (s != null) return s;
+        }
+        return null;
+    }
+
     static String look() throws Exception {
         note = "";
         Object mc = game();
         StringBuilder b = new StringBuilder("{\"at\":").append(System.currentTimeMillis());
         b.append(",\"game\":").append(mc != null);
         if (mc != null) {
-            Object screen = ofType(mc, mcClass, screenClass);
-            // Newer games may keep it one step inside.
-            if (screen == null && screenClass != null)
-                for (Field f : fields(mcClass, mcClass)) {
-                    String t = f.getType().getName();
-                    if (t.endsWith(".Gui") || t.endsWith("ScreenManager")) {
-                        Object in = get(mc, f);
-                        if (in != null) screen = ofType(in, f.getType(), screenClass);
-                        if (screen != null) break;
-                    }
-                }
+            Object screen = screen(mc);
             Object overlay = ofType(mc, mcClass, overlayClass);
             b.append(",\"level\":").append(ofType(mc, mcClass, levelClass) != null);
             b.append(",\"player\":").append(ofType(mc, mcClass, playerClass) != null);
