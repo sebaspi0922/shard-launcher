@@ -2025,7 +2025,7 @@ fn instance_set_default_works_for_the_yes_or_no_settings() {
 }
 
 /// Shard is in Spanish and English: another language is not "Saved.", because the app would
-/// ignore it.
+/// ignore it. A code with a region works, as in the app (`i18n::resolve`), and saves the language.
 #[test]
 fn settings_set_language_rejects_a_language_shard_does_not_have() {
     let dir = tempfile::tempdir().unwrap();
@@ -2033,13 +2033,17 @@ fn settings_set_language_rejects_a_language_shard_does_not_have() {
     for (value, saved) in [
         ("es", json!("es")),
         ("en", json!("en")),
+        ("en-US", json!("en")),
+        ("es_ES", json!("es")),
+        ("es-MX", json!("es")),
+        ("EN", json!("en")),
         ("none", json!(null)),
     ] {
         let r = shard(data, &["settings", "set", "language", value]);
         assert_eq!(r.code, 0, "{value}: {}", r.json);
         assert_eq!(r.json["language"], saved);
     }
-    for value in ["english", "fr", "es-MX", "system"] {
+    for value in ["english", "fr", "fr-FR", "system"] {
         let r = shard(data, &["settings", "set", "language", value]);
         assert_eq!(r.json["error"], "invalid_input", "{value}: {}", r.json);
         assert!(r.json["message"].as_str().unwrap().contains("es|en|none"));

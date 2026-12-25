@@ -4833,8 +4833,12 @@ fn parse_setting(key: SettingKey, value: &str) -> Result<Apply> {
             Box::new(move |s| s.msa_client_id = id)
         }
         SettingKey::Language => {
-            let lang = opt(&v);
-            // The languages of the interface. The app ignores any other.
+            // The languages of the interface, read as the app does: `en-US` or `EN` is `en`. It
+            // ignores any other.
+            let lang = opt(&v).map(|l| {
+                let code = l.split(['_', '.', '-', '@']).next().unwrap_or("");
+                code.to_ascii_lowercase()
+            });
             if !matches!(lang.as_deref(), None | Some("es" | "en")) {
                 return Err(bad("language (es|en|none)"));
             }
