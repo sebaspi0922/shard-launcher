@@ -113,7 +113,7 @@ const SAME_TIME: Duration = Duration::from_secs(2);
 
 /// The `latest.log` of the last game: Shard's copy, or the game's own if there is no copy or if
 /// the game went on writing after Shard closed and its copy stopped.
-async fn latest_log(instance_dir: &Path, game_dir: &Path) -> Option<PathBuf> {
+pub(crate) async fn latest_log(instance_dir: &Path, game_dir: &Path) -> Option<PathBuf> {
     let modified = async |p: &Path| tokio::fs::metadata(p).await.and_then(|m| m.modified()).ok();
     let copy = instance_dir.join("logs").join("latest.log");
     let own = game_dir.join("logs").join("latest.log");

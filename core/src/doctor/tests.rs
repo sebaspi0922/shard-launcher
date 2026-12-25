@@ -2056,6 +2056,33 @@ async fn the_specs_that_old_forge_writes_are_not_a_crash() {
     );
 }
 
+/// Shard closed with the game open: its copy of the log stopped, and the game wrote why it closed in
+/// its own.
+#[tokio::test]
+async fn the_error_after_shard_closed_is_read_from_the_log_of_the_game() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let new = NewInstance {
+        name: "Closed first".into(),
+        game: fabric(),
+    };
+    let inst = core.create_instance(new).await.unwrap();
+    let copy = core.instance_dir(&inst.id).unwrap().join("logs/latest.log");
+    let start = "[12:34:50] [main/INFO]: Loading Minecraft 1.20.4\n";
+    write(&copy, start);
+    set_age(&copy, 600);
+    write(
+        &core
+            .instance_game_dir(&inst.id)
+            .unwrap()
+            .join("logs/latest.log"),
+        &format!("{start}java.lang.OutOfMemoryError: Java heap space\n"),
+    );
+    let report = core.diagnose(&inst.id).await.unwrap();
+    let k = kinds(&report.diagnoses);
+    assert!(k.contains(&"out_of_memory"), "{k:?}");
+}
+
 #[tokio::test]
 async fn diagnostica_y_arregla() {
     let dir = tempfile::tempdir().unwrap();
