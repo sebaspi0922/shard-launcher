@@ -98,7 +98,7 @@ impl Core {
             .unwrap_or_default())
     }
 
-    /// Looks up by exact local identifier, exact name or identifier prefix. The exact id wins
+    /// Looks up by exact local identifier, name or identifier prefix. The exact id wins
     /// over the name: the Shard server sets the names and one may match another account's id.
     pub async fn find_account(&self, query: &str) -> Result<Account> {
         let file = self.accounts().await?;
@@ -111,8 +111,19 @@ impl Core {
             .iter()
             .filter(|a| a.name.eq_ignore_ascii_case(query))
             .collect();
-        if by_name.len() == 1 {
-            return Ok(by_name[0].clone());
+        // `Steve` and `steve` are two offline accounts: how it is written tells them apart.
+        let exact: Vec<_> = by_name.iter().filter(|a| a.name == query).collect();
+        match (exact.as_slice(), by_name.as_slice()) {
+            ([one], _) => return Ok((**one).clone()),
+            (_, [one]) => return Ok((*one).clone()),
+            (_, []) => {}
+            (_, several) => {
+                let ids: Vec<_> = several.iter().map(|a| a.id.as_str()).collect();
+                return Err(Error::InvalidInput(format!(
+                    "there are several accounts named {query}; use the id of one: {}",
+                    ids.join(", ")
+                )));
+            }
         }
         let by_id: Vec<_> = file
             .accounts
@@ -231,7 +242,58 @@ impl Core {
         Ok(launch)
     }
 
+    /// Changes the saved session of a Microsoft account, if it has one.
+    async fn edit_session(&self, id: &str, f: impl FnOnce(&mut serde_json::Value)) -> Result<()> {
+        let _guard = self.inner.accounts_lock.lock().await;
+        let _turn = self.save_turn("accounts").await;
+        let Some(raw) = self.secret_get(sisu_service(), id.to_owned()).await? else {
+            return Ok(());
+        };
+        // One that cannot be read is told when it is used.
+        let Ok(mut session) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            return Ok(());
+        };
+        let before = session.clone();
+        f(&mut session);
+        if session == before {
+            return Ok(());
+        }
+        self.secret_set(sisu_service(), id.to_owned(), session.to_string())
+            .await
+    }
+
+    /// The profile that Minecraft has now. The clock of this computer may say that a token which
+    /// Minecraft already rejects is still good: then it is renewed, once.
+    async fn current_profile(&self, account: &Account) -> Result<Profile> {
+        let ask = async || {
+            let launch = self.stored_msa_launch(account).await?;
+            let token = Secret::new(launch.access_token);
+            mc::profile(self.http(), &self.inner.endpoints, &token).await
+        };
+        let profile = match ask().await {
+            Err(Error::HttpStatus { status: 401, .. }) => {
+                self.edit_session(&account.id, |session| {
+                    session["minecraft_token"] = serde_json::Value::Null;
+                    session["xbl_sisu"] = serde_json::Value::Null;
+                    session["msa_token"]["expire_time_ms"] = 0.into();
+                })
+                .await?;
+                ask().await
+            }
+            other => other,
+        };
+        profile?.ok_or_else(|| AuthError::NoProfile.into())
+    }
+
     async fn upsert_msa_account(&self, profile: &Profile) -> Result<Account> {
+        // The crate never asks again for the profile that it saved with the session, and the game
+        // opens with the name in it.
+        self.edit_session(&profile.id, |session| {
+            if let Some(name) = session.pointer_mut("/minecraft_profile/name") {
+                *name = profile.name.clone().into();
+            }
+        })
+        .await?;
         let skin_url = profile.active_skin().map(|s| s.url.clone());
         self.update_accounts(|file| {
             let now = now_secs();
@@ -505,11 +567,7 @@ impl Core {
         if account.kind != AccountKind::Msa {
             return Err(AuthError::OfflineAccount.into());
         }
-        let launch = self.stored_msa_launch(&account).await?;
-        let token = Secret::new(launch.access_token);
-        let profile = mc::profile(self.http(), &self.inner.endpoints, &token)
-            .await?
-            .ok_or(AuthError::NoProfile)?;
+        let profile = self.current_profile(&account).await?;
         self.upsert_msa_account(&profile).await
     }
 
@@ -536,10 +594,11 @@ impl Core {
 
     /// Current profile (skins and capes) of a Microsoft account.
     pub async fn profile(&self, id: Option<&str>) -> Result<Profile> {
-        let (_, token) = self.msa_token_for(id).await?;
-        let profile = mc::profile(self.http(), &self.inner.endpoints, &token)
-            .await?
-            .ok_or(AuthError::NoProfile)?;
+        let account = self.resolve(id).await?;
+        if account.kind != AccountKind::Msa {
+            return Err(AuthError::OfflineAccount.into());
+        }
+        let profile = self.current_profile(&account).await?;
         self.upsert_msa_account(&profile).await?;
         Ok(profile)
     }
@@ -590,6 +649,8 @@ impl Core {
 
 #[cfg(test)]
 mod props;
+#[cfg(test)]
+mod renewal;
 #[cfg(test)]
 mod shard_session;
 #[cfg(test)]
