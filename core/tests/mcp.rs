@@ -891,7 +891,7 @@ fn install_de_un_mod_ya_presente_lo_registra() {
 fn install_content_takes_the_world_of_a_datapack() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();
-    let (mut s, _) = Servidor::con_humo(data);
+    let (mut s, mods) = Servidor::con_humo_de(data, "fabric");
     std::fs::create_dir_all(data.join("instances/humo/game/saves/My World")).unwrap();
     let api = "https://api.modrinth.com/v2";
     let project = json!({"id": "DPdpDPdp", "slug": "dp", "project_type": "datapack",
@@ -921,10 +921,21 @@ fn install_content_takes_the_world_of_a_datapack() {
     assert_eq!(out["installed"][0]["kind"], "datapack", "{out}");
 
     sembrar_mod(data, ("sodium", "AANobbMI", "sodium.jar"));
+    std::fs::write(mods.join("sodium.jar"), jar_de("sodium")).unwrap();
     let (err, out) = s.herramienta(
         "install_content",
         json!({"instance": "humo", "projects": ["sodium"], "world": "My World", "confirm": true}),
     );
+    assert!(err, "{out}");
+    assert_eq!(out["error"], "invalid_input", "{out}");
+
+    // Nor if there is something else to skip.
+    let install = |projects: Value, world: Value| json!({"instance": "humo", "projects": projects, "world": world, "confirm": true});
+    sembrar_mod(data, ("lithium", "gvQqBUqZ", "lithium.jar"));
+    let (err, out) = s.herramienta("install_content", install(json!(["sodium"]), Value::Null));
+    assert!(!err, "{out}");
+    let both = install(json!(["sodium", "lithium"]), json!("My World"));
+    let (err, out) = s.herramienta("install_content", both);
     assert!(err, "{out}");
     assert_eq!(out["error"], "invalid_input", "{out}");
 }

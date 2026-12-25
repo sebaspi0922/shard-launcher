@@ -1281,7 +1281,7 @@ impl Shard {
                 .install_many(&id, source, &projects, None, world, true)
                 .await?;
             if world.is_some()
-                && plan.skipped.is_empty()
+                && !plan.installed.is_empty()
                 && plan
                     .installed
                     .iter()
