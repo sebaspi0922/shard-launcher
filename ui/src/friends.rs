@@ -97,7 +97,7 @@ pub trait FriendsActions {
     fn setup(&self, instance: &str, switch_to_fabric: bool, backup_label: &str);
     /// «Desactivar e4mc» (`lan_off`) → [`Friends::turned_off`].
     fn turn_off(&self, instance: &str);
-    /// Link of the open game, read from its log (`lan_link`) → [`Friends::link_read`] with the
+    /// Link of the open game, read from its log (`lan_domain`) → [`Friends::link_read`] with the
     /// same `epoch` ([`Friends::epoch`] when requesting it).
     fn read_link(&self, instance: &str, epoch: u64);
     /// The code for the friend: `domain` and, if they need mods, which ones (`lan_invite`) →
@@ -576,7 +576,7 @@ impl FriendsActions for CoreFriends {
     fn read_link(&self, instance: &str, epoch: u64) {
         let (core, id) = (self.0.core.clone(), instance.to_owned());
         self.0.rt.spawn(async move {
-            let r = core.lan_link(&id).await.map(|l| l.domain);
+            let r = core.lan_domain(&id).await;
             post(move |f| f.link_read(&id, epoch, r.map_err(|e| fail(f, &e))));
         });
     }

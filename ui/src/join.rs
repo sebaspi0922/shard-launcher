@@ -95,12 +95,11 @@ impl JoinFriend {
         });
         JOIN.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<JoinState>();
-        // The last code stays: after adding an account or the mods, it is the same one.
         on!(me, st, on_show, |j| {
             j.open.set(true);
             j.reset();
         });
-        on!(me, st, on_close, |j| j.close());
+        on!(me, st, on_close, |j| j.forget());
         on!(me, st, on_edited, |j| j.reset());
         on!(me, st, on_accept, |j| j.accept());
         on!(me, st, on_skip, |j| j.skip());
@@ -130,9 +129,19 @@ impl JoinFriend {
         self.render();
     }
 
+    /// The code stays: after adding an account or the mods, it is the same one.
     fn close(&self) {
         self.open.set(false);
         self.reset();
+    }
+
+    /// Closes for good. A friend's code changes every time, and an old one in the field could end
+    /// up joined to the new one when pasting.
+    fn forget(&self) {
+        self.close();
+        if let Some(ui) = self.ui.upgrade() {
+            ui.global::<JoinState>().set_code("".into());
+        }
     }
 
     /// The filled button.
@@ -211,7 +220,7 @@ impl JoinFriend {
             .shell
             .enter(&instance.id, &plan.address, plan.account.as_deref())
         {
-            self.close();
+            self.forget();
             // There the player sees how it is going and, if the game does not open, why.
             self.shell.open_instance(&instance.id, None);
             self.shell

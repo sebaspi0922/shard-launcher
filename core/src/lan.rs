@@ -514,18 +514,24 @@ impl Core {
         self.content().lan_status(instance).await
     }
 
-    /// The e4mc link of the open game, read from its log (`read_log`). It also works when the
-    /// game was opened detached and its lines do not go through the bus; with the game closed
-    /// there is no link, even if the last log has it.
+    /// The domain of the open game, read from its log (`read_log`). It also works when the game
+    /// was opened detached and its lines do not go through the bus; with the game closed there is
+    /// none, even if the last log has it. It does not open the mods: the app asks every few
+    /// seconds.
+    pub async fn lan_domain(&self, instance: &str) -> Result<Option<String>> {
+        let inst = self.find_instance(instance).await?;
+        if !self.is_instance_running(&inst.id).await {
+            return Ok(None);
+        }
+        let log = self.read_log(&inst.id, LogSource::Latest, 0).await?;
+        Ok(link_in(log.lines.iter().map(String::as_str)))
+    }
+
+    /// The e4mc link of the open game ([`Core::lan_domain`]) and what the friend receives.
     pub async fn lan_link(&self, instance: &str) -> Result<LanLink> {
         let inst = self.find_instance(instance).await?;
         let running = self.is_instance_running(&inst.id).await;
-        let domain = if running {
-            let log = self.read_log(&inst.id, LogSource::Latest, 0).await?;
-            link_in(log.lines.iter().map(String::as_str))
-        } else {
-            None
-        };
+        let domain = self.lan_domain(&inst.id).await?;
         let invite = match &domain {
             // Without being able to read the mods, the domain alone also leads to the world.
             Some(domain) => Some(match self.lan_invite(&inst.id, domain).await {

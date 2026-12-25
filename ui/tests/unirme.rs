@@ -191,6 +191,7 @@ fn directo(lang: &'static str) {
     a.join.planned(a.join.attempt(), Ok(plan()));
     settle();
     assert!(!a.open());
+    assert_eq!(a.ui.global::<JoinState>().get_code(), "");
     // On its page the player sees the progress and, if it fails, why.
     let pedido = a.rec.take();
     assert_eq!(pedido[0], entra("nadia"));
@@ -416,6 +417,9 @@ fn foco() {
     assert!(by_id(&a.ui, "join-skip").is_empty());
     teclado::esc(&a.ui);
     assert!(!a.open(), "Esc sigue cerrando");
+    // The next code is another one: pasting it does not join it to this one.
+    a.show();
+    assert_eq!(a.ui.global::<JoinState>().get_code(), "");
     a.ui.hide().unwrap();
 }
 
