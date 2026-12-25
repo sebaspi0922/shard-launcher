@@ -159,7 +159,7 @@ pub enum Step {
 
 /// What the tab requests outside the UI. Each result comes back with the instance id.
 pub trait BackupActions {
-    /// → [`Backups::listed_seq`] with the same `seq`.
+    /// → [`Backups::listed_seq`] with the same `seq`, and the settings as they are on disk.
     fn list(&self, instance: &str, seq: u64);
     /// Manual backup → [`Backups::created`]; progress with [`Backups::progress`].
     fn create(&self, instance: &str, label: Option<String>, pinned: bool);
@@ -362,6 +362,14 @@ impl Backups {
             self.shown.set(Some(a));
         }
         self.refresh();
+    }
+
+    /// Settings read with the list: the CLI or an agent may have changed them since the instance
+    /// was opened. While a save is on its way, its answer is the one that counts.
+    fn settings_read(&self, instance: &str, s: &BackupSettings) {
+        if self.is_current(instance) && self.saving_settings.get() == 0 {
+            self.settings_loaded(s);
+        }
     }
 
     // --- Results from the core ---------------------------------------------
@@ -849,7 +857,13 @@ impl BackupActions for CoreBackups {
         let (core, id) = (self.backend.core.clone(), instance.to_owned());
         self.backend.rt.spawn(async move {
             let r = core.list_backups(&id).await;
-            post(move |b| b.listed_seq(&id, seq, r.map_err(|e| fail(b, &e))));
+            let instance = core.get_instance(&id).await;
+            post(move |b| {
+                if let Ok(i) = instance {
+                    b.settings_read(&id, &i.backups);
+                }
+                b.listed_seq(&id, seq, r.map_err(|e| fail(b, &e)))
+            });
         });
     }
 

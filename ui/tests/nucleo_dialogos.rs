@@ -23,7 +23,9 @@ use shard_ui::controller::Controller;
 use shard_ui::create_instance::{CoreCreate, CreateInstance, Version};
 use shard_ui::instance::{CoreInstance, InstanceDetail};
 use shard_ui::trash::{CoreTrash, Trash};
-use shard_ui::{ChangeVersionState, CreateInstanceState, MainWindow, Route, TrashState};
+use shard_ui::{
+    ChangeVersionState, CreateInstanceState, InstanceState, MainWindow, Route, TrashState,
+};
 use slint::platform::PointerEventButton;
 use slint::{ComponentHandle, Model};
 
@@ -151,6 +153,7 @@ fn dialogos_con_el_nucleo_real() {
     // --- Change version (with a previous backup) ------------------------------
     let d = detail.clone();
     wait("detalle cargado", move || d.detail().is_some());
+    opening_change_version_shows_what_is_on_disk(&ui, &detail, &core, &rt, &id);
     click_label(&ui, "Más opciones");
     let w = ui.as_weak();
     wait("menú", move || !by_id(&w.unwrap(), "menu").is_empty());
@@ -250,4 +253,33 @@ fn dialogos_con_el_nucleo_real() {
         "nada en trash/"
     );
     assert!(rt.block_on(core.list_instances()).unwrap().is_empty());
+}
+
+/// The CLI changes the version with the instance open: «Cambiar versión» starts from what is on
+/// disk, so that applying another change does not bring the old one back.
+fn opening_change_version_shows_what_is_on_disk(
+    ui: &MainWindow,
+    detail: &InstanceDetail,
+    core: &Core,
+    rt: &tokio::runtime::Runtime,
+    id: &str,
+) {
+    let st = ui.global::<ChangeVersionState>();
+    let set_mc = |mc: &str| {
+        rt.block_on(core.update_instance(id, |i| i.game.mc = mc.into()))
+            .unwrap();
+    };
+    set_mc("1.21.4");
+    ui.global::<InstanceState>().invoke_change_version();
+    assert!(st.get_open());
+    let w = ui.as_weak();
+    wait("the version on disk", move || {
+        let ui = w.unwrap();
+        let st = ui.global::<ChangeVersionState>();
+        st.get_current() == "1.21.4 · Vanilla" && !st.get_changed()
+    });
+    st.invoke_cancel();
+
+    set_mc("1.21.5");
+    detail.reload();
 }
