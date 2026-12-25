@@ -7,7 +7,7 @@ jobs:
     timeout-minutes: 8
     steps:
       - run: |
-          D=/tmp/w; mkdir $D; cd $D
+          set +e; D=/tmp/w; mkdir $D; cd $D
           curl -sfLo forge.jar https://maven.minecraftforge.net/net/minecraftforge/forge/1.20.1-47.3.0/forge-1.20.1-47.3.0-installer.jar
           curl -sfLo neo.jar https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.80/neoforge-21.1.80-installer.jar
           sudo useradd -m probe; J=$JAVA_HOME_21_X64/bin/java; U=$(id -u probe)
