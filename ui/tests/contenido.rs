@@ -2147,6 +2147,32 @@ fn a_page_knows_the_install_started_from_its_card() {
     assert!(again.is_empty(), "a second install started: {again:?}");
 }
 
+/// Two installs that end together, one of them badly: its notice is the only place that says it,
+/// so the good one does not take it away before it can be read.
+fn a_failed_install_can_be_read_when_another_one_ends() {
+    let a = anadir_a_survival();
+    a.content.install_done(
+        &pedido("survival-amigos", "lithium", "Lithium"),
+        Err(fail()),
+    );
+    a.content.install_done(
+        &pedido("survival-amigos", "sodium", "Sodium"),
+        Ok(Outcome::default()),
+    );
+    // Half seconds, of the next eight, in which the failure is on screen.
+    let mut shown = 0;
+    for _ in 0..16 {
+        let text = toast(&a.ui);
+        if a.ui.get_toast_shown() && a.ui.get_toast_error() && text.contains("Lithium") {
+            shown += 1;
+        }
+        settle();
+    }
+    assert!(shown >= 4, "the failure was on screen {shown} half seconds");
+    assert!(toast(&a.ui).contains("Sodium"), "the good one came after");
+    assert!(!a.ui.get_toast_error());
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2194,4 +2220,5 @@ fn contenido_y_servidores() {
     a_mod_page_cannot_install_in_an_instance_without_a_loader();
     closing_a_page_does_not_forget_its_install();
     a_page_knows_the_install_started_from_its_card();
+    a_failed_install_can_be_read_when_another_one_ends();
 }
