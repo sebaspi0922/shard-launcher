@@ -1234,7 +1234,7 @@
   "javaRescan": "Volver a buscar",
   "javaNone": "No se encontró ninguna Java. Se instalará la necesaria al jugar.",
   "javaInstall": "Instalar Java",
-  "javaInstallDesc": "Descarga Java a la carpeta de datos",
+  "javaInstallDesc": "Descarga la versión que elijas a la carpeta de datos",
   "javaInstalling": "Instalando Java {major}…",
   "@javaInstalling": {
     "placeholders": {
