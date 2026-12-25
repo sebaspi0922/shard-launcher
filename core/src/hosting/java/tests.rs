@@ -445,6 +445,25 @@ fn a_mod_that_is_a_symbolic_link_is_copied() {
     assert_eq!(std::fs::read(there).unwrap(), lib);
 }
 
+/// Without capitals on the disk (macOS, Windows), the new jar has the name of the old one, which
+/// is no leftover then.
+#[test]
+fn a_mod_that_only_changed_the_capitals_of_its_name_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("mods"), dir.path().join("server/mods"));
+    std::fs::create_dir_all(&from).unwrap();
+    std::fs::create_dir_all(&to).unwrap();
+    std::fs::write(to.join("Sodium-Extra.jar"), b"old").unwrap();
+    std::fs::write(from.join("sodium-extra.jar"), b"new").unwrap();
+
+    copy_mods(&from, &to, &[]).unwrap();
+    let there: Vec<_> = std::fs::read_dir(&to)
+        .unwrap()
+        .map(|e| std::fs::read(e.unwrap().path()).unwrap())
+        .collect();
+    assert_eq!(there, [b"new"]);
+}
+
 #[test]
 fn a_server_mod_that_needs_a_client_only_one_copies_nothing() {
     let dir = tempfile::tempdir().unwrap();

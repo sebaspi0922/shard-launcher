@@ -635,11 +635,7 @@ fn copy_mods(from: &Path, to: &Path, e4mc: &[String]) -> Result<(Vec<String>, Ve
             return Err(Error::io(to.join(file), e));
         }
     }
-    for file in &copied {
-        let dest = to.join(file);
-        std::fs::rename(new.join(file), &dest).map_err(|e| Error::io(&dest, e))?;
-    }
-    let _ = std::fs::remove_dir(&new);
+    // Before the new ones: with other capitals, theirs can be the same file.
     for entry in std::fs::read_dir(to).map_err(|e| Error::io(to, e))? {
         let entry = entry.map_err(|e| Error::io(to, e))?;
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -648,5 +644,10 @@ fn copy_mods(from: &Path, to: &Path, e4mc: &[String]) -> Result<(Vec<String>, Ve
             std::fs::remove_file(&path).map_err(|e| Error::io(&path, e))?;
         }
     }
+    for file in &copied {
+        let dest = to.join(file);
+        std::fs::rename(new.join(file), &dest).map_err(|e| Error::io(&dest, e))?;
+    }
+    let _ = std::fs::remove_dir(&new);
     Ok((copied, left_out))
 }
