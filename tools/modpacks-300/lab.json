@@ -1,1 +1,35 @@
-{"parallel": 2, "runs": [{"tag": "trial3", "ref": "2836329110338f9531ba07e9877632eb3bd972de", "os": ["linux"], "per_job": 4, "packs": ["rapid_optimization", "ba-plus", "legacy-minecraft", "modpack-better-pvp", "adrenaline", "cobbleverse", "fabulously-optimized", "prehistoric-world-modpack"]}]}
+{
+ "parallel": 2,
+ "runs": [
+  {
+   "tag": "trial4",
+   "ref": "2836329110338f9531ba07e9877632eb3bd972de",
+   "doctors": {
+    "d1000": "b60a96461a2ce69718340c359dd7f31df00a35e5"
+   },
+   "os": [
+    "linux"
+   ],
+   "per_job": 4,
+   "packs": [
+    "adrenaline",
+    "better-mc-forge-bmc4",
+    "the-pixelmon-modpack",
+    "create_plus"
+   ]
+  },
+  {
+   "tag": "trial4",
+   "ref": "2836329110338f9531ba07e9877632eb3bd972de",
+   "os": [
+    "windows"
+   ],
+   "per_job": 3,
+   "packs": [
+    "fabulously-optimized",
+    "fresh-smooth",
+    "rapid_optimization"
+   ]
+  }
+ ]
+}

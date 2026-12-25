@@ -74,11 +74,11 @@ class Hands:
         else:
             found = []
             for line in subprocess.run(["wmctrl", "-l"], capture_output=True, text=True, errors="replace").stdout.splitlines():
-                r = subprocess.run(["xdotool", "getwindowgeometry", "--shell", str(int(line.split()[0], 16))],
-                                   capture_output=True, text=True).stdout
-                v = dict(x.split("=", 1) for x in r.splitlines() if "=" in x)
-                if "WIDTH" in v:
-                    found.append((int(v["X"]), int(v["Y"]), int(v["WIDTH"]), int(v["HEIGHT"]), v["WINDOW"]))
+                # `xdotool getwindowgeometry` adds the frame twice.
+                r = subprocess.run(["xwininfo", "-id", line.split()[0]], capture_output=True, text=True, errors="replace").stdout
+                v = {k: re.search(rf"{k}:\s+(-?\d+)", r) for k in ("Absolute upper-left X", "Absolute upper-left Y", "Width", "Height")}
+                if all(v.values()):
+                    found.append((*(int(m[1]) for m in v.values()), str(int(line.split()[0], 16))))
         return max(found, key=lambda b: b[2] * b[3], default=None)
 
     @staticmethod
