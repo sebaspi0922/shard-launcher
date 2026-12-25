@@ -1301,6 +1301,30 @@ fn curseforge_solo_con_clave() {
     assert!(a.ui.get_toast_error());
 }
 
+/// The keyring may be locked: the key that was pasted is still there to try again.
+fn a_key_that_was_not_saved_stays_in_its_dialog() {
+    let a = app("es");
+    a.ui.global::<CurseforgeKey>().invoke_open_dialog();
+    settle();
+    type_text(&a.ui, "abc123");
+    let save = |a: &App| click(&by_id(&a.ui, "filled").last().unwrap().clone());
+    a.rec.take();
+    save(&a);
+    assert_eq!(a.rec.take(), ["set-key (6 caracteres)"]);
+    a.keys.saved(Err(fail()));
+    settle();
+    assert!(
+        a.ui.global::<CurseforgeKey>().get_dialog_open(),
+        "the dialog went away with the key"
+    );
+    // Without typing it again.
+    save(&a);
+    assert_eq!(a.rec.take(), ["set-key (6 caracteres)"]);
+    a.keys.saved(Ok(()));
+    settle();
+    assert!(!a.ui.global::<CurseforgeKey>().get_dialog_open());
+}
+
 fn modpacks() {
     let a = app("es");
     open_content(&a);
@@ -2065,6 +2089,7 @@ fn contenido_y_servidores() {
     los_controles_dicen_lo_que_se_busca();
     explorar_en_960();
     curseforge_solo_con_clave();
+    a_key_that_was_not_saved_stays_in_its_dialog();
     modpacks();
     modpack_en_segundo_plano();
     modpack_que_falla_en_segundo_plano();

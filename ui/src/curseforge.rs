@@ -101,7 +101,11 @@ impl Keys {
             return;
         }
         if let Some(ui) = self.ui.upgrade() {
-            ui.global::<CurseforgeKey>().set_dialog_open(false);
+            let ck = ui.global::<CurseforgeKey>();
+            if ck.get_saving() {
+                return;
+            }
+            ck.set_saving(true);
         }
         self.actions.set(key);
     }
@@ -119,7 +123,15 @@ impl Keys {
         }
     }
 
+    /// If it was not saved, the dialog stays with the key: it is hidden and cannot be copied back.
     pub fn saved(&self, result: Result<(), Failure>) {
+        if let Some(ui) = self.ui.upgrade() {
+            let ck = ui.global::<CurseforgeKey>();
+            ck.set_saving(false);
+            if result.is_ok() {
+                ck.set_dialog_open(false);
+            }
+        }
         match result {
             Ok(()) => {
                 self.shell
