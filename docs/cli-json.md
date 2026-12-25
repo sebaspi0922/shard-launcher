@@ -300,9 +300,10 @@ with a URL, the pack itself).
 
 Several projects in one command: all or nothing. What is already installed is
 skipped (`skipped`), so repeating the command changes nothing. `--version`
-only works with one project. A required dependency that could not be installed,
-or that is there but disabled, does not stop the rest: `warnings` says so. A
-disabled one stays that way: `content enable` turns it on.
+only works with one project. A required dependency that could not be installed
+(no version for this Minecraft, no longer on the site), or that is there but
+disabled, does not stop the rest: `warnings` says so. A disabled one stays that
+way: `content enable` turns it on.
 
 ```json
 {

@@ -389,6 +389,10 @@ pub(super) async fn installed_on_disk(
     false
 }
 
+fn is_not_found(e: &Error) -> bool {
+    matches!(e, Error::HttpStatus { status: 404, .. })
+}
+
 /// Is any file of the project active on disk?
 fn active_on_disk(
     game_dir: &Path,
@@ -715,15 +719,33 @@ impl Content {
         plan: &mut Plan,
     ) -> Result<()> {
         let root = work.depth == 0;
-        let (project, pre): (ProjectHit, Option<ContentVersion>) =
-            match (&work.project, &work.version) {
-                (Some(p), _) => (self.project(source, p).await?, None),
-                (None, Some(v)) => {
-                    let ver = self.version(source, "", v).await?;
-                    (self.project(source, &ver.project_id).await?, Some(ver))
+        let found = match (&work.project, &work.version) {
+            (Some(p), _) => self.project(source, p).await.map(|p| (p, None)),
+            (None, Some(v)) => match self.version(source, "", v).await {
+                Ok(ver) => self
+                    .project(source, &ver.project_id)
+                    .await
+                    .map(|p| (p, Some(ver))),
+                Err(e) => Err(e),
+            },
+            (None, None) => return Ok(()),
+        };
+        let (project, pre): (ProjectHit, Option<ContentVersion>) = match found {
+            // Withdrawn or private, but the version that needs it still lists it. Any other error
+            // (no network, the site is down) does stop everything.
+            Err(e) if !root && is_not_found(&e) => {
+                let id = work.project.or(work.version).unwrap_or_default();
+                if active_on_disk(game_dir, index, source.as_str(), &id) {
+                    return Ok(());
                 }
-                (None, None) => return Ok(()),
-            };
+                let site = source.as_str();
+                return plan.soft(
+                    false,
+                    format!("required dependency {id} is no longer on {site} (HTTP 404)"),
+                );
+            }
+            r => r?,
+        };
 
         if !plan.seen.insert(project.id.clone()) {
             plan.skipped.push(SkippedItem {
@@ -813,7 +835,10 @@ impl Content {
         // Version: the pinned one or the best compatible one.
         let pinned = match (pre, &work.version) {
             (Some(v), _) => Some(v),
-            (None, Some(vid)) => Some(self.version(source, &project.id, vid).await?),
+            (None, Some(vid)) => match self.version(source, &project.id, vid).await {
+                Err(e) if !root && is_not_found(&e) => None,
+                r => Some(r?),
+            },
             (None, None) => None,
         };
         let version = match pinned {
@@ -877,7 +902,21 @@ impl Content {
             None => file.filename.clone(),
         };
         let dest = content_path(game_dir, kind, &entry_file)?;
-        let state = check_dest(kind, &dest, file.sha1.as_deref()).await?;
+        let state = match check_dest(kind, &dest, file.sha1.as_deref()).await {
+            // Another build of the dependency, put by hand: it is left as it is.
+            Err(Error::InvalidInput(_)) if !root => {
+                if !dest.exists() {
+                    return plan.disabled_dependency(&project.title);
+                }
+                plan.skipped.push(SkippedItem {
+                    project_id: project.id,
+                    project_name: Some(project.title),
+                    reason: format!("another {entry_file} is already there"),
+                });
+                return Ok(());
+            }
+            r => r?,
+        };
         if !root && matches!(state, DestState::Identical { disabled: true }) {
             plan.disabled_dependency(&project.title)?;
         }

@@ -4130,4 +4130,5 @@ mod quitar_shader_horizon;
 mod same_modpack_at_once;
 mod tamano_declarado;
 mod two_processes;
+mod unavailable_dependency;
 mod update_new_dependency;
