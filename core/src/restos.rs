@@ -340,7 +340,7 @@ fn barrer_viejos(dir: &Path, recursivo: bool, es_resto: &dyn Fn(&str) -> bool) {
             }
         } else if tipo.is_file()
             && es_resto(&e.file_name().to_string_lossy())
-            && e.metadata().and_then(|m| m.modified()).is_ok_and(es_viejo)
+            && last_written(&e.path()).is_ok_and(es_viejo)
         {
             let _ = fs::remove_file(e.path());
         }
@@ -352,9 +352,7 @@ fn barrer_viejos(dir: &Path, recursivo: bool, es_resto: &dyn Fn(&str) -> bool) {
 pub(crate) fn sweep_staging(dir: &Path, is_ours: impl Fn(&str) -> bool) {
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
         let old = |t: SystemTime| t.elapsed().is_ok_and(|age| age >= STAGING_MIN_AGE);
-        if is_ours(&e.file_name().to_string_lossy())
-            && e.metadata().and_then(|m| m.modified()).is_ok_and(old)
-        {
+        if is_ours(&e.file_name().to_string_lossy()) && last_written(&e.path()).is_ok_and(old) {
             let _ = remove_any(&e.path());
         }
     }
@@ -373,6 +371,12 @@ fn take_out_backups(paths: &Paths, instance: &Path) {
     {
         tracing::warn!(error = %e, "the backups are still inside the instance");
     }
+}
+
+/// Not `DirEntry::metadata`: on Windows it gives what the folder has noted, which does not change
+/// while a file is still open for writing.
+fn last_written(path: &Path) -> std::io::Result<SystemTime> {
+    fs::symlink_metadata(path)?.modified()
 }
 
 fn es_viejo(modificado: SystemTime) -> bool {
@@ -634,6 +638,19 @@ mod tests {
         testutil::core(r).await;
         let still: Vec<_> = left.iter().filter(|p| p.exists()).collect();
         assert!(still.is_empty(), "{still:?}");
+    }
+
+    /// A backup or a download that takes more than an hour, and another Shard opens meanwhile.
+    #[tokio::test]
+    async fn a_part_that_is_still_being_written_stays() {
+        use std::io::Write;
+        let tmp = tempfile::tempdir().unwrap();
+        let part = tmp.path().join("backups/mi/backup-1700000000.zip.part");
+        viejo(&part, 2);
+        let mut writing = fs::File::options().append(true).open(&part).unwrap();
+        writing.write_all(b"more").unwrap();
+        testutil::core(tmp.path()).await;
+        assert!(part.exists());
     }
 
     #[tokio::test]
