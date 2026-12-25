@@ -22,8 +22,8 @@ use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::trash::Trash;
 use shard_ui::{
-    ChangeVersionState, CreateInstanceState, InstanceState, InstanceTab, MainWindow, Route,
-    SelectMenu, Tips, TrashState,
+    AccountsState, ChangeVersionState, CreateInstanceState, InstanceState, InstanceTab, MainWindow,
+    Route, SelectMenu, Tips, TrashState,
 };
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, Model};
@@ -935,6 +935,56 @@ fn loader_error_leaves_the_backup_of_change_version() {
     loader_error_ends_above(&a.ui, "backup");
 }
 
+/// «Close Shard?» goes above any dialog: when it is cancelled, the keyboard goes back to the one
+/// that was open.
+fn a_dialog_gets_the_keyboard_back_from_the_close_question() {
+    let mut lost = vec![];
+    let mut check = |a: &App, name: &str, open: &dyn Fn() -> bool| {
+        settle();
+        assert!(open(), "{name}");
+        a.ui.set_close_dialog_open(true);
+        settle();
+        key(&a.ui, Key::Escape.into());
+        settle();
+        assert!(!a.ui.get_close_dialog_open() && open(), "{name}");
+        key(&a.ui, Key::Escape.into());
+        settle();
+        if open() {
+            lost.push(name.to_owned());
+        }
+    };
+    let a = app("en");
+    a.create.open();
+    let st = a.ui.global::<CreateInstanceState>();
+    check(&a, "New instance", &|| st.get_open());
+
+    let a = app("en");
+    let id = "survival-amigos";
+    a.detail.open(id, Some(InstanceTab::Settings));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    a.change
+        .open(shard_ui::change_version::Current::from_detail(
+            &a.detail.detail().unwrap(),
+        ));
+    let st = a.ui.global::<ChangeVersionState>();
+    check(&a, "Change version", &|| st.get_open());
+
+    let a = app("en");
+    click(&by_id(&a.ui, "trash")[0]);
+    let st = a.ui.global::<TrashState>();
+    check(&a, "Trash", &|| st.get_open());
+
+    let a = app("en");
+    let st = a.ui.global::<AccountsState>();
+    st.set_panel_open(true);
+    check(&a, "Accounts", &|| st.get_panel_open());
+    let st = a.ui.global::<InstanceState>();
+    st.set_menu_open(true);
+    check(&a, "the menu of an instance", &|| st.get_menu_open());
+    assert!(lost.is_empty(), "Esc no longer closes: {lost:?}");
+}
+
 #[test]
 fn dialogos_de_instancias() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -959,4 +1009,5 @@ fn dialogos_de_instancias() {
     the_tooltip_goes_away_with_its_dialog();
     the_tooltip_of_a_row_goes_away_with_the_trash();
     a_double_click_does_not_purge_an_instance();
+    a_dialog_gets_the_keyboard_back_from_the_close_question();
 }

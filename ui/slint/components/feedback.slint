@@ -130,6 +130,8 @@ export component FormDialog inherits Rectangle {
     in property <bool> enter-accepts;
     // Hay una confirmación encima (ModalScope.covered).
     in property <bool> covered;
+    // ModalScope.close-question.
+    in property <bool> close-question;
     callback dismissed;
     callback enter;
     // Al abrir, ya con el foco dentro: aquí se enfoca el primer campo.
@@ -157,6 +159,7 @@ export component FormDialog inherits Rectangle {
             dismissible: root.dismissible;
             enter-accepts: root.enter-accepts;
             covered: root.covered;
+            close-question: root.close-question;
             dismissed => { root.dismissed(); }
             enter => { root.enter(); }
             opened => { root.opened(); }

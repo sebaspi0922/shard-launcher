@@ -7,6 +7,11 @@ export component Veil inherits TouchArea {
     scroll-event => { accept }
 }
 
+// «Close Shard?» goes above any other layer: `MainWindow` says here when it is open.
+export global CloseQuestion {
+    in-out property <bool> open;
+}
+
 // Keyboard scope of a modal layer (dialog, panel, sheet or menu): it takes
 // focus on open, Esc closes it (if dismissible) and Tab wraps around inside
 // without reaching what is behind the veil. It paints nothing.
@@ -25,8 +30,11 @@ export component ModalScope inherits FocusScope {
     // focus; when it goes back to `false` the focus returns here, it does not stay on the
     // layer that no longer exists.
     in property <bool> covered;
-    changed covered => {
-        if !self.covered {
+    // This one is «Close Shard?» itself.
+    in property <bool> close-question;
+    property <bool> under: root.covered || (CloseQuestion.open && !root.close-question);
+    changed under => {
+        if !self.under {
             self.focus();
         }
     }
@@ -39,7 +47,7 @@ export component ModalScope inherits FocusScope {
     focus-on-click: false;
     init => {
         // Under another layer it does not take its focus: it gets it on being uncovered.
-        if !self.covered {
+        if !self.under {
             self.focus();
             root.opened();
         }

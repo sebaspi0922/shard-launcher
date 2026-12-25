@@ -14,6 +14,7 @@ import { SkinsPage, SkinsLayer, SkinsState, CapeItem, SkinView } from "screens/s
 import { HomePage, HomeState, HeroSun, ServerItem } from "screens/home.slint";
 import { LaunchFailure } from "components/feedback.slint";
 import { Notices, UpdatePhase, NoticeDock } from "components/banners.slint";
+import { CloseQuestion } from "components/modal.slint";
 import { TipLayer, Tips } from "components/common.slint";
 import { StopLayer, StopState } from "components/stop.slint";
 import { SelectMenuLayer, SelectMenu, SelectOption } from "components/select.slint";
@@ -133,7 +134,7 @@ export component MainWindow inherits Window {
     // First-run wizard at full screen (no rail).
     in-out property <bool> first-run;
     // "¿Cerrar Shard?" dialog (close_behavior = ask).
-    in-out property <bool> close-dialog-open;
+    in-out property <bool> close-dialog-open <=> CloseQuestion.open;
     // Aviso breve.
     in property <string> toast-message;
     in property <bool> toast-error;
@@ -281,11 +282,11 @@ export component MainWindow inherits Window {
     WorldsLayer { }
     ScreenshotsLayer { }
     FriendsLayer { }
-    ContentLayer { covered: root.close-dialog-open; }
+    ContentLayer { }
     ServersLayer { }
     JoinLayer { }
-    StopLayer { covered: root.close-dialog-open; }
-    CurseforgeKeyLayer { covered: root.close-dialog-open; }
+    StopLayer { }
+    CurseforgeKeyLayer { }
     Snackbar {
         x: (parent.width - self.width) / 2;
         // Above the notices, whose buttons it would cover; they do not show in the first run.
@@ -307,6 +308,7 @@ export component MainWindow inherits Window {
         height: DoubleClick.height;
     }
     if root.close-dialog-open: FormDialog {
+        close-question: true;
         title: @tr("closeDialogTitle", "Shard");
         accessible-id: "close-dialog";
         dismissed => { root.close-dialog-open = false; }
