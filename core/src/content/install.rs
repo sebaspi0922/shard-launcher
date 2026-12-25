@@ -759,6 +759,17 @@ impl Content {
                     }
                     drop_installed_meanwhile(&game_dir, idx, source, world, &mut plan);
                     for p in &plan.planned {
+                        // A dependency that was already there from Modrinth stays so: only the files
+                        // of Modrinth are checked for updates.
+                        if p.dependency
+                            && source != Source::Modrinth
+                            && matches!(p.state, DestState::Identical { .. })
+                            && idx
+                                .find(p.kind.as_str(), &p.entry_file)
+                                .is_some_and(|e| e.source == Source::Modrinth.as_str())
+                        {
+                            continue;
+                        }
                         let enabled = !matches!(p.state, DestState::Identical { disabled: true });
                         idx.upsert(entry_for(
                             p.kind,
