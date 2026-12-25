@@ -4,23 +4,20 @@ permissions: { contents: read }
 jobs:
   installer:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
     steps:
       - run: |
-          mkdir w; cd w
+          D=/tmp/w; mkdir $D; cd $D
           curl -sfLo forge.jar https://maven.minecraftforge.net/net/minecraftforge/forge/1.20.1-47.3.0/forge-1.20.1-47.3.0-installer.jar
           curl -sfLo neo.jar https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.80/neoforge-21.1.80-installer.jar
-          ls -la; J=$JAVA_HOME_21_X64/bin/java
-          echo 127.0.0.1 nothing.invalid | sudo tee -a /etc/hosts
-          go() { rm -rf mc; mkdir mc; echo '{"profiles":{}}' > mc/launcher_profiles.json; echo "== $1 $2"; timeout 150 $J $3 -jar $1.jar --installClient $PWD/mc > out.txt 2>&1; echo "exit $?"; grep -nE 'Exception|ailed|rror' out.txt | cut -c1-220 | sort -t: -k2 -u | head -14; tail -5 out.txt | cut -c1-220; }
+          sudo useradd -m probe; J=$JAVA_HOME_21_X64/bin/java; U=$(id -u probe)
+          show() { echo "exit $1"; grep -nE 'Exception|ailed|rror' out.txt | cut -c1-220 | sort -t: -k2 -u | head -14; echo "-- tail"; tail -6 out.txt | cut -c1-220; }
+          prep() { sudo rm -rf mc; mkdir mc; echo '{"profiles":{}}' > mc/launcher_profiles.json; cp $1.jar mc/i.jar; sudo chown -R probe mc; }
           for k in forge neo; do
-            sudo resolvectl flush-caches || true
-            # nothing resolves
-            sudo cp /etc/resolv.conf /tmp/r; sudo rm /etc/resolv.conf; echo 'nameserver 127.0.0.9' | sudo tee /etc/resolv.conf >/dev/null
-            go $k no-dns
-            sudo cp /tmp/r /etc/resolv.conf
-            # cut some seconds after it starts
-            (sleep 4; sudo iptables -I OUTPUT -p tcp --dport 443 -m owner --uid-owner $(id -u) -j REJECT --reject-with tcp-reset) &
-            go $k cut-halfway; wait
-            sudo iptables -D OUTPUT 1
+            prep $k; echo "== $k no-network"
+            timeout 60 sudo unshare -n sudo -u probe sh -c "cd mc && $J -jar i.jar --installClient $D/mc" > out.txt 2>&1; show $?
+            prep $k; echo "== $k cut-halfway"
+            (sleep 5; sudo iptables -I OUTPUT -p tcp --dport 443 -m owner --uid-owner $U -j REJECT --reject-with tcp-reset) &
+            timeout 60 sudo -u probe sh -c "cd mc && $J -jar i.jar --installClient $D/mc" > out.txt 2>&1; show $?; wait
+            sudo iptables -D OUTPUT -p tcp --dport 443 -m owner --uid-owner $U -j REJECT --reject-with tcp-reset
           done
