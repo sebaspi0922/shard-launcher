@@ -1005,7 +1005,10 @@ impl InstContent {
                 .map_or_else(String::new, |k| i18n::text(&lang, k))
                 .into(),
         );
-        st.set_updating_all(self.updating_all.get());
+        // Also when each one was asked for on its own: nothing is left for the button to do.
+        let all_updating =
+            !updates.is_empty() && updates.iter().all(|u| updating.contains(&u.key()));
+        st.set_updating_all(self.updating_all.get() || all_updating);
         st.set_identifying(self.identifying.get());
         st.set_horizon(self.id().is_some_and(|id| self.is_horizon(&id)));
         st.set_loads_mods(self.id().is_none_or(|id| {
