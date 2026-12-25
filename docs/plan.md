@@ -11,7 +11,7 @@ Phase 3 starts with H0 and H1.
   - The core uses the OAuth device code flow. The client ID is looked up first in `SHARD_MSA_CLIENT_ID` and then in the `msa_client_id` setting. The compiled value, `DEFAULT_MSA_CLIENT_ID`, is empty. If the identifier is missing, Shard returns `auth_missing_client_id`. [Client ID configuration](guia-azure.md#configure-the-client-id-in-shard).
   - On November 20 it was reported that sign-in was already integrated with Prism in the user's environment. The review of `main` at `8ca4cc4` confirmed the Microsoft flow with a configurable client ID and the Prism instance importer. The mechanism for integrating accounts with Prism is still to be confirmed.
 - **H2**: done. Rich Presence was dropped in #370.
-  - Versions, downloads, assets, managed Java (Adoptium, Azul, Corretto), instances, launch, logs, Doctor and import from Roxy.
+  - Versions, downloads, assets, managed Java (Azul, Corretto, Adoptium), instances, launch, logs, Doctor and import from Roxy.
   - Loaders: Fabric, Quilt, Forge (including the old format, without Java) and NeoForge (including the 26.x scheme: `26.2` → `26.2.0.*`).
   - Tested for real with an offline account:
     - the two instances imported from Roxy (26.2 + Fabric, 157 mods);
@@ -83,7 +83,7 @@ Phase 3 starts with H0 and H1.
 ## H2 – Instances, installation and launch
 
 - `meta` (manifest, versions, cross-platform rules, merge), `download` (queue, hashes, progress), assets and natives.
-- `java`: detection and installation from Adoptium, Azul or Corretto with checksum.
+- `java`: detection and installation from Azul, Corretto or Adoptium with checksum.
 - `instance`: CRUD, 30-day trash, version change, icon, playtime.
 - Loaders: Vanilla, Fabric and Quilt first; then Forge and NeoForge with the official installer (D6).
 - `launch`: arguments (memory, JVM, resolution, quickPlay/`--server`), detached process, logs, crash, exit and playtime. Several games at once.
