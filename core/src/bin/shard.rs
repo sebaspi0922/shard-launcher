@@ -2450,14 +2450,18 @@ fn instance_json(i: &Instance) -> Result<serde_json::Value> {
     Ok(v)
 }
 
+/// Adds up the play time of sessions that ended while the launcher was closed.
+async fn count_ended_games(core: &Core, out: &Out) {
+    if let Err(e) = core.reconcile_sessions().await {
+        out.warn(format!("could not check the running games: {e}"));
+    }
+}
+
 async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
     match cmd {
         InstanceCmd::List { edition } => {
             let edition = edition.as_deref().map(parse_edition).transpose()?;
-            // Adds up the play time of sessions that ended while the launcher was closed.
-            if let Err(e) = core.reconcile_sessions().await {
-                out.warn(format!("could not check the running games: {e}"));
-            }
+            count_ended_games(core, out).await;
             let mut list = core.list_instances().await?;
             for ids in lcore::instance::case_conflicts(&list) {
                 out.warn(lcore::instance::case_conflict_warning(&ids));
@@ -2592,6 +2596,7 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
             }
         }
         InstanceCmd::Show { instance } => {
+            count_ended_games(core, out).await;
             let i = core.find_instance(&instance).await?;
             out.value(&instance_json(&i)?, || {
                 println!("{} ({})", i.name, i.id);
@@ -3464,7 +3469,10 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
             }
             i
         }
-        (None, Some(e)) => core.latest_instance_of(e).await?,
+        (None, Some(e)) => {
+            count_ended_games(core, out).await;
+            core.latest_instance_of(e).await?
+        }
         // clap requires one of the two.
         (None, None) => return Err(Error::InvalidInput("the instance is missing".into())),
     };

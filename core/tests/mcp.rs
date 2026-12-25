@@ -2650,3 +2650,38 @@ fn diagnose_does_not_call_bedrock_healthy() {
     assert_eq!(r["doctor"], Value::Null, "{r}");
     assert!(r["latest_log"].is_object(), "{r}");
 }
+
+/// The play time of a game that ended with no Shard open, as `shard instance list` gives it.
+#[test]
+fn list_instances_and_details_count_a_game_that_ended_without_shard() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(Servidor::con_humo(dir.path()));
+    let humo = dir.path().join("instances/humo");
+    std::fs::create_dir_all(humo.join("game/logs")).unwrap();
+    std::fs::write(humo.join("game/logs/latest.log"), "Stopping!\n").unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    // Without a pid nobody can take the game as open.
+    std::fs::write(
+        humo.join(".last_launch.json"),
+        json!({"started_at": now - 600, "pid": null, "running": true, "ended_at": null})
+            .to_string(),
+    )
+    .unwrap();
+
+    let mut s = Servidor::nuevo(dir.path());
+    let (err, details) = s.herramienta("instance_details", json!({"instance": "humo"}));
+    assert!(!err, "{details}");
+    let (err, list) = s.herramienta("list_instances", json!({}));
+    assert!(!err, "{list}");
+    let (err, cli) = s.herramienta("run_command", json!({"command": "instance list"}));
+    assert!(!err, "{cli}");
+    assert!(cli[0]["playtime_seconds"].as_u64().unwrap() >= 600, "{cli}");
+    let time = |i: &Value| (i["playtime_seconds"].clone(), i["last_played"].clone());
+    assert_eq!(
+        [time(&list[0]), time(&details["instance"])],
+        [time(&cli[0]), time(&cli[0])]
+    );
+}

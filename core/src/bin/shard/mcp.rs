@@ -655,6 +655,13 @@ impl Shard {
         Ok(self.core.find_instance(query).await?.id)
     }
 
+    /// Adds up the play time of games that ended with Shard closed, like `shard instance list`.
+    async fn count_ended_games(&self) {
+        if let Err(e) = self.core.reconcile_sessions().await {
+            tracing::warn!(error = %e, "could not check the running games");
+        }
+    }
+
     async fn backup(&self, id: &str, label: &str) -> lcore::Result<BackupEntry> {
         self.core
             .create_backup(
@@ -695,6 +702,7 @@ impl Shard {
             Ok(e) => e,
             Err(e) => return fail(e.into()),
         };
+        self.count_ended_games().await;
         let mut list = match self.core.list_instances().await {
             Ok(l) => l,
             Err(e) => return fail(e.into()),
@@ -745,6 +753,7 @@ impl Shard {
     )]
     async fn instance_details(&self, Parameters(a): Parameters<InstanceArg>) -> ToolResult {
         let r = async {
+            self.count_ended_games().await;
             let instance = self.core.find_instance(&a.instance).await?;
             let backups = self.core.list_backups(&instance.id).await?;
             let mut details = serde_json::json!({
@@ -1201,7 +1210,10 @@ impl Shard {
                     }
                     i
                 }
-                (None, Some(e)) => self.core.latest_instance_of(e).await?,
+                (None, Some(e)) => {
+                    self.count_ended_games().await;
+                    self.core.latest_instance_of(e).await?
+                }
                 (None, None) => {
                     return Err(Error::InvalidInput("give `instance` or `edition`".into()));
                 }
