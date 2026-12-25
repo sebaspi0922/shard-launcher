@@ -464,6 +464,47 @@ fn quitar_con_confirmacion() {
     assert_eq!(a.rec.take(), [format!("content-list {ID}")]);
 }
 
+/// The new version of a removed file goes with it: neither the notice nor «Actualizar todo»
+/// count it.
+fn removing_a_mod_takes_its_update_away() {
+    let a = loaded("es");
+    let sodium = "mod/sodium-fabric-0.6.13+mc1.21.4.jar";
+    let left: Vec<_> = fx::sample_updates()
+        .into_iter()
+        .filter(|u| u.key() == sodium)
+        .collect();
+    assert_eq!(left.len(), 1);
+    a.content.updates_loaded(ID, Ok(left.clone()));
+    settle();
+    assert_eq!(st(&a).get_updates_count(), 1);
+    // The second row is Sodium.
+    click(&by_id(&a.ui, "content-remove")[1]);
+    let accept = by_label(&a.ui, "Quitar").into_iter().last().unwrap();
+    click(&accept);
+    assert_eq!(
+        a.rec.take(),
+        [format!("content-remove {ID} {sodium} Sodium")]
+    );
+    a.content.removed(ID, "Sodium", Ok(()));
+    a.content.listed(
+        ID,
+        Ok(fx::sample_content()
+            .into_iter()
+            .filter(|c| c.key() != sodium)
+            .collect()),
+    );
+    a.rec.take();
+    // The same with a check that started before removing it and answers now.
+    a.content.updates_loaded(ID, Ok(left));
+    settle();
+    assert!(!names(&a).contains(&"Sodium".to_owned()));
+    let count = st(&a).get_updates_count();
+    if let Some(b) = by_id(&a.ui, "update-all-play").first() {
+        click(b);
+    }
+    assert_eq!((count, a.rec.take()), (0, Vec::new()));
+}
+
 fn actualizar_uno_y_todos() {
     let a = loaded("es");
     // New version: Sodium and Fresh Animations (this one, out of view).
@@ -630,6 +671,7 @@ fn pestana_contenido() {
     archivo_en_el_globo_y_origen_desconocido();
     activar_desactivar_con_vuelta_atras();
     quitar_con_confirmacion();
+    removing_a_mod_takes_its_update_away();
     actualizar_uno_y_todos();
     identificar_desconocidos();
     vacio_error_e_ingles();

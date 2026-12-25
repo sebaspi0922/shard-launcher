@@ -870,9 +870,21 @@ impl InstContent {
         self.refresh();
     }
 
+    /// Files of the list with a new version. The check may be older than the list: a file that
+    /// was removed since then does not count.
+    fn updatable(&self) -> Vec<String> {
+        let items = self.items.borrow();
+        self.updates
+            .borrow()
+            .iter()
+            .filter(|u| items.iter().any(|c| c.kind == u.kind && c.file == u.file))
+            .map(Update::key)
+            .collect()
+    }
+
     fn update_all(&self) {
         let Some(id) = self.id() else { return };
-        let keys: Vec<String> = self.updates.borrow().iter().map(Update::key).collect();
+        let keys = self.updatable();
         if self.updating_all.get() || keys.is_empty() {
             return;
         }
@@ -975,10 +987,11 @@ impl InstContent {
         st.set_any(listed(&items).next().is_some());
         st.set_filter(filter.value().into());
         st.set_unknown_count(unknown(&items) as i32);
-        st.set_updates_count(updates.len() as i32);
+        let updatable = self.updatable().len();
+        st.set_updates_count(updatable as i32);
         st.set_updates_loading(self.updates_loading.get());
         let status = status_key(
-            updates.len(),
+            updatable,
             self.updates_loading.get(),
             self.updates_failed.get(),
             &items,
