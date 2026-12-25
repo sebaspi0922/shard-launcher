@@ -9,6 +9,8 @@ import { Txt, Icon, Spinner } from "../../components/base.slint";
 import { TextButton } from "../../components/buttons.slint";
 import { EmptyState, ErrorNote, ConfirmDialog } from "../../components/feedback.slint";
 import { TipArea } from "../../components/common.slint";
+import { ModalScope } from "../../components/modal.slint";
+import { FocusRing } from "../../components/focus.slint";
 
 export struct ShotItem {
     file: string,
@@ -161,46 +163,36 @@ component ViewerButton inherits Rectangle {
         background: ta.has-hover && root.enabled ? #FFFFFF21 : #FFFFFF14;  // color-ok: photo viewer: white on black whatever the style
         Icon { glyph: root.icon; size: 22px; color: root.enabled ? #FFFFFF : #FFFFFF80; }  // color-ok: photo viewer: white on black whatever the style
     }
+    fr := FocusRing {
+        enabled: root.enabled;
+        ring-x: 2px;
+        ring-y: 2px;
+        ring-width: 44px;
+        ring-height: 44px;
+        ring-radius: 22px;
+        activated => { root.clicked(); }
+    }
     ta := TipArea {
         tip: root.tooltip;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
-        clicked => { if root.enabled { root.clicked(); } }
+        clicked => { if root.enabled { fr.clicked(); root.clicked(); } }
     }
 }
 
 // Full-screen viewer (_Viewer): black veil at 85 %, name and
 // position, open, delete and close at the top; arrows at the sides. Keyboard:
-// ← → and Escape.
-component Viewer inherits Rectangle {
+// Tab and Escape here, ← → in the layer.
+component Viewer inherits ModalScope {
     property <int> index: ScreenshotsState.viewer-index;
     property <int> count: ScreenshotsState.items.length;
     property <ShotItem> shot: ScreenshotsState.items[index];
-    background: #000000D9;  // color-ok: photo viewer: black veil whatever the style
     accessible-role: groupbox;
     accessible-label: shot.file;
     accessible-id: "viewer";
+    covered: ScreenshotsState.confirm-delete;
+    dismissed => { ScreenshotsState.viewer-open = false; }
+    Rectangle { background: #000000D9; }  // color-ok: photo viewer: black veil whatever the style
     TouchArea { }
-    // When the delete confirmation closes, the keyboard returns to the viewer.
-    property <bool> confirming: ScreenshotsState.confirm-delete;
-    changed confirming => { if !self.confirming { keys.focus(); } }
-    keys := FocusScope {
-        init => { self.focus(); }
-        key-pressed(e) => {
-            if e.text == Key.LeftArrow {
-                if root.index > 0 { ScreenshotsState.view(root.index - 1); }
-                return accept;
-            }
-            if e.text == Key.RightArrow {
-                if root.index < root.count - 1 { ScreenshotsState.view(root.index + 1); }
-                return accept;
-            }
-            if e.text == Key.Escape {
-                ScreenshotsState.viewer-open = false;
-                return accept;
-            }
-            reject
-        }
-    }
     VerticalLayout {
         padding: 32px;
         HorizontalLayout {
@@ -234,13 +226,16 @@ component Viewer inherits Rectangle {
         Rectangle { height: 16px; }
         HorizontalLayout {
             vertical-stretch: 1;
-            ViewerButton {
-                icon: Icons.chevron-left;
-                tooltip: @tr("previous");
-                enabled: root.index > 0;
-                accessible-id: "viewer-prev";
-                y: (parent.height - self.height) / 2;
-                clicked => { ScreenshotsState.view(root.index - 1); }
+            // Each arrow in a column of its own: its fixed height would be that of the whole row.
+            VerticalLayout {
+                alignment: center;
+                ViewerButton {
+                    icon: Icons.chevron-left;
+                    tooltip: @tr("previous");
+                    enabled: root.index > 0;
+                    accessible-id: "viewer-prev";
+                    clicked => { ScreenshotsState.view(root.index - 1); }
+                }
             }
             Rectangle { width: 12px; }
             frame := Rectangle {
@@ -261,13 +256,15 @@ component Viewer inherits Rectangle {
                 }
             }
             Rectangle { width: 12px; }
-            ViewerButton {
-                icon: Icons.chevron-right;
-                tooltip: @tr("next");
-                enabled: root.index < root.count - 1;
-                accessible-id: "viewer-next";
-                y: (parent.height - self.height) / 2;
-                clicked => { ScreenshotsState.view(root.index + 1); }
+            VerticalLayout {
+                alignment: center;
+                ViewerButton {
+                    icon: Icons.chevron-right;
+                    tooltip: @tr("next");
+                    enabled: root.index < root.count - 1;
+                    accessible-id: "viewer-next";
+                    clicked => { ScreenshotsState.view(root.index + 1); }
+                }
             }
         }
     }
@@ -275,7 +272,23 @@ component Viewer inherits Rectangle {
 
 // Viewer and delete confirmation, above the whole window.
 export component ScreenshotsLayer inherits Rectangle {
-    if ScreenshotsState.viewer-open && ScreenshotsState.items.length > 0: Viewer { }
+    if ScreenshotsState.viewer-open && ScreenshotsState.items.length > 0: FocusScope {
+        // It only receives the arrows that nobody in the viewer uses.
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        key-pressed(e) => {
+            if e.text == Key.LeftArrow {
+                if ScreenshotsState.viewer-index > 0 { ScreenshotsState.view(ScreenshotsState.viewer-index - 1); }
+                return accept;
+            }
+            if e.text == Key.RightArrow {
+                if ScreenshotsState.viewer-index < ScreenshotsState.items.length - 1 { ScreenshotsState.view(ScreenshotsState.viewer-index + 1); }
+                return accept;
+            }
+            reject
+        }
+        Viewer { }
+    }
     if ScreenshotsState.confirm-delete: ConfirmDialog {
         title: @tr("screenshotDeleteTitle");
         body: @tr("screenshotDeleteBody", ScreenshotsState.items[ScreenshotsState.viewer-index].file);
