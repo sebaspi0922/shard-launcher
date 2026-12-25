@@ -162,6 +162,12 @@ impl Http {
         Ok(perezoso.cliente.get_or_init(|| c))
     }
 
+    /// Uses `client` from now on, before the first request.
+    #[cfg(test)]
+    pub(crate) fn set_client(&self, client: reqwest::Client) {
+        assert!(self.client.cliente.set(client).is_ok());
+    }
+
     /// The client for requests with credentials (see `lleva_credenciales`).
     fn client_credenciales(&self) -> Result<&reqwest::Client> {
         let perezoso = &*self.client;

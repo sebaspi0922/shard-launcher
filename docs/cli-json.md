@@ -182,6 +182,8 @@ the loader.
 An instance is looked up by exact id, by name (case-insensitive) or by id
 prefix. If the name or the prefix matches several, it is `ambiguous_instance`
 (4): repeat with one of the `candidates`.
+One whose `instance.json` cannot be read counts too: another instance is never
+taken for it.
 
 An instance's id is the name of its folder in `instances/`. Creating or
 importing one whose id differs only in letter case from a folder that already
@@ -436,7 +438,9 @@ nothing is rejected). With
 `instance set mc` to another version on Fabric, Quilt, Forge or NeoForge the
 loader version is dropped (it becomes "the latest", as with the app's version
 change; `instance set loader` also drops it). Pin one again with `instance set
-loader-version`. `instance set
+loader-version`. Like `instance create`, it checks that the version exists
+(`version_not_found`). A relative path in `instance set java-path` is taken from
+the current folder. `instance set
 loader horizon` is rejected (the build fixes the version): use `horizon
 create`.
 
@@ -491,11 +495,18 @@ config), `content.json` and the settings. It does not copy its backups, the
 record of its game, Doctor's undo, a half-done bisection or symbolic links (as
 when importing), and the play time starts from zero. The default name is
 «<name> (copia)» (in the code it is Spanish, "<name> (copy)"); the id comes from the name as on create (`-2`,
-`-3`… if taken), so it never overwrites another instance. With the game open,
+`-3`… if taken), so it never overwrites another instance. With the game open, or
+that of another instance that plays these worlds by a link,
 `instance_running` (7); a backup or a restore of the instance that is under way is
 waited for. On Bedrock only the record is copied: the packs and
 worlds are in the engine's folder, which they share. It returns the new
 instance, like `instance show`.
+
+### `world delete <inst> <world> --yes`
+
+Deletes the world for good: it does not go through the trash. With the game open,
+`instance_running` (7); a backup or a restore of the instance that is under way is waited for,
+so no backup is left with half of the world.
 
 ### `lan setup|status|link|off <inst>`, `lan join <code>`
 
@@ -1090,7 +1101,7 @@ extension get the same guidance from the tools and `shard://skill/SKILL.md`.
 | Tool | What it does | Annotations |
 |---|---|---|
 | `list_instances` | instances, each with its `edition`; with `edition`, only those of that edition | read-only |
-| `instance_details` | settings, content and backups of an instance. On Bedrock, `content` is the engine's packs, worlds and templates (what `content list` gives); if they cannot be read, `content` is empty and the error is in `content_error` | read-only |
+| `instance_details` | settings, content and backups of an instance. On Bedrock, `content` is the engine's packs, worlds and templates (what `content list` gives); if they cannot be read, `content` is empty and the error is in `content_error`. The same with `backups` and `backups_error` | read-only |
 | `diagnose` | doctor + last crash report + end of `latest.log`; if a bisection was left half-done, it undoes it first | destructive |
 | `search_content` | searches Modrinth by version and loader (or those of an instance); `source: "horizon"` searches the Horizon mod registry, the default source with a Horizon instance; with `edition: "bedrock"` or a Bedrock instance, add-ons, textures or worlds on CurseForge | read-only, network |
 | `check_updates` | available updates | read-only, network |

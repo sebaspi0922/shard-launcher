@@ -168,6 +168,8 @@ pub(crate) async fn update_index<T>(
     let path = content.index_path(instance_id)?;
     let _guard = INDEX_LOCK.lock().await;
     let _turn = content.core.save_turn("content").await;
+    // Deleted meanwhile: saving would create its folder again.
+    content.core.get_instance(instance_id).await?;
     let mut index = load_index(&path).await?;
     let out = f(&mut index)?;
     set_aside_if_damaged(&path).await;
@@ -496,6 +498,12 @@ impl Core {
 
     pub async fn find_content(&self, instance: &str, file: &str) -> Result<InstalledContent> {
         self.content().find(instance, file).await
+    }
+
+    /// Fails if there is nothing that `remove_content` would delete for `file`.
+    pub async fn check_content_to_remove(&self, instance: &str, file: &str) -> Result<()> {
+        self.content().find_to_remove(instance, file).await?;
+        Ok(())
     }
 
     pub async fn set_content_enabled(

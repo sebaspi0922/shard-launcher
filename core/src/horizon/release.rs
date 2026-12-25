@@ -119,6 +119,20 @@ pub fn platform_archive() -> Option<&'static str> {
     }
 }
 
+/// The version of an archive that an install leaves in `downloads/` (`<version>-<archive>`).
+pub(crate) fn version_of_download(name: &str) -> Option<&str> {
+    [
+        "-horizon-linux-x86_64.tar.gz",
+        "-horizon-windows-x64.zip",
+        "-horizon-windows-arm64.zip",
+        "-horizon-macos-arm64.zip",
+        "-horizon-macos-x64.zip",
+    ]
+    .iter()
+    .find_map(|archive| name.strip_suffix(archive))
+    .filter(|version| !version.is_empty())
+}
+
 /// Chooses the release: `latest` is the installable one published most recently; any
 /// other value is a version (`nightly-2026-12-13-7ec3f5b`) or an exact tag.
 pub fn pick<'a>(releases: &'a [Release], wanted: &str, archive: &str) -> Option<Pick<'a>> {
