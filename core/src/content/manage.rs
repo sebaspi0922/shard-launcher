@@ -665,7 +665,25 @@ impl Content {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let list = self.list_disk(&inst.id).await?;
-        let item = resolve_one(&list, file)?.clone();
+        let mut item = resolve_one(&list, file)?.clone();
+        // `x.jar.disabled` with `x.jar` active too: the list only shows the active one, but the one
+        // asked for is the other.
+        if item.enabled && !file.ends_with(&item.file) {
+            let path = disk_path(&game_dir, item.kind, &item.file, false)?;
+            let Ok(meta) = tokio::fs::metadata(&path).await else {
+                return Err(Error::InvalidInput(format!(
+                    "no content named '{file}' in the instance"
+                )));
+            };
+            let removed = if meta.is_dir() {
+                tokio::fs::remove_dir_all(&path).await
+            } else {
+                tokio::fs::remove_file(&path).await
+            };
+            removed.map_err(|e| Error::io(&path, e))?;
+            (item.enabled, item.is_dir, item.size) = (false, meta.is_dir(), meta.len());
+            return Ok(item);
+        }
         let path = disk_path(&game_dir, item.kind, &item.file, item.enabled)?;
         // A `.hmod`'s id is read from its manifest: before deleting it.
         let mod_id = if item.kind == ContentKind::Mod && is_hmod(&item.file) {

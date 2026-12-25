@@ -197,6 +197,38 @@ fn instance_create_valida_la_version_de_minecraft() {
     assert!(ok.json.get("warnings").is_none(), "{}", ok.json);
 }
 
+/// `instance set mc` rejects a version that does not exist, as `instance create` does, and changes
+/// nothing.
+#[test]
+fn instance_set_mc_checks_that_the_version_exists() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let c = shard(
+        data,
+        &[
+            "instance",
+            "create",
+            "Pack",
+            "--mc",
+            "1.21.1",
+            "--loader",
+            "fabric",
+            "--loader-version",
+            "0.16.1",
+        ],
+    );
+    assert_eq!(c.code, 0, "{}", c.stderr);
+
+    let bad = shard(data, &["instance", "set", "pack", "mc", "1.20.9"]);
+    assert_eq!(bad.code, 3, "{} {}", bad.json, bad.stderr);
+    assert_eq!(bad.json["error"], "version_not_found");
+    assert_eq!(
+        shard(data, &["instance", "show", "pack"]).json["game"],
+        json!({"mc": "1.21.1", "loader": "fabric", "loader_version": "0.16.1"})
+    );
+}
+
 #[test]
 fn instance_set_mc_y_loader_sueltan_la_version_del_loader() {
     let dir = tempfile::tempdir().unwrap();
@@ -1607,4 +1639,104 @@ fn importar_prism_sin_ruta_usa_la_carpeta_encontrada() {
         "{message}"
     );
     assert_ne!(code, Some(0));
+}
+
+/// With an active copy and a disabled one of the same name, `remove x.disabled` deletes the
+/// disabled one (or refuses): never the active one, which nobody named.
+#[test]
+fn removing_the_disabled_copy_keeps_the_active_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let made = shard(
+        data,
+        &[
+            "instance", "create", "Demo", "--mc", "1.21.1", "--loader", "fabric",
+        ],
+    );
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    let game = data.join("instances/demo/game");
+    for (query, active, off) in [
+        ("a.jar.disabled", "mods/a.jar", "mods/a.jar.disabled"),
+        ("mod/b.jar.disabled", "mods/b.jar", "mods/b.jar.disabled"),
+        (
+            "W/c.zip.disabled",
+            "saves/W/datapacks/c.zip",
+            "saves/W/datapacks/.disabled/c.zip",
+        ),
+    ] {
+        write(game.join(active), "active");
+        write(game.join(off), "disabled");
+        let r = shard(data, &["content", "remove", "demo", query]);
+        assert!(game.join(active).exists(), "{query}: {}", r.json);
+        assert_eq!(r.code != 0, game.join(off).exists(), "{query}: {}", r.json);
+    }
+}
+
+/// `host update-mods` without the instance the server was made from (deleted, with another of a
+/// similar name) or with its `mods/` on a disk that is not there fails and keeps the server's mods.
+#[test]
+fn update_mods_without_its_instance_keeps_the_server_mods() {
+    for gone in ["instance", "disk"] {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        seed_manifest(data);
+        let made = shard(
+            data,
+            &[
+                "instance", "create", "Survival", "--mc", "1.21.1", "--loader", "fabric",
+            ],
+        );
+        assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+        let mods = data.join("instances/survival/game/mods");
+        write(mods.join("lithium.jar"), fabric_jar("lithium", "*"));
+        let r = shard(data, &["host", "create", "survival"]);
+        assert_eq!(
+            r.json["mods"]["copied"],
+            json!(["lithium.jar"]),
+            "{}",
+            r.json
+        );
+        let copied = data.join("hosting/survival/server/mods/lithium.jar");
+        assert!(copied.is_file());
+
+        if gone == "instance" {
+            let r = shard(data, &["instance", "duplicate", "survival"]);
+            assert_eq!(r.json["id"], "survival-copia", "{}", r.json);
+            let r = shard(data, &["instance", "delete", "survival"]);
+            assert_eq!(r.code, 0, "{}", r.json);
+        } else {
+            #[cfg(not(unix))]
+            continue;
+            #[cfg(unix)]
+            {
+                std::fs::remove_dir_all(&mods).unwrap();
+                std::os::unix::fs::symlink(dir.path().join("unplugged/mods"), &mods).unwrap();
+            }
+        }
+        let r = shard(data, &["host", "update-mods", "survival"]);
+        assert!(copied.is_file(), "{gone}: {} {}", r.code, r.json);
+        assert_ne!(r.code, 0, "{gone}: {}", r.json);
+        if gone == "instance" {
+            assert_eq!(r.json["error"], "instance_not_found", "{}", r.json);
+        }
+    }
+}
+
+/// An exact name wins over the start of the id of another server, as with instances and accounts.
+#[test]
+fn a_server_name_wins_over_the_id_prefix_of_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let server = |id: &str, name: &str| json!({"id": id, "name": name, "address": "example.org"});
+    let list = json!({"schema": 1, "servers": [
+        server("20bfe4d9-0000-4000-8000-000000000000", "1"),
+        server("1a4e9387-0000-4000-8000-000000000000", "Friends"),
+    ]});
+    write(data.join("servers.json"), list.to_string());
+    let r = shard(data, &["servers", "remove", "1"]);
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    assert_eq!(r.json["name"], "1", "{}", r.json);
+    let left = shard(data, &["servers", "list"]).json;
+    assert_eq!(left[0]["name"], "Friends", "{left}");
 }
