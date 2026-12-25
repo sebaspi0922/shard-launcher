@@ -1085,6 +1085,13 @@ impl Core {
         let con_backups = tokio::fs::try_exists(&backups)
             .await
             .map_err(|e| Error::io(&backups, e))?;
+        // Nor are there none if `backups/` is a link to a disk that is not there.
+        if !con_backups {
+            let all = self.paths().backups_dir();
+            if let (true, Err(e)) = (all.is_symlink(), tokio::fs::metadata(&all).await) {
+                return Err(Error::io(&all, e));
+            }
+        }
         let mut moved = tokio::fs::rename(&from, &to)
             .await
             .map_err(|e| Error::io(&from, e));
@@ -1202,7 +1209,9 @@ impl Core {
         let mut out = Vec::new();
         let mut entries = match tokio::fs::read_dir(&dir).await {
             Ok(e) => e,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !dir.is_symlink() => {
+                return Ok(out);
+            }
             Err(e) => return Err(Error::io(&dir, e)),
         };
         while let Some(entry) = entries.next_entry().await.map_err(|e| Error::io(&dir, e))? {
