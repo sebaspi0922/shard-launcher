@@ -537,7 +537,8 @@ impl Core {
     ///
     /// Vanilla starts with a newer Java. A loader reads the classes of Java itself, so an old
     /// Forge breaks with one that came out after it: with mods it is the exact version, downloaded
-    /// if it is missing. Without a network, or if the download fails, the newer one is tried.
+    /// if it is missing. Without a network, or if the download fails, the newer one is tried, or a
+    /// 32-bit one of the system: with little memory it starts the game.
     pub async fn java_for_game(
         &self,
         loader: LoaderKind,
@@ -563,19 +564,30 @@ impl Core {
         {
             return Ok(java.clone());
         }
-        if self.http().is_offline() {
-            return found.ok_or(Error::JavaRequired { major });
-        }
-        let installed = self
-            .install_missing_java(owner, sources, major, search)
-            .await;
-        match (installed, found) {
-            (Err(e), Some(newer)) => {
-                tracing::warn!(major, newer = newer.major, error = %e, "using a newer Java");
-                Ok(newer)
+        let error = if self.http().is_offline() {
+            Error::JavaRequired { major }
+        } else {
+            match self
+                .install_missing_java(owner, sources, major, search)
+                .await
+            {
+                Ok(installed) => return Ok(installed),
+                Err(e) => e,
             }
-            (installed, _) => installed,
-        }
+        };
+        let other = match found {
+            Some(newer) => Some(newer),
+            // `find_java` only leaves out the 32-bit ones.
+            None => {
+                let all = self.list_java_with(search).await?;
+                all.into_iter().find(|j| j.major == major)
+            }
+        };
+        let Some(other) = other else {
+            return Err(error);
+        };
+        tracing::warn!(major, java = %other.path.display(), error = %error, "using a less suitable Java");
+        Ok(other)
     }
 
     /// Tests: from a simulated Adoptium, without a second source.
@@ -1332,6 +1344,30 @@ mod tests {
         let (dir_32, dir_64) = (java_32.parent().unwrap(), java_64.parent().unwrap());
         assert_eq!(find(&[dir_32, dir_64]).await, Some(java_64));
         assert_eq!(find(&[dir_32]).await, None);
+
+        // If the 64-bit one cannot be installed, it is better than nothing: with less memory the
+        // game starts.
+        let offline = Core::open(crate::Options {
+            data_dir: Some(f.data.clone()),
+            offline: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let search = SystemSearch {
+            java_home: None,
+            path: std::env::join_paths([dir_32]).ok(),
+            roots: Vec::new(),
+        };
+        let sources = [Source::adoptium("http://127.0.0.1:1")];
+        for core in [&offline, &f.core] {
+            let java = async |major| {
+                core.java_for_game_with(LoaderKind::Forge, major, None, &search, &sources)
+                    .await
+            };
+            assert_eq!(java(8).await.unwrap().path, java_32);
+            assert!(java(17).await.is_err());
+        }
 
         // One chosen by hand in the settings is used.
         let chosen = java_32.clone();
