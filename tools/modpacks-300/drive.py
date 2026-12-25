@@ -3,7 +3,7 @@
 
     python3 -I tools/modpacks-300/drive.py <want.json> <folder>
 
-`want.json`: {"tag", "ref", "half" or "packs", "os": [...]}. What is missing was left by a job that gave its
+`want.json`: [{"tag", "ref", "half" or "packs", "os": [...]}]. What is missing was left by a job that gave its
 machine to the checks of the repository, or by a machine that GitHub cut. Three times at most per pack."""
 
 import json
@@ -39,9 +39,9 @@ def current():
     return None
 
 
-def missing(want, folder):
+def missing(wants, folder):
     plan, out = json.loads((HERE / "plan.json").read_text())["packs"], []
-    for system in want["os"]:
+    for want, system in ((w, s) for w in wants for s in w["os"]):
         chosen = want.get("packs") or [p["slug"] for p in plan if p["half"] == want["half"] and (system == "linux" or p["windows"])]
         left = [s for s in chosen if not (folder / f"{want['tag']}-{system}" / s / "result.json").exists()]
         if left:
@@ -50,7 +50,7 @@ def missing(want, folder):
 
 
 def main():
-    want, folder = json.loads(Path(sys.argv[1]).read_text()), Path(sys.argv[2])
+    wants, folder = json.loads(Path(sys.argv[1]).read_text()), Path(sys.argv[2])
     asked = Counter()
     while True:
         run = current()
@@ -65,20 +65,20 @@ def main():
             last = run["status"]
         results.fetch(run["id"], folder)
         print(time.strftime("%H:%M"), "run", run["id"], last, run["conclusion"], flush=True)
-        todo = missing(want, folder)
+        todo = missing(wants, folder)
         for r in todo:
-            r["packs"] = [s for s in r["packs"] if asked[(r["os"][0], s)] < 3]
+            r["packs"] = [s for s in r["packs"] if asked[(r["tag"], r["os"][0], s)] < 3]
         todo = [r for r in todo if r["packs"]]
         if not todo:
             return
         # A pack only spends one of its times if a machine was really given to it.
-        idle = not any((folder / f"{want['tag']}-{s}").exists() for s in want["os"])
+        new = {r["tag"] for r in todo if not (folder / f"{r['tag']}-{r['os'][0]}").exists()}
         for r in todo:
-            asked.update((r["os"][0], s) for s in r["packs"][:0 if idle else None] if run["conclusion"] != "failure")
+            asked.update((r["tag"], r["os"][0], s) for s in r["packs"] if r["tag"] not in new and run["conclusion"] != "failure")
         (HERE / "lab.json").write_text(json.dumps({"parallel": 7, "runs": todo}, indent=1) + "\n")
         git("commit", "-qm", f"Lab 300: {sum(len(r['packs']) for r in todo)} packs that are still missing", "--", "tools/modpacks-300/lab.json")
         git("push", "-q", "origin", "lab/modpacks-300")
-        print("asked again for", [(r["os"][0], len(r["packs"])) for r in todo], flush=True)
+        print("asked again for", [(r["tag"], r["os"][0], len(r["packs"])) for r in todo], flush=True)
         time.sleep(60)
 
 
