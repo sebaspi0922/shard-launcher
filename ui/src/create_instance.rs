@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::accounts::fill;
 use crate::backend::Backend;
@@ -527,6 +527,9 @@ impl Picker {
                 latest: Some(v.id.as_str()) == latest,
             })
             .collect();
+        let selected_listed = rows
+            .iter()
+            .any(|r| Some(r.id.as_str()) == self.mc.as_deref());
         let latest_label = i18n::text(
             lang,
             if self.loader == BEDROCK {
@@ -548,6 +551,7 @@ impl Picker {
                 .into(),
             snapshots: self.snapshots,
             selected: self.mc.clone().unwrap_or_default().into(),
+            selected_listed,
             loader: self.loader.as_str().into(),
             lv_value: self.loader_version.clone().unwrap_or_default().into(),
             lv_label: self
@@ -738,6 +742,23 @@ pub fn with(f: impl FnOnce(&CreateInstance)) {
     crate::slot::with_slot(&CREATE, |x| f(x));
 }
 
+/// `new` with its rows in the models that `old` shows: another model recreates the rows and the
+/// focused one loses the focus.
+pub(crate) fn keep_rows(old: PickerData, new: PickerData) -> PickerData {
+    fn keep<T: Clone + PartialEq + 'static>(old: ModelRc<T>, new: ModelRc<T>) -> ModelRc<T> {
+        if let Some(model) = old.as_any().downcast_ref::<VecModel<T>>() {
+            sync(model, new.iter().collect());
+            return old;
+        }
+        new
+    }
+    PickerData {
+        rows: keep(old.rows, new.rows),
+        engines: keep(old.engines, new.engines),
+        ..new
+    }
+}
+
 /// State of the open dialog.
 struct Session {
     picker: Picker,
@@ -915,7 +936,7 @@ impl CreateInstance {
         let Some(s) = guard.as_ref() else { return };
         let lang = self.lang();
         let st = ui.global::<CreateInstanceState>();
-        st.set_picker(s.picker.view(&lang));
+        st.set_picker(keep_rows(st.get_picker(), s.picker.view(&lang)));
         if st.get_name().as_str() != s.name {
             st.set_name(s.name.as_str().into());
         }

@@ -2272,6 +2272,74 @@ fn the_close_question_is_above_the_curseforge_key() {
     assert!(!key_open(), "the keyboard does not go back to the key");
 }
 
+/// «Nueva instancia» with the versions loaded.
+fn new_instance_form() -> App {
+    let a = app(Route::Instances);
+    a.create.open();
+    a.create
+        .versions_loaded(false, Ok(fixtures::versions::sample_versions(false)));
+    settle();
+    a
+}
+
+/// The Minecraft version is chosen with Tab, the arrows and Enter.
+fn version_list_with_keyboard() {
+    let a = new_instance_form();
+    let picker = || a.ui.global::<CreateInstanceState>().get_picker();
+    assert_eq!(picker().selected, "1.21.5");
+    tab_hasta(&a.ui, 20, |f| f.id == "version").expect("Tab reaches the versions");
+    assert_eq!(anillos(&a.ui), 1);
+    // Each arrow chooses, like the loaders, and the row keeps the focus for the next one.
+    for i in [1, 2] {
+        teclado::abajo(&a.ui, &[]);
+        assert_eq!(picker().selected, picker().rows.row_data(i).unwrap().id);
+        let focus = teclado::focused(&a.ui).map(|f| f.etiqueta);
+        assert_eq!(focus.as_deref(), Some(picker().selected.as_str()));
+        assert_eq!(anillos(&a.ui), 1);
+    }
+}
+
+/// The version found with the search can be chosen although the chosen one is not in the list.
+fn searched_version_with_keyboard() {
+    let a = new_instance_form();
+    let st = a.ui.global::<CreateInstanceState>();
+    tab_hasta(&a.ui, 10, |f| f.id == "field-2").expect("Tab reaches the search");
+    for c in "1.20.1".chars() {
+        teclado::pulsar_texto(&a.ui, &[], &c.to_string());
+    }
+    assert_eq!(st.get_picker().rows.row_count(), 1);
+    tab_hasta(&a.ui, 20, |f| f.id == "version").expect("Tab reaches the version found");
+    teclado::enter(&a.ui);
+    assert_eq!(st.get_picker().selected, "1.20.1");
+}
+
+/// «Snapshots» is a Tab stop and Space changes it.
+fn snapshots_switch_with_keyboard() {
+    let a = new_instance_form();
+    tab_hasta(&a.ui, 20, |f| f.etiqueta == "Snapshots").expect("Tab reaches «Snapshots»");
+    teclado::espacio(&a.ui);
+    let picker = a.ui.global::<CreateInstanceState>().get_picker();
+    assert!(picker.snapshots, "Space turns it on");
+}
+
+/// «Cambiar versión»: Tab reaches «Hacer una copia antes» and Space clears it.
+fn backup_before_change_with_keyboard() {
+    let a = app(Route::Instances);
+    let id = "survival-amigos";
+    a.detail.open(id, Some(InstanceTab::Settings));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    a.change
+        .open(Current::from_detail(&a.detail.detail().unwrap()));
+    settle();
+    let st = a.ui.global::<ChangeVersionState>();
+    assert!(st.get_backup());
+    tab_hasta(&a.ui, 20, |f| f.etiqueta == "Hacer una copia antes")
+        .expect("Tab reaches the backup checkbox");
+    teclado::espacio(&a.ui);
+    assert!(!st.get_backup());
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2308,6 +2376,10 @@ fn recorridos_con_tab() {
     confirmaciones_encima_de_otra_capa();
     crear_instancia_foco_dentro();
     crear_instancia_con_teclado();
+    version_list_with_keyboard();
+    searched_version_with_keyboard();
+    snapshots_switch_with_keyboard();
+    backup_before_change_with_keyboard();
     ajustes_de_instancia_con_teclado();
     intro_confirma();
     tarjetas_y_filas();

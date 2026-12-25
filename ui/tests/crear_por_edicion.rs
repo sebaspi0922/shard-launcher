@@ -286,6 +286,37 @@ fn a_double_click_on_java_keeps_the_latest_version() {
     a.ui.hide().unwrap();
 }
 
+/// «Cambiar motor» with the keyboard: Tab reaches the other engine and Enter chooses it.
+fn engine_with_keyboard() {
+    let a = montar("es");
+    let mut engines = linux(Some("3.0.2"));
+    engines[3] = engine("mcpelauncher", "mcpelauncher", true, Some("1.0"));
+    a.abrir(engines);
+    click(&tarjeta(&a.ui, "Bedrock"));
+    assert_eq!(a.st().get_picker().engine, "bedrock_on_linux");
+    teclado::tab_hasta(&a.ui, 20, |f| f.id == "change-engine").expect("Tab reaches the button");
+    teclado::enter(&a.ui);
+    assert_eq!(by_id(&a.ui, "engine").len(), 2);
+    teclado::tab_hasta(&a.ui, 20, |f| {
+        f.id == "engine" && f.etiqueta == "mcpelauncher"
+    })
+    .expect("Tab reaches the other engine");
+    teclado::enter(&a.ui);
+    assert_eq!(a.st().get_picker().engine, "mcpelauncher");
+    let focus = teclado::focused(&a.ui).expect("the engine chosen keeps the focus");
+    assert_eq!(focus.etiqueta, "mcpelauncher");
+    // With the mouse too, although its row also moves to the top.
+    teclado::settle();
+    let other = by_id(&a.ui, "engine")
+        .into_iter()
+        .find(|e| e.accessible_label().as_deref() == Some("BedrockOnLinux"));
+    click(&other.expect("the other engine"));
+    assert_eq!(a.st().get_picker().engine, "bedrock_on_linux");
+    teclado::esc(&a.ui);
+    assert!(!a.st().get_open(), "Esc closes the dialog");
+    a.ui.hide().unwrap();
+}
+
 #[test]
 fn crear_por_edicion() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -511,6 +542,7 @@ fn crear_por_edicion() {
     the_first_card_keeps_the_focus_when_the_answers_arrive();
     a_double_click_on_new_instance_leaves_it_open();
     a_double_click_on_java_keeps_the_latest_version();
+    engine_with_keyboard();
 }
 
 /// The card of an edition in «Nueva instancia». By label alone it would collide with the
