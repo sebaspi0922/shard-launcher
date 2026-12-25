@@ -512,7 +512,8 @@ each player could see the other's IP address.
   instance's loader and Minecraft version; with `false`, `enabled` is `false` too. It is
   `null` when it is not known: offline, a build Modrinth does not have, or e4mc not active.
   With `true`, `enabled` is `false` when Fabric API, which e4mc needs, is missing, off or
-  for another version; `lan setup` fixes it.
+  for another version; `lan setup` fixes it. Of an e4mc added by hand, `enabled` is what its
+  jar says: `false` if it is for another loader or Minecraft version, or lacks a mod it needs.
 - `lan link <inst> [--wait S]` reads the domain from the log of the running game. With
   the game closed, before the world is opened to LAN or after e4mc stops publishing,
   `domain` is `null`. `--wait` keeps checking for up to S seconds while the game runs.

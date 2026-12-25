@@ -23,7 +23,7 @@ use crate::content::{
     Content, ContentKind, ContentVersion, InstallOutcome, InstalledContent, Source, is_compatible,
     pick_best,
 };
-use crate::doctor::metadata::{Target, has_dependencies};
+use crate::doctor::metadata::{Target, has_dependencies, is_present};
 use crate::doctor::{JarMeta, ModFile, list_mods, read_jars};
 use crate::fsutil::blocking;
 use crate::instance::{GameVersion, Instance, LoaderKind};
@@ -58,8 +58,8 @@ pub struct LanStatus {
     pub installed: bool,
     /// And active, with a loader that loads it and not known to be for another Minecraft
     /// version, nor to lack a dependency (Fabric API): when the world is opened to LAN, it
-    /// publishes it. On Vanilla, or with `compatible: false`, it is `false` even if the file is
-    /// active.
+    /// publishes it. Of one that did not come from Modrinth, its jar tells. On Vanilla, or with
+    /// `compatible: false`, it is `false` even if the file is active.
     pub enabled: bool,
     /// Whether the active build is for the instance's loader and Minecraft version, according
     /// to Modrinth. `None` if it is not known (without network, a file Modrinth does not know)
@@ -157,6 +157,15 @@ fn is_e4mc(c: &InstalledContent) -> bool {
         && c.project_id.as_deref() == Some(E4MC_PROJECT)
 }
 
+/// The game that the mods are for, whatever the loader version.
+fn lan_target(mc: &str, loader: LoaderKind) -> Target<'_> {
+    Target {
+        mc,
+        loader,
+        loader_version: None,
+    }
+}
+
 /// What the required dependencies of an e4mc build (Fabric API) lack in `mods/`.
 #[derive(Default)]
 struct Dependencies {
@@ -214,7 +223,12 @@ impl Content {
 
     async fn lan_status_of(&self, inst: &Instance) -> Result<LanStatus> {
         let files = self.lan_files(&inst.id).await?;
-        let shown = files.iter().find(|c| c.enabled).or(files.first());
+        // Modrinth's first: another one next to it, for another loader, does not matter.
+        let shown = files
+            .iter()
+            .find(|c| c.enabled && is_e4mc(c))
+            .or_else(|| files.iter().find(|c| c.enabled))
+            .or(files.first());
         let active = shown.filter(|c| c.enabled && loads_e4mc(&inst.game));
         let build = match active {
             Some(c) => self.lan_build(&inst.game, c).await,
@@ -223,6 +237,7 @@ impl Content {
         let works = match (&build, active) {
             (Some((true, build)), Some(c)) => self.lan_starts(inst, build, c).await,
             (Some((false, _)), _) => false,
+            (None, Some(c)) if !is_e4mc(c) => self.loads_by_hand(inst, c).await?,
             _ => active.is_some(),
         };
         Ok(LanStatus {
@@ -233,6 +248,15 @@ impl Content {
             file: shown.map(|c| c.file.clone()),
             version: shown.and_then(|c| c.version_number.clone()),
         })
+    }
+
+    /// Whether an active e4mc that did not come from Modrinth works here, by what its jar says: it
+    /// is for this loader and Minecraft version, and it has the mods that it asks for.
+    async fn loads_by_hand(&self, inst: &Instance, e4mc: &InstalledContent) -> Result<bool> {
+        let GameVersion { mc, loader, .. } = &inst.game;
+        let jars = self.read_mods(&inst.id).await?;
+        let target = lan_target(mc, *loader);
+        Ok(is_present(&jars, &target, E4MC_MOD) && has_dependencies(&jars, &target, &e4mc.file))
     }
 
     /// The installed build and whether it is for the instance's loader and Minecraft version.
@@ -612,14 +636,14 @@ impl Content {
         loader: LoaderKind,
         mc: &str,
     ) -> Result<bool> {
+        let jars = self.read_mods(instance_id).await?;
+        Ok(has_dependencies(&jars, &lan_target(mc, loader), &e4mc.file))
+    }
+
+    /// What the jars in `mods/` say, active or not.
+    async fn read_mods(&self, instance_id: &str) -> Result<Vec<JarMeta>> {
         let dir = self.core.instance_game_dir(instance_id)?.join("mods");
-        let jars = read_jars(&dir, list_mods(&dir).await?).await?;
-        let target = Target {
-            mc,
-            loader,
-            loader_version: None,
-        };
-        Ok(has_dependencies(&jars, &target, &e4mc.file))
+        read_jars(&dir, list_mods(&dir).await?).await
     }
 
     /// "Quitar e4mc" (remove e4mc): disables it (`.disabled`) without deleting it, wherever it

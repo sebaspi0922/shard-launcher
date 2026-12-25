@@ -955,6 +955,51 @@ async fn an_old_fabric_api_turned_off_does_not_count() {
     assert_eq!(mods(&env, &inst), before);
 }
 
+/// An e4mc added by hand that the game cannot load here, or not without what it asks for, is not
+/// ready, and preparing puts it right. Modrinth's next to it is the one that counts.
+#[tokio::test]
+async fn an_e4mc_added_by_hand_that_does_not_work_here_is_not_ready() {
+    let env = env_con(false).await;
+    modrinth(&env.server).await;
+    let fabric = |depends: Value| {
+        let meta = json!({
+            "schemaVersion": 1, "id": "e4mc_minecraft", "version": "6.2.3", "depends": depends,
+        });
+        zip_bytes(&[("fabric.mod.json", meta.to_string().as_bytes())])
+    };
+    let neoforge = zip_bytes(&[(
+        "META-INF/neoforge.mods.toml",
+        b"modLoader = \"javafml\"\nloaderVersion = \"*\"\nlicense = \"MIT\"\n\
+          [[mods]]\nmodId = \"e4mc_minecraft\"\nversion = \"6.2.3\"\n",
+    )]);
+    for (case, jar, works) in [
+        ("other loader", neoforge, false),
+        (
+            "other Minecraft",
+            fabric(json!({"minecraft": ">=26.1-"})),
+            false,
+        ),
+        ("no Fabric API", fabric(json!({"fabric-api": "*"})), false),
+        ("right", fabric(json!({"minecraft": ">=1.18"})), true),
+    ] {
+        let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+        let dir = env.core.instance_game_dir(&inst.id).unwrap().join("mods");
+        std::fs::create_dir_all(&dir).unwrap();
+        // Before Modrinth's in the list.
+        let by_hand = dir.join("a-e4mc.jar");
+        std::fs::write(&by_hand, &jar).unwrap();
+        let st = env.content.lan_status(&inst.id).await.unwrap();
+        assert!(st.installed && st.enabled == works, "{case}: {st:?}");
+        assert_eq!(st.compatible, None, "{case}");
+
+        let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+        assert!(r.changed && r.status.enabled, "{case}: {:?}", r.status);
+        std::fs::write(&by_hand, &jar).unwrap();
+        let st = env.content.lan_status(&inst.id).await.unwrap();
+        assert!(st.enabled, "{case}, with Modrinth's: {st:?}");
+    }
+}
+
 #[tokio::test]
 async fn con_un_loader_sin_build_no_esta_listo_aunque_lo_tenga() {
     let env = env_con(false).await;

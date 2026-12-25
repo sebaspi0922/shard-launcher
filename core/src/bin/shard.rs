@@ -2997,9 +2997,10 @@ async fn lan(core: &Core, out: &Out, cmd: LanCmd) -> Result<()> {
                     "e4mc is installed ({f}), but a mod it needs is missing, off or for another \
                      version: `shard lan setup {id}` puts it right, if there is a build for it."
                 ),
-                (Some(f), false) => {
-                    println!("e4mc is installed but off ({f}): `shard lan setup {id}` turns it on.")
-                }
+                (Some(f), false) => println!(
+                    "e4mc is installed ({f}), but it is off or cannot work in this instance: \
+                     `shard lan setup {id}` puts it right, if there is a build for it."
+                ),
                 (None, _) => println!("e4mc is not installed: `shard lan setup {id}`."),
             });
         }
