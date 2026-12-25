@@ -318,6 +318,49 @@ fn instance_set_mc_y_loader_sueltan_la_version_del_loader() {
     }
 }
 
+/// In text, `version list` and `loader versions` print everything they have, also the oldest.
+#[test]
+fn the_version_lists_reach_the_oldest_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let mut versions: Vec<Value> = (0..60)
+        .map(|n| json!({"id": format!("1.{}", 99 - n), "type": "release", "url": "https://example.invalid/v.json"}))
+        .collect();
+    versions
+        .push(json!({"id": "b1.7.3", "type": "old_beta", "url": "https://example.invalid/v.json"}));
+    seed_http(
+        data,
+        "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
+        &json!({"latest": {"release": "1.99", "snapshot": "1.99"}, "versions": versions}),
+    );
+    let builds: Vec<Value> = (0..60)
+        .map(|n| json!({"loader": {"version": format!("0.{}.0", 99 - n)}}))
+        .collect();
+    seed_http(
+        data,
+        "https://meta.fabricmc.net/v2/versions/loader/1.99",
+        &json!(builds),
+    );
+    for (args, oldest) in [
+        (&["version", "list"][..], "1.40"),
+        (&["version", "list", "--all"], "b1.7.3"),
+        (&["loader", "versions", "fabric", "1.99"], "0.40.0"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_shard"))
+            .arg("--data-dir")
+            .arg(data)
+            .arg("--offline")
+            .args(args)
+            .env_remove("SHARD_DATA_DIR")
+            .env("RUST_LOG", "off")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        let last = text.lines().last().unwrap_or_default();
+        assert_eq!(last.split(' ').next(), Some(oldest), "{args:?}: {text}");
+    }
+}
+
 /// The import warnings are still a list of texts in `warnings` and, next to it,
 /// `warning_details` carries the `kind` and the parameters of each one.
 #[test]

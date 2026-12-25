@@ -1446,7 +1446,7 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
             let kind = LoaderKind::parse_or_err(&loader)?;
             let list = core.loader_versions(kind, &mc).await?;
             out.value(&list, || {
-                for v in list.iter().take(30) {
+                for v in &list {
                     let mark = if v.stable { "" } else { " (unstable)" };
                     println!("{}{mark}", v.version);
                 }
@@ -2370,7 +2370,7 @@ async fn version(core: &Core, out: &Out, cmd: VersionCmd) -> Result<()> {
                     "Latest: {} (snapshot {})",
                     m.latest.release, m.latest.snapshot
                 );
-                for v in list.iter().take(40) {
+                for v in &list {
                     println!("{:<24} {}", v.id, v.kind);
                 }
             });
