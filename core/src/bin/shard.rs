@@ -5612,6 +5612,7 @@ mod tests {
                 address: format!("{id}.example.com"),
                 instance_id: None,
                 account_id: None,
+                extra: Default::default(),
             }
         }
 

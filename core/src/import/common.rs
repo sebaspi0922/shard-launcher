@@ -152,6 +152,37 @@ fn copy_with(
     Ok(())
 }
 
+/// Copies the folder `src` to `dst`, which must not exist, as moving it would leave it: links stay
+/// links, without following them, and dates and permissions are kept (as far as possible).
+/// `except` is an entry of `src` to leave out.
+pub(crate) fn copy_folder(src: &Path, dst: &Path, except: Option<&str>) -> Result<()> {
+    fs::create_dir(dst).map_err(|e| Error::io(dst, e))?;
+    for entry in fs::read_dir(src).map_err(|e| Error::io(src, e))? {
+        let entry = entry.map_err(|e| Error::io(src, e))?;
+        if except.is_some_and(|name| entry.file_name() == name) {
+            continue;
+        }
+        let (from, to) = (entry.path(), dst.join(entry.file_name()));
+        let kind = entry.file_type().map_err(|e| Error::io(&from, e))?;
+        if kind.is_dir() {
+            copy_folder(&from, &to, None)?;
+        } else if kind.is_symlink() {
+            let to_dir = fs::metadata(&from).is_ok_and(|m| m.is_dir());
+            fs::read_link(&from)
+                .and_then(|target| crate::fsutil::make_link(&target, &to, to_dir))
+                .map_err(|e| Error::io(&from, e))?;
+        } else if kind.is_file() {
+            copy_file_new(&from, &to).map_err(|e| Error::io(&from, e))?;
+        } else {
+            tracing::warn!(path = %from.display(), "neither a file nor a folder; not copied");
+        }
+    }
+    if let Ok(meta) = fs::metadata(src) {
+        let _ = fs::set_permissions(dst, meta.permissions());
+    }
+    Ok(())
+}
+
 /// Copies the entries from `src_root` to `dst_root`. Returns the files created.
 pub(crate) fn copy_tree(
     src_root: &Path,

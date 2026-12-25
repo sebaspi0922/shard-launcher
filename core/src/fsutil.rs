@@ -86,6 +86,21 @@ pub(crate) fn copy_whole(from: &Path, to: &Path) -> std::io::Result<u64> {
     Ok(size)
 }
 
+/// Creates the symbolic link `link` to `target`; Windows tells apart the ones to a folder.
+#[cfg(unix)]
+pub(crate) fn make_link(target: &Path, link: &Path, _to_dir: bool) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(windows)]
+pub(crate) fn make_link(target: &Path, link: &Path, to_dir: bool) -> std::io::Result<()> {
+    if to_dir {
+        std::os::windows::fs::symlink_dir(target, link)
+    } else {
+        std::os::windows::fs::symlink_file(target, link)
+    }
+}
+
 /// Like `write_json`, but on the current thread (to use inside `blocking`).
 pub(crate) fn write_json_std<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let mut bytes =
@@ -155,6 +170,16 @@ pub(crate) fn sync_tree(dir: &Path) -> Result<()> {
             .into_iter()
             .try_for_each(|t| t.join().expect("sync thread"))
     })
+}
+
+/// Waits until what was created or renamed in `dir` is on the disk: each disk saves on its own, and
+/// after a power cut the deletion on one could be there without the move on the other. Not every
+/// system can do it.
+pub(crate) fn sync_dir(dir: &Path) {
+    #[cfg(unix)]
+    let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
+    #[cfg(not(unix))]
+    let _ = dir;
 }
 
 fn sync_file(file: &std::fs::File) -> std::io::Result<()> {

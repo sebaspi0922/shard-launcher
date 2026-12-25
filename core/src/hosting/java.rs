@@ -478,13 +478,17 @@ fn owned_properties(server: &HostedServer) -> Vec<(&'static str, String)> {
 
 async fn write_properties(work: &Path, server: &HostedServer) -> Result<()> {
     let path = work.join(PROPERTIES);
-    let existing = match tokio::fs::read_to_string(&path).await {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+    let existing = match tokio::fs::read(&path).await {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(e) => return Err(Error::io(&path, e)),
     };
+    // It can be in UTF-8 or in Latin-1. One character per byte, there and back, keeps either as it
+    // was; what Shard sets is ASCII.
+    let existing: String = existing.into_iter().map(char::from).collect();
     let text = merge_properties(&existing, &owned_properties(server));
-    crate::fsutil::write_atomic(&path, text.as_bytes()).await
+    let bytes: Vec<u8> = text.chars().map(|c| c as u8).collect();
+    crate::fsutil::write_atomic(&path, &bytes).await
 }
 
 /// Sets `set` in a `.properties` text: each key on the line where it already is, the

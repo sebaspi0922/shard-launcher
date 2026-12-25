@@ -536,3 +536,18 @@ async fn a_server_made_from_an_instance_gets_its_own_id_and_a_failed_one_leaves_
     let left = std::fs::read_dir(core.paths().hosting_dir()).unwrap();
     assert_eq!(left.count(), 2);
 }
+
+/// A `server.properties` edited by hand in Latin-1 (the encoding that Java's `.properties` have
+/// always had, and Notepad's): the server still starts and the text is not changed.
+#[tokio::test]
+async fn a_latin_1_server_properties_does_not_stop_the_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core_un_intento(dir.path(), true).await;
+    let server = hosted(&core, ServerKind::Vanilla, None).await;
+    let work = work(&core, &server);
+    let motd = b"motd=Los ni\xf1os\n";
+    std::fs::write(work.join(PROPERTIES), motd).unwrap();
+    write_properties(&work, &server).await.unwrap();
+    let saved = std::fs::read(work.join(PROPERTIES)).unwrap();
+    assert!(saved.starts_with(motd), "{saved:?}");
+}
