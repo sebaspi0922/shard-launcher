@@ -583,6 +583,8 @@ fn actualizar_loader_desde_el_menu() {
         a.rec.take(),
         ["update-loader survival-amigos|Antes de cambiar desde 1.21.4 · Fabric 0.16.10"]
     );
+    // The page can be read again meanwhile (the end of another game, a change from the CLI).
+    a.detail.loader_checked("survival-amigos", "0.17.0");
     click(&by_label(&a.ui, "Más opciones"));
     assert!(
         !hay(&a.ui, "Actualizar loader a 0.17.0"),
