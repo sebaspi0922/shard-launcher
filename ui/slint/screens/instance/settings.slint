@@ -119,7 +119,7 @@ component ArgsField inherits Rectangle {
         root.edited();
     }
     forward-focus: input;
-    if root.text == "": Text {
+    if root.text == "" && input.preedit-text == "": Text {
         x: 14px;
         y: 12px + 1.25px;
         width: parent.width - 28px;

@@ -60,7 +60,7 @@ export component TextField inherits Rectangle {
         size: 18px;
         color: Palette.text-muted;
     }
-    if text == "": Text {
+    if text == "" && input.preedit-text == "": Text {
         x: root.lead + 4px;
         width: parent.width - self.x - root.trail;
         text: root.placeholder;
@@ -176,7 +176,7 @@ export component LabeledField inherits VerticalLayout {
         border-color: root.edge;
         TouchArea { enabled: root.enabled; mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
         // 12 px, where the text of a `SelectButton` starts: the values of a dialog line up.
-        if root.text == "": Text {
+        if root.text == "" && input.preedit-text == "": Text {
             x: 12px;
             width: parent.width - 24px;
             text: root.placeholder;
