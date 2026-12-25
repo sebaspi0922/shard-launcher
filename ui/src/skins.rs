@@ -135,6 +135,8 @@ pub struct Model {
     /// Chosen model; `None` = that of the current skin.
     pub slim: Option<bool>,
     pub busy: bool,
+    /// File, link and model of the skin being applied: if it works, only they are cleared.
+    pub sent: (Option<String>, String, Option<bool>),
     /// Cape being applied (`""` = remove cape).
     pub cape_busy: Option<String>,
     /// Last turn handed to a write (skin or cape).
@@ -614,7 +616,11 @@ impl Skins {
                 .shell
                 .toast(&i18n::text(&self.lang(), "skinsInvalidPng"), true),
             what => {
-                let turn = self.model.borrow_mut().start_apply();
+                let turn = {
+                    let mut m = self.model.borrow_mut();
+                    m.sent = (m.file.clone(), m.url.clone(), m.slim);
+                    m.start_apply()
+                };
                 self.refresh();
                 self.actions.apply(&id, &what, turn);
             }
@@ -653,10 +659,17 @@ impl Skins {
             Ok(p) => {
                 if !reset {
                     let mut m = self.model.borrow_mut();
-                    m.file = None;
-                    m.local = None;
-                    m.url.clear();
-                    m.slim = None;
+                    let (file, url, slim) = std::mem::take(&mut m.sent);
+                    if m.file == file {
+                        m.file = None;
+                        m.local = None;
+                    }
+                    if m.url == url {
+                        m.url.clear();
+                    }
+                    if m.slim == slim {
+                        m.slim = None;
+                    }
                 }
                 self.use_profile(p);
                 self.shell.toast(

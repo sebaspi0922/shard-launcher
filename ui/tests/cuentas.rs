@@ -859,6 +859,44 @@ fn signing_in_again_takes_the_expired_session_away() {
     assert!(by_label(&a.ui, "La sesión ha caducado").is_empty());
 }
 
+/// Applying a skin takes a while: what is typed meanwhile for the next one stays.
+fn what_is_typed_while_a_skin_is_applied_stays() {
+    let a = app("es");
+    a.ui.set_route(Route::Skins);
+    a.skins
+        .set_profile("a1", a.skins.profile_seq(), Ok(fixtures::sample_profile()));
+    settle();
+    let st = a.ui.global::<SkinsState>();
+    click(&by_label(&a.ui, "URL")[0]);
+    click(&by_id(&a.ui, "url")[0]);
+    type_text(&a.ui, "https://x.y/a.png");
+    click(&by_id(&a.ui, "apply")[0]);
+    assert!(st.get_busy());
+    click(&by_id(&a.ui, "url")[0]);
+    type_text(&a.ui, "?b");
+    let typed = st.get_url();
+    let model = !st.get_slim();
+    st.invoke_slim_changed(model);
+    a.skins.changed(
+        "a1",
+        a.skins.apply_turn(),
+        false,
+        Ok(fixtures::sample_profile()),
+    );
+    settle();
+    assert_eq!((st.get_url(), st.get_slim()), (typed, model));
+    // What was applied is not left there to be applied again.
+    click(&by_id(&a.ui, "apply")[0]);
+    a.skins.changed(
+        "a1",
+        a.skins.apply_turn(),
+        false,
+        Ok(fixtures::sample_profile()),
+    );
+    settle();
+    assert_eq!(st.get_url(), "");
+}
+
 #[test]
 fn cuentas_y_skins() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -880,5 +918,6 @@ fn cuentas_y_skins() {
     a_rejected_skin_link_is_not_a_lost_connection();
     skins_sin_cuenta_y_offline();
     signing_in_again_takes_the_expired_session_away();
+    what_is_typed_while_a_skin_is_applied_stays();
     el_escenario_es_neutro();
 }
