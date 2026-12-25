@@ -1378,3 +1378,30 @@ fn a_mcworld_with_backslash_paths_is_a_world_even_with_packs_inside() {
     assert!(world.join("db/CURRENT").is_file());
     assert!(world.join("behavior_packs/bp/manifest.json").is_file());
 }
+
+/// All the accounts share the packs folder, so the worlds of all of them must follow.
+#[test]
+fn updating_and_removing_a_pack_reaches_the_worlds_of_every_account() {
+    let e = env();
+    let users = e.tmp.path().join("appdata/Minecraft Bedrock/Users");
+    std::fs::write(users.join("notes.txt"), "not an account").unwrap();
+    touch_options(&users.join("5678"), 500);
+    let mine = add_world(&e, "mine", "Mine");
+    let theirs = users.join("5678/games/com.mojang/minecraftWorlds/theirs");
+    std::fs::create_dir_all(&theirs).unwrap();
+    let active = |v: [u32; 3]| json!([{"pack_id": RP, "version": v}]);
+    let lists = [&mine, &theirs].map(|w| w.join("world_resource_packs.json"));
+    for list in &lists {
+        std::fs::write(list, active([1, 0, 0]).to_string()).unwrap();
+    }
+    for v in [[1, 0, 0], [1, 1, 0]] {
+        let f = e.input("p.mcpack", &mcpack(RP, "Pack", v, "resources"));
+        import(&e, &f, None).unwrap();
+    }
+    assert_eq!(
+        lists.each_ref().map(|l| json_of(l)),
+        [active([1, 1, 0]), active([1, 1, 0])]
+    );
+    remove_sync(&e.dirs, "resource_packs/Pack_22222222").unwrap();
+    assert_eq!(lists.each_ref().map(|l| json_of(l)), [json!([]), json!([])]);
+}

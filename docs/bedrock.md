@@ -269,15 +269,15 @@ Each engine stores content in two `com.mojang` folders:
   JSON, like the one in Mojang packs, does not count. A template without `manifest.json`
   is rejected.
 - When a pack is replaced by a higher version, the worlds where it was already active move to
-  the new version.
+  the new version, whichever account they belong to: the accounts share the packs.
 - `--world <mundo>` (folder or exact name from `levelname.txt`) leaves the packs
   active in that world, with their dependencies installed: it adds or updates its
   entry in `world_behavior_packs.json` or `world_resource_packs.json` and keeps the
   others. If that file exists and is not a list, it gives an error and does not touch it.
   Shard does not touch the experiments in `level.dat`: if the pack asks for one, it is activated from the
   game.
-- Removing deletes the pack (or the template) and its entry in the worlds. Worlds are not
-  deleted from Shard: the game already has its button.
+- Removing deletes the pack (or the template) and its entry in the worlds of every account.
+  Worlds are not deleted from Shard: the game already has its button.
 
 ## CLI and MCP
 

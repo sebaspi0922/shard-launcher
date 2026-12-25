@@ -180,6 +180,20 @@ impl ContentDirs {
         }
     }
 
+    /// The `com.mojang` of every account: they all share the packs.
+    fn accounts(&self) -> Result<Vec<PathBuf>> {
+        let root = match &self.layout {
+            Layout::Flat(dir) => return Ok(vec![dir.clone()]),
+            Layout::Gdk(root) => root,
+        };
+        Ok(read_dir_sorted(&root.join("Users"))?
+            .into_iter()
+            .filter(|e| !e.file_name().eq_ignore_ascii_case("shared"))
+            .map(|e| e.path().join("games/com.mojang"))
+            .filter(|dir| dir.is_dir())
+            .collect())
+    }
+
     /// The account's `com.mojang` with the newest `options.txt`, if the game was already opened
     /// with any.
     fn account(&self) -> Result<Option<PathBuf>> {
@@ -1047,19 +1061,14 @@ fn place(
     Ok(())
 }
 
-/// After replacing a pack, the worlds where it was already active move to the new version
-/// (the previous one is no longer on disk). What cannot be read or written is left as it is.
+/// After replacing a pack, the worlds where it was already active, of any account, move to the new
+/// version (the previous one is no longer on disk). What cannot be read or written is left as it is.
 fn bump_in_worlds(dirs: &ContentDirs, kind: ContentType, m: &Manifest) {
     if !kind.activable() {
         return;
     }
-    let Ok(Some(account)) = dirs.account() else {
-        return;
-    };
-    let Ok(worlds) = scan_worlds(&account) else {
-        return;
-    };
-    for w in worlds {
+    let accounts = dirs.accounts().unwrap_or_default();
+    for w in accounts.iter().flat_map(|a| scan_worlds(a)).flatten() {
         let listed = read_world_json(&world_json_path(&w.path, kind)).is_ok_and(|list| {
             list.iter()
                 .any(|e| pack_id_of(e).is_some_and(|p| p.eq_ignore_ascii_case(&m.uuid)))
@@ -1200,10 +1209,14 @@ fn remove_sync(dirs: &ContentDirs, file: &str) -> Result<BedrockContent> {
     }
     // First the worlds are cleaned (what cannot be read is left as it is) and the folder last:
     // if something fails before, the pack stays installed.
-    if let (Some(uuid), Some(account)) = (&item.uuid, dirs.account()?)
+    if let Some(uuid) = &item.uuid
         && item.kind.activable()
     {
-        for w in scan_worlds(&account)? {
+        let mut worlds = Vec::new();
+        for account in dirs.accounts()? {
+            worlds.extend(scan_worlds(&account)?);
+        }
+        for w in worlds {
             for kind in [ContentType::BehaviorPack, ContentType::ResourcePack] {
                 let json = world_json_path(&w.path, kind);
                 if let Ok(list) = read_world_json(&json)
