@@ -2210,6 +2210,14 @@
       }
     }
   },
+  "bedrockImportPartial": "{count, plural, =1{No se instaló todo: falló 1 elemento del archivo} other{No se instaló todo: fallaron {count} elementos del archivo}}",
+  "@bedrockImportPartial": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "bedrockFromEngineTitle": "Se importa desde {engine}",
   "@bedrockFromEngineTitle": {
     "placeholders": {

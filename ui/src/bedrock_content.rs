@@ -152,11 +152,11 @@ pub fn details(lang: &str, c: &Item, worlds: &[Item]) -> String {
     parts.join(" · ")
 }
 
-/// What was installed on import: the names and how many were skipped.
+/// What was installed on import: the names, and how many failed (what was already there did not).
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Imported {
     pub installed: Vec<String>,
-    pub skipped: usize,
+    pub failed: usize,
 }
 
 /// What the tab requests outside the UI. Each result comes back with the same instance `id`.
@@ -325,11 +325,12 @@ impl BedrockContent {
         match result {
             Ok(r) => {
                 let msg = match r.installed.as_slice() {
+                    _ if r.failed > 0 => plural(&lang, "bedrockImportPartial", r.failed),
                     [] => i18n::text(&lang, "bedrockNothingNew"),
                     [one] => fill(i18n::text(&lang, "bedrockInstalledOne"), &[("name", one)]),
                     many => plural(&lang, "bedrockInstalledMany", many.len()),
                 };
-                self.ctl.toast(&msg, false);
+                self.ctl.toast(&msg, r.failed > 0);
             }
             Err(f) => self.ctl.toast(&f.message, true),
         }
@@ -580,7 +581,7 @@ impl BedrockActions for CoreBedrock {
             .await
             .map(|r| Imported {
                 installed: r.installed.into_iter().map(|i| i.name).collect(),
-                skipped: r.skipped.len(),
+                failed: r.skipped.iter().filter(|s| !s.already).count(),
             });
             post(move |c| {
                 let r = r.map_err(|(e, missing)| failure(&c.lang(), &e, missing));

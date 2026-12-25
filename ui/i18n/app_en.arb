@@ -1293,6 +1293,7 @@
   "bedrockNothingNew": "Nothing new was installed: it was already there, or the file has no packs or worlds.",
   "bedrockInstalledOne": "“{name}” installed",
   "bedrockInstalledMany": "{count, plural, =1{1 item installed} other{{count} items installed}}",
+  "bedrockImportPartial": "{count, plural, =1{Not everything was installed: 1 item in the file failed} other{Not everything was installed: {count} items in the file failed}}",
   "bedrockFromEngineTitle": "Import it from {engine}",
   "bedrockFromEngineProfiles": "Blockintosh keeps packs and worlds in each profile, and Shard can't tell which one this instance uses. Open them with the Blockintosh app.",
   "bedrockFromEngineApp": "On this system Shard doesn't install into {engine}. Open the file with the {engine} app to import it.",

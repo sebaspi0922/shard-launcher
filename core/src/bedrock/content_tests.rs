@@ -347,6 +347,7 @@ fn un_manifiesto_roto_da_un_error_que_dice_cual() {
     let r = import(&e, &e.input("Mixto.mcaddon", &mixto), None).unwrap();
     assert_eq!(r.installed.len(), 1);
     assert_eq!(r.skipped.len(), 1);
+    assert!(!r.skipped[0].already, "it failed");
 }
 
 #[test]
@@ -372,6 +373,7 @@ fn reinstalar_la_misma_version_no_toca_nada_y_una_mayor_reemplaza() {
     let r = import(&e, &v1, None).unwrap();
     assert!(r.installed.is_empty());
     assert!(r.skipped[0].reason.contains("Already installed"));
+    assert!(r.skipped[0].already, "not a failure");
     assert!(dest.join("mio.txt").is_file(), "no se debía tocar");
 
     // A lower one does not either.
