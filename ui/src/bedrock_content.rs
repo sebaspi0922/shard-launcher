@@ -16,7 +16,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 
 use lcore::bedrock::content::{BedrockContent as CoreItem, ContentType};
 
-use crate::backend::Backend;
+use crate::backend::{Backend, both_cases};
 use crate::controller::{Controller, fill, sync};
 use crate::errors::Failure;
 use crate::inst_content::plural;
@@ -559,7 +559,7 @@ impl BedrockActions for CoreBedrock {
             let Some(file) = rfd::AsyncFileDialog::new()
                 .add_filter(
                     label,
-                    &["mcpack", "mcaddon", "mcworld", "mctemplate", "zip"],
+                    &both_cases(&["mcpack", "mcaddon", "mcworld", "mctemplate", "zip"]),
                 )
                 .pick_file()
                 .await

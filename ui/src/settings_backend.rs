@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::backend::{Backend, Saving};
+use crate::backend::{Backend, Saving, both_cases};
 use crate::errors::Failure;
 use crate::settings::{self, Fields, Java, SettingsActions, Values};
 
@@ -324,7 +324,7 @@ impl SettingsActions for CoreSettings {
         let label = crate::i18n::text(&lang, "appearanceImages");
         self.backend.rt.spawn(async move {
             let picked = rfd::AsyncFileDialog::new()
-                .add_filter(label, &BACKGROUND_EXTENSIONS)
+                .add_filter(label, &both_cases(&BACKGROUND_EXTENSIONS))
                 .pick_file()
                 .await;
             let Some(file) = picked else {
@@ -413,6 +413,15 @@ mod tests {
         save(&second);
         copy_background(&src, &out).unwrap();
         assert_eq!((first.exists(), second.exists()), (false, true));
+    }
+
+    /// A camera names its photos IMG_2041.JPG, and on Linux the chooser tells it from .jpg.
+    #[test]
+    fn the_chooser_shows_the_photos_in_capitals() {
+        let shown = both_cases(&BACKGROUND_EXTENSIONS);
+        for ext in ["png", "PNG", "jpg", "JPG", "jpeg", "JPEG", "webp", "WEBP"] {
+            assert!(shown.iter().any(|e| e == ext), "{ext} is not in {shown:?}");
+        }
     }
 
     /// Someone may keep their photos in that folder: only the copies are Shard's to delete.
