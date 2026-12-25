@@ -138,7 +138,9 @@ signing in or opening the game).
   is saved as the file `bedrock/bol-xbox-signed-out` (it exists = signed out); the UI and
   `shard launch` get `Event::BedrockSignIn`. Only launches that Shard follows count (the
   app and `shard launch` without `--detach`; not `--detach` or the MCP's
-  `launch_instance`).
+  `launch_instance`). A `setup` that fails because no account is signed in (`Sign in with: …
+  store-login`) saves the same file, in every launch: `play` does not run then, and the
+  first `login` also links the account that downloads the game.
 - **Sign in** («Iniciar sesión en Xbox» (Sign in to Xbox) on the instance, or `shard bedrock
   login`): it runs `bedrock-on-linux login`, which opens BoL's own Microsoft window, and
   waits until it ends. Exit 0 removes the file. Shard never sees the account or its tokens.
@@ -325,7 +327,8 @@ that engine lets you choose), `install_engine`, `create_instance`
 (with `world`) also work for Java and Horizon. The rest of the Bedrock CLI (`bedrock
 versions`, `content list`…) goes through `find_command` and `run_command`.
 `bedrock login` is not on the MCP (signing in to an account is the user's): `engines_status`
-only says, with `sign_in_needed`, that BedrockOnLinux played signed out of Xbox Live.
+only says, with `sign_in_needed`, that BedrockOnLinux played signed out of Xbox Live or had no
+account to download the game.
 `content search` and `versions` with `--instance` of a Bedrock instance use Bedrock without
 `--edition`; `content install` with a Bedrock instance uses CurseForge. In the MCP,
 `search_content` accepts `edition` (with a Bedrock `instance` it infers it) and

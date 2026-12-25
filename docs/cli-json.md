@@ -756,7 +756,9 @@ language.
 
 `sign_in_needed` is only on `bedrock_on_linux`, and only when it is
 detected: `true` if the last launch that Shard followed (the app, or `shard
-launch` without `--detach`) said Xbox Live is signed out, `false` otherwise.
+launch` without `--detach`) said Xbox Live is signed out, or if the last launch
+could not download the game because no account is signed in (that `launch` fails
+with `invalid_input`); `false` otherwise.
 `false` does not prove a session: launches with `--detach` or from `shard
 mcp` are not followed. In text mode the engine gets the line
 `` Xbox Live signed out: run `shard bedrock login` ``. `bedrock login`, or a

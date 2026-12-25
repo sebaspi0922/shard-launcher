@@ -1722,3 +1722,61 @@ async fn a_blockintosh_that_fails_halfway_leaves_nothing() {
     assert!(app.join("Contents/MacOS/Blockintosh").is_file());
     assert_eq!(std::fs::read_dir(&apps[0]).unwrap().count(), 1);
 }
+
+/// The first launch with a chosen build or Preview, before ever signing in: `setup` cannot
+/// download the game (3.0.2 to 3.0.4) and `play` never runs. The instance offers the sign-in
+/// all the same: the first `login` links the download account too. Any other failure of
+/// `setup` offers nothing.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_bol_setup_without_an_account_offers_the_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    // A real BedrockOnLinux (PATH or Flatpak) would be found before the fake one.
+    if bol::detect(&host::Host::current(dir.path().join("sin-datos")))
+        .await
+        .is_some()
+    {
+        return;
+    }
+    let core = crate::testutil::core_un_intento(dir.path(), false).await;
+    let appimage = core.bedrock_dir().join(bol::APPIMAGE);
+    let linked = dir.path().join("linked");
+    let script = format!(
+        r#"#!/bin/sh
+[ -n "$SHARD_FAKE_PROBE" ] && exit 0
+case "$1" in
+  --version) echo 'BedrockOnLinux 3.0.3';;
+  versions)
+    echo 'Minecraft for Windows  (--mc release)'
+    echo '    1.26.70.3     ';;
+  setup)
+    [ -f '{linked}' ] && echo 'error  Not enough free space.' && exit 1
+    echo 'error  Minecraft is downloaded from Microsoft with your own account, so you have to sign in before it can be installed.'
+    echo 'info   Sign in with:  bedrock-on-linux store-login'
+    exit 1;;
+  login) : > '{linked}'; echo 'ok     Microsoft account linked (Xbox Live)';;
+  *) exit 2;;
+esac
+"#,
+        linked = linked.display()
+    );
+    appimage_falsa(&appimage, &script);
+    for build in ["1.26.70.3", PREVIEW] {
+        let _ = std::fs::remove_file(&linked);
+        let i = core
+            .create_bedrock_instance(build, EngineId::BedrockOnLinux, Some(build))
+            .await
+            .unwrap();
+        let err = core.launch(&i.id, Default::default()).await.unwrap_err();
+        assert!(
+            core.bedrock_sign_in_needed(&i).await,
+            "{build}: no sign-in offered, only {}: {err}",
+            err.kind()
+        );
+        assert!(err.to_string().contains("shard bedrock login"), "{err}");
+
+        core.bedrock_login(|_| {}).await.unwrap();
+        let err = core.launch(&i.id, Default::default()).await.unwrap_err();
+        assert!(!core.bedrock_sign_in_needed(&i).await, "{build}: {err}");
+    }
+}

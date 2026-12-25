@@ -191,7 +191,8 @@ Horizon client, Minecraft 26.3).
 - Bedrock packs and worlds live in the engine's folder: no backup covers them,
   so removing one cannot be undone.
 - Xbox Live on BedrockOnLinux: `sign_in_needed: true` in `engines status`
-  means the game opened offline (no Realms, servers, friends or Marketplace).
+  means the game opened offline (no Realms, servers, friends or Marketplace),
+  or that it could not be downloaded without an account.
   Tell the user to run `shard bedrock login` in a terminal or use the Sign in
   to Xbox button on the instance in the app: it opens a Microsoft window only
   they can complete, so do not run it for them.

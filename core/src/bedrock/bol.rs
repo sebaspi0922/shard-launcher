@@ -195,8 +195,8 @@ pub fn launch(host: &Host, d: &Detected, instance: &Instance, channel: Channel) 
 // BoL 3.0.0 moved Xbox Live to the sign-in of Minecraft for Windows (its #386) and signs out,
 // once, an account an earlier version linked. It has no command that tells the state (no
 // `status`, no `--json`), and `login` is no probe: without an account it opens the Microsoft
-// window. So Shard reads what `play` prints (English only, on stdout) and keeps one marker
-// per engine, which a later `play` or `login` clears.
+// window. So Shard reads what `play` prints (English only, on stdout), and what a `setup` that
+// fails printed, and keeps one marker per engine, which a later `play` or `login` clears.
 
 /// What a `play` line says about the Xbox Live account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -251,11 +251,19 @@ pub fn account_line(line: &str) -> Option<AccountLine> {
     (msg == STARTING || msg.starts_with(STARTING_LINKED)).then_some(AccountLine::Started)
 }
 
-/// Marker in `bedrock/` (Shard's engine data): the last `play` said Xbox Live is signed out.
-/// Engine-wide, like BoL's account.
+/// Whether a line of a failed `setup` asks for the account that downloads the game
+/// (`Sign in with:  bedrock-on-linux store-login`). The first [`login`] links it too.
+pub fn asks_download_account(line: &str) -> bool {
+    let (_, msg) = split_line(line);
+    msg.strip_prefix("Sign in with:")
+        .is_some_and(|rest| rest.split_whitespace().last() == Some("store-login"))
+}
+
+/// Marker in `bedrock/` (Shard's engine data): the last `play` said Xbox Live is signed out, or
+/// the last `setup` had no account to download the game with. Engine-wide, like BoL's account.
 const MARKER: &str = "bol-xbox-signed-out";
 
-/// Whether the last `play` that decided said Xbox Live is signed out (`data` = `bedrock/`).
+/// Whether the last launch that decided needed the sign-in (`data` = `bedrock/`).
 pub fn sign_in_needed(data: &Path) -> bool {
     data.join(MARKER).is_file()
 }

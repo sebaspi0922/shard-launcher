@@ -32,7 +32,7 @@ pub struct Detail {
     pub game_dir: PathBuf,
     /// Bedrock: the engine's worlds folder, if known.
     pub bedrock_worlds: Option<PathBuf>,
-    /// BedrockOnLinux: its last `play` said Xbox Live is signed out
+    /// BedrockOnLinux: its last launch needed the Xbox sign-in
     /// (`Core::bedrock_sign_in_needed`), so the detail offers «Iniciar sesión en Xbox».
     pub xbox_signed_out: bool,
 }
