@@ -49,6 +49,8 @@ struct Budget {
     recortado: bool,
     /// Whether the jar has no mods of its own and only carries them (see [`library_mods`]).
     library: bool,
+    /// See [`LoaderReading::line_breaks`].
+    line_breaks: bool,
 }
 
 impl Budget {
@@ -61,6 +63,7 @@ impl Budget {
             output: MAX_OUTPUT_BYTES,
             recortado: false,
             library: false,
+            line_breaks: false,
         }
     }
 
@@ -190,10 +193,49 @@ pub enum JarMeta {
     },
 }
 
+/// What only some versions of a loader do when they read a jar. [`read_jar`] does none of it.
+#[derive(Clone, Copy, Default)]
+struct LoaderReading {
+    /// Forge accepts raw line breaks inside the texts of `mods.toml` up to 1.17.1. Since 1.18, and
+    /// in NeoForge, the game stops with one.
+    line_breaks: bool,
+    /// Forge since 1.15, and NeoForge up to 1.21.8, start a jar with [`TRANSFORMATION_SERVICE`]
+    /// before they look for mods, and never read its `mods.toml`.
+    services: bool,
+}
+
+/// How to read a jar as the loader of `t` does.
+pub(crate) fn reader_for(
+    t: &Target,
+) -> impl Fn(&Path, &str, bool) -> JarMeta + Copy + Send + Sync + use<> {
+    let ignores_toml = forge_ignores_toml(t);
+    let reading = LoaderReading {
+        line_breaks: t.loader == LoaderKind::Forge
+            && !is_before(t.mc, "1.13.2")
+            && is_before(t.mc, "1.18"),
+        services: match t.loader {
+            LoaderKind::Forge => !is_before(t.mc, "1.15"),
+            LoaderKind::NeoForge => is_before(t.mc, "1.21.9"),
+            _ => false,
+        },
+    };
+    move |path: &Path, file: &str, enabled: bool| {
+        if ignores_toml {
+            read_jar_for_old_forge(path, file, enabled)
+        } else {
+            read_jar_as(path, file, enabled, reading)
+        }
+    }
+}
+
 /// Lee un jar de disco.
 pub fn read_jar(path: &Path, file: &str, enabled: bool) -> JarMeta {
+    read_jar_as(path, file, enabled, LoaderReading::default())
+}
+
+fn read_jar_as(path: &Path, file: &str, enabled: bool, reading: LoaderReading) -> JarMeta {
     match std::fs::File::open(path) {
-        Ok(f) => read_archive(f, file, enabled),
+        Ok(f) => read_archive_as(f, file, enabled, reading),
         Err(e) => JarMeta::Corrupt {
             file: file.into(),
             enabled,
@@ -242,9 +284,19 @@ pub fn read_jar_for_old_forge(path: &Path, file: &str, enabled: bool) -> JarMeta
 
 /// Reads the metadata of a jar (for tests, from memory).
 pub fn read_archive<R: Read + Seek>(reader: R, file: &str, enabled: bool) -> JarMeta {
+    read_archive_as(reader, file, enabled, LoaderReading::default())
+}
+
+fn read_archive_as<R: Read + Seek>(
+    reader: R,
+    file: &str,
+    enabled: bool,
+    reading: LoaderReading,
+) -> JarMeta {
     match zip::ZipArchive::new(reader) {
         Ok(mut zip) => {
             let mut budget = Budget::new();
+            budget.line_breaks = reading.line_breaks;
             let mut mods = mods_in(&mut zip, file, 0, &mut budget);
             if budget.recortado {
                 tracing::warn!(
@@ -253,9 +305,16 @@ pub fn read_archive<R: Read + Seek>(reader: R, file: &str, enabled: bool) -> Jar
                     MAX_OUTPUT_BYTES >> 20
                 );
             }
+            let service = reading.services && zip.index_for_name(TRANSFORMATION_SERVICE).is_some();
             for m in &mut mods {
                 m.file = file.to_owned();
                 m.enabled = enabled;
+                // Nobody checks what it asks for. It keeps its id: other mods can look for it.
+                if service {
+                    m.depends.clear();
+                    m.breaks.clear();
+                    m.conflicts.clear();
+                }
             }
             JarMeta::Mods {
                 mods,
@@ -472,6 +531,10 @@ const LOCATOR_SERVICES: [&str; 5] = [
     "META-INF/services/net.neoforged.neoforgespi.locating.IDependencyLocator",
     "META-INF/services/net.neoforged.neoforgespi.locating.IModFileCandidateLocator",
 ];
+
+/// The service of ModLauncher that changes classes: see [`LoaderReading::services`].
+const TRANSFORMATION_SERVICE: &str =
+    "META-INF/services/cpw.mods.modlauncher.api.ITransformationService";
 
 /// An attribute of a `MANIFEST.MF`, already without its line cuts.
 fn attribute<'a>(manifest: &'a str, name: &str) -> Option<&'a str> {
@@ -954,13 +1017,63 @@ fn parse_quilt(text: &str, budget: &mut Budget) -> Option<(ModMeta, Vec<String>)
     Some((m, jars))
 }
 
+/// The TOML with a space in place of each raw line break inside a `"…"` or `'…'`: what it says is
+/// the same for the Doctor, and the rest is left as it was, so what else is wrong still is.
+fn without_line_breaks(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    // What is open: a text, by its quotes, or a comment.
+    let mut open: Option<&str> = None;
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let mut len = c.len_utf8();
+        match open {
+            None => {
+                open = ["\"\"\"", "'''", "\"", "'", "#"]
+                    .into_iter()
+                    .find(|s| rest.starts_with(s));
+                len = open.map_or(len, str::len);
+            }
+            Some("#") => {
+                if c == '\n' {
+                    open = None;
+                }
+            }
+            Some(quotes) if rest.starts_with(quotes) => {
+                len = quotes.len();
+                // A block can end in one or two quotes of its own, before those that close it.
+                if len == 3 {
+                    len += rest[3..].chars().take(2).take_while(|q| *q == c).count();
+                }
+                open = None;
+            }
+            // What is escaped does not close the text; a line break cannot be.
+            Some("\"" | "\"\"\"") if c == '\\' => {
+                len += rest[1..].chars().next().map_or(0, char::len_utf8);
+            }
+            Some("\"" | "'") if matches!(c, '\r' | '\n') => {
+                out.push(' ');
+                rest = &rest[len..];
+                continue;
+            }
+            Some(_) => {}
+        }
+        out.push_str(&rest[..len]);
+        rest = &rest[len..];
+    }
+    out
+}
+
 fn parse_mods_toml(
     text: &str,
     format: MetaFormat,
     manifest: Option<&str>,
     budget: &mut Budget,
 ) -> Vec<ModMeta> {
-    let Ok(doc) = toml::from_str::<toml::Table>(text) else {
+    let mut doc = toml::from_str::<toml::Table>(text);
+    if doc.is_err() && budget.line_breaks {
+        doc = toml::from_str(&without_line_breaks(text));
+    }
+    let Ok(doc) = doc else {
         return Vec::new();
     };
     let deps = doc.get("dependencies").and_then(|d| d.as_table());
@@ -1135,6 +1248,13 @@ fn platform_matches(dep: &Rule, have: &str, t: &Target) -> Option<bool> {
         // NeoForge 1.21.1 loads 1.21 mods.
         (LoaderKind::NeoForge, "1.21.1", "minecraft") => &["1.21"],
         (LoaderKind::NeoForge, "1.21.1", "neoforge") => &["21.0.166"],
+        (LoaderKind::NeoForge, "1.21.8", "minecraft") => &["1.21.7"],
+        (LoaderKind::NeoForge, "1.21.8", "neoforge") => &["21.7.26-beta"],
+        // The first versions for 1.16.4 only had the ones of 1.16.3.
+        (LoaderKind::Forge, "1.16.4", "minecraft") => &["1.16.3"],
+        (LoaderKind::Forge, "1.16.4", "forge") => &["34.1.42"],
+        (LoaderKind::Forge, "1.16.5", "minecraft") => &["1.16.3", "1.16.4"],
+        (LoaderKind::Forge, "1.16.5", "forge") => &["34.1.42", "35.1.37"],
         (LoaderKind::Forge, "1.19.2", "minecraft") => &["1.19.1"],
         (LoaderKind::Forge, "1.19.2", "forge") => &["42.0.9"],
         (LoaderKind::Forge, "1.20.1", "forge") => &["47.1.79"],
@@ -1260,7 +1380,7 @@ struct Counted<'a> {
     /// Files in `loaded` made for another game or loader version.
     off_platform: Vec<&'a str>,
     /// Ids present (with those they provide) and who provides them: what satisfies a dependency. It
-    /// does not include the `off_platform` ones.
+    /// does not include the `off_platform` ones, unless all they need is a newer loader.
     present: BTreeMap<&'a str, Vec<(&'a str, &'a ModMeta)>>,
 }
 
@@ -1410,19 +1530,26 @@ fn count_mods<'a>(
     loaded.retain(|m| !losers.contains(&m.file));
     // A mod for another game or loader version does not load: only that is warned about, without
     // drawing more conclusions from its depends or breaks.
-    let off_platform: Vec<&str> = loaded
-        .iter()
-        .filter(|m| {
-            m.depends.iter().any(|d| {
-                matches!(platform_version(&d.id, t), Some(Some(have)) if platform_matches(d, have, t) == Some(false))
-            })
-        })
-        .map(|m| m.file.as_str())
-        .collect();
+    let mut off_platform: Vec<&str> = Vec::new();
+    // Those that a newer loader would not load either. The rest count for the mods that need them.
+    let mut never_loads: Vec<&str> = Vec::new();
+    for m in &loaded {
+        for d in &m.depends {
+            let Some(Some(have)) = platform_version(&d.id, t) else {
+                continue;
+            };
+            if platform_matches(d, have, t) == Some(false) {
+                off_platform.push(&m.file);
+                if !signatures::loader_is_old(&d.id, &d.expected(), have) {
+                    never_loads.push(&m.file);
+                }
+            }
+        }
+    }
     let mut present: BTreeMap<&str, Vec<(&str, &ModMeta)>> = BTreeMap::new();
     for m in loaded
         .iter()
-        .filter(|m| !off_platform.contains(&m.file.as_str()))
+        .filter(|m| !never_loads.contains(&m.file.as_str()))
     {
         present
             .entry(m.id.as_str())
@@ -1620,9 +1747,22 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
                 let Some(providers) = present.get(rule.id.as_str()) else {
                     continue;
                 };
-                let Some((have, other)) = providers
-                    .iter()
-                    .find(|(v, o)| o.file != m.file && rule.matches(v) == Some(true))
+                let clashes = |v: &str| rule.matches(v) == Some(true);
+                let mut candidates: Vec<_> = providers.iter().collect();
+                // The game only loads one copy: with one that goes with this mod, that can be it.
+                if t.loader != LoaderKind::Quilt {
+                    // Forge and NeoForge take the one in `mods/`, whatever is nested.
+                    let in_mods = |(v, o): &(&str, &ModMeta)| o.id == rule.id && o.version == *v;
+                    if t.loader != LoaderKind::Fabric && providers.iter().any(in_mods) {
+                        candidates.retain(|p| in_mods(p));
+                    }
+                    if !candidates.iter().all(|(v, _)| clashes(v)) {
+                        continue;
+                    }
+                }
+                let Some((have, other)) = candidates
+                    .into_iter()
+                    .find(|(v, o)| o.file != m.file && clashes(v))
                 else {
                     continue;
                 };

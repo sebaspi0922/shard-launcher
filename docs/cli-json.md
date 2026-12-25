@@ -622,7 +622,11 @@ the instance's Minecraft version and loader before launching: missing
 dependencies, versions that do not fit, `breaks`/`incompatible`, duplicates,
 mods for another loader and damaged jars. Forge before 1.13 does not read
 `mods.toml`, so there it only counts in a jar whose `@Mod` classes are all for
-Forge 1.13 or later. Two kinds of fix use the network:
+Forge 1.13 or later. A jar that Forge (since 1.15) or NeoForge (up to 1.21.8)
+starts as a transformation service, and a mod that only needs a newer loader,
+count as installed for the others. If a mod is there several times, nested or
+not, a `breaks` only counts if it rejects the copy that the loader takes. Two
+kinds of fix use the network:
 
 - `{"type": "install_dependency", "mod_id": "fabric-screen-api-v1"}`: looks up
   on Modrinth the project with that id (with aliases: the Fabric API modules
