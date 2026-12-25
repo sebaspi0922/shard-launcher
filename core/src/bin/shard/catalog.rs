@@ -1208,6 +1208,41 @@ mod tests {
         }
     }
 
+    /// `docs/cli-json.md` names every command that asks for `confirm` and every one left out.
+    #[test]
+    fn the_docs_list_what_asks_for_confirm_and_what_is_left_out() {
+        let doc = include_str!("../../../../docs/cli-json.md");
+        let (_, section) = doc
+            .split_once("\n### `find_command` and `run_command`\n")
+            .unwrap();
+        let (section, _) = section.split_once("\nPending: ").unwrap();
+        let section = section.split_whitespace().collect::<Vec<_>>().join(" ");
+        let named = |path: &str| {
+            let group = path.split(' ').next().unwrap();
+            section.contains(&format!("`{path}")) || section.contains(&format!("`{group} *`"))
+        };
+        let mut missing: Vec<String> = TABLE
+            .iter()
+            .filter(|e| match e.cover {
+                Cover::Run {
+                    access, confirm, ..
+                } => matches!(access, Access::Destructive) || confirm.is_some(),
+                Cover::Excluded(_) => true,
+                Cover::Tool(_) | Cover::Pending(_) => false,
+            })
+            .map(|e| e.path)
+            .chain(ARG_RULES.iter().map(|r| r.path))
+            .filter(|path| !named(path))
+            .map(str::to_owned)
+            .collect();
+        for (path, arg, _) in EXCLUDED_ARGS {
+            if !named(path) || !section.contains(&format!("--{arg}")) {
+                missing.push(format!("{path} --{arg}"));
+            }
+        }
+        assert!(missing.is_empty(), "not in docs/cli-json.md: {missing:?}");
+    }
+
     /// A new command that nobody decided makes the test above fail.
     #[test]
     fn una_orden_nueva_sin_decidir_se_detecta() {
