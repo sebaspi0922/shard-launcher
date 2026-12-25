@@ -115,6 +115,7 @@ The CLI prints them (progress bar with `indicatif`, logs in the terminal). The a
 - Microsoft refresh token: in the OS keyring (Secret Service, Credential Manager, Keychain), service `<app-id>.msa`, user = UUID of the Minecraft account.
 - Minecraft access token: in memory. Optionally in the keyring with its expiry, so as not to redo the chain at every startup.
 - CurseForge key: in the keyring, service `<app-id>.curseforge`.
+- Windows takes 2560 bytes per entry, in UTF-16, and a Microsoft session is longer. There, a secret that does not fit is saved in parts (`<user>.a0`, `<user>.a1`… or `<user>.b0`…), and its own entry says which group is the good one and the SHA-256 of the whole secret. A save writes the other group and changes that entry at the end, so one that is cut leaves the previous session.
 - If there is no keyring (e.g. a session without Secret Service): a clear error and an explicit option to save to a file with `0600` permissions, off by default.
 - Tokens are never written to logs; the launch command that is logged masks `--accessToken`.
 

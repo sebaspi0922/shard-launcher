@@ -562,3 +562,5 @@ impl Core {
 mod props;
 #[cfg(test)]
 mod two_processes;
+#[cfg(test)]
+mod windows_limit;

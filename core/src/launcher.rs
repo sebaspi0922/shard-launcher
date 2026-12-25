@@ -206,12 +206,23 @@ impl Core {
         value: String,
     ) -> Result<()> {
         let store = self.inner.secrets.clone();
-        blocking(move || store.set(&service, &user, &value)).await
+        // A long secret is several entries on Windows, and two saves at once would spoil it.
+        let turn = self.save_turn("secrets").await;
+        blocking(move || {
+            let _turn = turn;
+            store.set(&service, &user, &value)
+        })
+        .await
     }
 
     pub(crate) async fn secret_delete(&self, service: String, user: String) -> Result<()> {
         let store = self.inner.secrets.clone();
-        blocking(move || store.delete(&service, &user)).await
+        let turn = self.save_turn("secrets").await;
+        blocking(move || {
+            let _turn = turn;
+            store.delete(&service, &user)
+        })
+        .await
     }
 }
 
