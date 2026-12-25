@@ -386,6 +386,10 @@ class Player(marathon.Marathon):
                     clicks[name], clicks["at"] = clicks.get(name, 0) + 1, now
                     # The same words are in the list of worlds and in the page that creates it.
                     asked = now
+            elif create:
+                # Still in the page that creates it after six clicks: nobody has asked for anything yet.
+                if still > 30:
+                    return "lab_lost"
             elif single and not asked and clicks.get(name, 0) < 5:
                 if still > 3 and now - clicks.get("at", 0) > 8 and self.tap(game, s, single):
                     clicks[name], clicks["at"] = clicks.get(name, 0) + 1, now

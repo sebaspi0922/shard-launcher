@@ -1,5 +1,5 @@
 {
- "parallel": 2,
+ "parallel": 8,
  "runs": [
   {
    "tag": "trial4",
@@ -10,12 +10,14 @@
    "os": [
     "linux"
    ],
-   "per_job": 4,
+   "per_job": 1,
    "packs": [
-    "adrenaline",
-    "better-mc-forge-bmc4",
+    "rapid_optimization",
+    "legacy-minecraft",
+    "modpack-better-pvp",
+    "ba-plus",
     "the-pixelmon-modpack",
-    "create_plus"
+    "adrenaline"
    ]
   },
   {
@@ -24,11 +26,12 @@
    "os": [
     "windows"
    ],
-   "per_job": 3,
+   "per_job": 2,
    "packs": [
     "fabulously-optimized",
     "fresh-smooth",
-    "rapid_optimization"
+    "rapid_optimization",
+    "create_plus"
    ]
   }
  ]
