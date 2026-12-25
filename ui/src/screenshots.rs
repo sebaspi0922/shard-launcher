@@ -513,6 +513,8 @@ impl Screenshots {
         }
         if let Err(f) = result {
             self.detail.controller().toast(&f.message, true);
+            // Its file may be gone (deleted in the file manager).
+            self.load();
             return;
         }
         let Some(ui) = self.ui.upgrade() else { return };

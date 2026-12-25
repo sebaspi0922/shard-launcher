@@ -77,6 +77,56 @@ fn png(path: &Path, w: u32, h: u32) {
         .unwrap();
 }
 
+/// A world whose folder was deleted in the file manager: deleting it in Shard takes it off the
+/// list.
+fn deleting_a_world_that_is_gone_takes_it_off_the_list(
+    ui: &MainWindow,
+    game: &Path,
+    worlds: &Worlds,
+) {
+    let world = game.join("saves/Suelto");
+    std::fs::create_dir_all(&world).unwrap();
+    std::fs::write(world.join("level.dat"), level_dat("Suelto")).unwrap();
+    let count = |w: &slint::Weak<MainWindow>, n: usize| {
+        w.unwrap().global::<WorldsState>().get_items().row_count() == n
+    };
+    worlds.load();
+    let w = ui.as_weak();
+    wait("the world", move || count(&w, 1));
+    std::fs::remove_dir_all(&world).unwrap();
+    ui.global::<WorldsState>().invoke_delete();
+    let w = ui.as_weak();
+    wait_hasta("the list without the world that is gone", 5, move || {
+        count(&w, 0)
+    });
+}
+
+/// The same with a screenshot.
+fn deleting_a_screenshot_that_is_gone_takes_it_off_the_list(
+    ui: &MainWindow,
+    game: &Path,
+    shots: &Screenshots,
+) {
+    let file = game.join("screenshots/suelta.png");
+    png(&file, 64, 36);
+    let count = |w: &slint::Weak<MainWindow>, n: usize| {
+        let ui = w.unwrap();
+        ui.global::<ScreenshotsState>().get_items().row_count() == n
+    };
+    shots.load();
+    let w = ui.as_weak();
+    wait("the screenshot", move || count(&w, 1));
+    shots.view(0);
+    std::fs::remove_file(&file).unwrap();
+    ui.global::<ScreenshotsState>().invoke_delete();
+    let w = ui.as_weak();
+    wait_hasta(
+        "the list without the screenshot that is gone",
+        5,
+        move || count(&w, 0),
+    );
+}
+
 #[test]
 fn mundos_y_capturas_con_el_nucleo_real() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -125,13 +175,13 @@ fn mundos_y_capturas_con_el_nucleo_real() {
     let ctl = Controller::new(&ui, "es", Box::new(now), Box::new(NoActions));
     ctl.set_instances(fixtures::sample_instances());
     let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(CoreInstance(backend.clone())));
-    let _worlds = Worlds::new(
+    let worlds = Worlds::new(
         &ui,
         &detail,
         Box::new(CoreWorlds(backend.clone())),
         Box::new(now),
     );
-    let _shots = Screenshots::new(
+    let shots = Screenshots::new(
         &ui,
         &detail,
         Box::new(CoreScreenshots(backend.clone())),
@@ -314,4 +364,8 @@ fn mundos_y_capturas_con_el_nucleo_real() {
         st.get_items().row_count() == 0 && !st.get_viewer_open()
     });
     assert!(!game.join("screenshots/uno.png").exists());
+
+    deleting_a_screenshot_that_is_gone_takes_it_off_the_list(&ui, &game, &shots);
+    detail.select_tab(InstanceTab::Worlds);
+    deleting_a_world_that_is_gone_takes_it_off_the_list(&ui, &game, &worlds);
 }
