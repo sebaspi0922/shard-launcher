@@ -212,6 +212,8 @@ it.
 `import roxy` brings what it can and then fails with the first error if
 something did not come in. With `--json`, the `warnings` of the error say what
 was left out and why, and which instances did come in (`imported: …`).
+`backup run-scheduler` does the same when a backup fails: the `warnings` say how
+each instance went.
 Only one import at a time works in a data folder: the second one fails with
 `import_running` (7).
 
