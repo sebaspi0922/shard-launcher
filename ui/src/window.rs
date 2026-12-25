@@ -56,6 +56,13 @@ pub fn apply_window_event(
     }
 }
 
+/// The person comes back to the window: meanwhile the hours have passed and a terminal may have
+/// changed the active account.
+pub fn came_back() {
+    crate::backend::post(|c| c.refresh());
+    crate::accounts::post(|a| a.reload());
+}
+
 /// X11: takes over the change of the system scale, which winit 0.30 and Slint 1.19 turn into a
 /// panic or into a window that grows on its own (see [`scale_changed`]). `false`: not for here.
 fn x11_scale(window: &slint::Window, ev: &slint::winit_030::winit::event::WindowEvent) -> bool {
@@ -219,6 +226,7 @@ impl Shell {
             }
             if matches!(ev, Ev::Focused(true)) {
                 crate::fit::focused(w);
+                came_back();
             }
             if let Some(a) = a.upgrade() {
                 apply_window_event(&a, ev, || w.with_winit_window(|w| w.has_focus()));
