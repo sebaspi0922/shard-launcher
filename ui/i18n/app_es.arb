@@ -660,7 +660,7 @@
       }
     }
   },
-  "contentUpdatedSome": "{ok} actualizados, {failed} con error",
+  "contentUpdatedSome": "{ok, plural, =1{1 actualizado} other{{ok} actualizados}}, {failed} con error",
   "@contentUpdatedSome": {
     "placeholders": {
       "ok": {

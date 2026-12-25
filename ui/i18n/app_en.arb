@@ -328,7 +328,7 @@
   "contentUpdateTo": "Update to {version}",
   "contentUpdated": "{name} updated to {version}",
   "contentUpdatedAll": "{count, plural, =1{1 file updated} other{{count} files updated}}",
-  "contentUpdatedSome": "{ok} updated, {failed} failed",
+  "contentUpdatedSome": "{ok, plural, =1{1 updated} other{{ok} updated}}, {failed} failed",
   "contentIdentified": "Identified: {found}. Not recognized: {missing}.",
   "contentRemoveTitle": "Remove “{name}”?",
   "contentRemoveBody": "The file is deleted from the instance.",
