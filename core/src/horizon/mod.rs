@@ -370,7 +370,10 @@ impl Core {
         }
         if dry_run {
             let info = if meta.is_dir() {
-                Some(self.probe_horizon(path).await?)
+                // As the real import finds it: with a root folder or not, and by its full path
+                // (its programs run in another folder).
+                let full = std::path::absolute(path).map_err(|e| Error::io(path, e))?;
+                Some(self.probe_horizon(&build_root(&full).await?).await?)
             } else {
                 None
             };
