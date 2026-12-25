@@ -361,9 +361,13 @@ impl Content {
                     .await?
             }
             Source::CurseForge => {
-                self.curseforge
-                    .project_versions(project, mc, &loaders)
-                    .await?
+                // Its files are only listed by the numeric id.
+                let id = if project.bytes().all(|b| b.is_ascii_digit()) {
+                    project.to_owned()
+                } else {
+                    self.curseforge.project(project).await?.id
+                };
+                self.curseforge.project_versions(&id, mc, &loaders).await?
             }
             Source::Horizon => unreachable!("handled above"),
         };
