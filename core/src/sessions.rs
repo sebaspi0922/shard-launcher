@@ -16,7 +16,7 @@ use crate::bedrock::host::Host;
 use crate::bedrock::{EngineId, bol, engine_of, installed};
 use crate::file_lock::{Busy, take_turn};
 use crate::fsutil::{blocking, mtime_secs, now_secs, read_json, write_json};
-use crate::instance::Instance;
+use crate::instance::{GameVersion, Instance};
 use crate::launch::{ask_to_close, kill_group};
 use crate::launcher::Core;
 use crate::{Error, Result};
@@ -55,6 +55,10 @@ pub struct LaunchRecord {
     /// launched it does not report the signal as a failure, and nobody sends it a second one.
     #[serde(default)]
     pub stop_requested: bool,
+    /// The Minecraft and the loader it was launched with. The records from before this field do
+    /// not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game: Option<GameVersion>,
     /// How it ended, if whoever launched it saw it and Shard did not ask it to close. Without a
     /// crash report it is all the doctor has to know that the game did not close normally.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -984,6 +988,7 @@ pub(crate) mod tests {
             running: true,
             ended_at: None,
             stop_requested: false,
+            game: None,
             ending: None,
         }
     }
@@ -1674,6 +1679,7 @@ pub(crate) mod tests {
             running: false,
             ended_at: Some(started + 50),
             stop_requested: false,
+            game: None,
             ending: None,
         };
         core.write_launch_record(&cerrada, &terminada)
@@ -2244,7 +2250,7 @@ pub(crate) mod tests {
                 let core = core(dir.path()).await;
                 let id = nueva_instancia(&core, "X").await;
                 core.update_instance(&id, |i| i.playtime_seconds = antes).await.unwrap();
-                let registro = LaunchRecord { started_at: started, pid: None, running, ended_at: ended, stop_requested: false, ending: None };
+                let registro = LaunchRecord { started_at: started, pid: None, running, ended_at: ended, stop_requested: false, game: None, ending: None };
                 core.write_launch_record(&id, &registro).await.unwrap();
                 if log >= 0 {
                     log_con_mtime(&core, &id, log);
