@@ -107,6 +107,57 @@ async fn an_instance_goes_to_the_trash_and_back_between_two_disks() {
     }
 }
 
+/// With the disk of `instances/` unplugged there is no way to know what is in it: it is an error,
+/// not a list without instances. They are there again when the disk is.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_unplugged_instances_disk_is_not_an_empty_list() {
+    let (dir, disk) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mounted, away) = (disk.path().join("mounted"), disk.path().join("away"));
+    std::fs::create_dir(&mounted).unwrap();
+    std::os::unix::fs::symlink(&mounted, dir.path().join("instances")).unwrap();
+    let id = instance(&core(dir.path()).await, "Survival").await;
+
+    std::fs::rename(&mounted, &away).unwrap();
+    // Opening does not fail for it: the app has to be able to say so.
+    let core = core(dir.path()).await;
+    let listed = core.list_instances().await;
+    assert!(listed.is_err(), "{listed:?}");
+
+    std::fs::rename(&away, &mounted).unwrap();
+    assert_eq!(core.list_instances().await.unwrap()[0].id, id);
+}
+
+/// The same with `backups/` and the trash. An instance deleted meanwhile would leave its backups for
+/// the next one with its name.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_unplugged_backups_or_trash_disk_is_told() {
+    let (dir, disk) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let core = core(dir.path()).await;
+    let id = with_world(&core).await;
+    let unplug = |link: std::path::PathBuf| {
+        let mounted = disk.path().join(link.file_name().unwrap());
+        let _ = std::fs::rename(&link, &mounted);
+        std::os::unix::fs::symlink(&mounted, &link).unwrap();
+        let away = mounted.with_extension("away");
+        std::fs::rename(&mounted, &away).unwrap();
+        move || std::fs::rename(&away, &mounted).unwrap()
+    };
+
+    let plug = unplug(core.paths().backups_dir());
+    core.delete_instance(&id).await.unwrap_err();
+    assert_eq!(core.list_instances().await.unwrap()[0].id, id);
+    plug();
+    let trashed = core.delete_instance(&id).await.unwrap();
+
+    let plug = unplug(core.paths().trash_dir());
+    core.list_trash().await.unwrap_err();
+    plug();
+    let listed = core.list_trash().await.unwrap();
+    assert_eq!(listed[0].trash_id, trashed.trash_id);
+}
+
 /// The copies on a single disk, for the systems where the test cannot use two.
 #[tokio::test]
 async fn the_copy_is_the_same_as_a_move() {
@@ -214,4 +265,32 @@ async fn a_copy_that_was_cut_is_swept_from_the_trash() {
     core.purge_stale_imports(now_secs() + IMPORT_STAGING_MAX_SECS + 60)
         .await;
     assert_eq!(names(trash), [""; 0]);
+}
+
+/// The disk of an instance goes away while something is written in it: its link is not a folder that
+/// was created again. On Windows, a junction, which needs no permission.
+#[tokio::test]
+async fn a_link_to_a_disk_that_is_away_is_not_removed() {
+    let (dir, disk) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let core = core(dir.path()).await;
+    let id = instance(&core, "Survival").await;
+    let link = core.instance_dir(&id).unwrap();
+    let (mounted, away) = (disk.path().join("mounted"), disk.path().join("away"));
+    std::fs::rename(&link, &mounted).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&mounted, &link).unwrap();
+    #[cfg(windows)]
+    {
+        let out = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            // `cmd` takes a `/` in a path for an option.
+            .args([&link, &mounted].map(|p| p.components().collect::<std::path::PathBuf>()))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    std::fs::rename(&mounted, &away).unwrap();
+    core.forget_recreated(&id).await;
+    std::fs::rename(&away, &mounted).unwrap();
+    assert_eq!(core.list_instances().await.unwrap()[0].id, id);
 }

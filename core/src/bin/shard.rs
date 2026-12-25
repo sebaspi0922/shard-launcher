@@ -2699,6 +2699,11 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
                 )));
             }
             let apply = parse_instance_setting(key, &value)?;
+            let mc = value.trim();
+            let other_mc = matches!(key, InstanceKey::Mc) && mc != i.game.mc;
+            if other_mc && i.game.loader.edition() == Edition::Java {
+                check_mc_version(core, out, mc).await?;
+            }
             let i = core.update_instance(&i.id, apply).await?;
             out.value(&i, || println!("Saved."));
         }
@@ -3818,7 +3823,15 @@ fn parse_instance_setting(key: InstanceKey, value: &str) -> Result<InstanceApply
             Box::new(move |i| i.window.fullscreen = b)
         }
         InstanceKey::JavaPath => {
-            let p = (!default).then(|| PathBuf::from(&v));
+            // From the current folder, not from the game's, where it runs. A bare name is looked for
+            // in the PATH.
+            let p = match PathBuf::from(&v) {
+                _ if default => None,
+                p if p.components().count() > 1 => {
+                    Some(std::path::absolute(&p).map_err(|_| bad("java-path"))?)
+                }
+                p => Some(p),
+            };
             Box::new(move |i| i.java.path = p)
         }
         InstanceKey::DevConsole => {
@@ -4343,7 +4356,7 @@ async fn servers(core: &Core, out: &Out, cmd: ServersCmd, offline: bool) -> Resu
     Ok(())
 }
 
-/// Exact id, unique id prefix or unique name (case-insensitive).
+/// Exact id, unique name (case-insensitive) or unique id prefix.
 fn find_server<'a>(list: &'a [Server], query: &str) -> Result<&'a Server> {
     // With an empty query every id is a "prefix": the only server would be picked by itself.
     if query.trim().is_empty() {
@@ -4354,17 +4367,16 @@ fn find_server<'a>(list: &'a [Server], query: &str) -> Result<&'a Server> {
     if let Some(s) = list.iter().find(|s| s.id == query) {
         return Ok(s);
     }
-    let by_prefix: Vec<_> = list.iter().filter(|s| s.id.starts_with(query)).collect();
-    if let [one] = by_prefix.as_slice() {
-        return Ok(one);
-    }
-    let by_name: Vec<_> = list
+    let mut found: Vec<_> = list
         .iter()
         .filter(|s| s.name.eq_ignore_ascii_case(query))
         .collect();
-    match by_name.as_slice() {
+    if found.is_empty() {
+        found = list.iter().filter(|s| s.id.starts_with(query)).collect();
+    }
+    match found.as_slice() {
         [one] => Ok(one),
-        [] if by_prefix.is_empty() => Err(Error::InvalidInput(format!(
+        [] => Err(Error::InvalidInput(format!(
             "server {query} does not exist"
         ))),
         _ => Err(Error::InvalidInput(format!(
