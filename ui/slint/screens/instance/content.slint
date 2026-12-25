@@ -317,7 +317,7 @@ component RowView inherits ListCell {
         toggle-ring := Switch {
             checked <=> root.enabled;
             quiet: true;
-            label: root.item.enabled ? @tr("contentDisable") : @tr("contentEnable");
+            label: root.item.name;
             accessible-id: "content-switch";
             y: (parent.height - self.height) / 2;
             toggled(v) => { InstContentState.set-enabled(root.item.key, v); }

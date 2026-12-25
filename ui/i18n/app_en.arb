@@ -314,8 +314,6 @@
   "contentNotChecked": "These files aren’t checked for updates",
   "contentUpdatesFailed": "Couldn’t check for updates",
   "contentFilterHint": "Filter…",
-  "contentEnable": "Enable",
-  "contentDisable": "Disable",
   "contentDisabled": "Disabled",
   "contentEmptyTitle": "No content yet",
   "contentEmptyBody": "Add mods, resource packs or shaders from Modrinth.",

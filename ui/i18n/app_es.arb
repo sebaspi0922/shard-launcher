@@ -614,8 +614,6 @@
   "contentNotChecked": "No se buscan actualizaciones de estos archivos",
   "contentUpdatesFailed": "No se pudieron buscar actualizaciones",
   "contentFilterHint": "Filtrar…",
-  "contentEnable": "Activar",
-  "contentDisable": "Desactivar",
   "contentDisabled": "Desactivado",
   "contentEmptyTitle": "Sin contenido todavía",
   "contentEmptyBody": "Añade mods, paquetes de recursos o shaders desde Modrinth.",
