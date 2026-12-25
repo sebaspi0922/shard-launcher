@@ -2227,20 +2227,41 @@ fn a_waiting_notice_does_not_cover_what_came_later() {
     assert!(shown >= 4, "on screen {shown} half seconds");
 }
 
-/// Of two notices that wait, the one that says that something is missing is not lost.
-fn two_notices_that_wait_are_both_read() {
+/// Several installs fail together: each failure is shown at once, and the ones that it covered
+/// before they could be read come back.
+fn failures_that_come_together_are_all_read() {
+    let a = anadir_a_survival();
+    let id = "survival-amigos";
+    let fails = |project: &str, title: &str, result| {
+        a.content.install_done(&pedido(id, project, title), result);
+        assert!(a.ui.get_toast_shown() && a.ui.get_toast_error());
+        assert!(toast(&a.ui).contains(title), "{}", toast(&a.ui));
+    };
+    fails("lithium", "Lithium", Err(fail()));
+    fails("iris", "Iris", partial());
+    settle();
+    fails("sodium", "Sodium", Err(fail()));
+    assert!(half_seconds_shown(&a, "Lithium") >= 4);
+    assert!(half_seconds_shown(&a, "Iris") >= 4);
+    // Each one is said again only once.
+    settle();
+    assert!(!a.ui.get_toast_shown(), "{}", toast(&a.ui));
+}
+
+/// A failure that has had its time does not come back after the next one.
+fn a_failure_already_read_does_not_come_back() {
     let a = anadir_a_survival();
     let id = "survival-amigos";
     a.content
         .install_done(&pedido(id, "lithium", "Lithium"), Err(fail()));
+    for _ in 0..6 {
+        settle();
+    }
+    assert!(a.ui.get_toast_shown());
     a.content
-        .install_done(&pedido(id, "iris", "Iris"), partial());
-    settle();
-    settle();
-    a.content
-        .install_done(&pedido(id, "sodium", "Sodium"), Ok(Outcome::default()));
-    let shown = half_seconds_shown(&a, "Iris");
-    assert!(shown >= 4, "on screen {shown} half seconds");
+        .install_done(&pedido(id, "sodium", "Sodium"), Err(fail()));
+    assert!(toast(&a.ui).contains("Sodium"));
+    assert_eq!(half_seconds_shown(&a, "Lithium"), 0);
 }
 
 /// An install that left out a dependency is said nowhere else either.
@@ -2255,9 +2276,9 @@ fn an_install_with_something_missing_can_be_read() {
     assert!(shown >= 4, "on screen {shown} half seconds");
 }
 
-/// The project that failed is installed at last: that is said at once, and what was waiting for
-/// its failure to be read comes after.
-fn a_new_try_that_ends_well_does_not_lose_a_waiting_notice() {
+/// The project that failed is installed at last: that waits for the failure of another one to be
+/// read, and what its first try said does not come back.
+fn a_new_try_that_ends_well_replaces_its_failure() {
     let a = anadir_a_survival();
     let id = "survival-amigos";
     let lithium = pedido(id, "lithium", "Lithium");
@@ -2266,21 +2287,25 @@ fn a_new_try_that_ends_well_does_not_lose_a_waiting_notice() {
         .install_done(&pedido(id, "iris", "Iris"), partial());
     settle();
     a.content.install_done(&lithium, Ok(Outcome::default()));
+    assert!(toast(&a.ui).contains("Iris") && a.ui.get_toast_error());
+    while toast(&a.ui).contains("Iris") {
+        settle();
+    }
     assert!(toast(&a.ui).contains("Lithium") && !a.ui.get_toast_error());
-    let shown = half_seconds_shown(&a, "Iris");
-    assert!(shown >= 4, "on screen {shown} half seconds");
+    assert!(half_seconds_shown(&a, "Lithium") >= 4);
+    assert!(!a.ui.get_toast_shown());
 }
 
-/// Two installs fail at once and the second is tried again: while it downloads, the notice of its
+/// Two installs fail at once and the first is tried again: while it downloads, the notice of its
 /// first try does not come up.
 fn a_new_try_drops_the_waiting_notice_of_the_one_before() {
     for from_page in [false, true] {
         let a = anadir_a_survival();
         let id = "survival-amigos";
         a.content
-            .install_done(&pedido(id, "lithium", "Lithium"), Err(fail()));
-        a.content
             .install_done(&pedido(id, "sodium", "Sodium"), Err(fail()));
+        a.content
+            .install_done(&pedido(id, "lithium", "Lithium"), Err(fail()));
         settle();
         if from_page {
             a.content.open_sheet("sodium");
@@ -2306,9 +2331,10 @@ fn a_failure_does_not_lose_a_good_notice_that_waits() {
     settle();
     a.content
         .install_done(&pedido(id, "iris", "Iris"), Err(fail()));
+    assert!(toast(&a.ui).contains("Iris"), "a failure is said at once");
+    assert!(half_seconds_shown(&a, "Iris") >= 4);
     let shown = half_seconds_shown(&a, "Sodium");
     assert!(shown >= 4, "on screen {shown} half seconds");
-    assert!(half_seconds_shown(&a, "Iris") >= 4);
 }
 
 #[test]
@@ -2361,9 +2387,10 @@ fn contenido_y_servidores() {
     a_failed_install_can_be_read_when_another_one_ends();
     a_mod_page_without_instances_does_not_ask_to_choose_one();
     a_waiting_notice_does_not_cover_what_came_later();
-    two_notices_that_wait_are_both_read();
+    failures_that_come_together_are_all_read();
+    a_failure_already_read_does_not_come_back();
     an_install_with_something_missing_can_be_read();
-    a_new_try_that_ends_well_does_not_lose_a_waiting_notice();
+    a_new_try_that_ends_well_replaces_its_failure();
     a_failure_does_not_lose_a_good_notice_that_waits();
     a_new_try_drops_the_waiting_notice_of_the_one_before();
 }
