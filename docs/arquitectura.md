@@ -15,7 +15,7 @@ Basis: inventory of phase 1 and D1 (Rust + Flutter). This document fixes what is
 - Real multiplatform: library and natives rules for linux/windows/osx and x86_64/aarch64; the original only knew linux x86_64.
 - Downloads with retries and backoff, cache of the JSON files (manifest, version, loaders) and offline mode when everything is installed.
 - Version JSON stored on disk in the standard layout `versions/<id>/<id>.json` (the original asked for it at every startup). The `inheritsFrom` merge is done on load.
-- Java from Adoptium or, if it fails, from Azul or Amazon Corretto, verified with the SHA-256 that each one publishes.
+- Java from Azul or, if it fails, from Amazon Corretto or Adoptium, verified with the SHA-256 that each one publishes.
 - Resolution applied (`--width/--height`), which the original stored but did not use.
 - Several games at once (optional by setting).
 - Launcher metadata outside the `gameDir` and backups outside the instance.
@@ -54,7 +54,7 @@ Dependency rule: `core` knows nothing about Flutter or frb. `app/rust` depends o
 | `auth` | `msa` (SISU login with `minecraft-auth`, device code), `xbox` (XErr messages), `mc` (profile, skins, capes), `offline` (UUID v3 `OfflinePlayer:<nombre>`), `yggdrasil` (Shard accounts); `accounts` stores the public accounts in JSON and the secrets in the keyring |
 | `meta` | Mojang manifest, version JSON, `inheritsFrom` and merge, rules (`os`, `arch`, `features`), assets index |
 | `loader` | `fabric`, `quilt` (JSON profile from meta), `forge`/`neoforge` (official installer `--installClient`, see D6) |
-| `java` | Detection (override, managed, PATH, typical paths per OS), installation from Adoptium and, if it fails or lacks that version, from Azul and then Amazon Corretto (`java/sources.rs`), always with checksum, selection by major (a newer one is fine for vanilla; with a loader, the exact one) |
+| `java` | Detection (override, managed, PATH, typical paths per OS), installation from Azul and, if it fails or lacks that version, from Amazon Corretto and then Adoptium (`java/sources.rs`), always with checksum, selection by major (a newer one is fine for vanilla; with a loader, the exact one) |
 | `instance` | Model, CRUD, 30-day trash, version change, icon, playtime |
 | `launch` | Launch plan (pending downloads), natives, classpath, argument substitution, quickPlay/`--server`, resolution, process, logs, crash, exit |
 | `logs` | Strips ANSI, crash report path, tail of `latest.log`/crash report |
