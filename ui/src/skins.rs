@@ -466,6 +466,15 @@ impl Skins {
                 s.set_account(a.cloned(), chip);
             }
         });
+        // The error and the names of the capes are written here: they follow the language.
+        let (weak, painted) = (Rc::downgrade(&me), RefCell::new(me.lang()));
+        me.shell.on_refresh(move |_| {
+            if let Some(s) = weak.upgrade()
+                && painted.replace(s.lang()) != s.lang()
+            {
+                s.refresh();
+            }
+        });
         me
     }
 
@@ -861,7 +870,7 @@ impl Skins {
             ProfileLoad::Loading => st.set_state(LoadState::Loading),
             ProfileLoad::Ready(_) => st.set_state(LoadState::Ready),
             ProfileLoad::Failed(f) => {
-                st.set_error_message(f.message.as_str().into());
+                st.set_error_message(f.text(&lang).into());
                 st.set_error_detail(f.detail.as_str().into());
                 st.set_state(LoadState::Failed);
             }
