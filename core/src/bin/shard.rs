@@ -2596,6 +2596,14 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
             value,
         } => {
             let i = core.find_instance(&instance).await?;
+            let bedrock = i.game.loader == LoaderKind::Bedrock;
+            if bedrock && matches!(key, InstanceKey::Loader) {
+                return Err(Error::InvalidInput(format!(
+                    "{} is a Bedrock instance and has no loader to change: create another one \
+                     with `shard instance create`",
+                    i.id
+                )));
+            }
             let apply = parse_instance_setting(key, &value)?;
             let i = core.update_instance(&i.id, apply).await?;
             out.value(&i, || println!("Saved."));
