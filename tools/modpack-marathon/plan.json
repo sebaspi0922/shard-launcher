@@ -1,0 +1,1205 @@
+{
+ "schema": 1,
+ "packs": [
+  {
+   "slug": "optimized-fps",
+   "title": "Optimized fps",
+   "downloads": 772726,
+   "version_id": "ZJ8xzStg",
+   "version_number": "1.0.2",
+   "minecraft": "1.7.10",
+   "loader": "forge",
+   "url": "https://cdn.modrinth.com/data/aOOJ2mte/versions/ZJ8xzStg/Optimized%20fps%201.7.10%201.0.2.mrpack",
+   "sha1": "ce9d495909ffca77d39a313af9ac544841395996",
+   "sha512": "8a95c49c4c089a8caaf6b9b07ac44dbb2d07ed7b66643d17af8acd68e51d9da3dc78f2ddf4c15cd62ecd1bded608c98b22e52d370ce7cae1b59733762ac1333c",
+   "size": 15238,
+   "half": "tuning",
+   "damages": [
+    "dependency_removed",
+    "wrong_version",
+    "other_loader"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "rapid_optimization",
+   "title": "Rapid Optimization",
+   "downloads": 508564,
+   "version_id": "8fbfT75J",
+   "version_number": "7.10An.2.1.1",
+   "minecraft": "1.7.10",
+   "loader": "forge",
+   "url": "https://cdn.modrinth.com/data/1q7QX7Ne/versions/8fbfT75J/Rapid%20Optimization%207.10An.2.1.1.mrpack",
+   "sha1": "cfe11aaf883ad0a6f94c9db964c4781cc71a59bf",
+   "sha512": "601003cec9227895b8349aaced6e09f0ad9620d12440e5bbf3e81eb2a7ab522ac5ce879c136925827f2980d33869288302215207e6ac004c35170427bef940bc",
+   "size": 313522,
+   "half": "tuning",
+   "damages": [
+    "known_clash",
+    "cut_config",
+    "low_memory"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "modpack-better-pvp",
+   "title": "Better PvP",
+   "downloads": 269459,
+   "version_id": "8D9varyD",
+   "version_number": "1.0.9",
+   "minecraft": "1.8.9",
+   "loader": "forge",
+   "url": "https://cdn.modrinth.com/data/3W4mv2wu/versions/8D9varyD/Better%20PvP%201.0.9.mrpack",
+   "sha1": "9979bdca1887464f752138b7134409194ff43b98",
+   "sha512": "f2f47f67f00649186bf32a42c6750bda64f02b8586dafb94c419ed305bafaa12a4aff06e0ee3fc6f570dbced616a041fc46449f265d3e310ca3ecd9612d4374b",
+   "size": 521200,
+   "half": "final",
+   "damages": [
+    "wrong_version",
+    "other_loader",
+    "known_clash"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "parasites-reloaded",
+   "title": "Parasites: Reloaded",
+   "downloads": 806611,
+   "version_id": "A3ktvMQw",
+   "version_number": "1.3.0",
+   "minecraft": "1.12.2",
+   "loader": "forge",
+   "url": "https://cdn.modrinth.com/data/ougHSXcz/versions/A3ktvMQw/Parasites%20Reloaded%201.1.0.mrpack",
+   "sha1": "b71d57e1596ba76a795d7421b64cfdd87ff3ab5f",
+   "sha512": "b34b3480b63c0ec4afdfd094b7ce926456d378a8d017fc9dc8f247bf24efdfb76e08ce2f3870d1f5734a83a4922a2a49d11d15cad0712cf40410d02f8f49dd8d",
+   "size": 210704757,
+   "half": "tuning",
+   "damages": [
+    "wrong_version",
+    "other_loader",
+    "known_clash"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "legacy-minecraft",
+   "title": "Re-Console",
+   "downloads": 625049,
+   "version_id": "8L2MIfXS",
+   "version_number": "26.12-evergreen-1.12.2-forge",
+   "minecraft": "1.12.2",
+   "loader": "forge",
+   "url": "https://cdn.modrinth.com/data/g9O0WaGR/versions/8L2MIfXS/Re-Console-Evergreen-1.12.2-forge-26.12-evergreen-1.12.2-forge-mr.mrpack",
+   "sha1": "5ebc41f5142d809813fca876a2cf9eb9ec58fbd2",
+   "sha512": "cec70b65bc33673a0dabc89cd5de6868e245d81064d2bf6782a72a12abd9a0564d482f3503d48a47f67354c8f7848fdff6d57b2e52d2f4657f02e1688b8c6f5b",
+   "size": 2966,
+   "half": "tuning",
+   "damages": [
+    "known_clash",
+    "cut_config",
+    "low_memory"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "optimizationn",
+   "title": "Optimization",
+   "downloads": 514734,
+   "version_id": "PeNSweYu",
+   "version_number": "Celeritas-1.12.2-1.9",
+   "minecraft": "1.12.2",
+   "loader": "forge",
+   "url": "https://cdn.modrinth.com/data/ddF4bxsz/versions/PeNSweYu/Optimization%20Celeritas-1.12.2-1.9.mrpack",
+   "sha1": "8f53f0f2dedb1b5e5f9cb6c0b7cd5f7046f2e20f",
+   "sha512": "6fa18756adaf3ec6a87513ffe2c955905df590971e35c628502756660e2b4bf84fdb14a111789a48470067b42ead20832853489dce62418d137e1354d387fbbc",
+   "size": 1777342,
+   "half": "tuning",
+   "damages": [
+    "damaged_jar",
+    "dependency_removed",
+    "wrong_version"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "superheroes",
+   "title": "SuperHeroes",
+   "downloads": 383425,
+   "version_id": "5pMS8879",
+   "version_number": "1.0.0",
+   "minecraft": "1.12.2",
+   "loader": "forge",
+   "url": "https://cdn.modrinth.com/data/m2PsjPTL/versions/5pMS8879/SuperHeroes%201.0.0.mrpack",
+   "sha1": "d9e618d39340c3e8b8708c93cc8addb654567683",
+   "sha512": "24e6ef68e1aaeb7ad287297448ed5433358a91ea5eefed85574447aeff708dcd3ab9bb527bbc863c3f108fbb4b66b14e6d20bbd72bce99a4e705bf6e46769681",
+   "size": 1242898,
+   "half": "final",
+   "damages": [
+    "dependency_removed",
+    "wrong_version",
+    "other_loader"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "the-pixelmon-modpack",
+   "title": "The Pixelmon Modpack",
+   "downloads": 2493601,
+   "version_id": "MZlIJAcG",
+   "version_number": "9.1.13",
+   "minecraft": "1.16.5",
+   "loader": "forge",
+   "url": "https://cdn.modrinth.com/data/vwgtbO0y/versions/MZlIJAcG/The%20Pixelmon%20Modpack%209.1.13.mrpack",
+   "sha1": "c8d2be8464bfb51e50561500e4bed3574ca8259d",
+   "sha512": "b739adb57fbd3eb7af196b0d00dbe1ca952e3396c170854b52cebdcb08f15d1a62726b78080f908dff984ffd230da5d9267b9bcbabb91a344ad80a9a234f6f41",
+   "size": 9061819,
+   "half": "tuning",
+   "damages": [
+    "cut_config",
+    "low_memory",
+    "wrong_java"
+   ],
+   "windows": true
+  },
+  {
+   "slug": "slimes-adventure",
+   "title": "Slimes Adventure",
+   "downloads": 2142509,
+   "version_id": "K6UP0PbE",
+   "version_number": "6.3",
+   "minecraft": "1.16.5",
+   "loader": "forge",
+   "url": "https://cdn.modrinth.com/data/8yKzGJOG/versions/K6UP0PbE/Slimes%20Adventure%206.3.mrpack",
+   "sha1": "2fdc6e5c019d8f07ce16b14a80f4c434d356ac40",
+   "sha512": "df4c8258563e6f13c09fdd3a2d78ea8d558baf94bb64b2a1d3a65e6bc506d4828388959131ab88d7665e2c72bf24b96272f2bcdb245a9cfbcd85189f423f3fe1",
+   "size": 132056144,
+   "half": "tuning",
+   "damages": [
+    "wrong_version",
+    "other_loader",
+    "known_clash"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "kimetsunoyaiba",
+   "title": "Kimetsu no Yaiba (Demon-Slayer)",
+   "downloads": 416060,
+   "version_id": "wL4TLYB6",
+   "version_number": "1.0.7",
+   "minecraft": "1.16.5",
+   "loader": "forge",
+   "url": "https://cdn.modrinth.com/data/8jHBWQlK/versions/wL4TLYB6/KimetsuNoYaiba%28Demon%20slayer%29-%5B1.0.7%5D.mrpack",
+   "sha1": "d93bf47272929400dfa965debfd6c09363c010be",
+   "sha512": "610ff38be576dd42a43f4bc9847d25c6f98d5d712b5a7e6d27aaecb03192d7b67dfa895ace2931a1ca4093ab854793e693535b4f36746b6bbc252895c881a49d",
+   "size": 20103592,
+   "half": "final",
+   "damages": [
+    "known_clash",
+    "cut_config",
+    "low_memory"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "zombie-invade-100-days",
+   "title": "Zombie Invade 100 Days",
+   "downloads": 15623627,
+   "version_id": "7NwKDGt0",
+   "version_number": "1.2",
+   "minecraft": "1.19.2",
+   "loader": "forge",
+   "url": "https://cdn.modrinth.com/data/l9m9tuPN/versions/7NwKDGt0/Zombie%20Invade%20100%20Days%201.2.mrpack",
+   "sha1": "0befb309bc944a278abf6aed23b26105912779e0",
+   "sha512": "d9ff721653b5067ccc8f999a750be7af2bd8f847a347b48d64d55bf278b9c9f114b3814eb64490121c6571fb1d7b4abac401e6c8d0a011ca3639b7f493410235",
+   "size": 59507527,
+   "half": "final",
+   "damages": [
+    "wrong_java",
+    "damaged_jar",
+    "dependency_removed"
+   ],
+   "windows": true
+  },
+  {
+   "slug": "create_plus",
+   "title": "Create+",
+   "downloads": 1593036,
+   "version_id": "OirSzesD",
+   "version_number": "5.2.1b",
+   "minecraft": "1.19.2",
+   "loader": "forge",
+   "url": "https://cdn.modrinth.com/data/t1tOiUHZ/versions/OirSzesD/Create%2B%205.2.1b.mrpack",
+   "sha1": "597c5313e460ba6839ed4a84056fb2e8f825ad75",
+   "sha512": "7126bf4f65065894441012ae4938b182ab5b9d6aee9e5729cc959186bbe415a9b53b01e1354518f76a871923f429d9776c3901895af9c5482e38f354bbf6e3b5",
+   "size": 27209112,
+   "half": "final",
+   "damages": [
+    "wrong_java",
+    "damaged_jar",
+    "dependency_removed"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "the-horrors-in-the-fog",
+   "title": "the horrors in the fog",
+   "downloads": 864334,
+   "version_id": "e5sVUHuu",
+   "version_number": "1.1.9",
+   "minecraft": "1.19.2",
+   "loader": "forge",
+   "url": "https://cdn.modrinth.com/data/uPkIzDYf/versions/e5sVUHuu/the%20horrors%20in%20the%20fog%20%281.19.2%29%201.1.9.mrpack",
+   "sha1": "0e3b54e60caca4e4e4e719c964c5fab304db520e",
+   "sha512": "e6d9dcdfe86de336f2ea258a32a0f7547cfeb6fc25aff34c775270501d5124b8243817e8e4b9b4855b7d5877a50f55ea024d340026527798ea5e00a0b1acd979",
+   "size": 44787558,
+   "half": "tuning",
+   "damages": [
+    "dependency_removed",
+    "wrong_version",
+    "other_loader"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "dwellers-modpack",
+   "title": "THE DWELLERS",
+   "downloads": 704086,
+   "version_id": "UiogdQAP",
+   "version_number": "5.3",
+   "minecraft": "1.19.2",
+   "loader": "forge",
+   "url": "https://cdn.modrinth.com/data/5rDdTb9b/versions/UiogdQAP/THE%20DWELLERS%205.3.mrpack",
+   "sha1": "3abc506a5a1b8357a369a25e126d21bdbc0edde1",
+   "sha512": "2d09850ef767b542e227d28ae8e0fd6bf3684b8a6693c7f34907313788d1e317263462dffedffe9842cc5e1cb6e815c6afe7575dc064015bf1a9d2386b7e0e45",
+   "size": 30076544,
+   "half": "final",
+   "damages": [
+    "other_loader",
+    "known_clash",
+    "cut_config"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "better-mc-forge-bmc4",
+   "title": "Better MC [FORGE] - BMC4",
+   "downloads": 2381915,
+   "version_id": "bdRIjRgs",
+   "version_number": "v59",
+   "minecraft": "1.20.1",
+   "loader": "forge",
+   "url": "https://cdn.modrinth.com/data/4BV47HRn/versions/bdRIjRgs/Better%20MC%20%5BFORGE%5D%201.20.1%201.20.1%20v59.mrpack",
+   "sha1": "5f7db7a92268b8af9af50d24a5ac7fa5ab91bce4",
+   "sha512": "f6b9fb8c74f80a52acb6e3aa4b44e16dfa9e8d7c311da2f2b5d1cf3abec06f4c709ab045b854700a338283995b91137e9ead82b94630627d095a8bb97be0d077",
+   "size": 90351891,
+   "half": "final",
+   "damages": [
+    "damaged_jar",
+    "dependency_removed",
+    "wrong_version"
+   ],
+   "windows": true
+  },
+  {
+   "slug": "cave-horror-project-modpack",
+   "title": "Cave Horror Project 1",
+   "downloads": 1991792,
+   "version_id": "8jTkhCrM",
+   "version_number": "v3.7-m",
+   "minecraft": "1.20.1",
+   "loader": "forge",
+   "url": "https://cdn.modrinth.com/data/KRCZSt8F/versions/8jTkhCrM/Cave%20Horror%20Project%201%203.7.mrpack",
+   "sha1": "e54eca0c669db2237fabb2e44a1c0db470e904bf",
+   "sha512": "641f6a27959a0c0f18d00225084620a0d079cac6a058c8dfabba08a17dab850fd3c920af2c2eeda7c24b865e67ca1fa831d6cea6da482c518ebbaf06efc645b4",
+   "size": 130483522,
+   "half": "final",
+   "damages": [
+    "damaged_jar",
+    "dependency_removed",
+    "wrong_version"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "cobblemon-neoforge",
+   "title": "Cobblemon Official Modpack [NeoForge]",
+   "downloads": 687525,
+   "version_id": "jW2lDVfJ",
+   "version_number": "1.5.2",
+   "minecraft": "1.20.1",
+   "loader": "forge",
+   "url": "https://cdn.modrinth.com/data/mHMxXbIu/versions/jW2lDVfJ/Cobblemon%20Modpack%20%5BForge%5D%201.5.2.mrpack",
+   "sha1": "32f5e7f5cf4b92862d4835deda102d13a225801b",
+   "sha512": "b986c137b39771c4c1677e657cac298a2fc4bf7d0e702672679729b482b5756df658e06de5e9d22ff407517af8cdc243e93da63c4af0e0b6d3e857a6afd31ee5",
+   "size": 183868367,
+   "half": "final",
+   "damages": [
+    "damaged_jar",
+    "dependency_removed",
+    "wrong_version"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "keo-optimized",
+   "title": "Keo Optimized",
+   "downloads": 563622,
+   "version_id": "cJF9x7p3",
+   "version_number": "2.0.0",
+   "minecraft": "1.20.1",
+   "loader": "forge",
+   "url": "https://cdn.modrinth.com/data/oePruTVg/versions/cJF9x7p3/keo%20optimized%201.20.1.mrpack",
+   "sha1": "94fb4de62609322f3c1e76f5cd31ede3478b3a5f",
+   "sha512": "a8f57b6b19d40f74b60fc54744a5122b21a35c28ddaf62eb24c07fcf3e5cb93b13e149d328239b3fd328b2fb9836c2baf1a745c762b9db73d1f10d33e22cf8ec",
+   "size": 7672478,
+   "half": "final",
+   "damages": [
+    "dependency_removed",
+    "wrong_version",
+    "other_loader"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "prehistoric-world-modpack",
+   "title": "Prehistoric World",
+   "downloads": 493603,
+   "version_id": "x2WkJp01",
+   "version_number": "51.0.0",
+   "minecraft": "1.20.1",
+   "loader": "forge",
+   "url": "https://cdn.modrinth.com/data/tlWx9npV/versions/x2WkJp01/Prehistoric%20World%20-%20MC%201.20.1%20%2051.0.0.mrpack",
+   "sha1": "d0efd1e1736028810a029a77aa47b3b0639ae35a",
+   "sha512": "1914d7e0be598067557d1919902326e1b460bace5b13b613dbc87f13075c11c2dbc870368b815b4022b0af1bf5167f9fe43e4dfbe705332588e8c37460eaf2ba",
+   "size": 396758794,
+   "half": "tuning",
+   "damages": [
+    "wrong_version",
+    "other_loader",
+    "known_clash"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "sodiumplus",
+   "title": "Sodium Plus",
+   "downloads": 3055514,
+   "version_id": "yJwgwqkl",
+   "version_number": "2.2.0",
+   "minecraft": "1.19.4",
+   "loader": "quilt",
+   "url": "https://cdn.modrinth.com/data/ch7UHY2J/versions/yJwgwqkl/Sodium%20Plus-2.2.0.mrpack",
+   "sha1": "5c38573da48d5b23cfd9c13eacd52e21e8581897",
+   "sha512": "7b7da1f0b3ceb4da755c57f03e1843c779d50a64111487b017286437ea3850cc97ca68f4d78a30c6e5e9adceaf63daadb9eabc2eca319abdf0a39354aa736c18",
+   "size": 6136732,
+   "half": "final",
+   "damages": [
+    "cut_config",
+    "low_memory",
+    "wrong_java"
+   ],
+   "windows": true
+  },
+  {
+   "slug": "ukupvp",
+   "title": "uku's pvp modpack",
+   "downloads": 507974,
+   "version_id": "ar2LD8Df",
+   "version_number": "1.2.0+mc1.19.4",
+   "minecraft": "1.19.4",
+   "loader": "quilt",
+   "url": "https://cdn.modrinth.com/data/JR0bkFKa/versions/ar2LD8Df/ukus-pvp-modpack-1.2.0%2Bmc1.19.4.mrpack",
+   "sha1": "ad999c194117f0c27ee8e2c5a6116bdc0b1515dc",
+   "sha512": "d35323bd860536c9ff86f81e2df21224bc34724c4d7c60b8e2facc57a6fd3ccb5e4a294ffebd7ac91cfb22c9dadfca7a0509720d4198b72a35a5f565b5226a49",
+   "size": 1505836,
+   "half": "tuning",
+   "damages": [
+    "damaged_jar",
+    "dependency_removed",
+    "wrong_version"
+   ],
+   "windows": true
+  },
+  {
+   "slug": "adrenaline",
+   "title": "Adrenaline",
+   "downloads": 408740,
+   "version_id": "Wc8mXpuo",
+   "version_number": "26.7.0+mc1.20.1.fabric",
+   "minecraft": "1.20.1",
+   "loader": "quilt",
+   "url": "https://cdn.modrinth.com/data/BYN9yKrV/versions/Wc8mXpuo/Adrenaline-26.7.0%2Bmc1.20.1.fabric.mrpack",
+   "sha1": "da203eb124f0e82a50b690c58af954285d82eda4",
+   "sha512": "072d3cecc70d0f99b2b1be905003e5d98e9917c00594a714c5d49986569855245fba4bbca933f7a26eacd64b9d0e4cf05764ba3bf4d574451a3ab1817d77473e",
+   "size": 7659,
+   "half": "tuning",
+   "damages": [
+    "known_clash",
+    "cut_config",
+    "low_memory"
+   ],
+   "windows": true
+  },
+  {
+   "slug": "better-adventures-plus-plus",
+   "title": "Better Adventures++",
+   "downloads": 282375,
+   "version_id": "JlTDsdZi",
+   "version_number": "1.2.7",
+   "minecraft": "1.20.1",
+   "loader": "quilt",
+   "url": "https://cdn.modrinth.com/data/23niDfW7/versions/JlTDsdZi/Better%20Adventures%2B%2B.mrpack",
+   "sha1": "55212597f01aa3146628c562638da27565ae5e1c",
+   "sha512": "4fc92871e6131c52df708b21536780f3aa52802ac2cf2cbb7f33a9bacc50bced0e9728160bc415b1651c7531df25c5f76fb23bba753880a4df3d31aa7ed20d00",
+   "size": 34572130,
+   "half": "final",
+   "damages": [
+    "low_memory",
+    "wrong_java",
+    "damaged_jar"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "fpsboost",
+   "title": "FPSBOOST",
+   "downloads": 182803,
+   "version_id": "nmAIjpVy",
+   "version_number": "0.2.4",
+   "minecraft": "1.21.4",
+   "loader": "quilt",
+   "url": "https://cdn.modrinth.com/data/IyU3ZIlD/versions/nmAIjpVy/Quilt%20-%201.21.4%20-%200.2.4.mrpack",
+   "sha1": "1fc05f5ce3ceeab7b04013858c7458656ca67bd0",
+   "sha512": "69cddaf89cdeffea8f7ec3376d8f73013a097676f7cb9275c4637070fbbf9887c9e2d187f1365a5a799bc6e080fa239e8b37381756a4ca89a31214f946a1e2ba",
+   "size": 1701799,
+   "half": "final",
+   "damages": [
+    "cut_config",
+    "low_memory",
+    "wrong_java"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "create-oneblock",
+   "title": "Create: OneBlock",
+   "downloads": 197398,
+   "version_id": "b5lbewCD",
+   "version_number": "1.2.1",
+   "minecraft": "1.20.1",
+   "loader": "neoforge",
+   "url": "https://cdn.modrinth.com/data/iWCBmNTX/versions/b5lbewCD/Create%206%3A%20OneBlock%201.2.1.mrpack",
+   "sha1": "d5003a35f26d582e58c34334387ff9ac7b3ddfbf",
+   "sha512": "07ba5d5666b3731cf30b62f4adbced2ec07eeca6e50e34eb77328f8098a8fef5d177bdb20844fd986c3433def4ce6c2b5ab5f105ca4c2680732c2fbdf2355414",
+   "size": 6199,
+   "half": "tuning",
+   "damages": [
+    "known_clash",
+    "cut_config",
+    "low_memory"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "wither-storm-enhanced",
+   "title": "Wither Storm Enhanced",
+   "downloads": 155044,
+   "version_id": "ydsXymRR",
+   "version_number": "1.20.1-v1.2.5",
+   "minecraft": "1.20.1",
+   "loader": "neoforge",
+   "url": "https://cdn.modrinth.com/data/7kO3Tbz7/versions/ydsXymRR/Wither%20Storm%20Enhanced%201.20.1-v1.2.5.mrpack",
+   "sha1": "5d54dbaf0ac06e01caeb516f34ab223dadee2c4a",
+   "sha512": "1c244718f959a4682ba69250782b47ff64bfb9a52392158f806120123d4e6256a5ad3739bdd26ad494eacc10ce0800b8ff165684ad69668c4ec468ca60fe4624",
+   "size": 1073807,
+   "half": "tuning",
+   "damages": [
+    "other_loader",
+    "known_clash",
+    "cut_config"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "fresh-smooth",
+   "title": "Fresh & Smooth",
+   "downloads": 1650973,
+   "version_id": "VaiuEdQN",
+   "version_number": "1.5.0",
+   "minecraft": "1.21.1",
+   "loader": "neoforge",
+   "url": "https://cdn.modrinth.com/data/ICQPO4fX/versions/VaiuEdQN/Fresh%20and%20Smooth%201.21.1%20NeoForge%201.0.0.mrpack",
+   "sha1": "12acb4aac6442a314353f945a88ecbe428183688",
+   "sha512": "ab58c60c821a669d897354d3236cfb5b946430899c59e889b5e6db9ee33d90a9aa09391061f3c9144cafd117699d42f696426a83ac0950d2838a4e46683989b7",
+   "size": 164717784,
+   "half": "tuning",
+   "damages": [
+    "low_memory",
+    "wrong_java",
+    "damaged_jar"
+   ],
+   "windows": true
+  },
+  {
+   "slug": "distant-horizons-iris-shaders",
+   "title": "Distant Horizons & Iris Shaders",
+   "downloads": 896124,
+   "version_id": "K0ADoocA",
+   "version_number": "0.5.0+1.21.1.fabric",
+   "minecraft": "1.21.1",
+   "loader": "neoforge",
+   "url": "https://cdn.modrinth.com/data/yiYYuulE/versions/K0ADoocA/Distant%20Horizons%20%26%20Iris%20Shaders%20Distant%20Horizons%20%26%20Iris%20Shaders%200.5.0%201.21.1%20Fabric.mrpack",
+   "sha1": "350a280eb44de89d877f4d90bf5def3e3fa99f0a",
+   "sha512": "6a25b65b6817bbdb5511fa86938c4f79e4e8585ef536b3cba0e76d3411883384de68503e89dacbaa908fe75fb4657f9446990a3e772a9bebd3c3036613b52459",
+   "size": 111017776,
+   "half": "final",
+   "damages": [
+    "known_clash",
+    "cut_config",
+    "low_memory"
+   ],
+   "windows": true
+  },
+  {
+   "slug": "blockfront-mod-pack",
+   "title": "BlockFront: Guns, War & More",
+   "downloads": 508009,
+   "version_id": "OQn2gBOh",
+   "version_number": "0.9.0.93b",
+   "minecraft": "1.21.1",
+   "loader": "neoforge",
+   "url": "https://cdn.modrinth.com/data/tT6OXNXX/versions/OQn2gBOh/BlockFront%20-%20Official%20Mod%20Pack%200.9.0.93b.mrpack",
+   "sha1": "02848ab3d1a38e8fa875d559054e3517a804a1c8",
+   "sha512": "791a72d3b4298761b043a205f2198f8f91f3d17952239dd89232dd6489c60db1d51bdb99bbcfe2f8b42a2d73fad608ce8aa120d1f6f85029c1f687980761233b",
+   "size": 984,
+   "half": "final",
+   "damages": [
+    "cut_config",
+    "low_memory",
+    "wrong_java"
+   ],
+   "windows": true
+  },
+  {
+   "slug": "fom",
+   "title": "\u547d\u8fd0\u9f7f\u8f6eFOM\u673a\u68b0\u52a8\u529b\u822a\u7a7a\u5b66\u3010Fate's Machinery\u3011",
+   "downloads": 417132,
+   "version_id": "cCYSYq2w",
+   "version_number": "2.57",
+   "minecraft": "1.21.1",
+   "loader": "neoforge",
+   "url": "https://cdn.modrinth.com/data/fom4Ovsz/versions/cCYSYq2w/%E5%91%BD%E8%BF%90%E9%BD%BF%E8%BD%AEFOM%20%E8%88%AA%E7%A9%BA%E5%AD%A6%202.57.mrpack",
+   "sha1": "d24396306befbdc71ebbcc36ee42eddd9148a6c5",
+   "sha512": "0fd4f31f095e72c3331d6dcc9cef60fb72bc3b62b75f14a6ec99bbbcad18528fc09c7fd8d830a2ac00f05741ee699d3886b6f3972d51cebb1b7c4c14f7930d5e",
+   "size": 104034964,
+   "half": "final",
+   "damages": [
+    "dependency_removed",
+    "wrong_version",
+    "other_loader"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "better-mc-neoforge-bmc5",
+   "title": "Better MC [NEOFORGE] BMC5",
+   "downloads": 348564,
+   "version_id": "Mo8ro6Ra",
+   "version_number": "v31",
+   "minecraft": "1.21.1",
+   "loader": "neoforge",
+   "url": "https://cdn.modrinth.com/data/B37WQ89b/versions/Mo8ro6Ra/Better%20MC%20%5BNEOFORGE%5D%20BMC5%20v31.mrpack",
+   "sha1": "6c588ff5e7d186c9183686b7629918e5406feb9c",
+   "sha512": "65be2d384d38eb16d827790113d113bd5c2a9d032a72e681df5222bec431034fe5074b10235d94aca41f2b62cadcda94edec1c8943209adb1d5a5c3da56b638d",
+   "size": 34233620,
+   "half": "final",
+   "damages": [
+    "other_loader",
+    "known_clash",
+    "cut_config"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "netherite-the-broken-script-enhanced",
+   "title": "The Broken Script Enhanced",
+   "downloads": 312841,
+   "version_id": "lnnlvPdc",
+   "version_number": "1.2.0",
+   "minecraft": "1.21.1",
+   "loader": "neoforge",
+   "url": "https://cdn.modrinth.com/data/J1obrPL3/versions/lnnlvPdc/The%20Broken%20Script%20Enhanced%201.2.0.mrpack",
+   "sha1": "f480b6dd7098cf6bfdddce85ffbda02b20c048f9",
+   "sha512": "b1b518c3338f28228681520c984590cb5a050791dd7d6ebfe9200154b47dd81e25be1101b9456151994c6c55b649d8e27c0e2f97de232a93f044d7c28ab761cd",
+   "size": 39380045,
+   "half": "tuning",
+   "damages": [
+    "dependency_removed",
+    "wrong_version",
+    "other_loader"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "simply-optimized-reloaded",
+   "title": "Simply Optimized Reloaded",
+   "downloads": 104474,
+   "version_id": "rDJNeBi3",
+   "version_number": "1.21.11-Quilt",
+   "minecraft": "1.21.11",
+   "loader": "neoforge",
+   "url": "https://cdn.modrinth.com/data/Aa5L6RtV/versions/rDJNeBi3/1.21.11-Quilt.mrpack",
+   "sha1": "67a251b4671db14cb65cc3c5155456284246bed6",
+   "sha512": "b030184f1190acff59b3d9c953c70f9a785a272f79659d4e34ce8bbbda4019fc49cc9d51279b083bbfb12501d64fcb677a8b4fe418a02d4f27eaf9eeff248236",
+   "size": 7469,
+   "half": "tuning",
+   "damages": [
+    "damaged_jar",
+    "dependency_removed",
+    "wrong_version"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "titan-survival-modpack",
+   "title": "Titan Survival Modpack",
+   "downloads": 102096,
+   "version_id": "UUAaoFe5",
+   "version_number": "1.0.1",
+   "minecraft": "1.21.4",
+   "loader": "neoforge",
+   "url": "https://cdn.modrinth.com/data/Pf5cilBp/versions/UUAaoFe5/tai-tan-survive-1.0cs%201.0.1.mrpack",
+   "sha1": "a2ab13695b73a05600555543e631f66072da1af8",
+   "sha512": "8c279a9f45ee0b74ecf4992bda33d54f7a2b90fd816d89854635e622157661a6edf5b81e890fe10fe364c77a08651bc834606854692adf16912d8470115c8fca",
+   "size": 3742179,
+   "half": "tuning",
+   "damages": [
+    "low_memory",
+    "wrong_java",
+    "damaged_jar"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "ba-plus",
+   "title": "Better Adventures+",
+   "downloads": 220607,
+   "version_id": "5AWKnEr7",
+   "version_number": "1.67",
+   "minecraft": "26.3",
+   "loader": "neoforge",
+   "url": "https://cdn.modrinth.com/data/39X4pv9r/versions/5AWKnEr7/1.67.mrpack",
+   "sha1": "c5a2a39c2209a2c21b01c9d06b3c3822ebe356f7",
+   "sha512": "77837a99373c1f4f0280bac6db3795ebeccf825f640cc229be0c3851c743a2eb934fea723df6e47ba0e0ae97d66a7bf5ece9636850df7f86f272d7b09576ed16",
+   "size": 174623056,
+   "half": "final",
+   "damages": [
+    "cut_config",
+    "low_memory",
+    "wrong_java"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "immersed-with-shaders",
+   "title": "Immersed With Shaders",
+   "downloads": 161369,
+   "version_id": "aQ0jlrFn",
+   "version_number": "26.3-v3",
+   "minecraft": "26.3",
+   "loader": "neoforge",
+   "url": "https://cdn.modrinth.com/data/VIYNupFq/versions/aQ0jlrFn/IWS%2026.3%20Fabric%20v3.mrpack",
+   "sha1": "f2c0bb5305db9832063593e324161070f212cd8b",
+   "sha512": "c9c07982266545bf86b902e07c35750bdb6a4d957d332c4d8fc0ae95fa409b821fdbf392b9ad0c8f5b6a4951088e0d65814b722a4649526b7d0c36da89f9ae3b",
+   "size": 24510563,
+   "half": "final",
+   "damages": [
+    "dependency_removed",
+    "wrong_version",
+    "other_loader"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "fabulously-optimized",
+   "title": "Fabulously Optimized",
+   "downloads": 20383116,
+   "version_id": "kKonWfiD",
+   "version_number": "1.12.3",
+   "minecraft": "1.16.5",
+   "loader": "fabric",
+   "url": "https://cdn.modrinth.com/data/1KVo5zza/versions/1.12.3/Fabulously%20Optimized-1.12.3.mrpack",
+   "sha1": "2e0595d91ca20ff0975b3ce586c450fb009be475",
+   "sha512": "00570e2c3ac99fa1cfdbebd21c4365e494d3d24142111e5228095d070c19b84693fb1bafe9b3e1c194a167366afb56d36a660e02e8bb352b611c214ca64c3b89",
+   "size": 26884,
+   "half": "tuning",
+   "damages": [
+    "cut_config",
+    "low_memory",
+    "wrong_java"
+   ],
+   "windows": true
+  },
+  {
+   "slug": "optifabric-modpack",
+   "title": "OptiFabric",
+   "downloads": 1805766,
+   "version_id": "61a0d1j9",
+   "version_number": "1.0.5",
+   "minecraft": "1.16.5",
+   "loader": "fabric",
+   "url": "https://cdn.modrinth.com/data/bHUKuhiA/versions/61a0d1j9/OptiFabric%20-%201.16.5%201.0.5.mrpack",
+   "sha1": "bc68b0b8e3e834ee2d1596a33cb5985dc164990b",
+   "sha512": "18628543411e76d5c3f5037b1eca502e91c185ef772ca9ce23d2dc93d28203b79963b351ac4ef973d93f1e3759e7d58896e37165a0125d2ce9bc198e1d00d90b",
+   "size": 581904,
+   "half": "tuning",
+   "damages": [
+    "low_memory",
+    "wrong_java",
+    "damaged_jar"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "fps",
+   "title": "FPS Modpack",
+   "downloads": 1785429,
+   "version_id": "H7dYl9dF",
+   "version_number": "1.6",
+   "minecraft": "1.19.4",
+   "loader": "fabric",
+   "url": "https://cdn.modrinth.com/data/nJ2Rn3SV/versions/H7dYl9dF/FPS%20Modpack.mrpack",
+   "sha1": "27abead369e13d0063bca82d0589511fc81896cf",
+   "sha512": "fd5a68f1c061ca5a6b30fb967862011503ee096b569e3a01de29c028128112449bfe42782291655f7f46ff1311082ecddf0ae0e3bca4ec1e36a0f32925d2cdd0",
+   "size": 7950,
+   "half": "final",
+   "damages": [
+    "damaged_jar",
+    "dependency_removed",
+    "wrong_version"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "aged",
+   "title": "Aged",
+   "downloads": 1534288,
+   "version_id": "qSIFCSg2",
+   "version_number": "2.0.4",
+   "minecraft": "1.19.2",
+   "loader": "fabric",
+   "url": "https://cdn.modrinth.com/data/i4XHCd7Q/versions/qSIFCSg2/Aged%202.0.4.mrpack",
+   "sha1": "02ba1688086b7d26a6e7990319e47f66f77ebbe3",
+   "sha512": "dfe200da4090a901e226405e4353c6475749964807e978ec9f0e31696b7773ad5bac2f88b84ef40464295017aec3bf1c3559c71c82bfa70d3fe035e3c47f1929",
+   "size": 17614217,
+   "half": "final",
+   "damages": [
+    "known_clash",
+    "cut_config",
+    "low_memory"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "rso",
+   "title": "\u7ea2\u77f3\u751f\u7535\u4f18\u5316\u3010Redstone Survival Optimization\u3011",
+   "downloads": 1328265,
+   "version_id": "vAnqeWpv",
+   "version_number": "1.2",
+   "minecraft": "1.19.4",
+   "loader": "fabric",
+   "url": "https://cdn.modrinth.com/data/1Fv3GHYS/versions/vAnqeWpv/%E7%BB%BF%E8%89%B2%E7%89%88%E7%BA%A2%E7%9F%B3%E7%94%9F%E7%94%B5%E4%BC%98%E5%8C%96%201.19.4-1.2.mrpack",
+   "sha1": "ae8fb4a9d21f544388779b7a825f66126e3e257b",
+   "sha512": "0ce714706d6ac618398c7a601a35d6eb6581d1d1c75eb6a31105d2651991545487cd6800fd4c467de17cb1afd3e54972537556f5f9fd0469f47ba3690267a1b9",
+   "size": 12045875,
+   "half": "tuning",
+   "damages": [
+    "wrong_java",
+    "damaged_jar",
+    "dependency_removed"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "pokemon-elysium",
+   "title": "Pokemon Elysium",
+   "downloads": 1278343,
+   "version_id": "K3sXhozi",
+   "version_number": "0.6.5",
+   "minecraft": "1.19.2",
+   "loader": "fabric",
+   "url": "https://cdn.modrinth.com/data/fgUCZ5nU/versions/K3sXhozi/Pokemon%20Elysium%200.6.5.mrpack",
+   "sha1": "0979ae54ff2532d28ff413aa1c67ff36afe1cbd7",
+   "sha512": "a6987621d3ba526fe5609ab272f315b1f8941341b655eb2104df1b17be8000ea314bd506ae674395412089b7c10304b9f833dfbf87c333b6e9628042428802ec",
+   "size": 29835929,
+   "half": "final",
+   "damages": [
+    "known_clash",
+    "cut_config",
+    "low_memory"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "cobblemon-fabric",
+   "title": "Cobblemon Official Modpack [Fabric]",
+   "downloads": 11740933,
+   "version_id": "bpaivauC",
+   "version_number": "1.5.2",
+   "minecraft": "1.20.1",
+   "loader": "fabric",
+   "url": "https://cdn.modrinth.com/data/5FFgwNNP/versions/bpaivauC/Cobblemon%20Modpack%20%5BFabric%5D%201.5.2.mrpack",
+   "sha1": "0d832ba985bdb40c1480d974fc4e3fdaa1cfd00e",
+   "sha512": "76e8e6a7e35ccbf857028d7cd970bd5dee1decfef6c1959d7f21306bae22cc0be2973a75145eda5f8a5df93cbbcf3d5eb4c89db65afb9741c0bd009d8af44b0a",
+   "size": 183518372,
+   "half": "final",
+   "damages": [
+    "wrong_java",
+    "damaged_jar",
+    "dependency_removed"
+   ],
+   "windows": true
+  },
+  {
+   "slug": "better-mc-fabric-bmc2",
+   "title": "Better MC [FABRIC] - BMC2",
+   "downloads": 3826930,
+   "version_id": "M5BnAIQy",
+   "version_number": "v40",
+   "minecraft": "1.20.1",
+   "loader": "fabric",
+   "url": "https://cdn.modrinth.com/data/shFhR8Vx/versions/M5BnAIQy/BMC2%20%5BFABRIC%5D%201.20.1%20v40.mrpack",
+   "sha1": "326da0b267496f5d952118b7f8aa2bddcb7fc269",
+   "sha512": "a9ebbf5132f30fa89907fcb10f7d0a92064b325afbeabf053defdd41a26b5907cd709d253046bb43ba9164c3890b100577d822b9b899fe974c56bdfde7c572d9",
+   "size": 66273847,
+   "half": "tuning",
+   "damages": [
+    "cut_config",
+    "low_memory",
+    "wrong_java"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "vanilla-perfected",
+   "title": "Vanilla Perfected",
+   "downloads": 2774359,
+   "version_id": "WNVdOLRb",
+   "version_number": "1.0.0+1.20.1",
+   "minecraft": "1.20.1",
+   "loader": "fabric",
+   "url": "https://cdn.modrinth.com/data/1ocGzRHv/versions/WNVdOLRb/Vanilla%20Perfected%201.0.0%2B1.20.1.mrpack",
+   "sha1": "314a94135c529b02eb1439f2465e147a8b12fcdb",
+   "sha512": "9f9c74de5a3a1e78fd771e2a2a98e74e4c82249b79263e05f0909f5e54ca937eb5561aaa235ab59bf6447f182fb577f549d60ddc1d0dd157e60dc259f32704a8",
+   "size": 278229,
+   "half": "final",
+   "damages": [
+    "other_loader",
+    "known_clash",
+    "cut_config"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "prominence-2-fabric",
+   "title": "Prominence II: Hasturian Era",
+   "downloads": 2291223,
+   "version_id": "TSt00E2W",
+   "version_number": "v4.3.0",
+   "minecraft": "1.20.1",
+   "loader": "fabric",
+   "url": "https://cdn.modrinth.com/data/EGs3lC8D/versions/TSt00E2W/Prominence%E2%84%A2%20II%20Hasturian%20Era%20v4.3.0.mrpack",
+   "sha1": "cb19582e6979c4181c1e629dcf12fd8ad00ee439",
+   "sha512": "17b796ba16a5c6ff851d43710c3fa53e7fc6aaed748fadb9907fb33b3460ccf70ac35530fec9c52a3abc65566cedc4bd452a332b07d60d14f44f3dcd45dcaa58",
+   "size": 460223103,
+   "half": "tuning",
+   "damages": [
+    "wrong_java",
+    "damaged_jar",
+    "dependency_removed"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "cobblemondelta",
+   "title": "Cobblemon Delta",
+   "downloads": 1753702,
+   "version_id": "14bF66kZ",
+   "version_number": "1.2.12",
+   "minecraft": "1.20.1",
+   "loader": "fabric",
+   "url": "https://cdn.modrinth.com/data/C9FChyZ3/versions/14bF66kZ/Cobblemon%20Delta%201.2.12.mrpack",
+   "sha1": "74aa15df2dabdbf8ae14ebd2ae1b4aa3bf5a99c2",
+   "sha512": "76790febaf0388b73a1ce4cd6184cf3df36bcc0b23edf19f016bca2b288a64f8640283e8436406ef2cd993bd86565b03a556b705dec57c323c098d94ec4f98fe",
+   "size": 92524638,
+   "half": "tuning",
+   "damages": [
+    "other_loader",
+    "known_clash",
+    "cut_config"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "cobbleverse",
+   "title": "COBBLEVERSE - Pokemon Adventure [Cobblemon]",
+   "downloads": 7680384,
+   "version_id": "3H4vNHWe",
+   "version_number": "1.8.1",
+   "minecraft": "1.21.1",
+   "loader": "fabric",
+   "url": "https://cdn.modrinth.com/data/Jkb29YJU/versions/3H4vNHWe/COBBLEVERSE%201.8.1.mrpack",
+   "sha1": "f12b68dc82e2552015ad2a7c6aac6abc4f7c7ddf",
+   "sha512": "0f0a5083ed9161aa04be6efb329b8e375c6315ecc17b8197bb922eeff28caaf1638b4cae7066a7aa4904612b98b2b2bb372a7164b41f7dc97ba7616ef4b1e295",
+   "size": 232100015,
+   "half": "tuning",
+   "damages": [
+    "wrong_java",
+    "damaged_jar",
+    "dependency_removed"
+   ],
+   "windows": true
+  },
+  {
+   "slug": "brasil-cobblemon-mobile",
+   "title": "Cobblemon Brasil [Mobile]",
+   "downloads": 912877,
+   "version_id": "K2NXJbTx",
+   "version_number": "2.5.3",
+   "minecraft": "1.21.1",
+   "loader": "fabric",
+   "url": "https://cdn.modrinth.com/data/HghLSUi5/versions/K2NXJbTx/Cobblemon%20Brasil%20%5BMobile%5D%202.5.2.mrpack",
+   "sha1": "7d1b3234c2372c22e74da47073ae6ed7c1ea46cc",
+   "sha512": "4a550edf366394867969950f8f88a68e8c1420f0187e83ca8eddebdac90e9d2ec1f381a54c9012ab0b02568fd8ad5436280edc56f215f2e88be26a597bd3b91d",
+   "size": 156404647,
+   "half": "final",
+   "damages": [
+    "low_memory",
+    "wrong_java",
+    "damaged_jar"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "optifine-for-fabric",
+   "title": "OptiFine for Fabric",
+   "downloads": 782845,
+   "version_id": "x314C3rJ",
+   "version_number": "4",
+   "minecraft": "1.21.1",
+   "loader": "fabric",
+   "url": "https://cdn.modrinth.com/data/BHtwz1lb/versions/x314C3rJ/OptiFine%20for%20Fabric%204%2B21.1.mrpack",
+   "sha1": "8d49a933825026d8b72338b15af2902bd99e9264",
+   "sha512": "1608b4485c0ae46cee0ac1c45163d7d496acc9334ab7f00fa205e8839eec1dfa160fe7b15dfb5cabfb45a8d5301d59852bd968304f8ac2bfcd3d5ac89b236a7b",
+   "size": 935366,
+   "half": "final",
+   "damages": [
+    "wrong_version",
+    "other_loader",
+    "known_clash"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "spunky-boost",
+   "title": "Spunky Boost",
+   "downloads": 772994,
+   "version_id": "a06UyR3S",
+   "version_number": "1.21.1",
+   "minecraft": "1.21.1",
+   "loader": "fabric",
+   "url": "https://cdn.modrinth.com/data/8fxQRGcg/versions/a06UyR3S/Spunky%20Boost%201.21.1.mrpack",
+   "sha1": "22222ba24138793aa03c688e7a547f22121e73d4",
+   "sha512": "5b47c186fe6671aadb8b5d4058ce900a6f2a94e416e70713c96bb09e2b26c78393a70f6a754cf19d0db74a710f196849fd64f0dae3e0178a625e54230f269711",
+   "size": 888862,
+   "half": "tuning",
+   "damages": [
+    "wrong_version",
+    "other_loader",
+    "known_clash"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "skyblock-enhanced",
+   "title": "SkyBlock Enhanced (Hypixel)",
+   "downloads": 2186089,
+   "version_id": "tMNJsbGo",
+   "version_number": "4.0.8",
+   "minecraft": "1.21.11",
+   "loader": "fabric",
+   "url": "https://cdn.modrinth.com/data/e0oMrxjp/versions/tMNJsbGo/SkyBlock%20Enhanced-4.0.8.mrpack",
+   "sha1": "fa09f2b25143a1473d008304d639beeab7bcc271",
+   "sha512": "88989e7fcdf1b9b455e0f9a9a090451d70f37c6d89fbb0ae8fef2583668f6a134ffd8b566762917e4e1cc37f458a8b431016e9ff42dacebcf20daa9576e64f6e",
+   "size": 2045728,
+   "half": "final",
+   "damages": [
+    "low_memory",
+    "wrong_java",
+    "damaged_jar"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "realisticcraft",
+   "title": "RealisticCraft",
+   "downloads": 1013609,
+   "version_id": "c3EJla1u",
+   "version_number": "1.2.0-alpha2",
+   "minecraft": "1.21.11",
+   "loader": "fabric",
+   "url": "https://cdn.modrinth.com/data/7zBMp9RO/versions/c3EJla1u/RealisticCraft.mrpack",
+   "sha1": "c8e016fdf0534ca94d402b2a9e19ca08869b4532",
+   "sha512": "0a29f8348701e46c70e28dcd4e9fe44ee55a9b72bb54a4a07a4fce5eba6c74b1bc12e11804282f5439ec42befe5c13168804ab51bc823aec6f60a56396d69c46",
+   "size": 23576,
+   "half": "tuning",
+   "damages": [
+    "wrong_java",
+    "damaged_jar",
+    "dependency_removed"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "svc-for-lunar-client",
+   "title": "SVC for Lunar Client",
+   "downloads": 884923,
+   "version_id": "ZpIcVarx",
+   "version_number": "0.0.6",
+   "minecraft": "1.21.11",
+   "loader": "fabric",
+   "url": "https://cdn.modrinth.com/data/Mo0nlQxI/versions/ZpIcVarx/SVC%20for%20Lunar%20Client%201.0.0.mrpack",
+   "sha1": "4e5d8bb1276c5817ec00a8295ebabcb24e007ffe",
+   "sha512": "b688b18b60df68c1be79ba61f6d8735782b417d508b4ba82aab4e41c181d31cacdf9860f7566648c907bb29d52d6735838ec863d30b64c7f5b58c5c5f7a0ec5b",
+   "size": 8212,
+   "half": "tuning",
+   "damages": [
+    "cut_config",
+    "low_memory",
+    "wrong_java"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "skyblock-plus",
+   "title": "SkyBlock Plus",
+   "downloads": 606275,
+   "version_id": "d3vJ5Z1r",
+   "version_number": "1.0.7",
+   "minecraft": "1.21.11",
+   "loader": "fabric",
+   "url": "https://cdn.modrinth.com/data/cJJdkNYP/versions/d3vJ5Z1r/SkyBlock%20Plus%201.0.7.mrpack",
+   "sha1": "fa9cbc84ebbf3b10aa91c66fb672dcf383032e68",
+   "sha512": "e958c9777c09c29f6471a0ddebfd614089a312f4f1efcb3c727ea530656a03135165351b0916b5eb4efdd5cb6378d254cea1a90f292134c7915fee3b3cba7d42",
+   "size": 1698,
+   "half": "tuning",
+   "damages": [
+    "other_loader",
+    "known_clash",
+    "cut_config"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "wynncraft-for-lunar-client",
+   "title": "Wynncraft for Lunar Client",
+   "downloads": 564983,
+   "version_id": "H1a6HEQF",
+   "version_number": "0.0.17",
+   "minecraft": "1.21.11",
+   "loader": "fabric",
+   "url": "https://cdn.modrinth.com/data/cqIwxyhH/versions/H1a6HEQF/Wynncraft%20for%20Lunar%20Client%200.0.17.mrpack",
+   "sha1": "fadc0838570637389bc903bd23f6cb9b54140548",
+   "sha512": "a62acc0f1c0c64b364516f25b19ac1c0065b8be91b61ef61c5dbaae7eb25c8bb57cad1c70fc74499bbad39a1b8a45faa1c8cab4a0c440f68140fded842415211",
+   "size": 2705,
+   "half": "tuning",
+   "damages": [
+    "dependency_removed",
+    "wrong_version",
+    "other_loader"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "xplus-2.0-modpack-global",
+   "title": "XPlus PerioTable Modpack (Fabric)",
+   "downloads": 504918,
+   "version_id": "dsZVQUwS",
+   "version_number": "v7.3.7-fabric-mc26.3",
+   "minecraft": "26.3",
+   "loader": "fabric",
+   "url": "https://cdn.modrinth.com/data/UCpApD3P/versions/dsZVQUwS/XPlus%20PerioTable%20based%20on%20Minecraft%2026.3%20%28Fabric%29.mrpack",
+   "sha1": "a95a4dd0bfecc8526e19961eb05f3968f6eccfad",
+   "sha512": "fd1381cc3bcae1bb90174d1df15a8280b71dd36b70c7bb1bbf868c008c65fbe8dc3d3393996ed48f80cf879991e7eec7172b3ae7f9822c0bfc05be3fd6b05a5f",
+   "size": 55963398,
+   "half": "final",
+   "damages": [
+    "wrong_version",
+    "other_loader",
+    "known_clash"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "hypixel-skyblock-for-lunar-client",
+   "title": "Hypixel Skyblock for Lunar Client",
+   "downloads": 449594,
+   "version_id": "ZDr8BMfU",
+   "version_number": "0.1.0",
+   "minecraft": "26.3",
+   "loader": "fabric",
+   "url": "https://cdn.modrinth.com/data/6jLwq7KU/versions/ZDr8BMfU/Hypixel%20Skyblock%20for%20Lunar%20Client%200.1.0.mrpack",
+   "sha1": "0a39958b4d566f7b2626bc48d3ba86e1ee9d1a5c",
+   "sha512": "38a82119832f37fcdfa0b55cc24af86f5dfe6bd1a2ea495ad65463d222cca89c216401855c40319e6744a8da37a6d5affe39b41fe734407375c26f6f59fd7982",
+   "size": 3041,
+   "half": "final",
+   "damages": [
+    "wrong_version",
+    "other_loader",
+    "known_clash"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "spunky-pvp-plus",
+   "title": "Spunky PVP Plus",
+   "downloads": 379017,
+   "version_id": "GVLNUgC1",
+   "version_number": "26.3",
+   "minecraft": "26.3",
+   "loader": "fabric",
+   "url": "https://cdn.modrinth.com/data/klacsX7T/versions/GVLNUgC1/Spunky%20PVP%20Plus%2026.3.mrpack",
+   "sha1": "924a3d1e601283f09e27fe9978a620e0793da174",
+   "sha512": "3f6efd3a5061d463156946072a20e15ce638bf369365f116238d547153e2f05fc820d72feb0baa51b289e8c4f0496209b67a43b05175dbf67ed2b7604f9e5386",
+   "size": 676498,
+   "half": "final",
+   "damages": [
+    "other_loader",
+    "known_clash",
+    "cut_config"
+   ],
+   "windows": false
+  },
+  {
+   "slug": "oneclient-modpack",
+   "title": "OneClient (Modpack / Client) [ Optimized FPS / Vulkan ]",
+   "downloads": 340547,
+   "version_id": "pQHCrn8c",
+   "version_number": "v2.0.742",
+   "minecraft": "26.3",
+   "loader": "fabric",
+   "url": "https://cdn.modrinth.com/data/QhX1nx34/versions/pQHCrn8c/oneclient-26.3-fabric.mrpack",
+   "sha1": "3ad8369fe27be66ddc63261cdcd5f9c31c05bbaa",
+   "sha512": "3ab30f9cf2f2e51a4b35d8cd9c0dbf1d7c0d86797d80abfcd85fd95d7fb666117df74c9df9c1031ce6abb22cbbb0534e51b661c216f22d1153d086d08e1b4e22",
+   "size": 25049,
+   "half": "final",
+   "damages": [
+    "wrong_java",
+    "damaged_jar",
+    "dependency_removed"
+   ],
+   "windows": false
+  }
+ ]
+}
