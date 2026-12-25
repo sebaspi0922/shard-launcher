@@ -520,7 +520,8 @@ each player could see the other's IP address.
   if the world has mods that add blocks or items, the loader and the ids of those mods
   (`quiet-otter.cl.e4mc.link neoforge create`, at most 12 and then how many more, `+3`). It is `null` whenever `domain` is.
 - `lan off <inst>` disables every copy of e4mc in `mods/` (`.disabled`) without deleting it
-  and returns the same as `lan status`.
+  and returns the same as `lan status`. An open game keeps e4mc and its link until it is
+  closed.
 - `lan join <code> [--prepare] [--anyway] [--dry-run]` joins the world of a friend's code. It
   asks the world for its version, chooses the instance that fits and opens the game there,
   detached. Without an instance for that world it opens nothing, unless `--prepare`, which

@@ -919,7 +919,8 @@ enum LanCmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Disable e4mc in the instance (`.disabled`, nothing deleted).
+    /// Disable e4mc in the instance (`.disabled`, nothing deleted). An open game keeps e4mc and
+    /// its link until it is closed.
     Off {
         /// Id, name or id prefix of the instance.
         instance: String,
@@ -3092,9 +3093,16 @@ async fn lan(core: &Core, out: &Out, cmd: LanCmd) -> Result<()> {
         LanCmd::Off { instance } => {
             let id = core.find_instance(&instance).await?.id;
             let st = core.lan_off(&id).await?;
+            let running = core.is_instance_running(&id).await;
             out.value(&st, || {
                 if st.installed {
                     println!("e4mc disabled in {id}.");
+                    if running {
+                        println!(
+                            "The game is open: if it loaded e4mc, the link still works until you \
+                             close it."
+                        );
+                    }
                 } else {
                     println!("e4mc is not installed in {id}: nothing to do.");
                 }
