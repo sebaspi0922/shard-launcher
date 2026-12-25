@@ -14,13 +14,15 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use i_slint_backend_testing::ElementHandle;
+use lcore::instance::{LoaderKind, NewInstance};
 use lcore::{Core, Options};
 use shard_ui::accounts::Accounts;
 use shard_ui::accounts_backend::CoreAccounts;
-use shard_ui::backend::{self, Backend};
+use shard_ui::backend::{self, Backend, CoreActions};
 use shard_ui::content::Content;
 use shard_ui::content_backend::CoreContent;
 use shard_ui::controller::Controller;
+use shard_ui::launch::Failure;
 use shard_ui::servers::{CoreServers, Servers};
 use shard_ui::{ContentState, MainWindow, Route, ServersState};
 use slint::platform::PointerEventButton;
@@ -71,6 +73,51 @@ fn add(ui: &MainWindow, address: &str) {
     wait("guardado", move || {
         !w.unwrap().global::<ServersState>().get_dialog_open()
     });
+}
+
+/// Why `id` did not open, once its launch ends.
+fn launch_failure(ctl: &Rc<Controller>, id: &'static str) -> Failure {
+    ctl.play(id);
+    let c = ctl.clone();
+    wait("launch", move || {
+        c.model.borrow().launches.state(id).failure.is_some()
+    });
+    let state = ctl.model.borrow().launches.state(id);
+    state.failure.unwrap()
+}
+
+/// Bedrock signs in inside its engine: without an account in Shard it still gets as far as the
+/// engine. It is one of another system, so that no real Minecraft opens here.
+fn bedrock_opens_without_a_shard_account(ui: &MainWindow, backend: &Backend, rt: &Runtime) {
+    let core = &backend.core;
+    assert!(rt.block_on(core.accounts()).unwrap().accounts.is_empty());
+    let engine = if cfg!(target_os = "macos") {
+        "bedrock_on_linux"
+    } else {
+        "blockintosh"
+    };
+    for (name, game) in [
+        ("Roca", game(LoaderKind::Bedrock, "latest", Some(engine))),
+        ("Java", game(LoaderKind::Vanilla, "1.21", None)),
+    ] {
+        let name = name.into();
+        rt.block_on(core.create_instance(NewInstance { name, game }))
+            .unwrap();
+    }
+    let actions = Box::new(CoreActions(backend.clone()));
+    let ctl = Controller::new(ui, "es", Box::new(|| 0), actions);
+    backend::install(ctl.clone());
+    let kind = |id| match launch_failure(&ctl, id) {
+        Failure::Launch { kind, message, .. } => (kind, message),
+        f => panic!("{f:?}"),
+    };
+    assert_eq!(kind("java").0, "account_not_found");
+    let (kind, message) = kind("roca");
+    assert_eq!(kind, "invalid_input", "{message}");
+    assert!(
+        message.contains("does not work on this system"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -232,6 +279,8 @@ fn servidores_con_el_nucleo_real() {
     let st = ui.global::<ContentState>();
     assert!(st.get_items().row_count() > 0 || !st.get_error_message().is_empty());
     drop(content);
+
+    bedrock_opens_without_a_shard_account(&ui, &backend, &rt);
     ui.hide().unwrap();
     opening_servers_reads_the_list_again(&rt);
     removing_a_server_that_is_gone_takes_its_row(&rt);

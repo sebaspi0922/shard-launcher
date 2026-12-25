@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use lcore::Core;
 use lcore::events::Event;
+use lcore::instance::LoaderKind;
 use lcore::launch::LaunchOptions;
 use lcore::update::{Package, UpdateInfo};
 use tokio::runtime::Handle;
@@ -623,8 +624,11 @@ impl CoreActions {
         let core = self.0.core.clone();
         self.0.rt.spawn(async move {
             let result = async {
-                let account = launch_account(&core, opts.account.as_deref()).await?;
-                opts.account = Some(account.id.clone());
+                // Bedrock signs in inside its engine, without a Shard account.
+                if core.get_instance(&id).await?.game.loader != LoaderKind::Bedrock {
+                    let account = launch_account(&core, opts.account.as_deref()).await?;
+                    opts.account = Some(account.id);
+                }
                 core.launch(&id, opts).await
             }
             .await;
