@@ -1,4 +1,5 @@
 import { Tips } from "common.slint";
+import { DoubleClick } from "focus.slint";
 
 // Keyboard scope of a modal layer (dialog, panel, sheet or menu): it takes
 // focus on open, Esc closes it (if dismissible) and Tab wraps around inside
@@ -54,6 +55,7 @@ export component ModalScope inherits FocusScope {
         reject
     }
     capture-key-pressed(e) => {
+        DoubleClick.end();
         // Shift+Tab from the start: it jumps to the end and Slint continues
         // backward from there, to the last control inside.
         if self.has-focus && (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) {

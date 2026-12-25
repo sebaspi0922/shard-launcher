@@ -764,7 +764,7 @@ component RenameBackupDialog inherits FormDialog {
 export component BackupsLayer inherits Rectangle {
     if BackupsState.menu-open: ModalScope {
         dismissed => { BackupsState.menu-open = false; }
-        TouchArea { clicked => { BackupsState.menu-open = false; } }
+        TouchArea { clicked => { DoubleClick.end(); BackupsState.menu-open = false; } }
         MenuPanel {
             x: BackupsState.menu-x;
             y: min(BackupsState.menu-y, parent.height - self.height - 8px);

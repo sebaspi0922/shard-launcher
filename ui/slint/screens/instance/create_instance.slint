@@ -490,7 +490,7 @@ component EditionTile inherits ListCell {
     accessible-description: root.info.line;
     accessible-id: "edition";
     accessible-action-default => { root.picked(); }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); root.press(); } }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); DoubleClick.hold(self.absolute-position, self.width, self.height); } }
     // La portada queda detrás del anillo sin cambiar el orden de Tab.
     Image {
         z: -1;
@@ -782,8 +782,5 @@ component CreateInstanceDialog inherits FormDialog {
 }
 
 export component CreateInstanceLayer inherits Rectangle {
-    // The click that closes it ends the double click: the next page takes clicks at once.
-    property <bool> shown: CreateInstanceState.open;
-    changed shown => { if !self.shown { DoubleClick.held = false; } }
     if CreateInstanceState.open: CreateInstanceDialog { }
 }

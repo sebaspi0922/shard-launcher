@@ -299,7 +299,7 @@ export component MainWindow inherits Window {
     }
     property <int> holds: DoubleClick.holds;
     changed holds => { guard.restart(); }
-    guard := Timer { interval: 500ms; running: DoubleClick.held; triggered => { DoubleClick.held = false; } }
+    guard := Timer { interval: 500ms; running: DoubleClick.held; triggered => { DoubleClick.end(); } }
     if DoubleClick.held: TouchArea {
         x: DoubleClick.x;
         y: DoubleClick.y;

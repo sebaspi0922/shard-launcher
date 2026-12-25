@@ -256,7 +256,7 @@ export component BedrockContentTab inherits Rectangle {
 export component BedrockContentLayer inherits Rectangle {
     if BedrockContentState.menu-file != "": ModalScope {
         dismissed => { BedrockContentState.menu-file = ""; }
-        TouchArea { clicked => { BedrockContentState.menu-file = ""; } }
+        TouchArea { clicked => { DoubleClick.end(); BedrockContentState.menu-file = ""; } }
         MenuPanel {
             // Aligned to the right with the button (menu-x is its right edge) and inside the
             // window.
