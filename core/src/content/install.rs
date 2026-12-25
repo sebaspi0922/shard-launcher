@@ -1394,6 +1394,10 @@ impl Content {
             return Err(e);
         }
         let swapped = async {
+            // A backup of another update that is being written would miss this file: it lists the
+            // old one at the start and copies it later. Not before the download, which would make
+            // the backups wait for the network.
+            let (_, turn) = self.core.copy_turn(&inst.id).await?;
             // The backup and the download take a while: the file may be on or off since then.
             let now = UpdateAvailable {
                 enabled: enabled_now(&game_dir, update)?,
@@ -1406,10 +1410,11 @@ impl Content {
             if plan.renamed {
                 let _ = tokio::fs::remove_file(&plan.old_disk).await;
             }
-            Ok((plan.new_entry_file, now.enabled))
+            Ok((turn, plan.new_entry_file, now.enabled))
         }
         .await;
-        let (new_entry_file, enabled) = match swapped {
+        // The turn lasts until `content.json` and the game's settings follow the file.
+        let (_turn, new_entry_file, enabled) = match swapped {
             Ok(done) => done,
             Err(e) => {
                 let _ = tokio::fs::remove_file(&tmp).await;

@@ -3423,6 +3423,55 @@ async fn actualizar_un_archivo_deja_un_backup_con_lo_anterior() {
     }
 }
 
+/// «Update» pressed on a mod while another one is still updating: each backup holds both mods, in
+/// whichever version they had then.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_updates_at_once_leave_every_mod_in_both_backups() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    // What a pack has before `mods/`: the copy takes a while to get to them.
+    let config = game_dir(&env, &inst).join("config");
+    for i in 0..60u8 {
+        std::fs::write(config.join(format!("{i}.bin")), vec![i; 1 << 20]).unwrap();
+    }
+    // The download of a mod is not instant.
+    for file in ["a-2.jar", "b-2.jar"] {
+        Mock::given(method("GET"))
+            .and(path(format!("/files/{file}")))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_bytes(file.as_bytes().to_vec())
+                    .set_delay(Duration::from_millis(100)),
+            )
+            .with_priority(1)
+            .mount(&env.server)
+            .await;
+    }
+
+    let (a, b) = tokio::join!(
+        env.content.update(&inst.id, "a-1.jar"),
+        env.content.update(&inst.id, "b-1.jar"),
+    );
+    a.unwrap().expect("there was an update");
+    b.unwrap().expect("there was an update");
+
+    let backups = env.core.list_backups(&inst.id).await.unwrap();
+    assert_eq!(backups.len(), 2);
+    for backup in &backups {
+        let mods: Vec<String> = nombres_del_zip(&env, &inst, &backup.id)
+            .into_iter()
+            .filter(|n| n.contains("mods/") && n.ends_with(".jar"))
+            .collect();
+        for one in ["mods/a-", "mods/b-"] {
+            assert!(
+                mods.iter().any(|n| n.contains(one)),
+                "{one}*.jar is missing in the backup {}: {mods:?}",
+                backup.id
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn sin_actualizacion_no_hace_backup() {
     let env = env().await;
