@@ -52,3 +52,15 @@ fn the_deb_depends_on_the_libraries_of_the_window() {
         }
     }
 }
+
+/// The `.rpm` asks for the same libraries by their name in the binaries, as rpmbuild does.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_rpm_requires_the_libraries_of_the_window() {
+    use shard_ui::libs_linux::{WAYLAND, X11};
+    let sh = script("rpm.sh");
+    for library in X11.iter().chain(&WAYLAND) {
+        let requires = format!("Requires: {library}()(64bit)");
+        assert!(sh.lines().any(|l| l == requires), "no \"{requires}\"");
+    }
+}
