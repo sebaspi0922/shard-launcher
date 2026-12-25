@@ -18,14 +18,22 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 -u lab/facts.py
   windows:
-    if: false
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test -p lcore --locked --test desacoplado_suelta_la_salida
+      - shell: bash
+        run: |
+          ls "/c/Program Files (x86)/NSIS/makensis.exe" || choco install nsis -y --no-progress
+          export MAKENSIS="/c/Program Files (x86)/NSIS/makensis.exe"
+          set +e; bash tools/release/test-installer-folder.sh; echo "with the fix: exit $?"
+          reg.exe query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Shard' || true
+          sed -i '/^InstallDirRegKey/d' tools/release/windows.nsi
+          MSYS2_ARG_CONV_EXCL='*' reg.exe delete 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Shard' /f; rm -rf /c/ShardInstallerTest
+          bash tools/release/test-installer-folder.sh; echo "without the fix: exit $?"
+          exit 0
   mac:
+    if: false
     runs-on: macos-15-intel
     timeout-minutes: 10
     steps:

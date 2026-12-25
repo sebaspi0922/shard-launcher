@@ -2,6 +2,8 @@ Unicode true
 Name "Shard"
 OutFile "${ROOT}\dist\Shard-${VERSION}-windows-x86_64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Shard"
+; The folder of the installed copy, if there is one: updating replaces it there.
+InstallDirRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Shard" "UninstallString"
 RequestExecutionLevel user
 
 Page directory
