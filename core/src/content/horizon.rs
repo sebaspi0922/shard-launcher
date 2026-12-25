@@ -113,9 +113,19 @@ pub(crate) struct Version {
     pub api: String,
     #[serde(default)]
     pub capabilities: Vec<String>,
+    /// The mods it needs (only the required ones).
+    #[serde(default, deserialize_with = "lenient")]
+    pub dependencies: Vec<Dependency>,
     /// Minecraft version.
     pub game: String,
     pub file: FileEntry,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct Dependency {
+    pub id: String,
+    /// Range of versions (`^1`).
+    pub version: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1021,6 +1031,10 @@ impl Content {
             });
         }
 
+        let missing = self.missing_mods(inst, &game_dir, &planned).await?;
+        let missing_dependencies = missing.len();
+        warnings.extend(missing);
+
         let result = |dry_run: bool, planned: &[Planned], skipped, warnings| InstallOutcome {
             instance_id: inst.id.clone(),
             dry_run,
@@ -1039,6 +1053,7 @@ impl Content {
                 .collect(),
             skipped,
             warnings,
+            missing_dependencies,
         };
         if dry_run || planned.is_empty() {
             return Ok(result(dry_run, &planned, skipped, warnings));
@@ -1127,6 +1142,37 @@ impl Content {
         task.finish(&outcome);
         outcome?;
         Ok(result(false, &planned, skipped, warnings))
+    }
+
+    /// A warning for each required mod of `planned` that is neither in it nor in `horizon-mods/`
+    /// (also those put there by hand): without it, Horizon leaves out the mod that needs it.
+    async fn missing_mods(
+        &self,
+        inst: &Instance,
+        game_dir: &Path,
+        planned: &[Planned],
+    ) -> Result<Vec<String>> {
+        if planned.iter().all(|p| p.version.dependencies.is_empty()) {
+            return Ok(Vec::new());
+        }
+        let mut there: Vec<String> = planned.iter().map(|p| p.project.id.clone()).collect();
+        for c in self.list_disk(&inst.id).await? {
+            if c.kind == ContentKind::Mod {
+                there.extend(hmod_mod_id(game_dir, &c.file).await);
+            }
+        }
+        let mut missing = Vec::new();
+        for p in planned {
+            for d in &p.version.dependencies {
+                if !there.contains(&d.id) {
+                    missing.push(format!(
+                        "{0} needs {1} {2}, which is not installed: without it, Horizon leaves {0} out of the game",
+                        p.project.id, d.id, d.version
+                    ));
+                }
+            }
+        }
+        Ok(missing)
     }
 
     /// Updates for what was installed from the registry: the newest version offered to the

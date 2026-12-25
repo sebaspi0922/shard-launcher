@@ -122,7 +122,7 @@ pub fn outcome(o: &lcore::content::InstallOutcome, project: &str) -> Outcome {
             .iter()
             .filter(|i| i.dependency && i.project_id != project)
             .count(),
-        skipped: o.skipped.len(),
+        skipped: o.skipped.len() + o.missing_dependencies,
         ..Default::default()
     }
 }
@@ -447,6 +447,22 @@ mod tests {
         ] {
             assert_eq!(curseforge_page(no.into()), None, "{no}");
         }
+    }
+
+    #[test]
+    fn a_missing_required_mod_is_in_the_notice() {
+        let done = lcore::content::InstallOutcome {
+            instance_id: "h".into(),
+            dry_run: false,
+            installed: vec![],
+            skipped: vec![],
+            warnings: vec![],
+            missing_dependencies: 1,
+        };
+        let out = outcome(&done, "addon");
+        assert_eq!(out.skipped, 1);
+        let (_, warning) = content::install_toast("en", "Addon", "H", &out);
+        assert!(warning);
     }
 
     #[test]
