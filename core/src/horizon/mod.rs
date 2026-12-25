@@ -27,7 +27,7 @@ use crate::auth::{AccountKind, AuthError};
 use crate::download::{DownloadTask, Sha256File, Verify};
 use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::file_lock::take_turn;
-use crate::fsutil::{BorraAlSoltar, blocking, now_secs, read_json, write_json};
+use crate::fsutil::{BorraAlSoltar, blocking, now_secs, read_json, sync_tree, write_json};
 use crate::install::next_task_id;
 use crate::instance::{GameVersion, Instance, LoaderKind, NewInstance};
 use crate::launcher::Core;
@@ -154,19 +154,22 @@ impl Core {
         Ok(out)
     }
 
-    /// An installed build; `version_not_found` if it is not there.
+    /// An installed build; `version_not_found` if it is not there or a power cut left one of its
+    /// programs empty.
     pub async fn horizon_build(&self, tag: &str) -> Result<InstalledBuild> {
         let dir = self.horizon_build_dir(tag)?;
         let mut build: InstalledBuild = read_json(&self.horizon_build_meta(tag)?)
             .await?
             .ok_or_else(|| Error::VersionNotFound(format!("Horizon {tag} (not installed)")))?;
-        if !tokio::fs::try_exists(dir.join(exe("horizon-client")))
-            .await
-            .unwrap_or(false)
-        {
-            return Err(Error::VersionNotFound(format!(
-                "Horizon {tag} (the build folder is missing)"
-            )));
+        for program in ["horizon-client", "horizon-prepare"] {
+            let whole = tokio::fs::metadata(dir.join(exe(program)))
+                .await
+                .is_ok_and(|m| m.is_file() && m.len() > 0);
+            if !whole {
+                return Err(Error::VersionNotFound(format!(
+                    "Horizon {tag} ({program} is missing or empty: install the build again)"
+                )));
+            }
         }
         build.dir = dir;
         Ok(build)
@@ -448,6 +451,9 @@ impl Core {
         let result = async {
             // Official archives have a root folder (`horizon-linux-x86_64/`).
             let root = build_root(staging).await?;
+            // Its JSON is flushed and says that the build is installed: the files go before it.
+            let files = root.clone();
+            blocking(move || sync_tree(&files)).await?;
             let info = self.probe_horizon(&root).await?;
             let dest = self.horizon_build_dir(tag)?;
             let _ = tokio::fs::remove_dir_all(&dest).await;

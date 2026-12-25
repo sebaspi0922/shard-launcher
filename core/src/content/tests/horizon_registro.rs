@@ -725,13 +725,9 @@ async fn la_api_de_contenido_sale_de_la_build_de_la_instancia() {
     let r = registro().await;
     let builds = r.env.dir.path().join("horizon/builds");
     std::fs::create_dir_all(builds.join("t1")).unwrap();
-    std::fs::write(
-        builds
-            .join("t1")
-            .join(crate::horizon::exe("horizon-client")),
-        "",
-    )
-    .unwrap();
+    for program in ["horizon-client", "horizon-prepare"] {
+        std::fs::write(builds.join("t1").join(crate::horizon::exe(program)), "x").unwrap();
+    }
     let meta = json!({
         "tag": "t1", "source": "import", "sha256": null, "installed_at": 1,
         "info": {

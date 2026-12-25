@@ -861,7 +861,8 @@ gives `invalid_input`.
 Instances of the [Horizon](https://github.com/horizon-rust/horizon) client
 (Rust, Minecraft 26.3) through its Launch API. Details in
 [horizon.md](horizon.md). `version_not_found` (3) if the build is not installed
-or no release fits.
+or no release fits. A build with an empty `horizon-client` or `horizon-prepare` (a
+power cut) counts as not installed.
 
 ### `horizon install [latest|<tag>] [--dry-run]`
 

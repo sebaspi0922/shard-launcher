@@ -996,3 +996,31 @@ async fn the_probe_waits_out_a_binary_still_open_for_writing() {
     release.join().unwrap();
     assert_eq!(out.unwrap().trim(), "launch-api");
 }
+
+/// A power cut right after an install could leave a program of the build empty, with its JSON
+/// whole. That build is not installed: installing it again downloads it.
+#[tokio::test]
+async fn a_build_left_empty_by_a_power_cut_is_installed_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = release_server(ARCHIVE, &fake_archive(ARCHIVE), None).await;
+    let (_, public) = test_key();
+    let core = core(dir.path(), false).await;
+    point_to(&core, &server).await;
+    let install = async |wanted| {
+        core.install_horizon_build_with(wanted, false, Some(ARCHIVE), &[&public])
+            .await
+            .unwrap()
+    };
+    let build = install("latest").await.build.unwrap();
+    assert!(install("latest").await.already_installed);
+
+    for (program, wanted) in [
+        ("horizon-client", "latest"),
+        ("horizon-prepare", build.tag.as_str()),
+    ] {
+        std::fs::write(build.dir.join(program), b"").unwrap();
+        assert!(core.horizon_builds().await.unwrap().is_empty(), "{program}");
+        assert!(!install(wanted).await.already_installed, "{program}");
+        core.probe_horizon(&build.dir).await.unwrap();
+    }
+}
