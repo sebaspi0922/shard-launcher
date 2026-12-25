@@ -37,7 +37,7 @@ pub use types::{
     ReleaseType, SortOrder, Source, VersionFile,
 };
 
-use crate::fsutil::{read_json, write_json};
+use crate::fsutil::{now_secs, read_json, write_json};
 use crate::instance::LoaderKind;
 use crate::launcher::Core;
 use crate::net::{Http, check_status};
@@ -125,9 +125,28 @@ impl ContentIndex {
     }
 }
 
-/// Reads `content.json`; if it does not exist, an empty index.
+/// Reads `content.json`; if it does not exist, or is damaged, an empty index: what is lost is
+/// where each file came from, not the files.
 pub async fn load_index(path: &Path) -> Result<ContentIndex> {
-    Ok(read_json(path).await?.unwrap_or_default())
+    match read_json(path).await {
+        Err(Error::Json { .. }) => {
+            tracing::warn!(path = %path.display(), "unreadable content.json; ignored");
+            Ok(ContentIndex::default())
+        }
+        index => Ok(index?.unwrap_or_default()),
+    }
+}
+
+/// Before writing over a damaged `content.json`, it is set aside like a damaged `backups.json`.
+/// Only with the turn to write: a reader could take away the one just saved.
+async fn set_aside_if_damaged(path: &Path) {
+    if matches!(
+        read_json::<ContentIndex>(path).await,
+        Err(Error::Json { .. })
+    ) {
+        let aside = path.with_extension(format!("json.corrupto-{}", now_secs()));
+        let _ = tokio::fs::rename(path, &aside).await;
+    }
 }
 
 pub async fn save_index(path: &Path, index: &ContentIndex) -> Result<()> {
@@ -151,6 +170,7 @@ pub(crate) async fn update_index<T>(
     let _turn = content.core.save_turn("content").await;
     let mut index = load_index(&path).await?;
     let out = f(&mut index)?;
+    set_aside_if_damaged(&path).await;
     save_index(&path, &index).await?;
     Ok(out)
 }

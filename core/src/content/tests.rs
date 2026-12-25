@@ -4102,6 +4102,42 @@ async fn a_content_install_closes_its_task_once() {
     assert_eq!(closes(&vaciar(&mut rx)), [(true, None)]);
 }
 
+/// The record of where each mod came from is lost, not the mods: they are listed as they are
+/// without a `content.json`, and the damaged file is set aside like `backups.json`.
+#[tokio::test]
+async fn a_damaged_content_json_does_not_hide_the_mods() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let mods = game_dir(&env, &inst).join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(mods.join("sodium.jar"), b"jar").unwrap();
+    let dir = env.core.instance_dir(&inst.id).unwrap();
+    let damaged = r#"{"schema":1,"fil"#;
+    std::fs::write(dir.join("content.json"), damaged).unwrap();
+
+    let list = env
+        .content
+        .list(&inst.id)
+        .await
+        .unwrap_or_else(|e| panic!("the mods are not listed: {e}"));
+    let seen: Vec<_> = list
+        .iter()
+        .map(|c| (c.file.as_str(), c.source.as_str()))
+        .collect();
+    assert_eq!(seen, [("sodium.jar", "unknown")]);
+    env.content
+        .set_enabled(&inst.id, "sodium.jar", false)
+        .await
+        .unwrap();
+    assert!(mods.join("sodium.jar.disabled").is_file());
+    let kept = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("content.json"))
+        .any(|e| std::fs::read_to_string(e.path()).is_ok_and(|t| t == damaged));
+    assert!(kept, "the damaged content.json is gone");
+}
+
 mod actualizar_cortado;
 mod curseforge_opcionales;
 mod dependencia_puesta_a_mano;
