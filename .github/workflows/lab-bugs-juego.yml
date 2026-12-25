@@ -10,4 +10,4 @@ jobs:
       - uses: actions/checkout@v4
         with: { ref: fix/bedrock-and-horizon }
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test -p lcore --locked --lib -- bedrock:: horizon::
+      - run: "cargo test -p lcore --locked --lib -- bedrock:: horizon::"
