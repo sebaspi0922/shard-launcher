@@ -481,11 +481,14 @@ async fn warn_refused<'a>(
     let mut counted: HashSet<&str> = unfit.iter().map(|(_, file)| file.as_str()).collect();
     for d in &found {
         let Some((by, id)) = pair(d) else { continue };
-        let Some(file) = d.params.get("other_file").or(d.params.get("mod_file")) else {
+        // Of a dependency that is missing there is no file.
+        let file = ["other_file", "mod_file", "dependency"].map(|k| d.params.get(k));
+        let Some(file) = file.into_iter().flatten().next() else {
             continue;
         };
-        // Of an incompatible mod that could not be read before, `old` says nothing.
-        let unknown = d.kind == "incompatible_mods" && !is_present(&before, &target, &id);
+        // Of an incompatible mod that could not be read before, `old` says nothing. And of a
+        // dependency that was not there, whoever installs those of the new version does.
+        let unknown = d.kind != "dependency_version_mismatch" && !is_present(&before, &target, &id);
         let already = (unfit.iter()).any(|(m, file)| m.id == by && gives(file, &id));
         if unknown || already || old.contains(&(by.clone(), id)) || !said.insert((by, file)) {
             continue;

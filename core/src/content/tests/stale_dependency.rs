@@ -413,3 +413,25 @@ async fn updating_a_library_that_another_jar_also_has_says_which_mods_no_longer_
         assert_eq!(warnings.len(), usize::from(how == All), "{warnings:?}");
     }
 }
+
+/// The new version of LIB no longer has something that another mod needs.
+#[tokio::test]
+async fn updating_a_library_says_which_mods_miss_what_it_no_longer_has() {
+    let b = fabric_mod("b", "1.0.0", json!({"depends": {"extra": "*"}}));
+    let old = fabric_mod("lib", OLDER.4, json!({"provides": ["extra"]}));
+    for (old, said) in [
+        (old, 1),
+        // It was already missing.
+        (lib_jar(OLDER), 0),
+    ] {
+        for how in [One, Version, All, AllInWindow] {
+            let jars = [&old[..], &lib_jar(RIGHT)];
+            let (warnings, missing) = update_lib_jars(how, jars, &[("b", &b, None)]).await;
+            assert_eq!(missing, said, "{how:?}");
+            if how == All {
+                assert_eq!(warnings.len(), said, "{warnings:?}");
+                assert!(warnings.iter().all(|w| w.contains("'extra'")));
+            }
+        }
+    }
+}
