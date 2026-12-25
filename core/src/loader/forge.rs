@@ -7,7 +7,6 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -19,7 +18,7 @@ use sha2::{Digest, Sha256};
 use super::LoaderVersion;
 use super::forge_client::ClientInstall;
 use crate::download::{DownloadTask, Verify, download_one, is_valid, maven_sha1, sha1_file};
-use crate::file_lock::take_turn;
+use crate::file_lock::{stdin_with, take_turn};
 use crate::fsutil::{blocking, write_atomic};
 use crate::instance::LoaderKind;
 use crate::launcher::Core;
@@ -586,7 +585,8 @@ async fn install_from_jar(
 ) -> Result<String> {
     // Between processes too, the second waits: the installer writes the version JSON and the client
     // again, and whoever reads them meanwhile finds them half-written.
-    let _turn = take_turn(core.paths().root(), "loader", None).await;
+    let turn = take_turn(core.paths().root(), "loader", None).await;
+    let turn = turn.ok().flatten();
     let jar = installer.to_path_buf();
     let info = blocking(move || inspect_installer(&jar)).await?;
 
@@ -603,7 +603,7 @@ async fn install_from_jar(
     }
     let mark = unfinished_mark(installer);
     write_atomic(&mark, b"").await?;
-    run_installer(core, src, full, installer, java).await?;
+    run_installer(core, src, full, installer, java, turn.as_ref()).await?;
     match tokio::fs::remove_file(&mark).await {
         // On a disk without locks, another process installed it too and ended first.
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(Error::io(&mark, e)),
@@ -942,6 +942,7 @@ async fn run_installer(
     full: &str,
     installer: &Path,
     java: &Path,
+    turn: Option<&std::fs::File>,
 ) -> Result<()> {
     // The installer downloads libraries on its own, outside the HTTP client: with
     // `offline` it cannot be run even with everything else on disk.
@@ -1007,7 +1008,7 @@ async fn run_installer(
         .arg("--installClient")
         .arg(&root)
         .current_dir(&installers)
-        .stdin(Stdio::null())
+        .stdin(stdin_with(turn))
         .stdout(out)
         .stderr(err)
         .kill_on_drop(true)
@@ -1039,6 +1040,7 @@ async fn run_installer(
                 java,
                 log: &log,
                 timeout: INSTALL_TIMEOUT,
+                turn,
             }
             .run()
             .await;
@@ -2061,6 +2063,101 @@ mod tests {
         assert!(!core.paths().root().join("second").exists(), "it ran twice");
     }
 
+    #[cfg(unix)]
+    const KILLED_SHARD: &str = "SHARD_TEST_KILLED_WHILE_INSTALLING";
+
+    /// A script with a time limit, or an AI app that closes `shard mcp`, kills Shard while the
+    /// installer works, and Play is pressed again at once: the new install does not run beside
+    /// the installer of the killed one.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn play_again_after_a_kill_does_not_meet_the_first_installer() {
+        use std::os::unix::fs::PermissionsExt;
+        let src = Source::new(Flavor::NeoForge, "1.21.1").unwrap();
+        let id = "neoforge-21.1.77";
+        // Not a test: the Shard that is killed.
+        if let Some(dir) = std::env::var_os(KILLED_SHARD) {
+            let dir = Path::new(&dir);
+            let core = crate::testutil::core_un_intento(dir, false).await;
+            let installers = core.paths().installers_dir();
+            let installer = installers.join(src.installer_name("21.1.77"));
+            let _ = install_from_jar(&core, &src, "21.1.77", &installer, &dir.join("java")).await;
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core_un_intento(dir.path(), false).await;
+        let write = |path: PathBuf, bytes: &[u8]| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        let installers = core.paths().installers_dir();
+        let installer = installers.join(src.installer_name("21.1.77"));
+        let version = format!(r#"{{"id":"{id}","inheritsFrom":"1.21.1","libraries":[]}}"#);
+        write(
+            installer.clone(),
+            &zip_bytes(&[("version.json", version.as_bytes())]),
+        );
+        let vanilla = core.paths().versions_dir().join("1.21.1");
+        write(
+            vanilla.join("1.21.1.json"),
+            br#"{"id":"1.21.1","downloads":{"client":{"url":"http://no-network.invalid/c.jar","size":4}}}"#,
+        );
+        write(vanilla.join("1.21.1.jar"), b"jar!");
+        let manifest = serde_json::json!({
+            "latest": {"release": "1.21.1", "snapshot": "1.21.1"},
+            "versions": [{"id": "1.21.1", "type": "release", "url": "http://no-network.invalid/v"}],
+        });
+        core.http()
+            .seed_cache(crate::meta::MANIFEST_URL, &manifest.to_string())
+            .await;
+        // Fake installer. Like the official one, it keeps a sound library, deletes a bad one to
+        // download it again (1 s), checks it afterwards and stops if it is not sound.
+        let java = dir.path().join("java");
+        write(
+            java.clone(),
+            format!(
+                "#!/bin/sh\ncd \"$4\" || exit 1\nmkdir -p libraries versions/{id}\n\
+                 lib=libraries/shared.jar\nsound() {{ test \"$(cat $lib 2>/dev/null)\" = 'whole library'; }}\n\
+                 if ! sound; then\nrm -f $lib\n\
+                 {{ printf 'whole '; sleep 1; printf library; }} > $lib\n\
+                 if ! sound; then\nrm -f $lib\necho 'Checksums did not match'\nexit 1\nfi\nfi\n\
+                 echo '{version}' > versions/{id}/{id}.json\n"
+            )
+            .as_bytes(),
+        );
+        std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // ETXTBSY: wait until no other test has the script open for writing.
+        while std::process::Command::new(&java)
+            .args(["", "", "", "/no/such/folder"])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+
+        let mut shard = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "loader::forge::tests::play_again_after_a_kill_does_not_meet_the_first_installer",
+            ])
+            .env(KILLED_SHARD, dir.path())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let library = core.paths().root().join("libraries/shared.jar");
+        while !library.exists() {
+            assert!(shard.try_wait().unwrap().is_none(), "it did not install");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        shard.kill().unwrap();
+        shard.wait().unwrap();
+
+        let again = install_from_jar(&core, &src, "21.1.77", &installer, &java).await;
+        assert_eq!(again.as_deref().ok(), Some(id), "{again:?}");
+    }
+
     /// On a slow connection the installer takes 11 minutes, with a new library every 30 s: it is
     /// left to finish. The clock is simulated: it moves 30 s for each line of the installer.
     #[cfg(unix)]
@@ -2325,6 +2422,7 @@ mod tests {
     /// and the patches in the output.
     #[cfg(unix)]
     const JAVA_SIN_OPCION: &str = r#"#!/bin/sh
+readlink /proc/self/fd/0 >> "$0.stdin"
 if [ "$1" = -jar ]; then
   echo 'Exception in thread "main" joptsimple.UnrecognizedOptionException: installClient is not a recognized option'
   exit 1
@@ -2393,6 +2491,25 @@ cat "$5" "$7" > "$9"
             .filter(|n| n.ends_with(".work"))
             .collect();
         assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// The installer and its steps keep the turn too: if Shard is killed, nobody else installs
+    /// until they end.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn the_installer_and_its_steps_keep_the_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_un_intento(dir.path(), false).await;
+        instala_sin_opcion(&core, dir.path(), &sha1_hex(b"jar!parches"))
+            .await
+            .unwrap();
+        let stdin = std::fs::read_to_string(dir.path().join("java.stdin")).unwrap();
+        let stdin: Vec<&str> = stdin.lines().collect();
+        assert!(stdin.len() >= 2, "{stdin:?}");
+        assert!(
+            stdin.iter().all(|f| f.ends_with("/locks/loader.lock")),
+            "{stdin:?}"
+        );
     }
 
     /// Two instances with different Forge builds, 1.20.1-47.2.0 and the one of `other`, played one

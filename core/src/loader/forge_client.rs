@@ -6,12 +6,12 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 
 use serde::Deserialize;
 
 use crate::download::{DownloadTask, Verify, download_all, sha1_file};
+use crate::file_lock::stdin_with;
 use crate::fsutil::blocking;
 use crate::launcher::Core;
 use crate::meta::library::{Coordinate, Library};
@@ -73,6 +73,8 @@ pub(super) struct ClientInstall<'a> {
     pub log: &'a Path,
     /// For each processor.
     pub timeout: Duration,
+    /// The turn to install loaders, which each processor keeps too.
+    pub turn: Option<&'a std::fs::File>,
 }
 
 impl ClientInstall<'_> {
@@ -256,7 +258,7 @@ impl ClientInstall<'_> {
             .arg(&main)
             .args(&args)
             .current_dir(self.core.paths().installers_dir())
-            .stdin(Stdio::null())
+            .stdin(stdin_with(self.turn))
             .stdout(out)
             .stderr(err)
             .kill_on_drop(true)
