@@ -91,6 +91,19 @@ fn ensure_expected_account(launch: &JavaLaunchSession, expected_id: Option<&str>
     Ok(())
 }
 
+fn set_profile(file: &mut AccountsFile, profile: &Profile) -> Result<Account> {
+    let account = file
+        .accounts
+        .iter_mut()
+        .find(|a| a.id == profile.id)
+        .ok_or_else(|| Error::AccountNotFound(profile.id.clone()))?;
+    account.name = profile.name.clone();
+    account.skin_url = profile.active_skin().map(|s| s.url.clone());
+    let account = account.clone();
+    file.active.get_or_insert_with(|| account.id.clone());
+    Ok(account)
+}
+
 impl Core {
     pub async fn accounts(&self) -> Result<AccountsFile> {
         Ok(read_json(&self.paths().accounts_file())
@@ -196,7 +209,6 @@ impl Core {
             }
             Err(error) => return Err(self.http().offline_error(msa::map_error(error))),
         };
-        let id = launch.player_uuid.simple().to_string();
         ensure_expected_account(&launch, expected_id)?;
 
         // The crate's profile does not include skins; this call keeps that data in `accounts.json`
@@ -205,13 +217,56 @@ impl Core {
         let profile = mc::profile(self.http(), &self.inner.endpoints, &token)
             .await?
             .ok_or(AuthError::NoProfile)?;
-        self.store_sisu_session(&id, &manager).await?;
-        self.upsert_msa_account(&profile).await
+        let session = msa::to_saved_json(&manager).await?;
+        // On its own task: a sign-in cancelled here does not leave one saved without the other.
+        let core = self.clone();
+        tokio::spawn(async move { core.save_msa_sign_in(&profile, session).await })
+            .await
+            .map_err(|e| Error::Secrets(format!("task interrupted: {e}")))?
     }
 
-    async fn store_sisu_session(&self, id: &str, manager: &JavaAuthManager) -> Result<()> {
-        let json = msa::to_saved_json(manager).await?;
-        self.secret_set(sisu_service(), id.to_owned(), json).await
+    /// Adds the account, or updates the one there is, with its new session.
+    async fn save_msa_sign_in(&self, profile: &Profile, session: String) -> Result<Account> {
+        let _guard = self.inner.accounts_lock.lock().await;
+        let _turn = self.save_turn("accounts").await;
+        let mut file = self.accounts().await?;
+        if file.find(&profile.id).is_none() {
+            file.accounts.push(Account {
+                id: profile.id.clone(),
+                name: profile.name.clone(),
+                kind: AccountKind::Msa,
+                skin_url: None,
+                added_at: now_secs(),
+                last_used: None,
+                extra: Default::default(),
+            });
+        }
+        let account = set_profile(&mut file, profile)?;
+        self.save_with_secret(file, sisu_service(), &account.id, session)
+            .await?;
+        Ok(account)
+    }
+
+    /// Saves the secret of an account and the list with it: both or none. The caller has the
+    /// turn of the accounts.
+    async fn save_with_secret(
+        &self,
+        file: AccountsFile,
+        service: String,
+        id: &str,
+        secret: String,
+    ) -> Result<()> {
+        let id = id.to_owned();
+        let previous = self.secret_get(service.clone(), id.clone()).await?;
+        self.secret_set(service.clone(), id.clone(), secret).await?;
+        if let Err(error) = self.save_accounts(file).await {
+            match previous {
+                Some(secret) => self.secret_set(service, id, secret).await?,
+                None => self.secret_delete(service, id).await?,
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// The saved SISU session and its text exactly as it is in the keychain.
@@ -236,8 +291,13 @@ impl Core {
         ensure_expected_account(&launch, Some(&account.id))?;
         let json = msa::to_saved_json(&manager).await?;
         if json != raw {
-            self.secret_set(sisu_service(), account.id.clone(), json)
-                .await?;
+            let _guard = self.inner.accounts_lock.lock().await;
+            let _turn = self.save_turn("accounts").await;
+            // Meanwhile the account may have been removed, or signed in again.
+            let id = account.id.clone();
+            if self.secret_get(sisu_service(), id.clone()).await? == Some(raw) {
+                self.secret_set(sisu_service(), id, json).await?;
+            }
         }
         Ok(launch)
     }
@@ -285,7 +345,8 @@ impl Core {
         profile?.ok_or_else(|| AuthError::NoProfile.into())
     }
 
-    async fn upsert_msa_account(&self, profile: &Profile) -> Result<Account> {
+    /// What Minecraft says now of an account that is still in the list: only a sign-in adds one.
+    async fn update_msa_account(&self, profile: &Profile) -> Result<Account> {
         // The crate never asks again for the profile that it saved with the session, and the game
         // opens with the name in it.
         self.edit_session(&profile.id, |session| {
@@ -294,35 +355,8 @@ impl Core {
             }
         })
         .await?;
-        let skin_url = profile.active_skin().map(|s| s.url.clone());
-        self.update_accounts(|file| {
-            let now = now_secs();
-            let account = match file.accounts.iter_mut().find(|a| a.id == profile.id) {
-                Some(a) => {
-                    a.name = profile.name.clone();
-                    a.skin_url = skin_url;
-                    a.clone()
-                }
-                None => {
-                    let a = Account {
-                        id: profile.id.clone(),
-                        name: profile.name.clone(),
-                        kind: AccountKind::Msa,
-                        skin_url,
-                        added_at: now,
-                        last_used: None,
-                        extra: Default::default(),
-                    };
-                    file.accounts.push(a.clone());
-                    a
-                }
-            };
-            if file.active.is_none() {
-                file.active = Some(account.id.clone());
-            }
-            Ok(account)
-        })
-        .await
+        self.update_accounts(|file| set_profile(file, profile))
+            .await
     }
 
     pub async fn add_offline_account(&self, name: &str) -> Result<Account> {
@@ -393,16 +427,8 @@ impl Core {
             file.active = Some(id.clone());
         }
 
-        let service = shard_service();
-        let previous = self.secret_get(service.clone(), id.clone()).await?;
-        self.secret_set(service.clone(), id.clone(), json).await?;
-        if let Err(error) = self.save_accounts(file).await {
-            match previous {
-                Some(secret) => self.secret_set(service, id, secret).await?,
-                None => self.secret_delete(service, id).await?,
-            }
-            return Err(error);
-        }
+        self.save_with_secret(file, shard_service(), &id, json)
+            .await?;
         Ok(account)
     }
 
@@ -568,7 +594,7 @@ impl Core {
             return Err(AuthError::OfflineAccount.into());
         }
         let profile = self.current_profile(&account).await?;
-        self.upsert_msa_account(&profile).await
+        self.update_msa_account(&profile).await
     }
 
     pub(crate) async fn resolve(&self, id: Option<&str>) -> Result<Account> {
@@ -599,7 +625,7 @@ impl Core {
             return Err(AuthError::OfflineAccount.into());
         }
         let profile = self.current_profile(&account).await?;
-        self.upsert_msa_account(&profile).await?;
+        self.update_msa_account(&profile).await?;
         Ok(profile)
     }
 
@@ -612,7 +638,7 @@ impl Core {
         let (_, token) = self.msa_token_for(id).await?;
         let profile =
             mc::set_skin_url(self.http(), &self.inner.endpoints, &token, url, variant).await?;
-        self.upsert_msa_account(&profile).await?;
+        self.update_msa_account(&profile).await?;
         Ok(profile)
     }
 
@@ -625,14 +651,14 @@ impl Core {
         let (_, token) = self.msa_token_for(id).await?;
         let profile =
             mc::upload_skin(self.http(), &self.inner.endpoints, &token, file, variant).await?;
-        self.upsert_msa_account(&profile).await?;
+        self.update_msa_account(&profile).await?;
         Ok(profile)
     }
 
     pub async fn reset_skin(&self, id: Option<&str>) -> Result<Profile> {
         let (_, token) = self.msa_token_for(id).await?;
         let profile = mc::reset_skin(self.http(), &self.inner.endpoints, &token).await?;
-        self.upsert_msa_account(&profile).await?;
+        self.update_msa_account(&profile).await?;
         Ok(profile)
     }
 
@@ -653,6 +679,8 @@ mod props;
 mod renewal;
 #[cfg(test)]
 mod shard_session;
+#[cfg(test)]
+mod sign_in;
 #[cfg(test)]
 mod two_processes;
 #[cfg(test)]

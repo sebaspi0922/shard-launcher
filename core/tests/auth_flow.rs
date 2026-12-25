@@ -581,3 +581,111 @@ async fn a_token_that_minecraft_rejects_is_not_kept() {
         "(error of the refresh, token that the next launch uses)"
     );
 }
+
+/// An account that is removed while Mojang answers about its profile does not come back.
+#[tokio::test]
+async fn a_late_profile_does_not_bring_back_a_removed_account() {
+    let env = env().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"id": UUID, "name": "Steve"}))
+                .set_delay(Duration::from_millis(300)),
+        )
+        .mount(&env.server)
+        .await;
+    let session = cached_sisu_session("Steve", "MC_TOKEN_1").await;
+    let mut back = Vec::new();
+    for (n, what) in ["profile", "refresh", "skin"].into_iter().enumerate() {
+        insert_account(&env, msa_account("Steve")).await;
+        env.secrets.set("shard.sisu", UUID, &session).unwrap();
+        let ask = async {
+            match what {
+                "profile" => env.core.profile(None).await.map(drop),
+                "refresh" => env.core.refresh_account(UUID).await.map(drop),
+                _ => env.core.reset_skin(None).await.map(drop),
+            }
+        };
+        let remove = async {
+            while env.server.received_requests().await.unwrap().len() <= n {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            env.core.remove_account(UUID).await.unwrap();
+        };
+        let _ = tokio::join!(ask, remove);
+        let file = env.core.accounts().await.unwrap();
+        if !file.accounts.is_empty() || file.active.is_some() {
+            back.push(what);
+            env.core.remove_account(UUID).await.unwrap();
+        }
+    }
+    assert!(back.is_empty(), "the removed account is back: {back:?}");
+}
+
+/// A keyring that stops right after the first read of the session, for as long as its renewal
+/// takes.
+#[derive(Debug, Default)]
+struct Renewing {
+    inner: MemoryStore,
+    read: std::sync::atomic::AtomicBool,
+    renewed: std::sync::atomic::AtomicBool,
+}
+
+impl SecretStore for Renewing {
+    fn get(&self, service: &str, user: &str) -> lcore::Result<Option<String>> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let secret = self.inner.get(service, user);
+        if service == "shard.sisu" && !self.read.swap(true, SeqCst) {
+            while !self.renewed.load(SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        secret
+    }
+    fn set(&self, service: &str, user: &str, secret: &str) -> lcore::Result<()> {
+        self.inner.set(service, user, secret)
+    }
+    fn delete(&self, service: &str, user: &str) -> lcore::Result<()> {
+        self.inner.delete(service, user)
+    }
+}
+
+/// A Microsoft account that is removed while its session is renewed leaves no secret in the
+/// keyring, like a Shard account.
+#[tokio::test]
+async fn removing_a_microsoft_account_that_is_being_renewed_leaves_no_secret() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let mut env = env().await;
+    let keyring = Arc::new(Renewing::default());
+    env.core = Core::open(Options {
+        data_dir: Some(env._dir.path().to_path_buf()),
+        secrets: Some(keyring.clone()),
+        endpoints: Endpoints::all(&env.server.uri()),
+        ..Options::default()
+    })
+    .await
+    .unwrap();
+    insert_account(&env, msa_account("Steve")).await;
+    // Microsoft's addresses are fixed. A session saved in another format is saved again, like a
+    // renewed one.
+    let session = cached_sisu_session("Steve", "MC_TOKEN_1").await;
+    keyring
+        .inner
+        .set("shard.sisu", UUID, &format!("{session}\n"))
+        .unwrap();
+
+    let remove = async {
+        while !keyring.read.load(SeqCst) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        env.core.remove_account(UUID).await.unwrap();
+        assert_eq!(keyring.inner.get("shard.sisu", UUID).unwrap(), None);
+        keyring.renewed.store(true, SeqCst);
+    };
+    let _ = tokio::join!(env.core.session(None), remove);
+    assert!(env.core.accounts().await.unwrap().accounts.is_empty());
+    assert!(
+        keyring.inner.get("shard.sisu", UUID).unwrap().is_none(),
+        "the session of the removed account is in the keyring again"
+    );
+}
