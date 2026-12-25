@@ -449,7 +449,7 @@ async fn dejar_todo_local_para_preparar(core: &Core, dir: &Path) {
     std::fs::write(
         vanilla.join("26.3.json"),
         r#"{"id":"26.3","assetIndex":{"id":"x","url":"https://x/i.json"},"downloads":{
-            "client":{"url":"https://x/client.jar","sha1":"","size":4},
+            "client":{"url":"https://x/client.jar","sha1":"74457fb7976d21da80da959849ab11ed34a28e52","size":4},
             "server":{"url":"https://x/server.jar","size":4}}}"#,
     )
     .unwrap();
@@ -798,6 +798,67 @@ async fn el_json_republicado_por_mojang_se_cambia_por_el_que_fija_la_build() {
     std::fs::write(&meta, registro.to_string()).unwrap();
     core.prepare_horizon(&build.tag, None, false).await.unwrap();
     assert!(!args(&core).contains("--version-json"));
+}
+
+/// `horizon-prepare` checks the SHA-1 of each Minecraft file: one that is damaged but keeps its
+/// size is downloaded again before running it, or it would refuse it every time.
+#[tokio::test]
+async fn preparing_replaces_a_damaged_minecraft_file_of_the_right_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), false).await;
+    let (build, _) = instancia_horizon(&core, dir.path()).await;
+    dejar_todo_local_para_preparar(&core, dir.path()).await;
+    core.http()
+        .seed_cache(
+            crate::meta::MANIFEST_URL,
+            r#"{"latest":{"release":"x","snapshot":"x"},"versions":[]}"#,
+        )
+        .await;
+
+    // Mojang serves the good jar; the one on disk has its size and other bytes.
+    let (good, damaged) = (b"good jar", b"\0\0\0\0\0\0\0\0");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/client.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(good.to_vec()))
+        .mount(&server)
+        .await;
+    let json = core.paths().versions_dir().join("26.3/26.3.json");
+    let mut version: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
+    version["downloads"]["client"] = serde_json::json!({
+        "url": format!("{}/client.jar", server.uri()),
+        "sha1": crate::testutil::sha1_hex(good),
+        "size": good.len(),
+    });
+    std::fs::write(&json, version.to_string()).unwrap();
+    let jar = core.paths().versions_dir().join("26.3/26.3.jar");
+    std::fs::write(&jar, damaged).unwrap();
+
+    // Like the real one, `horizon-prepare` does not take a jar that is not the one it knows.
+    write_exe(
+        &build.dir.join("horizon-prepare"),
+        r#"#!/bin/sh
+out=""; mc=""; prev=""
+for a in "$@"; do
+  [ "$prev" = "--output" ] && out="$a"
+  [ "$prev" = "--minecraft-dir" ] && mc="$a"
+  prev="$a"
+done
+case "$1" in
+  --check) [ -f "$out/ok" ] ;;
+  --prepare)
+    grep -q "good jar" "$mc/versions/26.3/26.3.jar" || {
+      echo '{"error": "26.3.jar: checksum mismatch"}'; exit 1
+    }
+    mkdir -p "$out"; touch "$out/ok" ;;
+esac
+"#,
+    );
+
+    let report = core.prepare_horizon(&build.tag, None, false).await;
+    assert!(report.is_ok(), "{:?}", report.err());
+    assert_eq!(std::fs::read(&jar).unwrap(), good);
 }
 
 #[tokio::test]

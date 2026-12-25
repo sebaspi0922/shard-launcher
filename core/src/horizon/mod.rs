@@ -584,7 +584,8 @@ impl Core {
             });
         }
         let mc = &build.info.minecraft;
-        let installed = self.install_version(mc, Verify::Size).await?;
+        // By hash, not by size: `horizon-prepare` checks the SHA-1 of each file.
+        let installed = self.install_version(mc, Verify::Full).await?;
         let java = self.java_for(build.info.java_major, None).await?;
         let server = installed
             .version
