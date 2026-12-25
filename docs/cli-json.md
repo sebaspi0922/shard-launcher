@@ -446,10 +446,12 @@ Moves the instance's loader to its latest stable for the same Minecraft
 version. Like a version change, it first checks that it is compatible
 (`invalid_input` if not) and makes a backup before saving (`backup`, only if
 something changes); with the game open it fails with `instance_running` (7)
-without touching anything. If it is already on it, or on a newer one chosen by
-hand, `updated` is `false`. `from` is `null` if the instance had not been
-launched yet. Vanilla, Horizon (use `horizon update`) and imported versions
-taken as they are give `invalid_input`.
+without touching anything. If the version or loader of the instance changes
+while the backup is made, that change stays and it fails with `invalid_input`.
+If it is already on it, or on a newer one chosen by hand, `updated` is
+`false`. `from` is `null` if the instance had not been launched yet. Vanilla,
+Horizon (use `horizon update`) and imported versions taken as they are give
+`invalid_input`.
 
 ```json
 {"instance_id": "mi-pack", "dry_run": false, "from": "0.16.10", "to": "0.17.0",

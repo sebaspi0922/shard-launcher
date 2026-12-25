@@ -1162,6 +1162,50 @@ mod loader_fijo {
         assert!(core.list_backups(&vanilla.id).await.unwrap().is_empty());
     }
 
+    /// The person moves the instance to Quilt while "Update loader" waits for its backup: the
+    /// version of Fabric is not written on Quilt.
+    #[tokio::test]
+    async fn updating_does_not_pin_the_old_loader_version_on_a_new_loader() {
+        let server = MockServer::start().await;
+        base_de_prueba(&format!("{}/v2", server.uri()));
+        manifiesto(&server, Flavor::Fabric, &["0.17.0", "0.16.10"]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = abrir_con_red(dir.path()).await;
+        let id = crear(&core, "Race", juego(MC, LoaderKind::Fabric, "0.16.10")).await;
+
+        // Another backup of the instance is running: the one of the update waits for it.
+        let turn = crate::file_lock::take_turn(core.paths().root(), &format!("backup-{id}"), None)
+            .await
+            .unwrap();
+        assert!(turn.is_some());
+        let update = core.update_loader(&id, false, None);
+        let change = async {
+            // When it asks for the list, the update has already read the instance.
+            while server.received_requests().await.unwrap().is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            let quilt = GameVersion {
+                mc: MC.into(),
+                loader: LoaderKind::Quilt,
+                loader_version: None,
+                extra: Default::default(),
+            };
+            core.change_instance_version(&id, quilt, None)
+                .await
+                .unwrap();
+            drop(turn);
+        };
+        let (updated, ()) = tokio::join!(update, change);
+
+        let game = core.get_instance(&id).await.unwrap().game;
+        assert_eq!(
+            (game.loader, game.loader_version.as_deref()),
+            (LoaderKind::Quilt, None),
+            "{updated:?}"
+        );
+        assert_eq!(updated.unwrap_err().kind(), "invalid_input");
+    }
+
     /// A cut loader profile is downloaded again, like a missing one.
     #[tokio::test]
     async fn a_cut_loader_profile_is_downloaded_again() {

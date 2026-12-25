@@ -186,9 +186,21 @@ impl Core {
                     automatic: false,
                 };
                 backup = Some(self.create_backup(&instance.id, request).await?);
-                let v = to.clone();
-                self.update_instance(&instance.id, |i| i.game.loader_version = Some(v))
-                    .await?;
+                // The backup can take minutes: only if nobody changed the game in the meantime.
+                let mut same = false;
+                self.update_instance(&instance.id, |i| {
+                    same = i.game == *game;
+                    if same {
+                        i.game = nuevo;
+                    }
+                })
+                .await?;
+                if !same {
+                    return Err(Error::InvalidInput(
+                        "the instance changed version or loader meanwhile: its loader was not updated"
+                            .into(),
+                    ));
+                }
             }
         }
         Ok(LoaderUpdate {
