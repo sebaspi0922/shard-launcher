@@ -360,7 +360,7 @@ async fn check_update(
             .unwrap_or(&new_off[0])
             .clone()
     };
-    let renamed = new_disk != old_disk;
+    let renamed = new_disk != old_disk && !only_case_differs(&old_disk, &new_disk);
     // The active or disabled copy that really exists clashes (a folder `<n>.disabled/` is
     // another active datapack, not a copy of `<n>`). Not if it is this same version, alone and
     // where it goes: an update that was cut before deleting the old file, to be finished now.
@@ -387,6 +387,17 @@ async fn check_update(
         new_disk,
         renamed,
     })
+}
+
+/// Is what `new` finds the file `old`? A disk that does not tell capitals apart (macOS, Windows)
+/// says that a name exists when no file is written that way.
+fn only_case_differs(old: &Path, new: &Path) -> bool {
+    let (Some(dir), Some(name)) = (new.parent(), new.file_name()) else {
+        return false;
+    };
+    old.to_string_lossy().to_lowercase() == new.to_string_lossy().to_lowercase()
+        && new.exists()
+        && std::fs::read_dir(dir).is_ok_and(|d| !d.flatten().any(|e| e.file_name() == name))
 }
 
 /// Is the file to update on or off right now? Fails if it is no longer there.
@@ -1415,6 +1426,12 @@ impl Content {
             {
                 let _ = tokio::fs::remove_file(&plan.new_disk).await;
                 return Err(Error::io(&plan.old_disk, e));
+            }
+            // It took the place of the old one, which may have kept its capitals.
+            if !plan.renamed && plan.old_disk != plan.new_disk {
+                tokio::fs::rename(&plan.old_disk, &plan.new_disk)
+                    .await
+                    .map_err(|e| Error::io(&plan.new_disk, e))?;
             }
             Ok((turn, plan.new_entry_file, now.enabled))
         }
