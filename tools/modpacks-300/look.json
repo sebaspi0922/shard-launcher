@@ -1,8 +1,6 @@
 [
- {"pack": "hope-and-despair", "jar": "omnia"},
- {"pack": "hope-and-despair", "jar": "koremods", "inner": ["services/", "jarjar"]},
- {"pack": "hope-and-despair", "index": "koremods"},
- {"pack": "tinkers-construct-pack", "jar": "spawnanimations"},
- {"pack": "waddon1sperformancemodpack", "jar": "cesium"},
- {"pack": "waddon1sperformancemodpack", "jar": "c2me"}
+ {"pack": "feather-standalone-boosted", "damaged": true, "index": "client-intermediary"},
+ {"pack": "vulkandroid", "index": "vulkan", "library": "lwjgl"},
+ {"pack": "vulkandroid", "jar": "vulkanmod-", "inner": ["lwjgl-vulkan", "org/lwjgl/vulkan/VK10.class"]},
+ {"pack": "vulkandroid", "jar": "vulkandreno"}
 ]

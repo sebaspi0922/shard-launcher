@@ -541,7 +541,8 @@ class Player(marathon.Marathon):
 
     def wants_newer_opengl(self, t):
         log = self.out / "try1.latest.log"
-        return t["game"]["world"] != "world" and log.exists() and "GLFW error 65543" in log.read_text(errors="replace")
+        return t["game"]["world"] != "world" and log.exists() and re.search(
+            r"GLFW error 65543|GLSL 4\.60 is not supported", log.read_text(errors="replace"))
 
     def run(self):
         result = {k: self.pack[k] for k in ("slug", "version_number", "sha1", "half", "downloads")}

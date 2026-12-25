@@ -8,6 +8,8 @@ look.json: [{"pack", "index": "text"?, "jar": "text"?, "inner": ["regex"]?, "has
  jar      jars whose name has the text (of the index or of the overrides): entries and metadata of its mods
  inner    besides, names of the entries that match, and the first lines of the ones that are small text
  has      names of the classes that hold this text (a name of a class or a constant)
+ damaged  true: which entries of the pack do not give what its own directory of names says
+ library  libraries whose name has the text in the list that Mojang publishes for the Minecraft of the pack
  members  names of the fields and methods of a class, never its code"""
 
 import hashlib
@@ -95,6 +97,17 @@ def main():
             for n in z.namelist():
                 if ask["index"].lower() in n.lower():
                     print("override", n, z.getinfo(n).file_size)
+        if ask.get("damaged"):
+            for i in z.infolist():
+                try:
+                    z.read(i)
+                except Exception as e:  # noqa: BLE001: any reason is the answer
+                    print("damaged", i.filename, i.file_size, "method", i.compress_type, "flags", i.flag_bits, e)
+        if "library" in ask:
+            mc = index["dependencies"]["minecraft"]
+            versions = json.loads(get("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"))["versions"]
+            meta = json.loads(get(next(v["url"] for v in versions if v["id"] == mc)))
+            print(mc, sorted({x["name"] for x in meta["libraries"] if ask["library"] in x["name"]}))
         if "jar" in ask:
             text = ask["jar"].lower()
             for f in index["files"]:

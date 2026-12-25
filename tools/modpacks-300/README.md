@@ -92,7 +92,7 @@ half is played once, with the lab as it ends here.
 
 - The machine lacked `libopengl0`, a library that desktops have and that a mod opens by itself.
 - Some mods ask for OpenGL 4.6 and Mesa says 4.5. If a game does not open its window for that (GLFW error
-  65543), it is tried again with Mesa saying 4.6, and only those tries count (`opengl_46` in the result).
+  65543) or closes because a shader is of that version, it is tried again with Mesa saying 4.6, and only those tries count (`opengl_46` in the result).
 - Minecraft 26 asks for an sRGB window, which the virtual screen does not have: SDL is told not to insist.
 - A map brings its own world and can refuse a new one. If the new one fails, that start opens the world of the
   pack from a clean copy (`own_world`).
