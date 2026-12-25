@@ -235,6 +235,17 @@
     }
   },
   "launchFailed": "No se pudo iniciar",
+  "launchFailedWhy": "No se pudo iniciar «{name}». {reason}",
+  "@launchFailedWhy": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
   "launchCrashed": "El juego se cerró con un error",
   "launchExitCode": "El juego terminó con el código {code}.",
   "@launchExitCode": {

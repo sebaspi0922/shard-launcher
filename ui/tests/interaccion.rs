@@ -559,6 +559,75 @@ fn sin_bandeja_minimiza_en_vez_de_ocultar() {
     drop(shell);
 }
 
+/// Playing from the library, in cards or in a list: if the game does not open, it says why there.
+fn a_failed_launch_in_the_library_says_why() {
+    use i_slint_backend_testing::ElementRoot;
+    for (list, button) in [(false, "card-play"), (true, "row-play")] {
+        let a = app("es");
+        if list {
+            click(&by_label(&a.ui, "Lista"));
+        }
+        settle();
+        click(&by_id(&a.ui, button)[0]);
+        assert_eq!(*a.log.0.borrow(), ["play survival-amigos"]);
+        a.ctl.launch_done(
+            "survival-amigos",
+            Err(Failure::Launch {
+                kind: "java_required".into(),
+                cause: None,
+                message: "hace falta Java 21".into(),
+            }),
+        );
+        settle();
+        let told = |text: &str| text.contains("Falta la versión de Java");
+        let toast = a.ui.get_toast_shown() && told(&a.ui.get_toast_message());
+        let on_page =
+            a.ui.root_element()
+                .query_descendants()
+                .match_predicate(move |e| e.accessible_label().is_some_and(|l| told(&l)))
+                .find_first()
+                .is_some();
+        assert!(toast || on_page, "{button}: the reason is nowhere");
+    }
+}
+
+/// Joining from Home with an instance that is not in sight: if the game does not open, it says so.
+fn a_failed_join_is_told_on_home() {
+    let a = home_app("es");
+    let mut servers = fixtures::sample_servers();
+    servers[0].instance_id = Some("quilt-pruebas".into());
+    a.ctl.set_servers(servers);
+    settle();
+    let name = "Pruebas de shaders";
+    assert!(!labels(&a.ui, "recent").iter().any(|r| r == name));
+    click(&by_id(&a.ui, "server-join")[0]);
+    assert_eq!(
+        *a.log.0.borrow(),
+        ["join quilt-pruebas mc.amigos.example None"]
+    );
+    a.ctl.launch_done(
+        "quilt-pruebas",
+        Err(Failure::Launch {
+            kind: "java_required".into(),
+            cause: None,
+            message: "hace falta Java 21".into(),
+        }),
+    );
+    settle();
+    use i_slint_backend_testing::ElementRoot;
+    let told = |text: &str| {
+        text.contains("No se pudo iniciar") || text.contains("Falta la versión de Java")
+    };
+    let toast = a.ui.get_toast_shown() && told(&a.ui.get_toast_message());
+    let on_page =
+        a.ui.root_element()
+            .query_descendants()
+            .match_predicate(move |e| e.accessible_label().is_some_and(|l| told(&l)))
+            .find_first()
+            .is_some();
+    assert!(toast || on_page, "the join failed and Home says nothing");
+}
+
 /// Inicio with the sample data.
 fn home_app(lang: &str) -> App {
     let a = app(lang);
@@ -2082,6 +2151,7 @@ fn interacciones() {
     jugar_con_progreso_hasta_en_juego();
     iniciando_pasa_a_en_juego_a_los_20_s();
     fallo_al_lanzar_y_cerrar_el_aviso();
+    a_failed_launch_in_the_library_says_why();
     el_fallo_no_mueve_el_hero();
     el_aviso_de_descarga_no_mueve_el_hero();
     el_mismo_fallo_en_otra_instancia_llega_cerrado();
@@ -2095,6 +2165,7 @@ fn interacciones() {
     la_franja_del_modpack();
     los_globos_no_tapan_su_aviso();
     entrar_a_un_servidor();
+    a_failed_join_is_told_on_home();
     jugar_visible_en_ventanas_bajas();
     sin_cuenta_una_linea();
     jugar_bedrock_y_horizon_desde_inicio();

@@ -129,6 +129,7 @@
   "activityIdle": "Nothing running",
   "activityMore": "and {n} more",
   "launchFailed": "Couldn’t launch",
+  "launchFailedWhy": "Couldn’t launch “{name}”. {reason}",
   "launchCrashed": "The game crashed",
   "launchExitCode": "The game exited with code {code}.",
   "launchSignal": "The game was closed by signal {signal}.",

@@ -21,9 +21,10 @@ use crate::launch::{self, Failure};
 use crate::notices::{CrashNotice, Crashes, Update, UpdateStatus, UpdateView};
 use crate::prefs::UiPrefs;
 use crate::{
-    AccountChip, Activity, ContentState, Fmt, HeroSun, HomeState, InstanceItem, InstanceTab,
-    InstancesState, LaunchFailure, LaunchPhase, LaunchState, LoadState, MainWindow, Notices,
-    PillItem, Route, ServerItem, SettingsState, StopState, UpdatePhase, art, errors, face, i18n,
+    AccountChip, Activity, ContentState, Fmt, HeroSun, HomeState, InstanceItem, InstanceState,
+    InstanceTab, InstancesState, LaunchFailure, LaunchPhase, LaunchState, LoadState, MainWindow,
+    Notices, PillItem, Route, ServerItem, SettingsState, StopState, UpdatePhase, art, errors, face,
+    i18n,
 };
 
 /// What the UI asks to do outside itself (core, dialogs). The real app uses the core;
@@ -564,12 +565,13 @@ impl Controller {
 
     /// Toast with a text about an instance (`{name}`).
     fn toast_about(&self, id: &str, key: &str, error: bool) {
-        let name = self.model.borrow().by_id(id).map(|r| r.name.clone());
-        let name = name.as_deref().unwrap_or(id);
-        self.toast(
-            &fill(i18n::text(&self.lang(), key), &[("name", name)]),
-            error,
-        );
+        let msg = i18n::text(&self.lang(), key);
+        self.toast(&fill(msg, &[("name", &self.name_of(id))]), error);
+    }
+
+    fn name_of(&self, id: &str) -> String {
+        let m = self.model.borrow();
+        m.by_id(id).map_or(id, |r| r.name.as_str()).to_owned()
     }
 
     /// «Entrar» de un servidor (Inicio y Servidores).
@@ -602,6 +604,7 @@ impl Controller {
 
     /// Resultado de `Core::launch`.
     pub fn launch_done(&self, id: &str, result: Result<u64, Failure>) {
+        let failed = result.is_err();
         let timers = match result {
             Ok(game) => self.model.borrow_mut().launches.launched(id, game),
             Err(f) => {
@@ -611,6 +614,25 @@ impl Controller {
         };
         self.timers(timers);
         self.refresh();
+        if failed && !self.shows_failure(id) {
+            let name = self.name_of(id);
+            let why = self.launch_failure(id).detail;
+            let msg = i18n::text(&self.lang(), "launchFailedWhy");
+            self.toast(&fill(msg, &[("reason", &why), ("name", &name)]), true);
+        }
+    }
+
+    /// The page in view says why `id` did not open: the big card of Home and the page of the
+    /// instance do; a card or a row only says that it failed.
+    fn shows_failure(&self, id: &str) -> bool {
+        let Some(ui) = self.ui.upgrade() else {
+            return false;
+        };
+        match ui.get_route() {
+            Route::Home => self.home_instance_id().as_deref() == Some(id),
+            Route::Instances => ui.global::<InstanceState>().get_id() == id,
+            _ => false,
+        }
     }
 
     fn timers(&self, list: Vec<launch::Timer>) {
