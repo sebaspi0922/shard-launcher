@@ -183,6 +183,29 @@ impl Core {
         }
     }
 
+    /// Like [`Core::ensure_instance_stopped`], and it also fails if the open game is of another
+    /// instance whose `saves/` is the same folder, by a link.
+    pub(crate) async fn ensure_worlds_free(&self, instance_id: &str) -> Result<()> {
+        self.ensure_instance_stopped(instance_id).await?;
+        let mut open = self.external_running_instances().await.unwrap_or_default();
+        open.extend(self.ids_vigilados().await);
+        let saves = |id: &str| {
+            let game_dir = self.instance_game_dir(id).ok()?;
+            fs::canonicalize(game_dir.join("saves")).ok()
+        };
+        if open.is_empty() {
+            return Ok(());
+        }
+        let ours = saves(instance_id);
+        match open
+            .into_iter()
+            .find(|id| ours.is_some() && saves(id) == ours)
+        {
+            Some(id) => Err(Error::InstanceRunning(id)),
+            None => Ok(()),
+        }
+    }
+
     fn backups_dir_of(&self, instance_id: &str) -> Result<PathBuf> {
         Ok(self
             .paths()
@@ -220,6 +243,7 @@ impl Core {
         let instance = self.get_instance(instance_id).await?;
         // Before looking for the zip: someone may be pruning now.
         let start = self.start_restore(&instance.id).await;
+        self.ensure_worlds_disk(&instance.id, mode)?;
         let zip = self.existing_backup_zip(&instance.id, backup_id).await?;
         let path = zip.clone();
         blocking(move || check_restorable(&path, mode), &zip).await?;
@@ -268,6 +292,19 @@ impl Core {
         Ok((self.get_instance(&id).await?, turn))
     }
 
+    /// Restoring only the worlds with their disk away would leave a normal folder instead of the link,
+    /// and the worlds of that disk out of the instance when it comes back.
+    fn ensure_worlds_disk(&self, instance_id: &str, mode: RestoreMode) -> Result<()> {
+        let game_dir = self.instance_game_dir(instance_id)?;
+        if mode == RestoreMode::WorldsOnly && worlds_disk_is_away(&game_dir) {
+            return Err(Error::InvalidInput(format!(
+                "{} is a link to a folder that is not there: connect its disk first",
+                game_dir.join("saves").display()
+            )));
+        }
+        Ok(())
+    }
+
     /// Whoever has this turn is restoring a backup of the instance, and nobody else prunes.
     async fn restore_turn(
         &self,
@@ -298,7 +335,7 @@ impl Core {
         request: BackupRequest,
         protegido: Option<&str>,
     ) -> Result<BackupEntry> {
-        self.ensure_instance_stopped(&instance.id).await?;
+        self.ensure_worlds_free(&instance.id).await?;
 
         let dir = self.backups_dir_of(&instance.id)?;
         tokio::fs::create_dir_all(&dir)
@@ -514,7 +551,7 @@ impl Core {
         mode: RestoreMode,
     ) -> Result<RestoreReport> {
         let instance = self.get_instance(instance_id).await?;
-        self.ensure_instance_stopped(&instance.id).await?;
+        self.ensure_worlds_free(&instance.id).await?;
         let safety = self
             .create_backup_before_restore(
                 &instance.id,
@@ -544,14 +581,15 @@ impl Core {
     ) -> Result<RestoreReport> {
         let id = self.get_instance(instance_id).await?.id;
         let started = RESTORING.lock().unwrap().remove(&self.backups_dir_of(&id)?);
-        self.ensure_instance_stopped(&id).await?;
+        self.ensure_worlds_free(&id).await?;
         // Before waiting for a copy under way, which would prune the backup being restored.
         let start = match started {
             Some(start) => start,
             None => self.start_restore(&id).await,
         };
         let (instance, copy) = self.copy_turn(&id).await?;
-        self.ensure_instance_stopped(&instance.id).await?;
+        self.ensure_worlds_free(&instance.id).await?;
+        self.ensure_worlds_disk(&instance.id, mode)?;
         let zip = self.existing_backup_zip(&instance.id, backup_id).await?;
         let game = self.backup_game(&zip, mode, &instance.game).await?;
         let job = RestoreJob {
@@ -750,7 +788,7 @@ impl Core {
             }
         };
         for instance in instances.into_iter().filter(|i| i.backups.auto) {
-            if self.ensure_instance_stopped(&instance.id).await.is_err() {
+            if self.ensure_worlds_free(&instance.id).await.is_err() {
                 continue;
             }
             // Looked at again with the turn: another Shard may have just made it, or the person
@@ -1566,7 +1604,7 @@ impl RestoreJob {
         let turn = run_to_end(&self.instance_dir, async {
             let turn = core.sessions_turn().await;
             let now = core.get_instance(&self.instance_id).await?;
-            core.ensure_instance_stopped(&self.instance_id).await?;
+            core.ensure_worlds_free(&self.instance_id).await?;
             if core.last_game_opened(&self.instance_id).await != self.last_game {
                 return Err(Error::InstanceRunning(self.instance_id.clone()));
             }
@@ -1842,8 +1880,9 @@ fn check_restorable(archive: &Path, mode: RestoreMode) -> Result<()> {
         };
         let rel = path_to_slash(&rel);
         current |= rel == "game" || rel.starts_with("game/");
-        game_saves |= rel == "game/saves" || rel.starts_with("game/saves/");
-        saves |= rel == "saves" || rel.starts_with("saves/");
+        // Not `saves/` alone: the game makes it when it opens, before there is any world.
+        game_saves |= rel.starts_with("game/saves/");
+        saves |= rel.starts_with("saves/");
     }
     // The same layout rule as the restore: with anything under `game/` it is the current one.
     let has_worlds = if current { game_saves } else { saves };
@@ -1962,7 +2001,6 @@ fn extract_filtered(
         let rest = if strip.is_empty() {
             rel.as_str()
         } else if rel == strip_dir {
-            out.matched = true;
             continue;
         } else if let Some(rest) = rel.strip_prefix(strip) {
             rest
@@ -2757,7 +2795,15 @@ mod tests {
                 ("game/../../../escape.txt", "mal"),
             ],
         );
+        // The game makes `saves/` when it opens, before there is any world.
+        write_zip(
+            &dir.join("backup-1700000003.zip"),
+            &[("game/", ""), ("game/saves/", "")],
+        );
+        let world = core.instance_game_dir(&id).unwrap().join("saves/m");
+        put(&world.join("level.dat"), "a world");
         let cases = [
+            ("backup-1700000003", RestoreMode::WorldsOnly),
             ("backup-1700000000", RestoreMode::WorldsOnly),
             ("backup-1700000001", RestoreMode::Full),
             ("backup-1700000002", RestoreMode::Full),
@@ -2778,7 +2824,12 @@ mod tests {
                 "{backup} {mode:?}: {e:?}"
             );
         }
-        assert_eq!(core.list_backups(&id).await.unwrap().len(), 3);
+        assert_eq!(core.list_backups(&id).await.unwrap().len(), 4);
+        for (backup, mode) in cases {
+            let r = core.restore_backup_without_safety_copy(&id, backup, mode);
+            assert!(r.await.is_err(), "{backup} {mode:?}");
+        }
+        assert!(world.join("level.dat").is_file());
     }
 
     #[tokio::test]
@@ -4527,6 +4578,70 @@ mod tests {
             core.create_backup(&id, auto()).await.unwrap();
         }
         assert_eq!(count().await, (max, max), "(with worlds, all)");
+    }
+
+    /// Restoring only the worlds meanwhile would take the link away: with the disk back, its worlds
+    /// would no longer be those of the instance.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn restoring_the_worlds_without_their_disk_keeps_the_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(&tmp.path().join("datos")).await;
+        let id = instance(&core, "Pruebas").await;
+        let game = core.instance_game_dir(&id).unwrap();
+        let (disk, away) = (tmp.path().join("usb"), tmp.path().join("away"));
+        put(&disk.join("saves/m/level.dat"), "old");
+        fs::create_dir_all(&game).unwrap();
+        std::os::unix::fs::symlink(disk.join("saves"), game.join("saves")).unwrap();
+        let backup = core.create_backup(&id, auto()).await.unwrap().id;
+        put(&disk.join("saves/m/level.dat"), "hours of play");
+
+        fs::rename(&disk, &away).unwrap();
+        let mode = RestoreMode::WorldsOnly;
+        let whole = core.restore_backup(&id, &backup, mode).await;
+        let bare = core.restore_backup_without_safety_copy(&id, &backup, mode);
+        let bare = bare.await;
+        fs::rename(&away, &disk).unwrap();
+
+        let level = fs::read_to_string(game.join("saves/m/level.dat")).unwrap();
+        assert_eq!(level, "hours of play", "{whole:?} {bare:?}");
+        assert!(whole.is_err() && bare.is_err());
+        assert_eq!(core.list_backups(&id).await.unwrap().len(), 1);
+    }
+
+    /// Two instances whose worlds are the same folder, by a link: with the game open in one, those
+    /// worlds are not copied, changed or replaced from the other either.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn worlds_shared_with_an_open_game_are_not_touched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let (one, two) = (instance(&core, "One").await, instance(&core, "Two").await);
+        let saves = core.instance_game_dir(&one).unwrap().join("saves");
+        let link = core.instance_game_dir(&two).unwrap().join("saves");
+        put(&saves.join("m/level.dat"), "a world");
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&saves, &link).unwrap();
+        for (open, other) in [(&one, &two), (&two, &one)] {
+            let backup = core.create_backup(other, auto()).await.unwrap().id;
+            fake_game(&core, "1", open);
+            let mode = RestoreMode::WorldsOnly;
+            let refused = [
+                core.create_backup(other, auto()).await.err(),
+                core.delete_world(other, "m").await.err(),
+                core.restore_backup_without_safety_copy(other, &backup, mode)
+                    .await
+                    .err(),
+            ];
+            let refused = refused.map(|e| matches!(e, Some(Error::InstanceRunning(_))));
+            assert_eq!(refused, [true; 3], "open in {open}");
+            assert!(saves.join("m/level.dat").is_file());
+            core.inner.games.lock().await.clear();
+        }
+        // Its own worlds, or none, are nobody else's.
+        let three = instance(&core, "Three").await;
+        fake_game(&core, "1", &one);
+        core.create_backup(&three, auto()).await.unwrap();
     }
 
     /// The same with a single world linked to another disk, next to others in the usual folder.

@@ -247,7 +247,7 @@ impl Core {
         let (instance, _turn) = self.copy_turn(instance_id).await?;
         let instance_id = &instance.id;
         let dir = self.world_dir(instance_id, folder).await?;
-        self.ensure_instance_stopped(instance_id).await?;
+        self.ensure_worlds_free(instance_id).await?;
         let meta = tokio::fs::symlink_metadata(&dir)
             .await
             .map_err(|e| Error::io(&dir, e))?;
@@ -298,7 +298,7 @@ impl Core {
         enabled: bool,
     ) -> Result<()> {
         let packs = self.world_dir(instance_id, world).await?.join("datapacks");
-        self.ensure_instance_stopped(instance_id).await?;
+        self.ensure_worlds_free(instance_id).await?;
         let name = datapack_name(name)?;
         blocking(move || {
             let active = packs.join(&name);
@@ -338,7 +338,7 @@ impl Core {
     /// Borra un datapack (activo o desactivado).
     pub async fn remove_datapack(&self, instance_id: &str, world: &str, name: &str) -> Result<()> {
         let packs = self.world_dir(instance_id, world).await?.join("datapacks");
-        self.ensure_instance_stopped(instance_id).await?;
+        self.ensure_worlds_free(instance_id).await?;
         let name = datapack_name(name)?;
         blocking(move || {
             let off = datapack_off(&packs, name.as_ref());
@@ -366,7 +366,7 @@ impl Core {
         source: &Path,
     ) -> Result<DatapackInfo> {
         let packs = self.world_dir(instance_id, world).await?.join("datapacks");
-        self.ensure_instance_stopped(instance_id).await?;
+        self.ensure_worlds_free(instance_id).await?;
         let name = source
             .file_name()
             .and_then(|n| n.to_str())
@@ -496,7 +496,7 @@ impl Core {
         f: impl FnOnce(&mut HashMap<String, Value>) -> Result<()> + Send + 'static,
     ) -> Result<WorldInfo> {
         let dir = self.world_dir(instance_id, folder).await?;
-        self.ensure_instance_stopped(instance_id).await?;
+        self.ensure_worlds_free(instance_id).await?;
         let folder = folder.to_owned();
         blocking(move || {
             let path = dir.join(LEVEL_DAT);
