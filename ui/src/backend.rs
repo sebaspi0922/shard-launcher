@@ -717,8 +717,12 @@ impl Actions for CoreActions {
     }
 
     fn restart_update(&self, path: &std::path::Path) {
-        // Open games continue: the game does not depend on the launcher.
-        match std::process::Command::new(path).spawn() {
+        // Open games continue: the game does not depend on the launcher. The data folder may come
+        // from `--data-dir`. In the variable and not as an argument, which has to be UTF-8.
+        let opened = std::process::Command::new(path)
+            .env(lcore::paths::DATA_DIR_ENV, self.0.core.paths().root())
+            .spawn();
+        match opened {
             Ok(_) => crate::window::quit(),
             Err(e) => {
                 tracing::warn!(path = %path.display(), error = %e, "no se pudo abrir la versión nueva")
