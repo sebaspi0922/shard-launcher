@@ -1315,16 +1315,20 @@ fn a_pack_that_cannot_be_deleted_is_not_left_half_removed() {
     assert_eq!(import(&e, &f, None).unwrap().installed.len(), 1);
 }
 
-/// Other Bedrock software reads comments in `manifest.json` because real packs have them.
+/// Other Bedrock software reads comments, a comma after the last item and line breaks inside a text
+/// in `manifest.json` because real packs have them.
 fn manifest_with_comments() -> String {
     format!(
         r#"{{
     // My pack, see https://example.com/pack
     "format_version": 2,
-    "header": {{"name": "Not // a \" /* comment */", "uuid": "{RP}", "version": [1, 0, 0]}},
+    "header": {{"name": "Not // a \" /* comment */", "uuid": "{RP}", "version": [1, 0, 0],
+        "description": "Two
+lines, ]",
+    }},
     /* textures
        only */
-    "modules": [{{"type": "resources", "uuid": "{LIB}", "version": [1, 0, 0]}}]
+    "modules": [{{"type": "resources", "uuid": "{LIB}", "version": [1, 0, 0]}}, ], // last
 }} // end"#
     )
 }

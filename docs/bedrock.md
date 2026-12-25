@@ -275,8 +275,8 @@ Each engine stores content in two `com.mojang` folders:
   folders, like a readme or screenshots. Outside of the worlds, each `manifest.json`, in a folder
   or in a `.mcpack`, is a pack: `resources` goes to `resource_packs`;
   `data`, `script` and `client_data` to `behavior_packs`; `skin_pack` to `skin_packs`. A
-  `.mcaddon` can contain `.mcpack` files (up to two levels). Comments (`//`, `/* */`) in
-  `manifest.json` are ignored.
+  `.mcaddon` can contain `.mcpack` files (up to two levels). Comments (`//`, `/* */`), a
+  comma after the last item and line breaks inside a text are accepted in `manifest.json`.
 - A pack is installed in `<nombre>_<8 primeros del uuid>`. If there is already one with the same
   uuid, a higher version replaces it (`1.4.2` is higher than `1.4.2-beta.1`) and the same or
   lower one touches nothing («ya instalado», already installed). A world gets a new 12-character id.
