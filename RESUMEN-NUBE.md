@@ -25,7 +25,7 @@ No se publicó, fusionó ni etiquetó nada. Todo lo del repositorio está **apag
 | Paquetes que añaden el repositorio solos | Bien en los cinco |
 | Cambiar de clave sin que la persona haga nada, y repositorio apagado que sigue apagado | Bien en los cinco |
 | `release.yml` en mi rama, sin publicar | Linux y Windows bien. macOS lo cancelé para dejarle la máquina a tu 0.2.1-beta.1 |
-| Comprobaciones del PR | Corriendo todavía |
+| Comprobaciones del PR | Todas bien |
 
 Miré las 35 capturas: la app se ve bien en todos. Las corridas: [completa](https://github.com/sebaspi0922/shard-launcher/actions/runs/51731481854) (26 de 27; el fallo era de la prueba y quedó corregido) y [repetida con los scripts finales](https://github.com/sebaspi0922/shard-launcher/actions/runs/51736014992) (19 de 19).
 
@@ -93,3 +93,4 @@ Para apagarlo: `gh variable set LINUX_REPO --body off`. Lo publicado se queda.
 - Los límites de Vercel salen de resultados de búsqueda: su web no abrió desde aquí.
 - `sebas-cerebro`: esta sesión solo tiene acceso a `shard-launcher`.
 
+NUBE_FIN
