@@ -759,6 +759,8 @@ pub struct CreateInstance {
     session: RefCell<Option<Session>>,
     /// Changes on open and on close: a result from another attempt does not touch the dialog.
     attempt: Cell<u64>,
+    /// Engine being installed: it goes on with the dialog closed.
+    installing: RefCell<Option<String>>,
 }
 
 impl CreateInstance {
@@ -775,6 +777,7 @@ impl CreateInstance {
             actions,
             session: RefCell::default(),
             attempt: Cell::new(0),
+            installing: RefCell::default(),
         });
         CREATE.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<CreateInstanceState>();
@@ -839,6 +842,7 @@ impl CreateInstance {
         self.attempt.set(self.attempt.get() + 1);
         let mut picker = Picker::new(None, "vanilla", None);
         picker.want_engines = self.actions.bedrock();
+        picker.installing = self.installing.borrow().clone();
         *self.session.borrow_mut() = Some(Session {
             picker,
             picking: self.has_editions(),
@@ -1030,8 +1034,14 @@ impl CreateInstance {
     }
 
     /// The «Instalar» ("Install") of an engine finished: if it failed, the error stays in the
-    /// dialog.
+    /// dialog, or goes in a notice if it was closed.
     pub fn engine_installed(&self, r: Result<(), Failure>) {
+        self.installing.take();
+        if let Err(f) = &r
+            && !self.is_open()
+        {
+            self.shell.toast(&f.message, true);
+        }
         self.update(|s| {
             s.picker.installing = None;
             if let Err(f) = r {
@@ -1049,6 +1059,10 @@ impl CreateInstance {
         });
         if let Some(e) = engine {
             if e.install == EngineInstall::Verified {
+                if self.installing.borrow().is_some() {
+                    return;
+                }
+                *self.installing.borrow_mut() = Some(e.id.clone());
                 self.update(|s| {
                     s.picker.installing = Some(e.id.clone());
                     s.error = None;

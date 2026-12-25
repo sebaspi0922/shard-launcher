@@ -260,6 +260,45 @@ fn bedrock_en_crear_y_en_el_detalle() {
     );
     create.close();
 
+    // 2b. The dialog is closed while the engine is still being installed (nothing stops the
+    // download) and opened again: it is still being installed, and it cannot be repeated.
+    abrir_bedrock(&ui, &ctl, &rec);
+    create_instance::with(|d| d.engines_loaded(Ok(linux(None))));
+    by_id(&ui, "engine-action")[0].invoke_accessible_default_action();
+    assert_eq!(rec.take(), ["engine-action bedrock_on_linux"]);
+    by_label(&ui, "Cancelar").invoke_accessible_default_action();
+    assert!(!st.get_open());
+    abrir_bedrock(&ui, &ctl, &rec);
+    create_instance::with(|d| d.engines_loaded(Ok(linux(None))));
+    let reabierto = fila(1);
+    st.invoke_engine_action("bedrock_on_linux".into());
+    assert_eq!(
+        (
+            reabierto.status.as_str(),
+            reabierto.action.as_str(),
+            rec.take()
+        ),
+        ("Instalando y comprobando…", "", vec![]),
+        "reopened while it installs: a second install of the same engine"
+    );
+    // It fails with the dialog closed: a notice says so, and it can be installed again.
+    create.close();
+    create_instance::with(|d| {
+        d.engine_installed(Err(shard_ui::errors::Failure {
+            kind: "network".into(),
+            cause: None,
+            message: "Sin conexión".into(),
+            detail: "network: x".into(),
+        }));
+        d.engines_loaded(Ok(linux(None)));
+    });
+    assert_eq!(ui.get_toast_message(), "Sin conexión");
+    ui.set_toast_message("".into());
+    abrir_bedrock(&ui, &ctl, &rec);
+    create_instance::with(|d| d.engines_loaded(Ok(linux(None))));
+    assert_eq!(fila(1).action, "Instalar");
+    create.close();
+
     // 3. Windows: only the Store, without choosing a version.
     abrir_bedrock(&ui, &ctl, &rec);
     create_instance::with(|d| d.engines_loaded(Ok(windows())));
