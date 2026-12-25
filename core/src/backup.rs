@@ -1291,8 +1291,22 @@ struct Item {
 }
 
 impl Item {
-    /// Its path and its name in the zip once turned on or off (`<name>.disabled`).
+    /// Its path and its name in the zip once turned on or off: `<name>.disabled`, or
+    /// `datapacks/.disabled/<name>` for a datapack (and what is in it, if it is a folder).
     fn switched(&self) -> (PathBuf, String) {
+        if let ["game", "saves", _, "datapacks", pack] =
+            self.name.splitn(5, '/').collect::<Vec<_>>()[..]
+            // `<name>.disabled` is the old form of a disabled datapack.
+            && (pack.contains('/') || !pack.ends_with(".disabled"))
+            && let Some(packs) = self.abs.ancestors().nth(pack.split('/').count())
+        {
+            let to = match pack.strip_prefix(".disabled/") {
+                Some(on) => on.to_owned(),
+                None => format!(".disabled/{pack}"),
+            };
+            let prefix = &self.name[..self.name.len() - pack.len()];
+            return (packs.join(&to), format!("{prefix}{to}"));
+        }
         match self.name.strip_suffix(".disabled") {
             Some(name) => (self.abs.with_extension(""), name.to_owned()),
             None => {
@@ -1345,8 +1359,12 @@ impl ZipJob {
         for item in &items {
             match item.kind {
                 ItemKind::Dir => {
-                    zip.add_directory(item.name.as_str(), base)
-                        .map_err(|e| zip_error(&self.part, e))?;
+                    // A datapack turned on or off takes its folder along: an empty one with its
+                    // name would come back as another datapack.
+                    if item.name == "game/" || item.abs.exists() {
+                        zip.add_directory(item.name.as_str(), base)
+                            .map_err(|e| zip_error(&self.part, e))?;
+                    }
                 }
                 ItemKind::File { size, mode } => {
                     let mut name = item.name.clone();

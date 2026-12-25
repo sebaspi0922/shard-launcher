@@ -3598,10 +3598,10 @@ async fn two_updates_at_once_leave_every_mod_in_both_backups() {
     }
 }
 
-/// The switch of a mod does not wait for a backup that is being written: the copy has the mod, on or
-/// off.
+/// The switch of a mod or a datapack does not wait for a backup that is being written: the copy has
+/// it, on or off.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_mod_switched_during_the_backup_is_in_it() {
+async fn what_is_switched_during_the_backup_is_in_it() {
     let env = env().await;
     let inst = instancia_con_dos_actualizaciones(&env).await;
     // What a pack has before `mods/`: the copy takes a while to get to them.
@@ -3609,6 +3609,12 @@ async fn a_mod_switched_during_the_backup_is_in_it() {
     for i in 0..60u8 {
         std::fs::write(config.join(format!("{i}.bin")), vec![i; 1 << 20]).unwrap();
     }
+    let packs = game_dir(&env, &inst).join("saves/World/datapacks");
+    for pack in ["folder/data", ".disabled/back/data"] {
+        std::fs::create_dir_all(packs.join(pack)).unwrap();
+        std::fs::write(packs.join(pack).join("a.json"), "{}").unwrap();
+    }
+    std::fs::write(packs.join("dp.zip"), "zip").unwrap();
     let backups = env.dir.path().join("backups").join(&inst.id);
     let switch = async {
         // With something written, the files to copy are already listed. The size is asked of the
@@ -3619,16 +3625,39 @@ async fn a_mod_switched_during_the_backup_is_in_it() {
         }) {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
-        env.content.set_enabled(&inst.id, "b-1.jar", false).await
+        for (file, enabled) in [
+            ("b-1.jar", false),
+            ("World/dp.zip", false),
+            ("World/folder", false),
+            ("World/back", true),
+        ] {
+            env.content
+                .set_enabled(&inst.id, file, enabled)
+                .await
+                .unwrap();
+        }
     };
-    let (updated, switched) = tokio::join!(env.content.update(&inst.id, "a-1.jar"), switch);
+    let (updated, ()) = tokio::join!(env.content.update(&inst.id, "a-1.jar"), switch);
     updated.unwrap().expect("there was an update");
-    switched.unwrap();
 
     let made = env.core.list_backups(&inst.id).await.unwrap();
     let names = nombres_del_zip(&env, &inst, &made[0].id);
     let mods: Vec<_> = names.iter().filter(|n| n.contains("mods/b-")).collect();
     assert_eq!(mods, ["game/mods/b-1.jar.disabled"]);
+    let mut packs: Vec<_> = names
+        .iter()
+        .filter_map(|n| n.strip_prefix("game/saves/World/datapacks/"))
+        .filter(|n| !["", ".disabled/"].contains(n))
+        .collect();
+    packs.sort_unstable();
+    assert_eq!(
+        packs,
+        [
+            ".disabled/dp.zip",
+            ".disabled/folder/data/a.json",
+            "back/data/a.json",
+        ]
+    );
 }
 
 #[tokio::test]
