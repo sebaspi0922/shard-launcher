@@ -1818,7 +1818,8 @@ mod tests {
             .unwrap();
         let cache = core.paths().http_cache_dir();
         std::fs::create_dir_all(&cache).unwrap();
-        // Fabric's server answers an empty list. The name is the SHA-256 of the URL.
+        // An empty list for Fabric: its server really answers 400 with this body, which is for
+        // the core to read. The name is the SHA-256 of the URL.
         std::fs::write(
             cache.join("1514f8a95586efaec77cc0d9b4704afe.json"),
             r#"{"url":"https://meta.fabricmc.net/v2/versions/loader/1.8.9","etag":null,"last_modified":null,"fetched_at":0,"body":"[]"}"#,
