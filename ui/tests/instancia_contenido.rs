@@ -664,6 +664,20 @@ fn a_vanilla_instance_is_not_told_to_add_mods() {
     }
 }
 
+/// The connection failed for a moment: the button that looks for icons again asks for the one
+/// that did not come.
+fn an_icon_that_failed_is_asked_for_again_in_the_tab() {
+    let a = loaded("es");
+    let url = "https://cdn.test/review.png";
+    let icons = || vec![("mod/a.jar".to_owned(), url.to_owned())];
+    a.content.icons_loaded(ID, icons());
+    a.content.icon_loaded(url, None);
+    a.rec.take();
+    // The answer to «Buscar actualizaciones», which asks for the icons too.
+    a.content.icons_loaded(ID, icons());
+    assert_eq!(a.rec.take(), [format!("content-icon {url}")]);
+}
+
 #[test]
 fn pestana_contenido() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -686,4 +700,5 @@ fn pestana_contenido() {
     vacio_error_e_ingles();
     a_file_being_updated_is_left_alone();
     a_vanilla_instance_is_not_told_to_add_mods();
+    an_icon_that_failed_is_asked_for_again_in_the_tab();
 }

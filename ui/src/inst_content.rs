@@ -345,13 +345,11 @@ pub struct InstContent {
     load: RefCell<Load>,
     /// Icon URL by `key`.
     icons: RefCell<HashMap<String, String>>,
-    /// Image by URL (`None` = requested or without an image: the type's icon).
+    /// Image by URL (`None` = requested: the type's icon). One that failed is not here, so that
+    /// it is asked for again with the next list of icons.
     images: RefCell<HashMap<String, Option<Image>>>,
     /// Instance that `images` belong to: when another is shown they are dropped.
     images_of: RefCell<Option<String>>,
-    /// Image URLs requested that have not responded yet (`images` does not distinguish
-    /// "requested" from "without an image"). Only for the `loaded` stamp.
-    inflight: RefCell<HashSet<String>>,
     /// The icon list arrived and the `loaded` stamp is missing (see `stamp_loaded`).
     loaded_due: Cell<bool>,
     updates: RefCell<Vec<Update>>,
@@ -395,7 +393,6 @@ impl InstContent {
             icons: RefCell::default(),
             images: RefCell::default(),
             images_of: RefCell::default(),
-            inflight: RefCell::default(),
             loaded_due: Cell::new(false),
             updates: RefCell::default(),
             updates_loading: Cell::new(false),
@@ -500,7 +497,6 @@ impl InstContent {
         self.icons.borrow_mut().clear();
         if self.images_of.borrow().as_deref() != Some(id) {
             self.images.borrow_mut().clear();
-            self.inflight.borrow_mut().clear();
             *self.images_of.borrow_mut() = Some(id.to_owned());
         }
         self.loaded_due.set(false);
@@ -593,20 +589,16 @@ impl InstContent {
         if !self.is_current(id) {
             return;
         }
-        let timing = crate::timing::enabled();
         for (_, url) in &icons {
             if !self.images.borrow().contains_key(url) {
                 self.images.borrow_mut().insert(url.clone(), None);
-                if timing {
-                    self.inflight.borrow_mut().insert(url.clone());
-                }
                 self.actions.icon_image(url);
             }
         }
         crate::stamp!("icons_list", "tab=contenido n={}", icons.len());
         *self.icons.borrow_mut() = icons.into_iter().collect();
         self.refresh();
-        if timing {
+        if crate::timing::enabled() {
             self.loaded_due.set(true);
             self.stamp_loaded();
         }
@@ -615,7 +607,7 @@ impl InstContent {
     /// `loaded` stamp: the icon list already arrived and no image is left to respond (right
     /// away if there was nothing to request).
     fn stamp_loaded(&self) {
-        if self.loaded_due.get() && self.inflight.borrow().is_empty() {
+        if self.loaded_due.get() && self.images.borrow().values().all(Option::is_some) {
             self.loaded_due.set(false);
             crate::stamp!("loaded", "tab=contenido n={}", self.icons.borrow().len());
         }
@@ -625,13 +617,16 @@ impl InstContent {
     pub fn icon_loaded(&self, url: &str, px: Option<SharedPixelBuffer<Rgba8Pixel>>) {
         let image = px.map(Image::from_rgba8);
         // Only the ones that were requested: one that arrives late from another instance does not.
-        match self.images.borrow_mut().get_mut(url) {
-            Some(slot) => *slot = image.clone(),
-            None => return,
+        if self.images.borrow_mut().remove(url).is_none() {
+            return;
+        }
+        if image.is_some() {
+            self.images
+                .borrow_mut()
+                .insert(url.to_owned(), image.clone());
         }
         self.paint_icon(url, image);
         if crate::timing::enabled() {
-            self.inflight.borrow_mut().remove(url);
             self.stamp_loaded();
         }
     }
