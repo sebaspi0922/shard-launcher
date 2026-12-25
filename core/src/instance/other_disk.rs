@@ -128,6 +128,36 @@ async fn an_unplugged_instances_disk_is_not_an_empty_list() {
     assert_eq!(core.list_instances().await.unwrap()[0].id, id);
 }
 
+/// The same with `backups/` and the trash. An instance deleted meanwhile would leave its backups for
+/// the next one with its name.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_unplugged_backups_or_trash_disk_is_told() {
+    let (dir, disk) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let core = core(dir.path()).await;
+    let id = with_world(&core).await;
+    let unplug = |link: std::path::PathBuf| {
+        let mounted = disk.path().join(link.file_name().unwrap());
+        let _ = std::fs::rename(&link, &mounted);
+        std::os::unix::fs::symlink(&mounted, &link).unwrap();
+        let away = mounted.with_extension("away");
+        std::fs::rename(&mounted, &away).unwrap();
+        move || std::fs::rename(&away, &mounted).unwrap()
+    };
+
+    let plug = unplug(core.paths().backups_dir());
+    core.delete_instance(&id).await.unwrap_err();
+    assert_eq!(core.list_instances().await.unwrap()[0].id, id);
+    plug();
+    let trashed = core.delete_instance(&id).await.unwrap();
+
+    let plug = unplug(core.paths().trash_dir());
+    core.list_trash().await.unwrap_err();
+    plug();
+    let listed = core.list_trash().await.unwrap();
+    assert_eq!(listed[0].trash_id, trashed.trash_id);
+}
+
 /// The copies on a single disk, for the systems where the test cannot use two.
 #[tokio::test]
 async fn the_copy_is_the_same_as_a_move() {
