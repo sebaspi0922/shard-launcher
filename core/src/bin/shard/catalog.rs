@@ -1243,6 +1243,24 @@ mod tests {
         assert!(missing.is_empty(), "not in docs/cli-json.md: {missing:?}");
     }
 
+    /// What `find_command` says it covers, "instance settings (memory, Java, JVM args, window)",
+    /// is found with those words.
+    #[test]
+    fn instance_settings_are_found_by_their_names() {
+        let missing: Vec<&str> = ["instance settings", "memory", "jvm args", "window"]
+            .into_iter()
+            .filter(|q| {
+                let found = find(Some(q), None).unwrap();
+                !found["commands"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|c| c["command"] == "instance set")
+            })
+            .collect();
+        assert!(missing.is_empty(), "`instance set` not found: {missing:?}");
+    }
+
     /// Only the open app makes the automatic backups: the command that turns them on says so.
     #[test]
     fn backup_auto_says_when_the_backups_are_made() {
