@@ -530,16 +530,13 @@ pub async fn install(
     let src = Source::new(flavor, mc)?;
     let loader_version = published_name(core, &src, single_segment(loader_version)?).await;
     let full = src.full_version(&loader_version);
-    // One install per Minecraft version at a time (#414): two launches would download the
-    // installer and run it and its processors at once over the same files. Those of the client
-    // (`libraries/net/minecraft/client/`) are the same for every build. The second waits and, if
-    // it is the same build, finds everything done. This lock comes before the vanilla version's,
-    // which `run_installer` takes, never after.
-    let _loader = core
-        .inner
-        .candados_instalacion
-        .tomar(&format!("loader:{}", src.mc))
-        .await;
+    // One install at a time (#414): two launches would download the installer and run it and its
+    // processors at once over the same files. The client's are the same for every build of one
+    // Minecraft, and builds for different ones share tools, which the official installer writes
+    // straight to their final name. The second waits and, if it is the same build, finds
+    // everything done. This lock comes before the vanilla version's, which `run_installer` takes,
+    // never after.
+    let _loader = core.inner.candados_instalacion.tomar("loader").await;
     let installer = ensure_installer(core, &src, &full).await?;
     install_from_jar(core, &src, &full, &installer, java).await
 }
@@ -589,7 +586,7 @@ async fn install_from_jar(
 ) -> Result<String> {
     // Between processes too, the second waits: the installer writes the version JSON and the client
     // again, and whoever reads them meanwhile finds them half-written.
-    let _turn = take_turn(core.paths().root(), &format!("loader-{}", src.mc), None).await;
+    let _turn = take_turn(core.paths().root(), "loader", None).await;
     let jar = installer.to_path_buf();
     let info = blocking(move || inspect_installer(&jar)).await?;
 
@@ -2398,11 +2395,12 @@ cat "$5" "$7" > "$9"
         assert!(left.is_empty(), "{left:?}");
     }
 
-    /// Two instances on Minecraft 1.20.1 with different Forge builds, played one after the other.
-    /// A step of both installers makes the same file in `libraries/net/minecraft/client/`. The
-    /// second one is asked for on `second` while the first is still writing that file.
+    /// Two instances with different Forge builds, 1.20.1-47.2.0 and the one of `other`, played one
+    /// after the other. Both installers write the same file in `libraries/`, as they do with their
+    /// tools and, for one Minecraft, with the client. The second one is asked for on `second` while
+    /// the first is still writing that file.
     #[cfg(unix)]
-    async fn two_forge_builds_at_once(core: &Core, second: &Core, dir: &Path) {
+    async fn two_forge_builds_at_once(core: &Core, second: &Core, dir: &Path, other: (&str, &str)) {
         use std::os::unix::fs::PermissionsExt;
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -2412,12 +2410,12 @@ cat "$5" "$7" > "$9"
         let content: String = (10..20).map(|i| format!("part {i}\n")).collect();
         let server = MockServer::start().await;
         maven_de_prueba(&server.uri());
-        let src = Source::new(Flavor::Forge, "1.20.1").unwrap();
-        for build in ["47.2.0", "47.2.20"] {
+        for (mc, build) in [("1.20.1", "47.2.0"), other] {
+            let src = Source::new(Flavor::Forge, mc).unwrap();
             let full = src.full_version(build);
             let profile = serde_json::json!({
                 "spec": 1,
-                "minecraft": "1.20.1",
+                "minecraft": mc,
                 "json": "/version.json",
                 "data": {
                     "MC_SLIM": {
@@ -2442,9 +2440,8 @@ cat "$5" "$7" > "$9"
                     }},
                 }],
             });
-            let version = format!(
-                r#"{{"id":"1.20.1-forge-{build}","inheritsFrom":"1.20.1","libraries":[]}}"#
-            );
+            let version =
+                format!(r#"{{"id":"{mc}-forge-{build}","inheritsFrom":"{mc}","libraries":[]}}"#);
             let tool = zip_bytes(&[("META-INF/MANIFEST.MF", b"Main-Class: a.Splitter\r\n")]);
             let jar = zip_bytes(&[
                 (
@@ -2471,18 +2468,25 @@ cat "$5" "$7" > "$9"
             }
         }
 
-        // Minecraft 1.20.1, already installed.
-        let vanilla = core.paths().versions_dir().join("1.20.1");
-        std::fs::create_dir_all(&vanilla).unwrap();
-        std::fs::write(
-            vanilla.join("1.20.1.json"),
-            r#"{"id":"1.20.1","downloads":{"client":{"url":"http://sin-red.invalid/c.jar","size":4}}}"#,
-        )
-        .unwrap();
-        std::fs::write(vanilla.join("1.20.1.jar"), b"jar!").unwrap();
+        // Both Minecraft versions, already installed.
+        for mc in ["1.20.1", other.0] {
+            let vanilla = core.paths().versions_dir().join(mc);
+            std::fs::create_dir_all(&vanilla).unwrap();
+            std::fs::write(
+                vanilla.join(format!("{mc}.json")),
+                format!(
+                    r#"{{"id":"{mc}","downloads":{{"client":{{"url":"http://sin-red.invalid/c.jar","size":4}}}}}}"#
+                ),
+            )
+            .unwrap();
+            std::fs::write(vanilla.join(format!("{mc}.jar")), b"jar!").unwrap();
+        }
+        let versions = ["1.20.1", other.0].map(
+            |mc| serde_json::json!({"id": mc, "type": "release", "url": "http://sin-red.invalid/v"}),
+        );
         let manifest = serde_json::json!({
             "latest": {"release": "1.20.1", "snapshot": "1.20.1"},
-            "versions": [{"id": "1.20.1", "type": "release", "url": "http://sin-red.invalid/v"}],
+            "versions": versions,
         });
         for core in [core, second] {
             core.http()
@@ -2520,12 +2524,13 @@ for i in 10 11 12 13 14 15 16 17 18 19; do echo "part $i"; sleep 0.1; done > "$7
                 while std::fs::metadata(&slim).map_or(0, |m| m.len()) <= half {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
-                install(second, Flavor::Forge, "1.20.1", "47.2.20", &java).await
+                install(second, Flavor::Forge, other.0, other.1, &java).await
             },
         );
+        let id = format!("{}-forge-{}", other.0, other.1);
         assert_eq!(
             (a.as_deref().ok(), b.as_deref().ok()),
-            (Some("1.20.1-forge-47.2.0"), Some("1.20.1-forge-47.2.20")),
+            (Some("1.20.1-forge-47.2.0"), Some(id.as_str())),
             "{a:?} {b:?}"
         );
         assert_eq!(std::fs::read_to_string(&slim).unwrap(), content);
@@ -2534,21 +2539,25 @@ for i in 10 11 12 13 14 15 16 17 18 19; do echo "part $i"; sleep 0.1; done > "$7
     /// In one Shard they wait for each other also where the turns between processes do not work.
     #[cfg(unix)]
     #[tokio::test]
-    async fn two_builds_of_forge_for_one_minecraft_both_install() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = core_un_intento(dir.path(), false).await;
-        std::fs::write(core.paths().root().join("locks"), "not a folder").unwrap();
-        two_forge_builds_at_once(&core, &core, dir.path()).await;
+    async fn two_builds_of_forge_at_once_both_install() {
+        for other in [("1.20.1", "47.2.20"), ("1.20.2", "48.1.0")] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = core_un_intento(dir.path(), false).await;
+            std::fs::write(core.paths().root().join("locks"), "not a folder").unwrap();
+            two_forge_builds_at_once(&core, &core, dir.path(), other).await;
+        }
     }
 
     /// And in two, the app and the CLI.
     #[cfg(unix)]
     #[tokio::test]
     async fn two_processes_installing_two_builds_of_forge_both_finish() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = core_un_intento(dir.path(), false).await;
-        let other = core_un_intento(dir.path(), false).await;
-        two_forge_builds_at_once(&core, &other, dir.path()).await;
+        for other in [("1.20.1", "47.2.20"), ("1.20.2", "48.1.0")] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = core_un_intento(dir.path(), false).await;
+            let second = core_un_intento(dir.path(), false).await;
+            two_forge_builds_at_once(&core, &second, dir.path(), other).await;
+        }
     }
 
     /// A step that leaves a wrong file is an error, and the loader does not stay as installed.
