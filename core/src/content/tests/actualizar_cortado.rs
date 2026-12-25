@@ -52,3 +52,45 @@ async fn an_update_does_not_replace_another_file_with_its_name() {
         std::fs::remove_file(mods.join(file)).unwrap();
     }
 }
+
+/// The new jar cannot be downloaded, so nothing of the instance changes: pressing Update again
+/// and again must not pile up full copies of it (with its worlds), which are never pruned.
+#[tokio::test]
+async fn an_update_that_cannot_be_downloaded_leaves_no_copies() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    mount_simple(&env.server, "A", "mod", "a-1.jar", b"viejo").await;
+    env.content
+        .install(&inst.id, Source::Modrinth, "A", None, None)
+        .await
+        .unwrap();
+    let new = Ver::new("v2", "A", "a-2.jar", b"nuevo");
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ sha1_hex(b"viejo"): new.json(&env.server) })),
+        )
+        .mount(&env.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v2/version/v2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(new.json(&env.server)))
+        .mount(&env.server)
+        .await;
+    // `a-2.jar` is not mounted: its download fails.
+    let mods = game_dir(&env, &inst).join("mods");
+    for from_its_page in [false, false, true] {
+        let e = if from_its_page {
+            let change = env.content.change_version(&inst.id, "a-1.jar", "v2");
+            change.await.unwrap_err()
+        } else {
+            env.content.update(&inst.id, "a-1.jar").await.unwrap_err()
+        };
+        assert!(e.to_string().contains("a-2.jar"), "{e}");
+        assert_eq!(std::fs::read(mods.join("a-1.jar")).unwrap(), b"viejo");
+        assert!(!mods.join("a-2.jar").exists());
+    }
+    let left = env.core.list_backups(&inst.id).await.unwrap();
+    assert!(left.is_empty(), "{} copies: {left:?}", left.len());
+}

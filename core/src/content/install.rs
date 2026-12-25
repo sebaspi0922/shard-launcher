@@ -1207,9 +1207,33 @@ impl Content {
     /// the Horizon registry. The required dependencies that the new version is missing are
     /// installed first, unless the file is disabled.
     /// It first makes a backup (only if there is something to update) and fails without touching
-    /// anything if it cannot, e.g. with the game open.
+    /// anything if it cannot, e.g. with the game open. If the update fails and changed nothing,
+    /// the backup is deleted.
     pub async fn update(&self, instance: &str, file: &str) -> Result<Option<UpdatedContent>> {
-        self.update_with_backup(instance, file, &mut None).await
+        let inst = self.core.find_instance(instance).await?;
+        let before = self.list_disk(&inst.id).await?;
+        let mut backup = None;
+        let done = self.update_with_backup(&inst.id, file, &mut backup).await;
+        if let (Err(_), Some(made)) = (&done, backup) {
+            self.drop_unused_backup(&inst.id, &before, &made).await;
+        }
+        done
+    }
+
+    /// After an update that failed: if the content is still as in `before`, deletes the backup it
+    /// `made`. It is a manual one, so nothing prunes those that pressing Update again would leave.
+    async fn drop_unused_backup(
+        &self,
+        instance_id: &str,
+        before: &[InstalledContent],
+        made: &BackupEntry,
+    ) {
+        let now = self.list_disk(instance_id).await;
+        if now.is_ok_and(|now| now == before)
+            && let Err(e) = self.core.delete_backup(instance_id, &made.id).await
+        {
+            tracing::warn!(backup = %made.id, error = %e, "could not delete an unused backup");
+        }
     }
 
     /// Like `update`, for several calls in a row with a single backup: the first one that has
@@ -1292,10 +1316,18 @@ impl Content {
                 update.kind.as_str()
             )));
         }
-        self.backup_once(&inst.id, "antes de actualizar contenido", &mut None)
+        let made = self
+            .backup_before(&inst.id, "antes de actualizar contenido")
             .await?;
-        let added = self.install_new_dependencies(&inst, &update).await?;
-        let mut done = self.apply_update(&inst.id, &update).await?;
+        let changed: Result<_> = async {
+            let added = self.install_new_dependencies(&inst, &update).await?;
+            Ok((self.apply_update(&inst.id, &update).await?, added))
+        }
+        .await;
+        if changed.is_err() {
+            self.drop_unused_backup(&inst.id, &list, &made).await;
+        }
+        let (mut done, added) = changed?;
         let Some(added) = added else {
             return Ok((done, Vec::new()));
         };
