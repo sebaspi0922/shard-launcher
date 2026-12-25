@@ -1,4 +1,5 @@
-//! The change of source with simulated servers and, marked `#[ignore]`, what Azul really has.
+//! The change of source with simulated servers and, marked `#[ignore]`, what Azul and
+//! Corretto really have.
 
 use std::sync::Arc;
 #[cfg(unix)]
@@ -140,6 +141,9 @@ async fn whatever_fails_in_adoptium_the_java_comes_from_azul() {
     let never = Duration::from_secs(600);
     let good = fake_jre_tar_gz("21.0.5");
     let cut = slow_server(1000, vec![b"half".to_vec()]).await;
+    let mut then_nothing = vec![Vec::new(); 120];
+    then_nothing[0] = b"half".to_vec();
+    let stuck = slow_server(1000, then_nothing).await;
     let cases = [
         "403",
         "503",
@@ -152,6 +156,7 @@ async fn whatever_fails_in_adoptium_the_java_comes_from_azul() {
         "download 403",
         "download cut",
         "download without data",
+        "download stuck halfway",
         "another content",
         "not an archive",
         "a broken archive",
@@ -160,7 +165,7 @@ async fn whatever_fails_in_adoptium_the_java_comes_from_azul() {
     // At once: each one has its own servers and folder.
     let mut runs = tokio::task::JoinSet::new();
     for case in cases {
-        let (good, cut) = (good.clone(), cut.clone());
+        let (good, cut, stuck) = (good.clone(), cut.clone(), stuck.clone());
         runs.spawn(async move {
             let (adoptium, azul) = (MockServer::start().await, MockServer::start().await);
             let mut uri = adoptium.uri();
@@ -177,8 +182,9 @@ async fn whatever_fails_in_adoptium_the_java_comes_from_azul() {
                 "404" => mount_adoptium(&adoptium, page(404)).await,
                 "empty list" => mount_adoptium(&adoptium, ok().set_body_string("[]")).await,
                 "download 403" => mount_adoptium_file(&adoptium, &good, page(403)).await,
-                "download cut" => {
-                    let list = asset_json(&format!("{cut}/x"), "x.tar.gz", &[0; 1000]);
+                "download cut" | "download stuck halfway" => {
+                    let from = if case == "download cut" { cut } else { stuck };
+                    let list = asset_json(&format!("{from}/x"), "x.tar.gz", &[0; 1000]);
                     mount_adoptium(&adoptium, ok().set_body_string(list)).await;
                 }
                 "download without data" => {
