@@ -822,11 +822,7 @@ impl CreateInstance {
             .update(|s| s.picker.select_mc(&id)));
         on!(me, st, on_select_loader, |c, l| c
             .update(|s| s.picker.select_loader(&l)));
-        on!(me, st, on_select_edition, |c, e| c.update(|s| {
-            if s.picker.select_edition(&e) {
-                s.picking = false;
-            }
-        }));
+        on!(me, st, on_select_edition, |c, e| c.select_edition(&e));
         on!(me, st, on_back, |c| c.update(|s| s.picking = true));
         on!(me, st, on_select_engine, |c, id| c
             .update(|s| s.picker.select_engine(&id)));
@@ -1069,6 +1065,21 @@ impl CreateInstance {
                 s.error = Some(f);
             }
         });
+    }
+
+    /// Card of an edition. Without an engine for Bedrock it looks for them again: the Store or a
+    /// web page may have installed one since the dialog opened.
+    fn select_edition(&self, edition: &str) {
+        let mut look = false;
+        self.update(|s| {
+            if s.picker.select_edition(edition) {
+                s.picking = false;
+            }
+            look = s.picker.loader == BEDROCK && s.picker.engines().is_some() && !s.picker.ready();
+        });
+        if look {
+            self.actions.bedrock_engines();
+        }
     }
 
     /// Button of a missing engine.

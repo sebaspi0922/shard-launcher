@@ -336,6 +336,26 @@ fn typed_name_replaces_the_suggested_one() {
     }
 }
 
+/// The Store or a web page installs the engine outside Shard: choosing Bedrock again looks for
+/// it again, without closing the dialog.
+fn an_engine_installed_outside_is_found() {
+    let a = montar("es");
+    let mut missing = windows();
+    missing[0].installed = false;
+    missing[0].version = None;
+    a.abrir(missing);
+    click(&tarjeta(&a.ui, "Bedrock"));
+    a.rec.take();
+    click(&by_label(&a.ui, "Instalar"));
+    assert_eq!(a.rec.take(), ["engine-action windows_store"]);
+    click(&by_label(&a.ui, "Atrás"));
+    click(&tarjeta(&a.ui, "Bedrock"));
+    assert_eq!(a.rec.take(), ["bedrock-engines"], "it looks again");
+    a.create.engines_loaded(Ok(windows()));
+    assert!(a.st().get_can_create());
+    a.ui.hide().unwrap();
+}
+
 fn offline() -> Failure {
     Failure {
         kind: "network".into(),
@@ -588,6 +608,7 @@ fn crear_por_edicion() {
     a_double_click_on_java_keeps_the_latest_version();
     engine_with_keyboard();
     typed_name_replaces_the_suggested_one();
+    an_engine_installed_outside_is_found();
     the_name_does_not_need_the_version_list();
 }
 
