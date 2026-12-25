@@ -78,7 +78,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb openbox wmctrl xdotool x11-utils x11-xserver-utils mesa-utils libgl1 libgl1-mesa-dri libglx-mesa0 libegl1 libopengl0 mesa-vulkan-drivers libxkbcommon-x11-0 libxi6 libxtst6 libxcursor1 libxrandr2 libxinerama1 libxxf86vm1 libgtk-3-0t64 zenity dmz-cursor-theme python3-venv
+          sudo apt-get install -y --no-install-recommends xvfb openbox wmctrl xdotool x11-utils x11-xserver-utils mesa-utils libgl1 libgl1-mesa-dri libglx-mesa0 libegl1 libopengl0 mesa-vulkan-drivers libxkbcommon-x11-0 libxi6 libxtst6 libxcursor1 libxrandr2 libxinerama1 libxxf86vm1 libgtk-3-0t64 zenity adwaita-icon-theme python3-venv
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q psutil pillow
           sudo rm -rf /usr/local/lib/android &

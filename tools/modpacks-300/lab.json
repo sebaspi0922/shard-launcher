@@ -2,36 +2,21 @@
  "parallel": 7,
  "runs": [
   {
-   "tag": "redo",
-   "ref": "cf8fae94789509ffe87dcd1a7dc2ab2c51613e4f",
-   "os": [
-    "windows"
-   ],
-   "packs": [
-    "ice-boat-racing",
-    "nijahplays-personal-pack",
-    "distantly-optimized",
-    "simply-neoforged",
-    "horror-plus-amilexx",
-    "better-mc-fabric-bmc3",
-    "senpaispider-mods",
-    "frost-client"
-   ],
-   "per_job": 5
-  },
-  {
-   "tag": "mini",
+   "tag": "mini2",
    "ref": "cf8fae94789509ffe87dcd1a7dc2ab2c51613e4f",
    "os": [
     "linux"
    ],
+   "per_job": 1,
    "packs": [
     "dunqol",
     "my-biome-is-so-beautiful",
+    "wynncraft",
     "spacecraft",
-    "versatile"
-   ],
-   "per_job": 3
+    "gensokyo-reimagined-qol",
+    "rl-craft",
+    "elysium-days"
+   ]
   }
  ]
 }

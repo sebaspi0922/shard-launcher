@@ -101,7 +101,7 @@ half is played once, with the lab as it ends here.
   not know. It is waited for 5 minutes; before, a big pack could end with two worlds being read at once.
 - The screen of Not Enough Crashes is a game that crashed, not a menu that the lab does not understand.
 - Of a long log, also the first errors of the middle are kept.
-- The machine had no theme of cursors, which every desktop has.
+- The machine had no theme of cursors, which every desktop has and names.
 - If a game closes inside GLFW on Linux, or with its stack smashed, one more try is made with the next version of that library
   (`with_newer_glfw`). Like the one with 8 GB, it tells the reason and does not count.
 - Mods keep other screens in the object of the game. The probe reads the field of the game itself; before, a player
@@ -114,5 +114,5 @@ half is played once, with the lab as it ends here.
   tries, which always start from a clean copy, the game is opened once more as it was left; if that one enters
   the world, the pack counts as good (`again` in the result).
 - Windows that a mod leaves open after its game are closed before the next pack.
-- Two games of 1.12.2 do not let the probe in once they are open. There it comes in with the game and waits until
-  the lab asks for the menu; the first try, without eyes, does not count (`probe_from_the_start`).
+- The probe could not enter three games. Its class had no package, like the classes of Minecraft, which are signed,
+  and Java refuses a class without a signature among them. It has a package of its own now.

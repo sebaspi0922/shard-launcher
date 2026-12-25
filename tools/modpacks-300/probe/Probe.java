@@ -1,3 +1,6 @@
+// In a package of its own: the classes of the game have none and are signed, and Java refuses one of ours among them.
+package lab.probe;
+
 import java.io.File;
 import java.lang.instrument.Instrumentation;
 import java.lang.reflect.*;
@@ -50,22 +53,6 @@ public class Probe {
                 // Then Attach says that it failed, without the reason.
             }
         }
-    }
-
-    /** For a game that does not let it in once it is open: it comes with the game and waits until the lab says. */
-    public static void premain(final String args, final Instrumentation i) {
-        Thread t = new Thread("lab-probe-waits") {
-            public void run() {
-                try {
-                    while (!Files.exists(Paths.get(args, "go"))) Thread.sleep(1000);
-                } catch (InterruptedException e) {
-                    return;
-                }
-                agentmain(args, i);
-            }
-        };
-        t.setDaemon(true);
-        t.start();
     }
 
     static void start(String args, Instrumentation i) {

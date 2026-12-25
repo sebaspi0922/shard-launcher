@@ -155,6 +155,8 @@ class Player(marathon.Marathon):
         if not WINDOWS:
             # Minecraft 26 asks for a window in sRGB, which the virtual screen does not have and a real one does.
             self.env.setdefault("SDL_OPENGL_FORCE_SRGB_FRAMEBUFFER", "skip")
+            # Desktops say which theme of cursors they use. Without it GLFW has no cursor for some shapes.
+            self.env.setdefault("XCURSOR_THEME", "Adwaita")
         self.eyes, self.own_world, self.goes_on = self.work / "eyes", False, None
         jdk = os.environ.get("LAB_JDK")
         self.jdk = Path(jdk) / "bin" if jdk else None
@@ -172,12 +174,6 @@ class Player(marathon.Marathon):
         """Which process has Minecraft inside: with a wrapper there can be two."""
         if self.attached and any(p.pid == self.attached and p.is_running() for p in game):
             return True
-        if "-javaagent" in self.env.get("JAVA_TOOL_OPTIONS", ""):
-            (self.eyes / "go").write_text("")
-            time.sleep(3)
-            if game and (self.eyes / "state.json").exists():
-                self.attached = max(game, key=self.rss).pid
-            return bool(self.attached)
         for p in sorted(game, key=lambda p: -self.rss(p)):
             r = self.tool("java", "-cp", self.probe / "attach", "Attach", p.pid, self.probe / "probe.jar", self.eyes)
             failed = Path(self.eyes) / "failed.txt"
@@ -601,10 +597,6 @@ class Player(marathon.Marathon):
                     # The Mesa of the machine says 4.5; any graphics card of today says 4.6. That try is not counted.
                     self.env.update(MESA_GL_VERSION_OVERRIDE="4.6", MESA_GLSL_VERSION_OVERRIDE="460")
                     result["opengl_46"] = result["tries"].pop()
-                if n == 2 and "Failed to load agent library" in (result["tries"][0]["game"].get("attach_error") or ""):
-                    # This game does not let the probe in once it is open: it comes in with it. Not counted either.
-                    self.env["JAVA_TOOL_OPTIONS"] = f"-javaagent:{self.probe / 'probe.jar'}={self.eyes}"
-                    result["probe_from_the_start"] = result["tries"].pop()
                 if n > 1:
                     sync(self.work / "clean", self.inst)
                 t = self.look(f"try{n}")
@@ -648,7 +640,7 @@ class Player(marathon.Marathon):
                 sync(self.work / "clean", self.inst)
                 self.forget_games()
                 self.env["JDK_JAVA_OPTIONS"] = f"-Dorg.lwjgl.glfw.libname={self.newer_glfw()}"
-                result["with_newer_glfw"] = self.play("glfw")
+                result["with_newer_glfw"] = self.look("glfw")["game"]
                 del self.env["JDK_JAVA_OPTIONS"]
         except Exception:  # noqa: BLE001
             result["error"] = traceback.format_exc()[-3000:]
