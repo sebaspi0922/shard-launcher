@@ -22,10 +22,7 @@ fn a_panic_is_written_down() {
     assert!(text.contains(env!("CARGO_PKG_VERSION")), "{text}");
     assert!(text.contains("a_panic_is_written_down"), "trace: {text}");
 
-    let text = panics(|| {
-        let error: Result<(), _> = Err(("Ana", 42));
-        error.expect("reading the account")
-    });
+    let text = panics(|| panic!("reading the account: {:?}", ("Ana", 42)));
     assert!(text.contains("\nfixed text\n"), "the first one stays");
     assert!(text.contains("reading the account: (\"…\", 42)"), "{text}");
     assert!(!text.contains("Ana"), "{text}");
