@@ -327,6 +327,9 @@ Without `--apply` it returns the list of updates (`[UpdateAvailable]`). With
 contenido», "before updating content") and then applies all of them; if there
 is nothing to update there is no backup. If the backup cannot be made (for
 example, with the game open), nothing changes. With `--dry-run` it only lists.
+The required dependencies that a new version needs and are missing are
+installed before it, unless the file is disabled; `dependencies` lists them
+(with the shape of `installed` above). `--dry-run` does not look for them.
 
 ```json
 {
@@ -340,7 +343,8 @@ example, with the game open), nothing changes. With `--dry-run` it only lists.
     {"kind": "mod", "file": "sodium-fabric-0.8.14-beta.3+mc1.21.1.jar",
      "from_version": "mc1.21.1-0.8.13-fabric",
      "to_version": "mc1.21.1-0.8.14-beta.3-fabric"}
-  ]
+  ],
+  "dependencies": []
 }
 ```
 

@@ -272,6 +272,7 @@ fn actualizar(
                 backup: backup.clone(),
                 updates: Vec::new(),
                 applied: Vec::new(),
+                dependencies: Vec::new(),
             })
         })
     } else {

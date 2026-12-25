@@ -316,7 +316,7 @@ enum ContentCmd {
     /// game first).
     Remove { instance: String, file: String },
     /// Look for updates on Modrinth. With --apply it first makes a backup of the instance and then
-    /// installs them.
+    /// installs them, with the required dependencies that are missing.
     Updates {
         instance: String,
         /// Install the updates (after a backup); without it, only list them.
@@ -2065,6 +2065,9 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                         texto_seguro(d.from_version.as_deref().unwrap_or("?")),
                         texto_seguro(&d.to_version)
                     );
+                }
+                for i in &r.dependencies {
+                    println!("Installed: {} (dependency)", texto_seguro(&i.file));
                 }
             });
         }

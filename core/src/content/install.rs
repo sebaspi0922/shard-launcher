@@ -92,6 +92,8 @@ pub struct UpdatesReport {
     pub backup: Option<BackupEntry>,
     pub updates: Vec<UpdateAvailable>,
     pub applied: Vec<UpdatedContent>,
+    /// The required dependencies of the new versions that were missing.
+    pub dependencies: Vec<InstalledItem>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1002,7 +1004,8 @@ impl Content {
     }
 
     /// Updates a file; `None` if it is already up to date or is neither from Modrinth nor from
-    /// the Horizon registry.
+    /// the Horizon registry. The required dependencies that the new version is missing are
+    /// installed first, unless the file is disabled.
     /// It first makes a backup (only if there is something to update) and fails without touching
     /// anything if it cannot, e.g. with the game open.
     pub async fn update(&self, instance: &str, file: &str) -> Result<Option<UpdatedContent>> {
@@ -1029,6 +1032,10 @@ impl Content {
         check_update(self, &self.core.instance_game_dir(&inst.id)?, u).await?;
         self.backup_once(&inst.id, "antes de actualizar contenido", backup)
             .await?;
+        // The game does not load a disabled file: it needs nothing yet.
+        if u.enabled {
+            self.install_new_dependencies(&inst, u).await?;
+        }
         Ok(Some(self.apply_update(&inst.id, u).await?))
     }
 
@@ -1083,7 +1090,20 @@ impl Content {
         }
         self.backup_once(&inst.id, "antes de actualizar contenido", &mut None)
             .await?;
-        // The dependencies go first: if they cannot be downloaded, the file stays as it was.
+        let added = self
+            .install_new_dependencies(&inst, &update)
+            .await?
+            .map_or_else(Vec::new, |o| o.installed);
+        Ok((self.apply_update(&inst.id, &update).await?, added))
+    }
+
+    /// Installs the required dependencies of the new version that are missing. It goes before
+    /// `apply_update`: if they cannot be downloaded, the file stays as it was.
+    async fn install_new_dependencies(
+        &self,
+        inst: &Instance,
+        update: &UpdateAvailable,
+    ) -> Result<Option<InstallOutcome>> {
         let deps: VecDeque<Work> = update
             .latest
             .required_dependencies()
@@ -1094,15 +1114,13 @@ impl Content {
                 depth: 1,
             })
             .collect();
-        let mut added = Vec::new();
-        if !deps.is_empty() {
-            let world = update.file.split_once('/').map(|(world, _)| world);
-            added = self
-                .install_queue(inst.clone(), source, deps, world, false)
-                .await?
-                .installed;
+        if deps.is_empty() {
+            return Ok(None);
         }
-        Ok((self.apply_update(&inst.id, &update).await?, added))
+        let world = update.file.split_once('/').map(|(world, _)| world);
+        self.install_queue(inst.clone(), update.latest.source, deps, world, false)
+            .await
+            .map(Some)
     }
 
     /// Full manual backup before touching the instance's files; fails (without anything
@@ -1142,7 +1160,7 @@ impl Content {
 
     /// Applies all the instance's updates with a backup first (fails without touching anything
     /// if the backup cannot be made, e.g. with the game open). With `dry_run` it only says what
-    /// it would do. If an update fails, it stops there: `backup` is left with the previous
+    /// it would do. Like `update`, it installs the missing dependencies. If an update fails, it stops there: `backup` is left with the previous
     /// backup to go back.
     pub async fn apply_updates(
         &self,
@@ -1158,6 +1176,7 @@ impl Content {
             backup: None,
             updates,
             applied: Vec::new(),
+            dependencies: Vec::new(),
         };
         if dry_run || report.updates.is_empty() {
             return Ok(report);
@@ -1174,6 +1193,11 @@ impl Content {
         );
         report.backup = Some(made.clone());
         for u in &report.updates {
+            if u.enabled
+                && let Some(added) = self.install_new_dependencies(&inst, u).await?
+            {
+                report.dependencies.extend(added.installed);
+            }
             report.applied.push(self.apply_update(&inst.id, u).await?);
         }
         Ok(report)

@@ -27,6 +27,7 @@ description: Add, update, turn off or remove mods, resource packs, shaders and B
 `check_updates` lists them without changing anything. Warn the user about any `latest.release`
 that is `beta` or `alpha`. `update_content` applies all of them: `dry_run: true` first, then
 `confirm: true`. It backs up the instance before changing anything; `restore_backup` undoes it.
+The libraries that a new version needs and were missing come with it (`dependencies`).
 
 ## Turning something off or removing it
 
