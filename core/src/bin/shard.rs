@@ -4278,7 +4278,7 @@ fn find_server<'a>(list: &'a [Server], query: &str) -> Result<&'a Server> {
     }
     let by_name: Vec<_> = list
         .iter()
-        .filter(|s| s.name.eq_ignore_ascii_case(query))
+        .filter(|s| s.name.to_lowercase() == query.to_lowercase())
         .collect();
     match by_name.as_slice() {
         [one] => Ok(one),

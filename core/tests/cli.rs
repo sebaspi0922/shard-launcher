@@ -381,6 +381,27 @@ fn a_bedrock_instance_takes_no_java_loader() {
     }
 }
 
+/// Instances and servers are found by their name in any case, also with letters outside English.
+#[test]
+fn a_name_is_found_in_any_case_in_any_alphabet() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    for (name, query) in [("ÉPICO", "épico"), ("Выживание", "выживание")] {
+        let r = shard(data, &["instance", "create", name, "--mc", "1.21.1"]);
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        let r = shard(data, &["instance", "show", query]);
+        assert_eq!(r.code, 0, "{query}: {}", r.json);
+        assert_eq!(r.json["name"], name);
+
+        let add = ["servers", "add", "play.example.org", "--name", name];
+        let r = shard(data, &add);
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        let r = shard(data, &["servers", "remove", query]);
+        assert_eq!(r.code, 0, "{query}: {}", r.json);
+    }
+}
+
 /// The import warnings are still a list of texts in `warnings` and, next to it,
 /// `warning_details` carries the `kind` and the parameters of each one.
 #[test]

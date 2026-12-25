@@ -583,9 +583,10 @@ impl Core {
             return Ok(i);
         }
         let all = self.list_instances().await?;
+        let name = sin_mayusculas(query);
         let by_name: Vec<_> = all
             .iter()
-            .filter(|i| i.name.eq_ignore_ascii_case(query))
+            .filter(|i| sin_mayusculas(&i.name) == name)
             .collect();
         let matches = if by_name.is_empty() {
             all.iter().filter(|i| i.id.starts_with(query)).collect()
