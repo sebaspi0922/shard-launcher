@@ -733,7 +733,10 @@ fn apply_patch(data: &mut HashMap<String, Value>, patch: &WorldPatch) {
 fn scan_worlds(saves: &Path, with_size: bool) -> Result<Vec<WorldInfo>> {
     let rd = match fs::read_dir(saves) {
         Ok(rd) => rd,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        // A link whose disk is not there is not an empty folder.
+        Err(e) if e.kind() == io::ErrorKind::NotFound && !saves.is_symlink() => {
+            return Ok(Vec::new());
+        }
         Err(e) => return Err(Error::io(saves, e)),
     };
     let mut dirs = Vec::new();
@@ -1975,6 +1978,23 @@ mod tests {
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");
+    }
+
+    /// `saves/` is a link to a disk that is not connected: that is not having no worlds.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_unplugged_worlds_disk_is_not_an_empty_list() {
+        let (tmp, disk) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        put_level(&disk.path().join("mounted/m"), &classic_level("M", 1));
+        let game = core.instance_game_dir(&id).unwrap();
+        fs::create_dir_all(&game).unwrap();
+        std::os::unix::fs::symlink(disk.path().join("mounted"), game.join("saves")).unwrap();
+        assert_eq!(core.list_worlds(&id).await.unwrap().len(), 1);
+
+        fs::rename(disk.path().join("mounted"), disk.path().join("away")).unwrap();
+        core.list_worlds(&id).await.unwrap_err();
     }
 
     /// A world or a datapack that is a link to a folder elsewhere: deleting it removes the link
