@@ -834,6 +834,22 @@ fn contenido_bedrock(a: &App, out: &Path, lang: &str) {
         &out.join(format!("contenido-bedrock-sin-carpeta-{lang}.png")),
     );
     a.rec.take();
+
+    // An install from Explore that ends with the tab in view: its list is read again.
+    let req = InstallRequest {
+        edition: Edition::Bedrock,
+        instance_id: BEDROCK.into(),
+        source: "curseforge".into(),
+        project: "1001".into(),
+        project_title: "Pack".into(),
+        version: None,
+        replaces: None,
+        world: None,
+    };
+    a.content.install_done(&req, Ok(Default::default()));
+    let asked = a.rec.take();
+    let list = format!("bedrock-list {BEDROCK} s");
+    assert!(asked.iter().any(|l| l.starts_with(&list)), "{asked:?}");
 }
 
 /// Horizon: the `.hmod` files with their switch (writes `horizon-mods.txt` through the core)

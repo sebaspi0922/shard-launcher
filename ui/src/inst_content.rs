@@ -325,6 +325,11 @@ pub fn post(f: impl FnOnce(&InstContent) + Send + 'static) {
     crate::slot::post_to(&CONTENT, move |x| f(x));
 }
 
+/// `f` with the controller, already on the UI thread (if it exists).
+pub fn with(f: impl FnOnce(&InstContent)) {
+    crate::slot::with_slot(&CONTENT, |x| f(x));
+}
+
 /// Estado de la lista.
 #[derive(Clone, Debug, PartialEq)]
 enum Load {
@@ -557,6 +562,13 @@ impl InstContent {
     fn reload_all(&self, id: &str) {
         self.request_list(id);
         self.check_updates();
+    }
+
+    /// An install from Explore into `id` ended.
+    pub(crate) fn changed_outside(&self, id: &str) {
+        if self.is_current(id) {
+            self.reload_all(id);
+        }
     }
 
     fn toast_error(&self, f: &Failure) {

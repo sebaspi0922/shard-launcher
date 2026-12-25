@@ -1605,6 +1605,10 @@ impl Content {
         self.busy
             .borrow_mut()
             .remove(&(req.instance_id.clone(), req.project.clone()));
+        // The Content tab of that instance may be in view. Also on error: a change of version puts
+        // its dependencies first.
+        crate::inst_content::with(|c| c.changed_outside(&req.instance_id));
+        crate::bedrock_content::with(|c| c.changed_outside(&req.instance_id));
         let lang = self.lang();
         let ok = result.is_ok();
         let name = self
