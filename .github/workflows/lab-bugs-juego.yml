@@ -15,5 +15,10 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "21" }
       - run: python3 /tmp/lab_forge.py
-      - run: "curl -sIL --max-time 20 http://files.minecraftforge.net/fmllibs/argo-small-3.2.jar | grep -iE 'HTTP|location' || echo no answer"
+      - run: |
+          for f in argo-small-3.2.jar guava-14.0-rc3.jar asm-all-4.1.jar bcprov-jdk15on-148.jar deobfuscation_data_1.5.2.zip scala-library.jar; do
+            for b in http://files.minecraftforge.net/fmllibs https://maven.minecraftforge.net/fmllibs; do
+              echo "FMLLIB $b/$f $(curl -sIL --max-time 20 -o /dev/null -w '%{http_code}' $b/$f)"
+            done
+          done
       - run: "cargo test -p lcore --locked --lib -- --ignored --nocapture lab_real_installers"

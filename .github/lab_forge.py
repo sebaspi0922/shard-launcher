@@ -14,8 +14,8 @@ t='''    #[tokio::test]
         .unwrap();
         let mut bad = Vec::new();
         for (flavor, list) in [
-            (Flavor::Forge, &["1.6.4", "1.7.10", "1.12.2", "1.13.2", "1.14.4", "1.15.2", "1.16.5", "1.17.1", "1.18.2", "1.19.2", "1.19.4", "1.20.1", "1.20.4", "1.20.6", "1.21.1", "1.21.8", "1.21.11"][..]),
-            (Flavor::NeoForge, &["1.20.1", "1.20.2", "1.20.4", "1.20.6", "1.21.1", "1.21.8", "1.21.11"][..]),
+            (Flavor::Forge, &["1.5.2", "1.20.1", "1.20.6", "1.21.1", "1.21.8", "1.21.11"][..]),
+            (Flavor::NeoForge, &["26.1"][..]),
         ] {
             for mc in list {
                 let r = async {
@@ -35,3 +35,6 @@ t='''    #[tokio::test]
 
 '''
 open(p,'w').write(s.replace(mark,t+mark))
+
+p='core/src/download.rs'; s=open(p).read(); a='if cfg!(test) { 8 << 20 } else { 4 << 30 }'; assert s.count(a)==1
+open(p,'w').write(s.replace(a,'4 << 30'))
