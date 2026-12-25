@@ -478,6 +478,12 @@ impl Core {
         self.content().find(instance, file).await
     }
 
+    /// Fails if there is nothing that `remove_content` would delete for `file`.
+    pub async fn check_content_to_remove(&self, instance: &str, file: &str) -> Result<()> {
+        self.content().find_to_remove(instance, file).await?;
+        Ok(())
+    }
+
     pub async fn set_content_enabled(
         &self,
         instance: &str,

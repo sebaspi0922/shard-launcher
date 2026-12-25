@@ -659,29 +659,47 @@ impl Content {
         Ok(())
     }
 
+    /// What `remove` deletes for `file`, and whether it is the disabled copy of an active one:
+    /// `x.jar.disabled` with `x.jar` active too. The list only shows the active one, but the one
+    /// asked for is the other.
+    pub(crate) async fn find_to_remove(
+        &self,
+        id: &str,
+        file: &str,
+    ) -> Result<(InstalledContent, bool)> {
+        let mut item = resolve_one(&self.list_disk(id).await?, file)?.clone();
+        if !item.enabled || file.ends_with(&item.file) {
+            return Ok((item, false));
+        }
+        let path = disk_path(
+            &self.core.instance_game_dir(id)?,
+            item.kind,
+            &item.file,
+            false,
+        )?;
+        let Ok(meta) = tokio::fs::metadata(&path).await else {
+            return Err(Error::InvalidInput(format!(
+                "no content named '{file}' in the instance"
+            )));
+        };
+        (item.enabled, item.is_dir, item.size) = (false, meta.is_dir(), meta.len());
+        Ok((item, true))
+    }
+
     /// Deletes the file and its `content.json` entry (and, for a `.hmod`, its line in
     /// `horizon-mods.txt`).
     pub async fn remove(&self, instance: &str, file: &str) -> Result<InstalledContent> {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
-        let list = self.list_disk(&inst.id).await?;
-        let mut item = resolve_one(&list, file)?.clone();
-        // `x.jar.disabled` with `x.jar` active too: the list only shows the active one, but the one
-        // asked for is the other.
-        if item.enabled && !file.ends_with(&item.file) {
+        let (item, beside_active) = self.find_to_remove(&inst.id, file).await?;
+        if beside_active {
             let path = disk_path(&game_dir, item.kind, &item.file, false)?;
-            let Ok(meta) = tokio::fs::metadata(&path).await else {
-                return Err(Error::InvalidInput(format!(
-                    "no content named '{file}' in the instance"
-                )));
-            };
-            let removed = if meta.is_dir() {
+            let removed = if item.is_dir {
                 tokio::fs::remove_dir_all(&path).await
             } else {
                 tokio::fs::remove_file(&path).await
             };
             removed.map_err(|e| Error::io(&path, e))?;
-            (item.enabled, item.is_dir, item.size) = (false, meta.is_dir(), meta.len());
             return Ok(item);
         }
         let path = disk_path(&game_dir, item.kind, &item.file, item.enabled)?;
