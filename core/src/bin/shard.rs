@@ -3463,7 +3463,7 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
         );
         return Ok(());
     }
-    let mut events = core.subscribe();
+    let mut events = spawn_event_queue(core);
     let started = core.launch(&instance.id, opts).await;
     progress.abort();
     let info = started?;
@@ -3481,28 +3481,24 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
     loop {
         tokio::select! {
             ev = events.recv() => match ev {
-                Ok(Event::GameLog { game_id, line, .. }) if game_id == info.game_id => {
+                Some(Event::GameLog { game_id, line, .. }) if game_id == info.game_id => {
                     if !out.json { println!("{line}"); }
                 }
-                Ok(Event::BedrockSignIn { game_id, needed: true, .. }) if game_id == info.game_id => {
+                Some(Event::BedrockSignIn { game_id, needed: true, .. }) if game_id == info.game_id => {
                     if !out.json {
                         eprintln!("note: {XBOX_SIGNED_OUT_NOTE}");
                     }
                 }
-                Ok(Event::GameExited { game_id, code, seconds_played, .. }) if game_id == info.game_id => {
+                Some(Event::GameExited { game_id, code, seconds_played, .. }) if game_id == info.game_id => {
                     let summary = serde_json::json!({ "code": code, "seconds_played": seconds_played });
                     out.value(&summary, || {
                         eprintln!("Game closed (code {}, {} min).", code.map_or("?".into(), |c| c.to_string()), seconds_played / 60)
                     });
                     return Ok(());
                 }
-                Ok(_) => {}
-                // It includes the install progress accumulated before the launch.
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                    tracing::debug!(n, "events skipped");
-                }
+                Some(_) => {}
                 // Unreachable: the Core keeps the emitter for as long as the command runs.
-                Err(_) => return Ok(()),
+                None => return Ok(()),
             },
             _ = tokio::signal::ctrl_c() => {
                 eprintln!("The CLI is closing; the game stays open.");
@@ -3511,6 +3507,28 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
             }
         }
     }
+}
+
+/// The events from now on, in a queue without a limit. The Core drops the oldest ones for whoever
+/// falls behind, and printing the game's log waits for its reader (`| less`).
+fn spawn_event_queue(core: &Core) -> tokio::sync::mpsc::UnboundedReceiver<Event> {
+    use tokio::sync::broadcast::error::RecvError;
+    let mut events = core.subscribe();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        loop {
+            match events.recv().await {
+                Ok(event) => {
+                    if tx.send(event).is_err() {
+                        break;
+                    }
+                }
+                Err(RecvError::Lagged(n)) => tracing::debug!(n, "events skipped"),
+                Err(RecvError::Closed) => break,
+            }
+        }
+    });
+    rx
 }
 
 /// The stderr line of an `Event::Notice` (other events have none): with `--json`, the event
