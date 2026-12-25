@@ -3605,7 +3605,7 @@ mod tests {
         fn por_nombre(todas: &[(String, String)], q: &str) -> Vec<String> {
             todas
                 .iter()
-                .filter(|(_, n)| n.eq_ignore_ascii_case(q))
+                .filter(|(_, n)| sin_mayusculas(n) == sin_mayusculas(q))
                 .map(|(id, _)| id.clone())
                 .collect()
         }
@@ -3778,7 +3778,7 @@ mod tests {
                     let prefijos = todas.iter().filter(|(id, _)| id.starts_with(&q)).count();
                     prop_assert!(
                         q == x.id
-                            || x.name.eq_ignore_ascii_case(&q)
+                            || sin_mayusculas(&x.name) == sin_mayusculas(&q)
                             || (x.id.starts_with(&q) && prefijos == 1),
                         "consulta {:?} resolvió {:?} entre {:?}", q, x.id, todas
                     );

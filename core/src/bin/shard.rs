@@ -5731,7 +5731,7 @@ mod tests {
                     let prefijos = lista.iter().filter(|x| x.id.starts_with(&q)).count();
                     prop_assert!(
                         q == s.id
-                            || s.name.eq_ignore_ascii_case(&q)
+                            || s.name.to_lowercase() == q.to_lowercase()
                             || (s.id.starts_with(&q) && prefijos == 1),
                         "consulta {:?} resolvió {:?}", q, s.id
                     );
