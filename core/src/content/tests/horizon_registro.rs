@@ -957,3 +957,39 @@ async fn two_registry_projects_with_the_same_file_name_are_refused() {
         std::fs::read_to_string(&pack)
     );
 }
+
+/// With two copies of a mod, deleting one does not turn off the one that stays.
+#[tokio::test]
+async fn deleting_a_second_copy_of_a_hmod_leaves_the_other_on() {
+    let r = registro().await;
+    let dir = r.game().join("horizon-mods");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("lights-1.0.0.hmod"),
+        hmod("lights", "1.0.0", "0.2"),
+    )
+    .unwrap();
+    r.install(&["lights"]).await.unwrap();
+    let c = &r.env.content;
+    let on = |list: Vec<InstalledContent>| -> Vec<(String, bool)> {
+        list.into_iter().map(|i| (i.file, i.enabled)).collect()
+    };
+    assert_eq!(
+        on(c.list(&r.inst.id).await.unwrap()),
+        [
+            ("lights-1.0.0.hmod".into(), true),
+            ("lights.hmod".into(), true)
+        ]
+    );
+
+    c.remove(&r.inst.id, "lights-1.0.0.hmod").await.unwrap();
+    assert_eq!(
+        on(c.list(&r.inst.id).await.unwrap()),
+        [("lights.hmod".into(), true)]
+    );
+    assert_eq!(r.mod_list(), "mod.lights:true\n");
+
+    // The last one takes its line with it.
+    c.remove(&r.inst.id, "lights.hmod").await.unwrap();
+    assert_eq!(r.mod_list(), "");
+}

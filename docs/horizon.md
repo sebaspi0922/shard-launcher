@@ -121,7 +121,8 @@ publishes today, and the careful choice is not to offer another one blindly. Wit
 leaves every mod without it turned off). The `<id>` is, as in Horizon, the one in its
 `horizon-mod.toml` (if it cannot be read, the name without `.hmod`, if it is a valid
 id). The other lines (other mods, keys, limits) are left as they are.
-Removing it deletes the file and its line. `content list` shows the `.hmod` files in
+Removing it deletes the file and its line (the line stays if another file in
+`horizon-mods/` has the same id). `content list` shows the `.hmod` files in
 `horizon-mods/` as mods, including the ones Shard did not install (with
 `source: "unknown"`); the extension is case-sensitive, as in Horizon.
 

@@ -659,8 +659,8 @@ impl Content {
         Ok(())
     }
 
-    /// Deletes the file and its `content.json` entry (and, for a `.hmod`, its line in
-    /// `horizon-mods.txt`).
+    /// Deletes the file and its `content.json` entry (and, for the only `.hmod` of a mod, its line
+    /// in `horizon-mods.txt`).
     pub async fn remove(&self, instance: &str, file: &str) -> Result<InstalledContent> {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
@@ -688,8 +688,16 @@ impl Content {
         self.follow_horizon_shader(&inst, item.kind, &item.file, None)
             .await?;
         // Last: if it fails, only a line for a mod that is no longer there is left, which Horizon
-        // ignores.
+        // ignores. Another copy of the mod, with another file name, still needs the line.
         if let Some(id) = mod_id {
+            for other in list
+                .iter()
+                .filter(|c| c.kind == ContentKind::Mod && is_hmod(&c.file) && c.file != item.file)
+            {
+                if horizon::hmod_mod_id(&game_dir, &other.file).await.as_ref() == Some(&id) {
+                    return Ok(item);
+                }
+            }
             horizon::set_mod(&self.core, &game_dir, &id, false).await?;
         }
         Ok(item)
