@@ -1,62 +1,26 @@
 [
  {
-  "pack": "versatile",
-  "index": "EBE_v1.1"
+  "pack": "guns-cars-and-morph",
+  "index": "shaderpack"
  },
  {
-  "pack": "lightcraft",
-  "index": "fabric-language-kotlin"
+  "pack": "guns-cars-and-morph",
+  "index": "oculus"
  },
  {
-  "pack": "fdm",
-  "index": "mods"
- },
- {
-  "pack": "minecolonies-plus",
-  "index": ""
- },
- {
-  "pack": "fearnightfall",
-  "index": "JustEnoughProfessions",
-  "jar": "JustEnoughProfessions"
- },
- {
-  "pack": "vampirism.co",
-  "jar": "himes"
- },
- {
-  "pack": "vampirism.co",
-  "jar": "quirks"
- },
- {
-  "pack": "jujutsu_kaisen",
-  "jar": "hwyla"
- },
- {
-  "pack": "jujutsu_kaisen",
-  "jar": "wailaharv"
- },
- {
-  "pack": "jujutsu_kaisen",
-  "jar": "darkutil"
- },
- {
-  "pack": "betterman",
-  "jar": "dynamiclights"
- },
- {
-  "pack": "horrorland-modpack",
-  "jar": "balm-forge"
+  "pack": "guns-cars-and-morph",
+  "index": "complementary"
  },
  {
   "pack": "heroes",
-  "jar": "fossil",
-  "inner": [
-   "EntityPrehistoric"
-  ]
+  "index": "mods"
  },
  {
-  "pack": "medieval-mc-forge-mmc4",
-  "jar": "decorative"
+  "pack": "society-sunlit-valley",
+  "jar": "missingmods"
+ },
+ {
+  "pack": "the-vanilla-experience",
+  "jar": "collective"
  }
 ]
