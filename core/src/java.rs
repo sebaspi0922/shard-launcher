@@ -58,6 +58,9 @@ pub struct JavaInstall {
     pub version: String,
     pub vendor: Option<String>,
     pub source: JavaSource,
+    /// A 32-bit JVM: it cannot reserve the memory a game is given by default.
+    #[serde(skip)]
+    pub is_32_bit: bool,
 }
 
 /// Major version of a `java.version` string: `1.8.0_412` → 8, `17.0.2` → 17, `21-ea` → 21.
@@ -122,7 +125,15 @@ pub async fn probe(java: &Path) -> Result<JavaInstall> {
         version,
         vendor,
         source: JavaSource::System,
+        is_32_bit: is_32_bit(&text),
     })
+}
+
+/// Whether the output of `-XshowSettings:properties` is from a 32-bit JVM.
+fn is_32_bit(text: &str) -> bool {
+    text.lines()
+        .filter_map(|line| line.split_once('='))
+        .any(|(key, value)| key.trim() == "sun.arch.data.model" && value.trim() == "32")
 }
 
 /// Extracts `(java.version, java.vendor)` from the output of `-XshowSettings:properties`;
@@ -360,7 +371,7 @@ impl Core {
 
     /// Looks for a Java for the major version `major`: the hand-chosen one, the managed one, a
     /// system one with that exact version and, from Java 17, the lowest one that is greater.
-    /// Never a smaller one.
+    /// Never a smaller one, nor a 32-bit one of the system when Shard is a 64-bit program.
     pub async fn find_java(&self, major: u32) -> Result<Option<JavaInstall>> {
         self.find_java_with(major, &SystemSearch::from_env()).await
     }
@@ -422,7 +433,7 @@ impl Core {
         // 3. System with the exact version.
         let search = search.clone();
         let system = blocking(move || Ok(search.candidates())).await?;
-        let system = probe_candidates(
+        let mut system = probe_candidates(
             cache,
             system
                 .into_iter()
@@ -433,6 +444,7 @@ impl Core {
                 .collect(),
         )
         .await;
+        system.retain(|j| !(cfg!(target_pointer_width = "64") && j.is_32_bit));
         if let Some(install) = system.iter().find(|j| j.major == major) {
             return Ok(Some(install.clone()));
         }
@@ -1274,6 +1286,60 @@ mod tests {
                 .await
                 .is_none_or(|j| j.source != JavaSource::Override)
         );
+    }
+
+    /// The 32-bit Java 8 of java.com, first on the PATH of a 64-bit PC, cannot reserve the
+    /// default memory (4096 MB): the 64-bit one goes, or none so that it is installed.
+    #[cfg(all(unix, target_pointer_width = "64"))]
+    #[tokio::test]
+    async fn a_32_bit_java_of_the_system_is_not_chosen() {
+        use std::os::unix::fs::PermissionsExt;
+        // Lines of a real `java -XshowSettings:properties -version`.
+        let with_bits = |home: &Path, arch: &str, bits: &str| {
+            let bin = home.join("bin/java");
+            std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+            let script = format!(
+                "#!/bin/sh\ncat >&2 <<'FIN'\nProperty settings:\n    java.vendor = Oracle Corporation\n    java.version = 1.8.0_401\n    os.arch = {arch}\n    sun.arch.data.model = {bits}\n\njava version \"1.8.0_401\"\nFIN\n"
+            );
+            std::fs::write(&bin, script).unwrap();
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+            // Old and with its `release`: the second search takes it from the probe cache.
+            std::fs::write(home.join("release"), "").unwrap();
+            for file in [&bin, &home.join("release")] {
+                let file = File::options().append(true).open(file).unwrap();
+                file.set_modified(std::time::UNIX_EPOCH).unwrap();
+            }
+            bin
+        };
+        let f = Fixture::new().await;
+        let java_32 = with_bits(&f.root.join("x86"), "x86", "32");
+        let java_64 = with_bits(&f.root.join("x64"), "amd64", "64");
+        // Both answer: neither is discarded for another reason.
+        assert_eq!(probe_retry(&java_32).await.unwrap().major, 8);
+        assert_eq!(probe_retry(&java_64).await.unwrap().major, 8);
+
+        let find = async |dirs: &[&Path]| {
+            let search = SystemSearch {
+                java_home: None,
+                path: std::env::join_paths(dirs).ok(),
+                roots: Vec::new(),
+            };
+            let found = f.core.find_java_with(8, &search).await.unwrap();
+            found.map(|j| j.path)
+        };
+        let (dir_32, dir_64) = (java_32.parent().unwrap(), java_64.parent().unwrap());
+        assert_eq!(find(&[dir_32, dir_64]).await, Some(java_64));
+        assert_eq!(find(&[dir_32]).await, None);
+
+        // One chosen by hand in the settings is used.
+        let chosen = java_32.clone();
+        f.core
+            .update_settings(|s| {
+                s.java_overrides.insert(8, chosen);
+            })
+            .await
+            .unwrap();
+        assert_eq!(find(&[]).await, Some(java_32));
     }
 
     #[cfg(unix)]

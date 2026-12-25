@@ -1,6 +1,6 @@
 //! Java probe cache: `java -XshowSettings:properties -version` starts a whole JVM (tens of
-//! ms) and each launch repeated it for the same old Java. `(versión, proveedor)` is saved in
-//! `<datos>/cache/java-probe.json`.
+//! ms) and each launch repeated it for the same old Java. The version, the vendor and
+//! whether it is a 32-bit one are saved in `<datos>/cache/java-probe.json`.
 //!
 //! It must never give a wrong version, so the fingerprint is not only the executable:
 //! `bin/java` is a small launcher and the version is set by the JVM in `lib/`. The
@@ -25,7 +25,7 @@ use super::{JavaInstall, JavaSource, parse_major, probe};
 use crate::Result;
 use crate::fsutil::{blocking, write_json};
 
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 /// Maximum entries; when exceeded, those of Javas that no longer exist are dropped and, if
 /// there are still too many, the first ones by path.
 const MAX_ENTRIES: usize = 64;
@@ -59,6 +59,7 @@ struct Entry {
     stamp: String,
     version: String,
     vendor: Option<String>,
+    is_32_bit: bool,
 }
 
 /// Fingerprint of a Java and whether it is too recent to save it.
@@ -111,6 +112,7 @@ impl ProbeCache {
                 version: hit.version,
                 vendor: hit.vendor,
                 source: JavaSource::System,
+                is_32_bit: hit.is_32_bit,
             });
         }
         let install = probe(java).await?;
@@ -140,6 +142,7 @@ impl ProbeCache {
                 stamp: print.stamp,
                 version: install.version.clone(),
                 vendor: install.vendor.clone(),
+                is_32_bit: install.is_32_bit,
             },
         );
         self.dirty.store(true, Ordering::Release);
@@ -678,7 +681,7 @@ mod tests {
             "no es json".to_owned(),
             String::new(),
             r#"{"format":99,"entries":{}}"#.to_owned(),
-            r#"{"format":1,"entries":{"x":{"stamp":1}}}"#.to_owned(),
+            r#"{"format":2,"entries":{"x":{"stamp":1}}}"#.to_owned(),
         ] {
             std::fs::write(&file, contenido).unwrap();
             let c = caché(dir.path()).await;
@@ -746,6 +749,7 @@ mod tests {
                     version: "21".into(),
                     vendor: None,
                     source: JavaSource::System,
+                    is_32_bit: false,
                 },
             );
         }
