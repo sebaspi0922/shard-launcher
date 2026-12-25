@@ -1466,3 +1466,39 @@ fn files_next_to_the_world_folder_do_not_hide_the_world() {
     );
     assert!(!e.packs.join("behavior_packs").exists());
 }
+
+/// Shard killed while it extracted a world: `Staging` never deletes its folder.
+#[cfg(unix)]
+#[test]
+fn what_a_killed_import_left_goes_away_with_the_next_one() {
+    let e = env();
+    let made = |dir: PathBuf, days: u64| {
+        std::fs::create_dir_all(dir.join("db")).unwrap();
+        std::fs::write(dir.join("db/000001.ldb"), "half a world").unwrap();
+        let then = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86_400);
+        File::open(&dir).unwrap().set_modified(then).unwrap();
+        dir
+    };
+    let cut = |days: u64| {
+        let staging = Staging::new(&e.worlds).unwrap();
+        let dir = staging.0.clone();
+        std::mem::forget(staging);
+        made(dir, days)
+    };
+    let recent = cut(0);
+    let old = cut(3);
+    // A pack set aside: it can be the only copy.
+    let aside = made(e.worlds.join(".shard-old-0a1b2c3d"), 3);
+    let other = made(e.worlds.join(".shard-import-mine"), 3);
+
+    let world = zip_of(&world_files("", "My map"));
+    import(&e, &e.input("Map.mcworld", &world), None).unwrap();
+
+    assert!(
+        !old.exists(),
+        "a cut import of three days ago is still there"
+    );
+    // It may be the import of another window or of the CLI.
+    assert!(recent.exists());
+    assert!(aside.exists() && other.exists());
+}

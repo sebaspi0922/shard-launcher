@@ -14,6 +14,7 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -756,12 +757,18 @@ fn activate(packs: &Path, world: &Path, uuids: &[String]) -> Result<Vec<String>>
 // Importar
 // ---------------------------------------------------------------------------------------------
 
-/// Temporary folder next to the destination; it deletes itself.
+const STAGING: &str = ".shard-import-";
+/// A `Staging` folder this old belongs to a dead process.
+const STAGING_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
+
+/// Temporary folder next to the destination; it deletes itself. If Shard was killed, the next one
+/// made in the same place deletes what stayed.
 pub(super) struct Staging(pub(super) PathBuf);
 
 impl Staging {
     pub(super) fn new(root: &Path) -> Result<Self> {
-        let path = root.join(format!(".shard-import-{:08x}", fastrand::u32(..)));
+        remove_cut_imports(root);
+        let path = root.join(format!("{STAGING}{:08x}", fastrand::u32(..)));
         std::fs::create_dir_all(&path).map_err(|e| Error::io(&path, e))?;
         Ok(Self(path))
     }
@@ -770,6 +777,23 @@ impl Staging {
 impl Drop for Staging {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn remove_cut_imports(root: &Path) {
+    for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let ours = entry.file_name().to_str().is_some_and(|n| {
+            n.strip_prefix(STAGING)
+                .is_some_and(|id| id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        });
+        // The metadata of the entry does not follow links.
+        let old = |m: std::fs::Metadata| {
+            let age = m.modified().ok().and_then(|t| t.elapsed().ok());
+            m.is_dir() && age.is_some_and(|a| a >= STAGING_MAX_AGE)
+        };
+        if ours && entry.metadata().is_ok_and(old) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
     }
 }
 

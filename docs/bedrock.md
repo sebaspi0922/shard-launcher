@@ -270,6 +270,7 @@ Each engine stores content in two `com.mojang` folders:
   uuid, a higher version replaces it (`1.4.2` is higher than `1.4.2-beta.1`) and the same or
   lower one touches nothing («ya instalado», already installed). A world gets a new 12-character id.
 - The zip is extracted to a temporary folder next to the destination and renamed at the end.
+  If Shard is killed halfway, the next import there deletes that folder once it is a day old.
   Paths with `..`, symbolic links and files of more than
   50 000 entries or 4 GiB uncompressed are rejected (counting nested ones).
 - Marketplace packs (with an encrypted `contents.json`, or without a readable manifest) are not
