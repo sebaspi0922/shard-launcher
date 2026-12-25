@@ -576,7 +576,10 @@ pub async fn ping_server(address: &str) -> Result<ServerStatus> {
     split_address(address)?;
     let key = cache_key(address);
     if let Some(hit) = cache_get(&key, PING_CACHE_TTL) {
-        return Ok(hit);
+        return Ok(ServerStatus {
+            address: address.to_owned(),
+            ..hit
+        });
     }
     let status = ping_server_with(address, &PingOptions::default()).await?;
     cache_put(key, &status);
@@ -1462,6 +1465,20 @@ mod tests {
         // Expired: it is not used.
         assert!(cache_get(&cache_key(&fake.address), Duration::ZERO).is_none());
         assert!(cache_get(&cache_key(&fake.address), PING_CACHE_TTL).is_some());
+    }
+
+    /// The UI files each status under its `address`: an answer from the cache carries the one
+    /// that was asked for, not the spelling of whoever asked first.
+    #[tokio::test]
+    async fn the_cache_answers_with_the_address_that_was_asked_for() {
+        let fake = fake_server(Mode::Normal, status_json(), Duration::ZERO).await;
+        let port = fake.address.rsplit(':').next().unwrap();
+        for address in [format!("Localhost:{port}"), format!("localhost:{port}")] {
+            let status = ping_server(&address).await.unwrap();
+            assert!(status.online, "{:?}", status.error);
+            assert_eq!(status.address, address);
+        }
+        assert_eq!(fake.connections.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
