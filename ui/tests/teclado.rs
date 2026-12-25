@@ -2712,6 +2712,28 @@ fn the_close_question_over_the_plan_of_the_doctor() {
     }
 }
 
+/// The padding of the field of the JVM arguments takes the click, like in the other fields.
+fn a_click_on_the_edge_of_the_jvm_arguments_puts_the_cursor_in_them() {
+    let a = app(Route::Instances);
+    let settings =
+        shard_ui::inst_settings::InstSettings::new(&a.ui, &a.detail, Box::new(a.rec.clone()));
+    let id = "survival-amigos";
+    a.detail.open(id, Some(InstanceTab::Settings));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    settings.globals_loaded(fixtures::logs::sample_globals());
+    settle();
+    tab_hasta(&a.ui, 40, |f| f.id == "jvm-field").expect("it is on screen");
+    teclado::shift_tab(&a.ui);
+    let field = by_id(&a.ui, "jvm-field").remove(0);
+    let b = comun::edges(&field);
+    let before = field.accessible_value().unwrap();
+    comun::click_at(&a.ui, (b[0] + 6.0, (b[1] + b[3]) / 2.0));
+    settle();
+    comun::type_text(&a.ui, "z");
+    assert_ne!(before, field.accessible_value().unwrap(), "typing is lost");
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2774,4 +2796,5 @@ fn recorridos_con_tab() {
     quick_clicks_open_close_and_open_a_menu();
     the_close_question_closes_an_open_dropdown();
     the_close_question_over_the_plan_of_the_doctor();
+    a_click_on_the_edge_of_the_jvm_arguments_puts_the_cursor_in_them();
 }
