@@ -123,6 +123,8 @@ pub struct Controller {
     hero_timer: slint::Timer,
     /// Landscapes actually painted (cached ones do not count).
     painted: Cell<usize>,
+    /// Address and account of the last «Entrar» of each instance, for its «Reintentar».
+    joins: RefCell<HashMap<String, (String, Option<String>)>>,
     /// Temporizadores de «Iniciando» por instancia.
     starting: RefCell<HashMap<String, slint::Timer>>,
     pub update: RefCell<Update>,
@@ -243,6 +245,7 @@ impl Controller {
             hero_size: Cell::new((0.0, 0.0)),
             hero_timer: slint::Timer::default(),
             painted: Cell::new(0),
+            joins: RefCell::default(),
             starting: RefCell::default(),
             update: RefCell::default(),
             update_progress: Cell::new(-1.0),
@@ -510,13 +513,26 @@ impl Controller {
         id
     }
 
-    /// Launches an instance («Jugar» button or tray menu).
+    /// Launches an instance («Jugar» button or tray menu). After a launch that failed, the button
+    /// is «Reintentar»: if it was entering a server, it enters it again.
     pub fn play(&self, id: &str) {
+        let failure = self.model.borrow().launches.state(id).failure;
         let begun = self.model.borrow_mut().launches.begin(id);
-        if begun {
-            self.refresh();
-            self.actions.play(id);
+        if !begun {
+            return;
         }
+        self.refresh();
+        let join = self.joins.borrow_mut().remove(id);
+        match join.filter(|_| matches!(failure, Some(Failure::Launch { .. }))) {
+            Some((address, account)) => self.join_server(id, &address, account.as_deref()),
+            None => self.actions.play(id),
+        }
+    }
+
+    fn join_server(&self, id: &str, address: &str, account: Option<&str>) {
+        let join = (address.to_owned(), account.map(str::to_owned));
+        self.joins.borrow_mut().insert(id.to_owned(), join);
+        self.actions.join_server(id, address, account);
     }
 
     /// Any Stop button: opens the question.
@@ -609,7 +625,7 @@ impl Controller {
         let begun = self.model.borrow_mut().launches.begin(instance);
         if begun {
             self.refresh();
-            self.actions.join_server(instance, address, account);
+            self.join_server(instance, address, account);
         }
         begun
     }
