@@ -99,6 +99,8 @@ half is played once, with the lab as it ends here.
 - The button to go on after the warnings of NeoForge is known in every language of the loader, not only English.
 - "Preparing for world creation" can take longer than the 25 seconds after which the lab left a screen that it did
   not know. It is waited for 5 minutes; before, a big pack could end with two worlds being read at once.
+- The screen of Not Enough Crashes is a game that crashed, not a menu that the lab does not understand.
+- Of a long log, also the first errors of the middle are kept.
 - FancyMenu moves the buttons without changing their fields: the probe asks the button where it is. Before,
   half of the packs with it needed the lab to open the list of worlds.
 - A mod can load a second copy of the classes of the game that never runs: the probe takes the one that runs.

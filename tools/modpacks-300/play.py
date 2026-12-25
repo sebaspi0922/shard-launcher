@@ -45,7 +45,8 @@ PAUSE = re.compile(r"\.(?:PauseScreen|class_433|IngameMenuScreen|GuiIngameMenu)$
 ARRIVING = re.compile(r"\.(?:ReceivingLevelScreen|LevelLoadingScreen|class_434|class_3928|DownloadTerrainScreen|"
                       r"WorldLoadProgressScreen|GuiDownloadTerrain)$")
 BROKEN = re.compile(r"\.(?:LoadingErrorScreen|ErrorScreen|DatapackLoadFailureScreen|class_5346|DisconnectedScreen|class_419|"
-                    r"FatalErrorScreen|GuiErrorScreen|OutOfMemoryScreen|class_4902)$|ErrorScreen$|GuiModsMissing|GuiDupes|GuiWrongMinecraft")
+                    r"FatalErrorScreen|GuiErrorScreen|OutOfMemoryScreen|class_4902)$|ErrorScreen$|GuiModsMissing|GuiDupes|GuiWrongMinecraft|"
+                    r"notenoughcrashes\.gui\.")
 
 
 SINGLE_OLD = ((".GuiMainMenu", 1),)
@@ -514,7 +515,13 @@ class Player(marathon.Marathon):
         def keep(path, name, head, tail):
             lines = path.read_text(errors="replace").splitlines()
             if len(lines) > head + tail:
-                lines = [*lines[:head], "[... cut by the lab ...]", *lines[-tail:]]
+                # Of the middle, the first errors with some lines more: what comes later is often only their result.
+                middle, wanted = lines[head:-tail], set()
+                for i, x in enumerate(middle):
+                    if re.search(r"[/ \[](?:ERROR|FATAL)\b", x[:200]) and len(wanted) < 400:
+                        wanted.update(range(i, min(i + 12, len(middle))))
+                lines = [*lines[:head], "[... cut by the lab ...]", *(middle[i] for i in sorted(wanted)),
+                         "[... cut by the lab ...]", *lines[-tail:]]
             (self.out / f"{tag}.{name}").write_text(clean("\n".join(x[:3000] for x in lines)) + "\n", encoding="utf-8")
             kept.append(name)
 
