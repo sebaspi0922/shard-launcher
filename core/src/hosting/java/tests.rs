@@ -422,6 +422,29 @@ fn mods_that_do_not_fit_leave_the_server_as_it_was() {
     assert_eq!(there, [("api-1.jar".into(), 5), ("blocks.jar".into(), 8)]);
 }
 
+/// The game loads a jar that is a link and Content lists it: the server gets it too.
+#[cfg(unix)]
+#[test]
+fn a_mod_that_is_a_symbolic_link_is_copied() {
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("mods"), dir.path().join("server/mods"));
+    std::fs::create_dir_all(from.join("folder.jar")).unwrap();
+    std::fs::create_dir_all(&to).unwrap();
+    let shared = dir.path().join("shared.jar");
+    let lib = fabric_mod("lib", None, &[]);
+    std::fs::write(&shared, &lib).unwrap();
+    std::os::unix::fs::symlink(&shared, from.join("lib.jar")).unwrap();
+    std::os::unix::fs::symlink(dir.path().join("gone"), from.join("broken.jar")).unwrap();
+    // The one that the server already had is not a leftover.
+    std::fs::write(to.join("lib.jar"), b"x").unwrap();
+
+    let (copied, left_out) = copy_mods(&from, &to, &[]).unwrap();
+    assert_eq!((copied, left_out), (vec!["lib.jar".to_owned()], Vec::new()));
+    let there = to.join("lib.jar");
+    assert!(!there.is_symlink());
+    assert_eq!(std::fs::read(there).unwrap(), lib);
+}
+
 #[test]
 fn a_server_mod_that_needs_a_client_only_one_copies_nothing() {
     let dir = tempfile::tempdir().unwrap();

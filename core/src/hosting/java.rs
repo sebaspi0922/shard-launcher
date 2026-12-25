@@ -558,7 +558,8 @@ fn copy_mods(from: &Path, to: &Path, e4mc: &[String]) -> Result<(Vec<String>, Ve
     let mut jars: Vec<String> = match std::fs::read_dir(from) {
         Ok(entries) => entries
             .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+            // Of what a link points to: the game follows it.
+            .filter(|e| std::fs::metadata(e.path()).is_ok_and(|m| m.is_file()))
             .filter_map(|e| e.file_name().into_string().ok())
             .filter(|n| n.ends_with(".jar"))
             .collect(),
