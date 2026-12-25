@@ -504,3 +504,80 @@ async fn shard_session_with_rejected_refresh_is_expired() {
     );
     assert_eq!(err.kind(), "auth_session_expired");
 }
+
+/// `minecraft-auth` never asks again for the profile that it saved, so after a name change the
+/// session still has the old name.
+#[tokio::test]
+async fn a_name_change_reaches_the_game() {
+    let env = env().await;
+    insert_account(&env, msa_account("OldName")).await;
+    let saved = cached_sisu_session("OldName", "MC_TOKEN_1").await;
+    env.secrets.set("shard.sisu", UUID, &saved).unwrap();
+    Mock::given(method("GET"))
+        .and(path("/minecraft/profile"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": UUID, "name": "NewName", "skins": [], "capes": [],
+        })))
+        .mount(&env.server)
+        .await;
+
+    let account = env.core.refresh_account(UUID).await.unwrap();
+    assert_eq!(account.name, "NewName");
+    let session = env.core.session(None).await.unwrap();
+    let saved = env.core.accounts().await.unwrap().accounts.remove(0);
+    assert_eq!(
+        (session.name.as_str(), saved.name.as_str()),
+        ("NewName", "NewName"),
+        "(name in the game, name in accounts.json)"
+    );
+}
+
+/// The app lets an account share its name with an offline one: by name it is not "does not
+/// exist".
+#[tokio::test]
+async fn two_accounts_with_the_same_name() {
+    let env = env().await;
+    env.core.add_offline_account("Steve").await.unwrap();
+    let lower = env.core.add_offline_account("steve").await.unwrap();
+    let exact = env.core.find_account("steve").await.map(|a| a.id);
+
+    insert_account(&env, msa_account("Steve")).await;
+    let same = env.core.find_account("Steve").await.unwrap_err();
+    assert_eq!(
+        (exact.ok(), same.kind() != "account_not_found"),
+        (Some(lower.id), true),
+        "(exact spelling, not 'does not exist'): {same}"
+    );
+}
+
+/// The local clock says that the token is valid (it was ahead when the token was renewed), but
+/// Minecraft rejects it: it is not kept. Here it cannot be renewed either, so no real server is
+/// asked and the person has to sign in again.
+#[tokio::test]
+async fn a_token_that_minecraft_rejects_is_not_kept() {
+    let env = env().await;
+    insert_account(&env, msa_account("Player")).await;
+    let saved = cached_sisu_session("Player", "MC_TOKEN_1").await;
+    let mut saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    saved["msa_token"]["expire_time_ms"] = json!(0);
+    saved["msa_token"]["refresh_token"] = json!(null);
+    env.secrets
+        .set("shard.sisu", UUID, &saved.to_string())
+        .unwrap();
+    Mock::given(method("GET"))
+        .and(path("/minecraft/profile"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&env.server)
+        .await;
+
+    let err = env.core.refresh_account(UUID).await.unwrap_err();
+    let next = env.core.session(None).await;
+    assert_eq!(
+        (
+            err.kind(),
+            next.map(|s| s.access_token.expose().to_owned()).ok()
+        ),
+        ("auth_session_expired", None),
+        "(error of the refresh, token that the next launch uses)"
+    );
+}
