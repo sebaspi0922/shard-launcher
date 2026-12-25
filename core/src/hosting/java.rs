@@ -540,8 +540,16 @@ fn copy_mods(from: &Path, to: &Path, e4mc: Option<&str>) -> Result<(Vec<String>,
             .filter_map(|e| e.file_name().into_string().ok())
             .filter(|n| n.ends_with(".jar"))
             .collect(),
-        // A link to a disk that is not there is not an instance without mods.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !from.is_symlink() => Vec::new(),
+        // `mods/` or `game/` linked to a disk that is not there is not an instance without mods.
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                && !from
+                    .ancestors()
+                    .take(2)
+                    .any(|p| p.is_symlink() && !p.exists()) =>
+        {
+            Vec::new()
+        }
         Err(e) => return Err(Error::io(from, e)),
     };
     jars.sort();

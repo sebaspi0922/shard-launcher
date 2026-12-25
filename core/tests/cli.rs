@@ -1743,8 +1743,13 @@ fn update_mods_without_its_instance_keeps_the_server_mods() {
             continue;
             #[cfg(unix)]
             {
-                std::fs::remove_dir_all(&mods).unwrap();
-                std::os::unix::fs::symlink(dir.path().join("unplugged/mods"), &mods).unwrap();
+                let linked = data.join("instances/survival/game").join(match gone {
+                    "game" => "",
+                    mods => mods,
+                });
+                let linked = linked.components().as_path();
+                std::fs::remove_dir_all(linked).unwrap();
+                std::os::unix::fs::symlink(dir.path().join("unplugged"), linked).unwrap();
             }
         }
         let r = shard(data, &["host", "update-mods", "survival"]);
