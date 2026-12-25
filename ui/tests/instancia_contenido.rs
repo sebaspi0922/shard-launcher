@@ -710,6 +710,23 @@ fn update_all_skips_the_file_already_being_updated() {
     assert!(a.rec.take().is_empty(), "Sodium is already being updated");
 }
 
+/// With every update already on its way, «Actualizar todo» has nothing to do: it cannot be pressed.
+fn update_all_is_not_offered_when_everything_is_being_updated() {
+    let a = loaded("es");
+    let mut only = fx::sample_updates();
+    only.truncate(1);
+    a.content.updates_loaded(ID, Ok(only));
+    settle();
+    let enabled = || by_id(&a.ui, "update-all-play")[0].accessible_enabled();
+    assert_eq!(enabled(), Some(true));
+    click(&by_label(&a.ui, "Actualizar a 0.6.14+mc1.21.4")[0]);
+    assert_eq!(
+        enabled(),
+        Some(false),
+        "«Actualizar todo» can be pressed and does nothing"
+    );
+}
+
 /// Turning a file off and on repaints its row, and only that: the line between it and the row
 /// above stays, also in a window whose scale is not a whole number.
 ///
@@ -800,6 +817,7 @@ fn pestana_contenido() {
     vacio_error_e_ingles();
     a_file_being_updated_is_left_alone();
     update_all_skips_the_file_already_being_updated();
+    update_all_is_not_offered_when_everything_is_being_updated();
     for size in [(1280, 720), (1120, 640)] {
         the_line_over_a_row_survives_its_switch(size);
     }
