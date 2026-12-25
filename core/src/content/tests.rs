@@ -2244,6 +2244,88 @@ async fn curseforge_usa_la_url_del_cdn_si_falta_downloadurl() {
     );
 }
 
+/// `GET /mods/{id}/files` as the official API answers it: newest first, at most 50 per
+/// page, starting at `index`.
+struct CfFilePages(Vec<Value>);
+
+impl wiremock::Respond for CfFilePages {
+    fn respond(&self, req: &wiremock::Request) -> ResponseTemplate {
+        let param = |name: &str| {
+            req.url
+                .query_pairs()
+                .find(|(k, _)| k == name)
+                .and_then(|(_, v)| v.parse::<usize>().ok())
+        };
+        let index = param("index").unwrap_or(0);
+        let size = param("pageSize").unwrap_or(50).min(50);
+        let data: Vec<_> = self.0.iter().skip(index).take(size).cloned().collect();
+        ResponseTemplate::new(200).set_body_json(json!({
+            "pagination": {
+                "index": index, "pageSize": size,
+                "resultCount": data.len(), "totalCount": self.0.len()
+            },
+            "data": data,
+        }))
+    }
+}
+
+/// A CurseForge project with 60 files for the same Minecraft and loader: the 55 newest are
+/// betas and the 5 oldest, releases.
+#[tokio::test]
+async fn curseforge_lists_and_chooses_among_all_the_files_of_a_project() {
+    let env = env().await;
+    env.core.set_curseforge_key("k").await.unwrap();
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let files: Vec<Value> = (0..60u64)
+        .map(|n| {
+            let id = 5_000_060 - n;
+            let name = format!("mod-{id}.jar");
+            let url = format!("{}/dl/{name}", env.server.uri());
+            let mut f = cf_file(id, 42, &name, Some(url), b"jar");
+            f["releaseType"] = json!(if n < 55 { 2 } else { 1 });
+            f["fileDate"] = json!(format!("2024-05-01T00:{:02}:00Z", 59 - n));
+            f["dependencies"] = json!([]);
+            f
+        })
+        .collect();
+    Mock::given(method("GET"))
+        .and(path("/cf/v1/mods/42/files"))
+        .and(query_param("gameVersion", "1.21.1"))
+        .and(query_param("modLoaderType", "4"))
+        .respond_with(CfFilePages(files))
+        .mount(&env.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/cf/v1/mods/42"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": {"id": 42, "slug": "mod", "name": "Mod", "classId": 6}
+        })))
+        .mount(&env.server)
+        .await;
+
+    let versions = env
+        .content
+        .versions(
+            Source::CurseForge,
+            "42",
+            Some("1.21.1"),
+            Some(LoaderKind::Fabric),
+        )
+        .await
+        .unwrap();
+    // What «Install» would put in the instance without choosing a version.
+    let out = env
+        .content
+        .install_many(&inst.id, Source::CurseForge, &["42"], None, None, true)
+        .await
+        .unwrap();
+    assert_eq!(
+        (versions.len(), out.installed[0].file.as_str()),
+        (60, "mod-5000005.jar"),
+        "all the files, and the newest release"
+    );
+}
+
 #[tokio::test]
 async fn instala_un_modpack_de_curseforge() {
     let env = env().await;
