@@ -3,8 +3,8 @@
 //!
 //! The ping uses no authentication or accounts: it is the same exchange that the
 //! multiplayer screen does (handshake, status request, ping/pong). If the address
-//! carries no port, the SRV `_minecraft._tcp.<host>` is queried and, if it does not
-//! exist, port 25565 is used.
+//! carries no port, or 25565, the SRV `_minecraft._tcp.<host>` is queried and, if it does
+//! not exist, port 25565 is used.
 //!
 //! The legacy 1.6 ping (`0xFE 0x01`) is not implemented: only servers older than 1.7
 //! speak it.
@@ -833,9 +833,10 @@ pub(crate) fn ascii_host(host: String) -> String {
     url::Host::parse(&host).map_or(host, |ascii| ascii.to_string())
 }
 
-/// Without a port: SRV `_minecraft._tcp.<host>`; if there is none, `host:25565`.
+/// Without a port, or with 25565 written, as in the game: SRV `_minecraft._tcp.<host>`; if there is
+/// none, `host:25565`.
 pub(crate) async fn resolve_endpoint(host: &str, port: Option<u16>) -> (String, u16) {
-    if let Some(port) = port {
+    if let Some(port) = port.filter(|p| *p != DEFAULT_PORT) {
         return (host.to_owned(), port);
     }
     if host.parse::<IpAddr>().is_err()
@@ -1156,6 +1157,21 @@ mod tests {
         );
     }
 
+    /// The game looks up the record when the port is 25565, written or not.
+    #[tokio::test]
+    async fn the_default_port_written_follows_the_srv_record() {
+        let resolver = fake_resolver().await;
+        for (port, expected) in [
+            (None, ("mc-eu.example.com", 25570)),
+            (Some(25565), ("mc-eu.example.com", 25570)),
+            (Some(25566), ("play.example.com", 25566)),
+        ] {
+            let endpoint = resolve_endpoint("play.example.com", port);
+            let (host, found) = RESOLVER.scope(resolver.clone(), endpoint).await;
+            assert_eq!((host.as_str(), found), expected, "{port:?}");
+        }
+    }
+
     /// Up to 1.16.5 the game connects to `--server` and `--port` as they are: Join has to give it
     /// the place that the ping reached. With quick play the game looks up the record itself.
     #[tokio::test]
@@ -1221,19 +1237,22 @@ mod tests {
         let (old, new) = (&ids[0], &ids[1]);
         let mapped = "--server mc-eu.example.com --port 25570";
         let named = "--server play.example.com --port 25565";
+        let other_port = "--server play.example.com --port 25566";
         let missing = "--server missing.example.com --port 25565";
         let ascii = "--server xn--mller-kva.missing.example --port 25565";
         let quick = "--quickPlayMultiplayer play.example.com:25565";
         for (core, id, address, expected) in [
             (&online, old, "play.example.com", mapped),
-            // Without a record, or with a port written, the address stays.
+            (&online, old, "play.example.com:25565", mapped),
+            // Without a record, or with another port written, the address stays.
             (&online, old, "missing.example.com", missing),
-            (&online, old, "play.example.com:25565", named),
+            (&online, old, "play.example.com:25566", other_port),
             // The game does not resolve an international name as it is written.
             (&online, old, "müller.missing.example", ascii),
             (&online, old, "müller.missing.example:25565", ascii),
             // `--offline` asks nobody.
             (&offline, old, "play.example.com", named),
+            (&offline, old, "play.example.com:25565", named),
             (&offline, old, "müller.missing.example", ascii),
             (&online, new, "play.example.com", quick),
         ] {

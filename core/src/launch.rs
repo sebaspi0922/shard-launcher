@@ -434,9 +434,12 @@ impl Core {
             && !has_quick_play(&installed.version)
             && let Ok((host, port)) = split_address(address)
         {
-            // With a port nothing is looked up.
-            let port = port.or(self.http().is_offline().then_some(DEFAULT_PORT));
-            server = Some(resolve_endpoint(&ascii_host(host), port).await);
+            let host = ascii_host(host);
+            server = Some(if self.http().is_offline() {
+                (host, port.unwrap_or(DEFAULT_PORT))
+            } else {
+                resolve_endpoint(&host, port).await
+            });
         }
         let mut jvm_args = instance
             .java
