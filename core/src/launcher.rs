@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -88,6 +88,10 @@ impl Core {
             Some(dir) => dir,
             None => Paths::default_root()?,
         };
+        // Games run in their own folder: a relative path would point inside it. The join is for
+        // an empty one, which `absolute` rejects and means the current folder.
+        let root =
+            std::path::absolute(Path::new(".").join(&root)).map_err(|e| Error::io(&root, e))?;
         tokio::fs::create_dir_all(&root)
             .await
             .map_err(|e| Error::io(&root, e))?;

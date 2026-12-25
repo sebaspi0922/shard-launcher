@@ -166,3 +166,59 @@ fn ctrl_c_mientras_el_juego_sigue_deja_un_documento() {
     assert_eq!(docs[0]["instance_id"], "falsa", "{}", docs[0]);
     assert!(docs[0]["game_id"].is_number(), "{}", docs[0]);
 }
+
+/// Runs `shard` in `cwd` and returns its exit code and its JSON.
+fn run_in(cwd: &Path, mut cmd: Command) -> (Option<i32>, Value) {
+    let out = cmd.current_dir(cwd).output().unwrap();
+    let json = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stderr)));
+    (out.status.code(), json)
+}
+
+/// The fake version, an account and the instance `falsa` in `tmp/data`, with a Java that ends
+/// with 0 only if the classpath it gets exists from the folder it runs in.
+fn instance_with_a_java_that_checks_the_classpath(tmp: &Path) {
+    let data = tmp.join("data");
+    instala_version_falsa(&data);
+    let java = tmp.join("jdk/java");
+    write(
+        &java,
+        "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n\
+         [ \"$1\" = -cp ] && { [ -f \"$2\" ]; exit $?; }\nshift\ndone\nexit 9\n",
+    );
+    std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ok(&data, &["account", "add-offline", "Jugador"]);
+    ok(&data, &["instance", "create", "Falsa", "--mc", "falso"]);
+    let java = java.to_str().unwrap();
+    ok(&data, &["instance", "set", "falsa", "java-path", java]);
+}
+
+/// The game runs in its own folder: a relative `--data-dir` still has to reach it whole.
+#[test]
+fn a_relative_data_dir_opens_the_game() {
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = dir.path();
+    instance_with_a_java_that_checks_the_classpath(tmp);
+    for data in [tmp.join("data"), "data".into()] {
+        let mut cmd = shard(&data);
+        cmd.args(["launch", "falsa"]);
+        let (code, json) = run_in(tmp, cmd);
+        assert_eq!(code, Some(0), "{}: {json}", data.display());
+        assert_eq!(json["code"], 0, "--data-dir {}: {json}", data.display());
+    }
+}
+
+/// The same with the variable instead of the option.
+#[test]
+fn a_relative_shard_data_dir_opens_the_game() {
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = dir.path();
+    instance_with_a_java_that_checks_the_classpath(tmp);
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_shard"));
+    cmd.args(["--offline", "--json", "launch", "falsa"])
+        .env("SHARD_DATA_DIR", "data")
+        .env("RUST_LOG", "off");
+    let (code, json) = run_in(tmp, cmd);
+    assert_eq!(code, Some(0), "{json}");
+    assert_eq!(json["code"], 0, "{json}");
+}
