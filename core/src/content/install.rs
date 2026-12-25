@@ -371,7 +371,7 @@ fn drop_installed_meanwhile(
 ) {
     let (planned, skipped) = (&mut plan.planned, &mut plan.skipped);
     planned.retain(|p| {
-        let other = installed_files(index, source.as_str(), &p.project.id, world)
+        let other = installed_files(index, source.as_str(), &p.project.id, Some(p.kind), world)
             .any(|e| e.file != p.entry_file && entry_on_disk(game_dir, e));
         let dropped =
             other && matches!(p.state, DestState::Free) && std::fs::remove_file(&p.dest).is_ok();
@@ -554,17 +554,21 @@ fn entry_on_disk(game_dir: &Path, entry: &ContentFile) -> bool {
 }
 
 /// Entries of the project that count for an install in `world`: a datapack is of its world, and
-/// having it in another one does not put it there.
+/// having it in another one does not put it there. Without a world, the datapack of a project that is
+/// also a mod (`kind`) does not count: what is installed is the mod.
 fn installed_files<'a>(
     index: &'a super::ContentIndex,
     source: &'a str,
     project_id: &'a str,
+    kind: Option<ContentKind>,
     world: Option<&'a str>,
 ) -> impl Iterator<Item = &'a ContentFile> {
     index.files_of(source, project_id).filter(move |e| {
-        world.is_none()
-            || e.kind != ContentKind::Datapack.as_str()
-            || e.file.split_once('/').map(|(w, _)| w) == world
+        e.kind != ContentKind::Datapack.as_str()
+            || match world {
+                Some(w) => e.file.split_once('/').is_some_and(|(at, _)| at == w),
+                None => kind != Some(ContentKind::Mod),
+            }
     })
 }
 
@@ -576,9 +580,10 @@ pub(super) async fn installed_on_disk(
     index: &super::ContentIndex,
     source: &str,
     project_id: &str,
+    kind: Option<ContentKind>,
     world: Option<&str>,
 ) -> bool {
-    for entry in installed_files(index, source, project_id, world) {
+    for entry in installed_files(index, source, project_id, kind, world) {
         if entry_on_disk(game_dir, entry) {
             return true;
         }
@@ -596,9 +601,10 @@ fn active_on_disk<'a>(
     index: &'a super::ContentIndex,
     source: &'a str,
     project_id: &'a str,
+    kind: Option<ContentKind>,
     world: Option<&'a str>,
 ) -> Option<&'a ContentFile> {
-    installed_files(index, source, project_id, world).find(|entry| {
+    installed_files(index, source, project_id, kind, world).find(|entry| {
         ContentKind::parse(&entry.kind)
             .and_then(|kind| content_path(game_dir, kind, &entry.file).ok())
             .is_some_and(|path| path.exists())
@@ -945,7 +951,7 @@ impl Content {
             // (no network, the site is down) does stop everything.
             Err(e) if !root && is_not_found(&e) => {
                 let id = work.project.or(work.version).unwrap_or_default();
-                if active_on_disk(game_dir, index, source.as_str(), &id, world).is_some() {
+                if active_on_disk(game_dir, index, source.as_str(), &id, None, world).is_some() {
                     return Ok(());
                 }
                 let site = source.as_str();
@@ -965,14 +971,15 @@ impl Content {
             });
             return Ok(());
         }
-        if installed_on_disk(game_dir, index, source.as_str(), &project.id, world).await {
+        let (site, asked) = (source.as_str(), project.kind);
+        if installed_on_disk(game_dir, index, site, &project.id, asked, world).await {
             let reason = if root {
                 "already installed; to change version use the updates"
             } else {
                 "already installed"
             };
             if !root {
-                match active_on_disk(game_dir, index, source.as_str(), &project.id, world) {
+                match active_on_disk(game_dir, index, site, &project.id, asked, world) {
                     Some(e) if e.kind == ContentKind::Mod.as_str() => {
                         plan.kept.push((project.title.clone(), e.file.clone()));
                     }
@@ -1176,7 +1183,8 @@ impl Content {
             if work.depth >= MAX_DEPTH {
                 if let Some(p) = &dep_project
                     && (plan.seen.contains(p)
-                        || installed_on_disk(game_dir, index, source.as_str(), p, world).await)
+                        || installed_on_disk(game_dir, index, source.as_str(), p, None, world)
+                            .await)
                 {
                     continue;
                 }

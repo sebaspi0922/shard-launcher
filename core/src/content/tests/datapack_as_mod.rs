@@ -105,6 +105,54 @@ async fn without_a_world_a_mod_that_is_also_a_datapack_is_the_mod() {
     assert_eq!(files, ["mods/both.jar"]);
 }
 
+/// Its datapack in a world is not the mod: a mod that needs it gets the jar, and so does whoever asks
+/// for it without a world.
+#[tokio::test]
+async fn the_datapack_in_a_world_does_not_count_as_the_mod() {
+    for asked in ["A", "BOTH"] {
+        let env = env().await;
+        let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+        mount_mod_and_datapack(&env).await;
+        mount_project(&env.server, "A", "mod").await;
+        let mut a = Ver::new("v-A", "A", "a.jar", b"a");
+        a.deps = vec![("BOTH", "required")];
+        mount_versions(&env.server, "A", vec![a.json(&env.server)]).await;
+        mount_file(&env.server, "a.jar", b"a").await;
+        let game = game_dir(&env, &inst);
+        std::fs::create_dir_all(game.join("saves/World")).unwrap();
+        let install = |project, world| {
+            env.content
+                .install(&inst.id, Source::Modrinth, project, None, world)
+        };
+        install("BOTH", Some("World")).await.unwrap();
+        let out = install(asked, None).await.unwrap();
+        assert!(game.join("mods/both.jar").is_file(), "{asked}: {out:?}");
+        assert!(game.join("saves/World/datapacks/both.zip").is_file());
+    }
+}
+
+/// A project that is only a datapack has nothing else to install: in any world, it is there.
+#[tokio::test]
+async fn a_datapack_that_a_mod_needs_can_be_in_any_world() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    mount_datapack(&env).await;
+    mount_project(&env.server, "A", "mod").await;
+    let mut a = Ver::new("v-A", "A", "a.jar", b"a");
+    a.deps = vec![("DP", "required")];
+    mount_versions(&env.server, "A", vec![a.json(&env.server)]).await;
+    mount_file(&env.server, "a.jar", b"a").await;
+    std::fs::create_dir_all(game_dir(&env, &inst).join("saves/World")).unwrap();
+    for (project, world) in [("DP", Some("World")), ("A", None)] {
+        let out = env
+            .content
+            .install(&inst.id, Source::Modrinth, project, None, world)
+            .await
+            .unwrap();
+        assert_eq!(out.missing_dependencies, 0, "{out:?}");
+    }
+}
+
 /// What Explore uses to ask for a world.
 #[tokio::test]
 async fn a_datapack_search_gives_datapacks() {

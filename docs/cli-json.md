@@ -310,9 +310,9 @@ another Minecraft or loader, or is not the version that the new mod asks for: it
 stays too, and `warnings` says it. `--dry-run` does not look at this last one.
 
 A datapack needs `--world`. A Modrinth project can be both a mod and a datapack:
-with `--world` its datapack is installed, and without it, the mod. With
-`--version`, what that version is. A datapack that is only in another world is
-not skipped: it is installed in the one asked for.
+with `--world` its datapack is installed (skipped if the mod is there), and
+without it, the mod. With `--version`, what that version is. A datapack that is
+only in another world is not skipped: it is installed in the one asked for.
 
 ```json
 {
