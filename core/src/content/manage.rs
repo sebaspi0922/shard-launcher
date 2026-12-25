@@ -659,13 +659,65 @@ impl Content {
         Ok(())
     }
 
+    /// What `remove` deletes for `file`, and whether it is the disabled copy of an active one:
+    /// `x.jar.disabled` with `x.jar` active too. The list only shows the active one, but the one
+    /// asked for is the other.
+    pub(crate) async fn find_to_remove(
+        &self,
+        id: &str,
+        file: &str,
+    ) -> Result<(InstalledContent, bool)> {
+        let item = resolve_one(&self.list_disk(id).await?, file)?.clone();
+        if !item.enabled || file.ends_with(&item.file) {
+            return Ok((item, false));
+        }
+        let path = disk_path(
+            &self.core.instance_game_dir(id)?,
+            item.kind,
+            &item.file,
+            false,
+        )?;
+        let Ok(meta) = tokio::fs::metadata(&path).await else {
+            return Err(Error::InvalidInput(format!(
+                "no content named '{file}' in the instance"
+            )));
+        };
+        // What `content.json` says is about the active one.
+        let copy = InstalledContent {
+            kind: item.kind,
+            file: item.file,
+            enabled: false,
+            source: SOURCE_UNKNOWN.into(),
+            project_id: None,
+            project_name: None,
+            version_id: None,
+            version_number: None,
+            sha1: None,
+            url: None,
+            size: meta.len(),
+            is_dir: meta.is_dir(),
+            tracked: false,
+            world: item.world,
+        };
+        Ok((copy, true))
+    }
+
     /// Deletes the file and its `content.json` entry (and, for a `.hmod`, its line in
     /// `horizon-mods.txt`).
     pub async fn remove(&self, instance: &str, file: &str) -> Result<InstalledContent> {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
-        let list = self.list_disk(&inst.id).await?;
-        let item = resolve_one(&list, file)?.clone();
+        let (item, beside_active) = self.find_to_remove(&inst.id, file).await?;
+        if beside_active {
+            let path = disk_path(&game_dir, item.kind, &item.file, false)?;
+            let removed = if item.is_dir {
+                tokio::fs::remove_dir_all(&path).await
+            } else {
+                tokio::fs::remove_file(&path).await
+            };
+            removed.map_err(|e| Error::io(&path, e))?;
+            return Ok(item);
+        }
         let path = disk_path(&game_dir, item.kind, &item.file, item.enabled)?;
         // A `.hmod`'s id is read from its manifest: before deleting it.
         let mod_id = if item.kind == ContentKind::Mod && is_hmod(&item.file) {
