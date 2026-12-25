@@ -815,7 +815,8 @@ fn inspect_installer(archive: &Path) -> Result<InstallerInfo> {
 }
 
 /// Libraries of the installed profile that the installer generates (`url: None`) and
-/// that are missing on disk. `None` if `versions/<id>/<id>.json` does not exist or is damaged.
+/// that are missing or empty on disk. `None` if `versions/<id>/<id>.json` does not exist or is
+/// damaged.
 async fn missing_generated(core: &Core, id: &str) -> Result<Option<Vec<String>>> {
     let Some(info) = core.readable_version_json(id).await? else {
         return Ok(None);
@@ -830,18 +831,21 @@ async fn missing_generated(core: &Core, id: &str) -> Result<Option<Vec<String>>>
         .filter(|l| l.url.is_none())
     {
         let dest = safe_join(&libs_dir, &lib.path)?;
-        if !tokio::fs::try_exists(&dest).await.unwrap_or(false) {
+        if !has_content(&dest).await {
             missing.push(lib.name);
         }
     }
     Ok(Some(missing))
 }
 
+/// An empty file is what a power cut leaves: it counts as missing.
+async fn has_content(path: &Path) -> bool {
+    tokio::fs::metadata(path).await.is_ok_and(|m| m.len() > 0)
+}
+
 async fn install_legacy(core: &Core, installer: &Path, id: &str, legacy: &Legacy) -> Result<()> {
     let universal = safe_join(&core.paths().libraries_dir(), &legacy.lib_path)?;
-    let have_universal = tokio::fs::metadata(&universal)
-        .await
-        .is_ok_and(|m| m.len() > 0);
+    let have_universal = has_content(&universal).await;
     if have_universal && core.readable_version_json(id).await?.is_some() {
         return Ok(());
     }
@@ -1677,7 +1681,14 @@ mod tests {
             .libraries_dir()
             .join("net/minecraftforge/forge/1.20.1-47.3.0/forge-1.20.1-47.3.0-client.jar");
         std::fs::create_dir_all(generated.parent().unwrap()).unwrap();
-        std::fs::write(generated, b"x").unwrap();
+        // A power cut can leave it empty: the installer does not flush what it writes.
+        std::fs::write(&generated, b"").unwrap();
+        assert_eq!(
+            missing_generated(&core, "x-1").await.unwrap().unwrap(),
+            ["net.minecraftforge:forge:1.20.1-47.3.0:client"],
+            "an empty library passes for a good one"
+        );
+        std::fs::write(&generated, b"x").unwrap();
         assert!(
             missing_generated(&core, "x-1")
                 .await
