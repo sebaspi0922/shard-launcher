@@ -916,3 +916,32 @@ async fn an_instance_deleted_during_the_download_does_not_come_back() {
     let left = r.env.core.paths().instances_dir().join(&r.inst.id);
     assert!(!left.exists(), "its folder is there again");
 }
+
+/// The new version of a shader is already in its folder (put by hand, or an update that was cut):
+/// the update finishes, and the other ones are not held back.
+#[tokio::test]
+async fn a_shader_whose_new_version_is_already_there_does_not_block_the_updates() {
+    let r = registro().await;
+    r.install_con(&["lights"], Some("1.0.0"), None)
+        .await
+        .unwrap();
+    r.install_con(&["shady"], Some("1.0"), None).await.unwrap();
+    let shaders = r.game().join("shaderpacks");
+    std::fs::write(shaders.join("shady-1.1.hshader"), b"shader 1.1").unwrap();
+    let c = &r.env.content;
+    let done = c.apply_updates(&r.inst.id, false, &mut None).await;
+    assert!(done.is_ok(), "{}", done.unwrap_err());
+    assert_eq!(done.unwrap().applied.len(), 2);
+    assert!(shaders.join("shady-1.1.hshader").is_file());
+    assert!(!shaders.join("shady-1.0.hshader").exists());
+    assert!(c.check_updates(&r.inst.id).await.unwrap().is_empty());
+
+    // Another file with that name is the person's.
+    let r = registro().await;
+    r.install_con(&["shady"], Some("1.0"), None).await.unwrap();
+    let new = r.game().join("shaderpacks/shady-1.1.hshader");
+    std::fs::write(&new, b"mine").unwrap();
+    let c = &r.env.content;
+    c.update(&r.inst.id, "shady-1.0.hshader").await.unwrap_err();
+    assert_eq!(std::fs::read(&new).unwrap(), b"mine");
+}

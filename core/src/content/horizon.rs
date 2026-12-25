@@ -671,7 +671,7 @@ fn check_manifest(path: &Path, id: &str, version: &str, api: &str) -> Result<()>
     Ok(())
 }
 
-async fn sha256_of(path: &Path) -> Result<String> {
+pub(super) async fn sha256_of(path: &Path) -> Result<String> {
     let path = path.to_path_buf();
     blocking(move || {
         use sha2::Digest;
