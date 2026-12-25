@@ -15,6 +15,7 @@ use lcore::{Core, Options};
 use shard_ui::backend::{self, Backend, CoreActions};
 use shard_ui::controller::Controller;
 use shard_ui::instance::{CoreInstance, InstanceDetail};
+use shard_ui::launch::Phase;
 use shard_ui::{InstanceState, MainWindow};
 use slint::ComponentHandle;
 
@@ -107,6 +108,11 @@ esac
         f.tech
     );
 
+    // Shard opens one game at a time.
+    let (c, i) = (ctl.clone(), id.clone());
+    wait_hasta("the first game to close", 30, move || {
+        c.model.borrow().launches.phase(&i) == Phase::Idle
+    });
     detail.open(&preview, None);
     let d = detail.clone();
     wait_hasta("the open instance", 30, move || d.detail().is_some());
