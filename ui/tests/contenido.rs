@@ -1336,6 +1336,25 @@ fn a_key_that_was_not_saved_stays_in_its_dialog() {
     assert!(!a.ui.global::<CurseforgeKey>().get_dialog_open());
 }
 
+/// «¿Cerrar Shard?» goes above the dialog of the key: when it is cancelled, the keyboard goes
+/// back to the key.
+fn the_key_dialog_waits_under_the_close_question() {
+    let a = app("es");
+    a.ui.global::<CurseforgeKey>().invoke_open_dialog();
+    settle();
+    type_text(&a.ui, "abc");
+    a.ui.set_close_dialog_open(true);
+    settle();
+    teclado::esc(&a.ui);
+    assert!(!a.ui.get_close_dialog_open());
+    assert!(a.ui.global::<CurseforgeKey>().get_dialog_open());
+    teclado::esc(&a.ui);
+    assert!(
+        !a.ui.global::<CurseforgeKey>().get_dialog_open(),
+        "the keyboard does not go back to the key"
+    );
+}
+
 /// The keyring may ask to unlock it while the key turns out to be the wrong one: its dialog is
 /// cancelled and another key goes in the next one.
 fn a_late_answer_does_not_close_the_next_key_dialog() {
@@ -2674,6 +2693,7 @@ fn contenido_y_servidores() {
     explorar_en_960();
     curseforge_solo_con_clave();
     a_key_that_was_not_saved_stays_in_its_dialog();
+    the_key_dialog_waits_under_the_close_question();
     a_late_answer_does_not_close_the_next_key_dialog();
     modpacks();
     modpack_en_segundo_plano();
