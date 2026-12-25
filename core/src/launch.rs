@@ -154,7 +154,10 @@ pub struct ArgsInput<'a> {
     pub libraries_dir: &'a Path,
     pub memory_mb: u32,
     pub jvm_args: Vec<String>,
+    /// For `--server` and `--port`, in the versions without quick play.
     pub server: Option<(String, u16)>,
+    /// The same server for quick play: [`quick_play_address`].
+    pub quick_play: Option<String>,
     pub platform: &'a Platform,
 }
 
@@ -175,7 +178,7 @@ pub fn build_args(input: &ArgsInput) -> Vec<String> {
     let has_resolution = window.width.is_some() && window.height.is_some();
     features.insert("has_custom_resolution".into(), has_resolution);
 
-    let quick_play = input.server.is_some() && has_quick_play(v);
+    let quick_play = input.quick_play.is_some() && has_quick_play(v);
     if quick_play {
         features.insert("is_quick_play_multiplayer".into(), true);
     }
@@ -236,8 +239,8 @@ pub fn build_args(input: &ArgsInput) -> Vec<String> {
         vars.insert("resolution_width", w.to_string());
         vars.insert("resolution_height", h.to_string());
     }
-    if let Some((host, port)) = &input.server {
-        vars.insert("quickPlayMultiplayer", display_endpoint(host, *port));
+    if let Some(address) = &input.quick_play {
+        vars.insert("quickPlayMultiplayer", address.clone());
     }
     let subst = |arg: &str| substitute(arg, &vars);
 
@@ -354,6 +357,21 @@ pub fn parse_server(s: &str) -> Result<(String, u16)> {
     }
 }
 
+/// The address for `--quickPlayMultiplayer`. The game looks for it in its own server list by the
+/// exact text and uses the name and the resource pack choice saved there. With another text it is
+/// a new server: a port that was not written is not added.
+pub(crate) fn quick_play_address(address: &str) -> Result<String> {
+    let (host, port) = parse_server(address)?;
+    let written = address.trim();
+    // The game only takes brackets around an IPv6 address.
+    let without_port = written == host || (host.contains(':') && written == format!("[{host}]"));
+    Ok(if without_port {
+        written.to_owned()
+    } else {
+        display_endpoint(&host, port)
+    })
+}
+
 impl Core {
     /// Installs what is missing and returns the launch command. It does not touch
     /// `accounts.json` (except for a new Mojang name): marking the account as used is up to
@@ -428,6 +446,7 @@ impl Core {
         };
 
         let mut server = opts.server.as_deref().map(parse_server).transpose()?;
+        let quick_play = opts.server.as_deref().map(quick_play_address).transpose()?;
         // Up to 1.16.5 the game connects to `--server` and `--port` as they are, without looking up
         // the SRV record: it gets the place where the ping goes.
         if let Some(address) = &opts.server
@@ -466,6 +485,7 @@ impl Core {
             memory_mb: instance.memory_mb(settings.default_memory_mb),
             jvm_args,
             server,
+            quick_play,
             platform: &platform,
         });
         Ok(Prepared::Command(
@@ -572,7 +592,7 @@ impl Core {
             .await?;
         let game_dir = self.create_game_dir(&instance.id).await?;
         let prepared = self.horizon_prepared_dir(&build.tag)?;
-        let server = opts.server.as_deref().map(parse_server).transpose()?;
+        let server = opts.server.as_deref().map(quick_play_address).transpose()?;
         let args = api::client_args(&api::ClientArgs {
             info: &build.info,
             prepared: &prepared,
@@ -1461,7 +1481,7 @@ mod tests {
     fn args_for(
         version: VersionInfo,
         inst: &Instance,
-        server: Option<(String, u16)>,
+        server: Option<&str>,
         os: Os,
     ) -> Vec<String> {
         let inst_val = installed(version, false);
@@ -1474,7 +1494,8 @@ mod tests {
             libraries_dir: Path::new("/d/libraries"),
             memory_mb: 8192,
             jvm_args: vec!["-XX:+UseG1GC".into()],
-            server,
+            server: server.map(|s| parse_server(s).unwrap()),
+            quick_play: server.map(|s| quick_play_address(s).unwrap()),
             platform: &platform,
         })
     }
@@ -1485,7 +1506,7 @@ mod tests {
         let mut inst = instance();
         inst.window.width = Some(1600);
         inst.window.height = Some(900);
-        let args = args_for(v, &inst, Some(("mc.example.org".into(), 25565)), Os::Linux);
+        let args = args_for(v, &inst, Some("mc.example.org:25565"), Os::Linux);
         let joined = args.join(" ");
         assert_eq!(&args[..2], ["-Xmx8192M", "-Xms512M"]);
         assert!(joined.contains(
@@ -1523,6 +1544,7 @@ mod tests {
             memory_mb: 8192,
             jvm_args: vec![agent.into(), prefetched.into()],
             server: None,
+            quick_play: None,
             platform: &Platform::new(Os::Linux, Arch::X86_64),
         });
         let main = args
@@ -1547,12 +1569,7 @@ mod tests {
     fn legacy_1_8_9_windows() {
         let v = load("mojang/1.8.9.json");
         let inst = instance();
-        let args = args_for(
-            v,
-            &inst,
-            Some(("play.example.org".into(), 25570)),
-            Os::Windows,
-        );
+        let args = args_for(v, &inst, Some("play.example.org:25570"), Os::Windows);
         let joined = args.join(" ");
         assert!(joined.contains("-Djava.library.path=/d/natives/1.8.9"));
         assert!(joined.contains("/d/libraries/a.jar;/d/libraries/b.jar;/d/versions/x/x.jar"));
@@ -1739,11 +1756,10 @@ mod tests {
     /// or the port is taken as part of the address.
     #[test]
     fn quick_play_keeps_the_brackets_of_an_ipv6_server() {
-        let server = parse_server("[2001:db8::1]:25565").unwrap();
         let args = args_for(
             load("mojang/1.20.1.json"),
             &instance(),
-            Some(server),
+            Some("[2001:db8::1]:25565"),
             Os::Linux,
         );
         let at = args
@@ -1763,6 +1779,26 @@ mod tests {
         assert_eq!(parse_server("[::1]:7").unwrap(), ("::1".into(), 7));
         assert!(parse_server("mc.org:x").is_err());
         assert!(parse_server("").is_err());
+    }
+
+    #[test]
+    fn quick_play_gets_the_address_as_it_was_written() {
+        for (written, expected) in [
+            ("mc.example.org", "mc.example.org"),
+            (" mc.example.org ", "mc.example.org"),
+            ("mc.example.org:25565", "mc.example.org:25565"),
+            ("mc.example.org:25570", "mc.example.org:25570"),
+            ("müller.example", "müller.example"),
+            ("2001:db8::1", "2001:db8::1"),
+            ("[2001:db8::1]", "[2001:db8::1]"),
+            ("[2001:db8::1]:25565", "[2001:db8::1]:25565"),
+            // The game does not take these as they are written.
+            ("[mc.example.org]", "mc.example.org:25565"),
+            ("mc.example.org:+25570", "mc.example.org:25570"),
+        ] {
+            assert_eq!(quick_play_address(written).unwrap(), expected, "{written}");
+        }
+        assert!(quick_play_address("mc.example.org:x").is_err());
     }
 
     #[test]

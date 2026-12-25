@@ -1264,7 +1264,8 @@ mod tests {
         let other_port = "--server play.example.com --port 25566";
         let missing = "--server missing.example.com --port 25565";
         let ascii = "--server xn--mller-kva.missing.example --port 25565";
-        let quick = "--quickPlayMultiplayer play.example.com:25565";
+        let quick = "--quickPlayMultiplayer play.example.com";
+        let quick_port = "--quickPlayMultiplayer play.example.com:25565";
         for (core, id, address, expected) in [
             (&online, old, "play.example.com", mapped),
             (&online, old, "play.example.com:25565", mapped),
@@ -1278,7 +1279,9 @@ mod tests {
             (&offline, old, "play.example.com", named),
             (&offline, old, "play.example.com:25565", named),
             (&offline, old, "müller.missing.example", ascii),
+            // The game has the server in its list as the person wrote it.
             (&online, new, "play.example.com", quick),
+            (&online, new, "play.example.com:25565", quick_port),
         ] {
             let opts = crate::launch::LaunchOptions {
                 server: Some(address.into()),
