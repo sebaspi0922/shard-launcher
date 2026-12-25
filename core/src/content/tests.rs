@@ -3555,12 +3555,12 @@ fn con_el_juego_abierto(env: &Env, inst: &Instance) {
     );
 }
 
-/// Changes `a-1.jar` with `change` while the new version is on its way.
-async fn update_a_while(
+/// Does `change` while `update` is downloading the new version of `a-1.jar`.
+async fn update_a_while<T>(
     env: &Env,
-    inst: &Instance,
+    update: impl Future<Output = T>,
     change: impl Future<Output = ()>,
-) -> Result<Option<UpdatedContent>> {
+) -> T {
     Mock::given(method("GET"))
         .and(path("/files/a-2.jar"))
         .respond_with(
@@ -3571,7 +3571,7 @@ async fn update_a_while(
         .with_priority(1)
         .mount(&env.server)
         .await;
-    let (updated, ()) = tokio::join!(env.content.update(&inst.id, "a-1.jar"), async {
+    let (updated, ()) = tokio::join!(update, async {
         wait_for_request(env, "/files/a-2.jar").await;
         change.await;
     });
@@ -3594,7 +3594,7 @@ async fn wait_for_request(env: &Env, wanted: &str) {
 async fn a_mod_turned_off_while_it_is_updated_stays_off() {
     let env = env().await;
     let inst = instancia_con_dos_actualizaciones(&env).await;
-    let updated = update_a_while(&env, &inst, async {
+    let updated = update_a_while(&env, env.content.update(&inst.id, "a-1.jar"), async {
         env.content
             .set_enabled(&inst.id, "a-1.jar", false)
             .await
@@ -3618,7 +3618,7 @@ async fn a_mod_turned_off_while_it_is_updated_stays_off() {
 async fn a_mod_removed_while_it_is_updated_stays_removed() {
     let env = env().await;
     let inst = instancia_con_dos_actualizaciones(&env).await;
-    let updated = update_a_while(&env, &inst, async {
+    let updated = update_a_while(&env, env.content.update(&inst.id, "a-1.jar"), async {
         env.content.remove(&inst.id, "a-1.jar").await.unwrap();
     })
     .await;
@@ -3626,6 +3626,23 @@ async fn a_mod_removed_while_it_is_updated_stays_removed() {
     let files: Vec<_> = list.iter().map(|c| c.file.as_str()).collect();
     assert_eq!(files, ["b-1.jar"], "the update gave {updated:?}");
     assert!(updated.is_err());
+}
+
+/// The game is opened when the backup is already made and the first mod is on its way: the next
+/// one is not replaced, as when they are updated one by one.
+#[tokio::test]
+async fn updating_everything_stops_when_the_game_opens() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    let mut backup = None;
+    let update = env.content.apply_updates(&inst.id, false, &mut backup);
+    let report = update_a_while(&env, update, async { con_el_juego_abierto(&env, &inst) }).await;
+    let mods = mods_con_bytes(&env, &inst);
+    assert!(
+        mods.contains_key("b-1.jar") && !mods.contains_key("b-2.jar"),
+        "b was replaced with the game open"
+    );
+    assert_eq!(report.unwrap_err().kind(), "instance_running");
 }
 
 /// `modmenu.jar` requires `fabric-screen-api-v1` and Fabric API is on the server.

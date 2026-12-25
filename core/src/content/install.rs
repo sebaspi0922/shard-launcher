@@ -1346,6 +1346,8 @@ impl Content {
         );
         report.backup = Some(made.clone());
         for u in &report.updates {
+            // The game may have been opened since the backup, as in `backup_once`.
+            self.core.ensure_instance_stopped(&inst.id).await?;
             if u.enabled
                 && let Some(added) = self.install_new_dependencies(&inst, u).await?
             {

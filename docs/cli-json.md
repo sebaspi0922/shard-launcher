@@ -333,7 +333,8 @@ Without `--apply` it returns the list of updates (`[UpdateAvailable]`). With
 `--apply` it first makes a backup of the instance (label «antes de actualizar
 contenido», "before updating content") and then applies all of them; if there
 is nothing to update there is no backup. If the backup cannot be made (for
-example, with the game open), nothing changes. With `--dry-run` it only lists.
+example, with the game open), nothing changes. If the game is opened later, it
+stops before the next one with `instance_running` (7). With `--dry-run` it only lists.
 The required dependencies that a new version needs and are missing are
 installed before it, unless the file is disabled; `dependencies` lists them
 (with the shape of `installed` above) and `warnings` says which could not be
