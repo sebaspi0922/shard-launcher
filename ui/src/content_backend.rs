@@ -7,7 +7,7 @@
 
 use lcore::bedrock::content::{ContentType, ImportReport};
 use lcore::bedrock::curseforge::{BedrockClass, BedrockQuery};
-use lcore::content::{ContentKind, ContentQuery, SortOrder, Source};
+use lcore::content::{ContentKind, ContentQuery, ContentVersion, SortOrder, Source};
 use lcore::instance::{Edition, LoaderKind};
 
 use crate::backend::Backend;
@@ -79,6 +79,15 @@ fn curseforge_page(url: String) -> Option<String> {
         return None;
     }
     (host == "curseforge.com" || host.ends_with(".curseforge.com")).then_some(url)
+}
+
+/// Modrinth gives the versions of a project's mod and of its datapack together: for a datapack,
+/// only its own.
+fn of_datapack(q: &VersionsQuery, mut versions: Vec<ContentVersion>) -> Vec<ContentVersion> {
+    if q.loader.as_deref() == Some("datapack") && source(&q.source) == Source::Modrinth {
+        versions.retain(|v| v.loaders.iter().any(|l| l == "datapack"));
+    }
+    versions
 }
 
 /// The file the core would install for a Bedrock project (the same `pick_best` it uses
@@ -173,10 +182,10 @@ impl ContentActions for CoreContent {
                         .versions_horizon(&q.project, q.instance.as_deref(), q.mc.as_deref())
                         .await
                 }
-                Edition::Java => {
-                    core.content_versions(source(&q.source), &q.project, q.mc.as_deref(), loader)
-                        .await
-                }
+                Edition::Java => core
+                    .content_versions(source(&q.source), &q.project, q.mc.as_deref(), loader)
+                    .await
+                    .map(|v| of_datapack(&q, v)),
             }
             .map(|v| v.into_iter().map(Into::into).collect())
             .map_err(|e| Failure::new(&lang, &e));
@@ -506,6 +515,41 @@ mod tests {
             0,
         );
         assert_eq!(q.loader, Some(LoaderKind::Quilt));
+    }
+
+    #[test]
+    fn the_page_of_a_datapack_does_not_offer_the_mod_of_its_project() {
+        let version = |loader: &str| ContentVersion {
+            source: Source::Modrinth,
+            id: loader.into(),
+            project_id: "BOTH".into(),
+            name: String::new(),
+            version_number: String::new(),
+            mc_versions: Vec::new(),
+            loaders: vec![loader.into()],
+            release: lcore::content::ReleaseType::Release,
+            date_published: String::new(),
+            files: Vec::new(),
+            dependencies: Vec::new(),
+        };
+        let shown = |loader: &str| -> Vec<String> {
+            let q = VersionsQuery {
+                edition: Edition::Java,
+                source: "modrinth".into(),
+                project: "BOTH".into(),
+                mc: None,
+                loader: Some(loader.into()),
+                instance: None,
+            };
+            let all = vec![version("fabric"), version("datapack")];
+            of_datapack(&q, all).into_iter().map(|v| v.id).collect()
+        };
+        assert_eq!(shown("datapack"), ["datapack"]);
+        assert_eq!(
+            shown("fabric"),
+            ["fabric", "datapack"],
+            "filtered by the core"
+        );
     }
 
     #[test]

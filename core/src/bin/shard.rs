@@ -273,8 +273,8 @@ enum ContentCmd {
         /// Show what would be installed without downloading or writing anything.
         #[arg(long)]
         dry_run: bool,
-        /// Target world (required for datapacks). Bedrock: world (folder or name) where the
-        /// installed packs are turned on.
+        /// Target world (required for datapacks; of a project that is also a mod, it installs the
+        /// datapack). Bedrock: world (folder or name) where the installed packs are turned on.
         #[arg(long)]
         world: Option<String>,
         /// Where to install from: modrinth, curseforge or horizon (the Horizon mod

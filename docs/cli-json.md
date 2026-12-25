@@ -305,6 +305,10 @@ only works with one project. A required dependency that could not be installed
 disabled, does not stop the rest: `warnings` says so. A disabled one stays that
 way: `content enable` turns it on.
 
+A datapack needs `--world`. A Modrinth project can be both a mod and a datapack:
+with `--world` its datapack is installed, and without it, the mod. With
+`--version`, what that version is.
+
 ```json
 {
   "instance_id": "mi-pack",

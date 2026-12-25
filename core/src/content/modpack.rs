@@ -993,6 +993,7 @@ impl Content {
                         follows: 0,
                         categories: Vec::new(),
                         date_modified: None,
+                        datapack: false,
                     });
                 let Some(file) = version.primary_file() else {
                     warnings.push(notice::pack_file_missing(&project.title));

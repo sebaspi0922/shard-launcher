@@ -330,6 +330,7 @@ fn hit(p: &Project) -> ProjectHit {
         follows: p.stars,
         categories: p.categories.clone(),
         date_modified: p.updated.clone(),
+        datapack: false,
     }
 }
 

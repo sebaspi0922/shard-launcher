@@ -15,7 +15,7 @@ use super::types::{
 };
 use super::{
     Content, ContentFile, SOURCE_UNKNOWN, elegir_actualizacion, is_compatible, load_index,
-    pick_best, update_index,
+    modrinth, pick_best, update_index,
 };
 use crate::backup::{BackupEntry, BackupRequest};
 use crate::doctor::metadata::{JarMeta, ModMeta};
@@ -123,6 +123,8 @@ pub struct IdentifyReport {
 struct Work {
     project: Option<String>,
     version: Option<String>,
+    /// Of a project that is both a mod and a datapack, the datapack: it is for a world.
+    datapack: bool,
     depth: u32,
 }
 
@@ -504,7 +506,8 @@ impl Content {
     ///
     /// It chooses the newest version compatible with the instance's Minecraft and loader
     /// (resource packs, shaders and datapacks are not filtered by loader). With `version` that
-    /// version is forced. Datapacks need `world`.
+    /// version is forced. Datapacks need `world`; of a project that is both a mod and a datapack,
+    /// `world` installs the datapack.
     pub async fn install(
         &self,
         instance: &str,
@@ -549,6 +552,7 @@ impl Content {
             .map(|p| Work {
                 project: Some((*p).to_owned()),
                 version: version.map(str::to_owned),
+                datapack: world.is_some(),
                 depth: 0,
             })
             .collect();
@@ -788,6 +792,29 @@ impl Content {
             );
         }
 
+        // The version asked for, if any.
+        let pinned = match (pre, &work.version) {
+            (Some(v), _) => Some(v),
+            (None, Some(vid)) => match self.version(source, &project.id, vid).await {
+                Err(e) if !root && is_not_found(&e) => None,
+                r => Some(r?),
+            },
+            (None, None) => None,
+        };
+        // A project can have both a mod and a datapack, in separate versions: the version asked for
+        // says which one it is and, without one, whether it is for a world.
+        let is_datapack = match &pinned {
+            Some(v) if root => {
+                modrinth::is_datapack(&v.loaders) && (work.datapack || v.loaders.len() == 1)
+            }
+            _ => work.datapack && project.datapack,
+        };
+        let kind = if is_datapack {
+            ContentKind::Datapack
+        } else {
+            kind
+        };
+
         // World of the datapacks.
         let target_world = if kind == ContentKind::Datapack {
             match world {
@@ -813,7 +840,7 @@ impl Content {
             None
         };
 
-        // Loader filter: only mods (and modpacks).
+        // Loader filter: only mods (and modpacks). To Modrinth, a datapack is one more loader.
         let loader = kind.uses_loader().then_some(inst.game.loader);
         if let Some(l) = loader
             && loader_names(l).is_empty()
@@ -828,19 +855,13 @@ impl Content {
             );
         }
         let mc = inst.game.mc.as_str();
-        let loaders: Vec<String> = loader
-            .map(|l| loader_names(l).into_iter().map(str::to_owned).collect())
-            .unwrap_or_default();
-
-        // Version: the pinned one or the best compatible one.
-        let pinned = match (pre, &work.version) {
-            (Some(v), _) => Some(v),
-            (None, Some(vid)) => match self.version(source, &project.id, vid).await {
-                Err(e) if !root && is_not_found(&e) => None,
-                r => Some(r?),
-            },
-            (None, None) => None,
+        let loaders: Vec<String> = match loader {
+            Some(l) => loader_names(l).into_iter().map(str::to_owned).collect(),
+            None if kind == ContentKind::Datapack && project.datapack => vec!["datapack".into()],
+            None => Vec::new(),
         };
+
+        // The one asked for or the best compatible one.
         let version = match pinned {
             Some(v) => {
                 if v.project_id != project.id {
@@ -866,7 +887,8 @@ impl Content {
         let version = match version {
             Some(v) => v,
             None => {
-                let all = self.versions(source, &project.id, Some(mc), loader).await?;
+                let mut all = self.versions(source, &project.id, Some(mc), loader).await?;
+                all.retain(|v| is_compatible(v, None, &loaders));
                 match pick_best(all) {
                     Some(v) => v,
                     None => {
@@ -955,6 +977,7 @@ impl Content {
             queue.push_back(Work {
                 project: dep_project,
                 version: dep_version,
+                datapack: kind == ContentKind::Datapack,
                 depth: work.depth + 1,
             });
         }
@@ -1205,6 +1228,7 @@ impl Content {
             .map(|d| Work {
                 project: d.project_id.clone(),
                 version: d.version_id.clone(),
+                datapack: update.kind == ContentKind::Datapack,
                 depth: 1,
             })
             .collect();

@@ -715,6 +715,7 @@ pub struct VersionsQuery {
     pub source: String,
     pub project: String,
     pub mc: Option<String>,
+    /// `datapack` for a datapack: Modrinth's name for them.
     pub loader: Option<String>,
     /// Horizon: the instance, to offer what its build loads.
     pub instance: Option<String>,
@@ -1726,9 +1727,13 @@ impl Content {
             Edition::Bedrock => Some(ask(None, None, None)),
             // Horizon offers what the instance's build loads.
             Edition::Horizon => record.map(|r| ask(None, None, Some(r.id))),
-            Edition::Java => {
-                record.map(|r| ask(Some(r.mc), kind_uses_loader(kind).then_some(r.loader), None))
-            }
+            Edition::Java => record.map(|r| {
+                let loader = match kind {
+                    "datapack" => Some("datapack".into()),
+                    _ => kind_uses_loader(kind).then_some(r.loader),
+                };
+                ask(Some(r.mc), loader, None)
+            }),
         }
     }
 

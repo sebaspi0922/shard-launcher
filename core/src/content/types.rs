@@ -207,6 +207,10 @@ pub struct ProjectHit {
     pub follows: u64,
     pub categories: Vec<String>,
     pub date_modified: Option<String>,
+    /// Modrinth: some of its versions are a datapack. `kind` can be another one: a project can
+    /// have both a mod and a datapack.
+    #[serde(skip)]
+    pub datapack: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

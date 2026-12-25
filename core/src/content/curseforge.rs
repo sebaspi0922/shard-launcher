@@ -575,6 +575,7 @@ impl RawMod {
             follows: self.thumbs_up_count,
             categories: self.categories.into_iter().map(|c| c.name).collect(),
             date_modified: self.date_modified,
+            datapack: false,
         }
     }
 }
