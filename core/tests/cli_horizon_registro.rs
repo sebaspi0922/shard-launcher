@@ -257,3 +257,77 @@ async fn en_texto_los_nombres_del_registro_no_llevan_escapes() {
         );
     }
 }
+
+/// One tool call to `shard mcp`: whether it failed and its JSON.
+fn mcp_tool(dir: &Path, name: &str, args: &Value) -> (bool, Value) {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_shard"))
+        .arg("--data-dir")
+        .arg(dir.join("datos"))
+        .arg("mcp")
+        .env_remove("SHARD_DATA_DIR")
+        .env("HOME", dir.join("home"))
+        .env("RUST_LOG", "off")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("shard mcp starts");
+    let mut stdin = child.stdin.take().unwrap();
+    for msg in [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+               "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                          "clientInfo": {"name": "test", "version": "0"}}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+               "params": {"name": name, "arguments": args}}),
+    ] {
+        writeln!(stdin, "{msg}").unwrap();
+    }
+    let answer = BufReader::new(child.stdout.take().unwrap())
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(&l.unwrap()).unwrap())
+        .find(|m| m["id"] == 2)
+        .expect("an answer");
+    drop(stdin);
+    child.wait().unwrap();
+    let r = &answer["result"];
+    let text = r["content"][0]["text"].as_str().expect("text");
+    (
+        r["isError"].as_bool().unwrap_or(false),
+        serde_json::from_str(text).unwrap(),
+    )
+}
+
+/// A data pack of the registry goes into the world given to the MCP's `install_content`, as
+/// with `content install --world`.
+#[tokio::test(flavor = "multi_thread")]
+async fn install_content_over_mcp_puts_a_datapack_in_its_world() {
+    let server = MockServer::start().await;
+    let data = b"datapack".to_vec();
+    let index = json!({"schema": 1, "revoked": [], "projects": [
+        {"id": "dp", "kind": "datapack", "name": "Data pack", "summary": "x", "versions": [
+            {"version": "1", "game": "26.3", "file": {
+                "name": "dp.zip", "url": format!("{}/files/dp.zip", server.uri()),
+                "size": data.len(), "sha256": hex::encode(sha2::Sha256::digest(&data))}}]}]});
+    Mock::given(path("/index.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(index))
+        .mount(&server)
+        .await;
+    Mock::given(path("/files/dp.zip"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(data))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let id = preparar(d, format!("{}/index.json", server.uri())).await;
+    let game = d.join("datos/instances").join(&id).join("game");
+    std::fs::create_dir_all(game.join("saves/My World")).unwrap();
+    let args = json!({"instance": id, "projects": ["dp"], "world": "My World", "confirm": true});
+    let data = d.to_path_buf();
+    let call = tokio::task::spawn_blocking(move || mcp_tool(&data, "install_content", &args));
+    let (err, out) = call.await.unwrap();
+    assert!(!err, "{out}");
+    assert!(game.join("saves/My World/datapacks/dp.zip").is_file());
+}

@@ -396,8 +396,9 @@ pub struct InstallArgs {
     #[serde(default)]
     #[schemars(extend("default" = false))]
     pub dry_run: bool,
-    /// Bedrock only: world (folder id or exact name) where the installed packs are turned on.
-    /// Default: none, the packs are installed but not turned on. Example: "Survival".
+    /// Java and Horizon: folder in saves/ of the world a datapack goes into; only for
+    /// datapacks, which need it. Bedrock: world (folder id or exact name) where the installed
+    /// packs are turned on; without it they are installed but not turned on. Example: "Survival".
     #[serde(default)]
     pub world: Option<String>,
     #[doc = confirm_doc_dry_run!()]
@@ -1224,10 +1225,11 @@ impl Shard {
                        dependencies. Horizon: projects from the official Horizon mod \
                        registry, each file checked against the registry's SHA-256 and the \
                        author's signature; mods are turned on in horizon-mods.txt. Both are \
-                       all or nothing. Bedrock: CurseForge projects (ids from search_content \
-                       with edition bedrock) with the user's key, into the engine's folders; \
-                       `world` turns the packs on in that world. If a Bedrock author does not \
-                       allow downloads from other apps, it fails with the project page: \
+                       all or nothing, and a datapack needs `world`. Bedrock: CurseForge \
+                       projects (ids from search_content with edition bedrock) with the \
+                       user's key, into the engine's folders; `world` turns the packs on in \
+                       that world. If a Bedrock author does not allow downloads from other \
+                       apps, it fails with the project page: \
                        download the file there and use import_content. Use import_content \
                        for a local file and install_modpack for a whole modpack. Call it \
                        with `dry_run: true` first and review the returned plan (Java and \
@@ -1265,18 +1267,25 @@ impl Shard {
             }));
         }
         let r = async {
-            if a.world.is_some() {
-                return Err(Failed::from(Error::InvalidInput(
-                    "`world` only works with a Bedrock instance.".into(),
-                )));
-            }
             let inst = self.core.find_instance(&a.instance).await?;
             let (id, source) = (inst.id, Source::default_for(inst.game.loader));
             let projects: Vec<&str> = a.projects.iter().map(String::as_str).collect();
+            let world = a.world.as_deref();
             let content = self.core.content();
             let plan = content
-                .install_many(&id, source, &projects, None, None, true)
+                .install_many(&id, source, &projects, None, world, true)
                 .await?;
+            if world.is_some()
+                && plan.skipped.is_empty()
+                && plan
+                    .installed
+                    .iter()
+                    .all(|i| i.kind != ContentKind::Datapack)
+            {
+                return Err(Failed::from(Error::InvalidInput(
+                    "`world` is only for datapacks: call it again without it.".into(),
+                )));
+            }
             if a.dry_run {
                 return Ok(WithBackup {
                     backup: None,
@@ -1287,7 +1296,7 @@ impl Shard {
             // backup.
             if plan.installed.iter().all(|i| i.already_present) {
                 let result = content
-                    .install_many(&id, source, &projects, None, None, false)
+                    .install_many(&id, source, &projects, None, world, false)
                     .await?;
                 return Ok(WithBackup {
                     backup: None,
@@ -1296,7 +1305,7 @@ impl Shard {
             }
             let backup = self.backup(&id, "before installing content").await?;
             let result = content
-                .install_many(&id, source, &projects, None, None, false)
+                .install_many(&id, source, &projects, None, world, false)
                 .await
                 .map_err(Failed::after(&backup))?;
             Ok(WithBackup {

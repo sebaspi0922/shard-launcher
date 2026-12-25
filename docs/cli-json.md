@@ -1113,7 +1113,7 @@ extension get the same guidance from the tools and `shard://skill/SKILL.md`.
 | `engines_status` | Bedrock engines and Horizon builds, with their `edition`; with `edition`, only those of that edition; with `engine` (a Bedrock engine), the versions it lets you choose (what `bedrock_engines` used to give) | read-only, network with `engine` |
 | `install_engine` | downloads and verifies an engine (`engine`, `build`, `dry_run`) | writes, not destructive, network |
 | `install_modpack` | installs a modpack into a **new** instance (`dry_run`) | writes, not destructive |
-| `install_content` | installs projects and dependencies (`dry_run`); on a Horizon instance, from the Horizon registry; with a Bedrock instance, CurseForge projects (`world` enables them in that world); without `dry_run` it asks for `confirm: true` | backup first (not on Bedrock), destructive |
+| `install_content` | installs projects and dependencies (`dry_run`); on a Horizon instance, from the Horizon registry; a datapack needs `world` (its folder in `saves/`) and nothing else takes it; with a Bedrock instance, CurseForge projects (`world` enables them in that world); without `dry_run` it asks for `confirm: true` | backup first (not on Bedrock), destructive |
 | `update_content` | applies all the updates (`dry_run`); without `dry_run` it asks for `confirm: true` | backup first, destructive |
 | `import_content` | installs a local file (`world` enables the packs in a Bedrock world); asks for `confirm: true` | writes; destructive because on Bedrock it replaces a pack with the same uuid |
 | `set_content_enabled` | enables or disables a file (Bedrock: a pack in the `world` world) | backup first if something changes (not on Bedrock), destructive |
