@@ -443,7 +443,13 @@ fn a_mod_that_is_a_symbolic_link_is_copied() {
     assert_eq!((copied, left_out), (vec!["lib.jar".to_owned()], Vec::new()));
     let there = to.join("lib.jar");
     assert!(!there.is_symlink());
-    assert_eq!(std::fs::read(there).unwrap(), lib);
+    assert_eq!(std::fs::read(&there).unwrap(), lib);
+
+    // The disk of the link is not there: that is not a mod that the person removed.
+    std::fs::remove_file(&shared).unwrap();
+    let e = copy_mods(&from, &to, &[]).unwrap_err();
+    assert!(e.to_string().contains("lib.jar"), "{e}");
+    assert_eq!(std::fs::read(&there).unwrap(), lib);
 }
 
 /// An old jar that cannot be deleted (open in another program on Windows; here, a folder) is an

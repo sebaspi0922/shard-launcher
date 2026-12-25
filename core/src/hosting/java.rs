@@ -558,11 +558,18 @@ fn copy_mods(from: &Path, to: &Path, e4mc: &[String]) -> Result<(Vec<String>, Ve
     let mut jars: Vec<String> = match std::fs::read_dir(from) {
         Ok(entries) => entries
             .filter_map(|e| e.ok())
-            // Of what a link points to: the game follows it.
-            .filter(|e| std::fs::metadata(e.path()).is_ok_and(|m| m.is_file()))
             .filter_map(|e| e.file_name().into_string().ok())
             .filter(|n| n.ends_with(".jar"))
-            .collect(),
+            // Of what a link points to: the game follows it. If that is not there (another disk)
+            // and the server has the mod, it is no leftover.
+            .filter_map(|n| match std::fs::metadata(from.join(&n)) {
+                Ok(m) => m.is_file().then_some(Ok(n)),
+                Err(e) => to
+                    .join(&n)
+                    .exists()
+                    .then(|| Err(Error::io(from.join(&n), e))),
+            })
+            .collect::<Result<_>>()?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(e) => return Err(Error::io(from, e)),
     };
