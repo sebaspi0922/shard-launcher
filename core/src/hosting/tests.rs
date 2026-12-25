@@ -465,11 +465,12 @@ async fn a_world_is_not_copied_if_the_game_opens_meanwhile() {
     }
 }
 
-/// Nor if the game that opens is of another instance with the same `saves/`, by a link.
+/// Nor if the game that opens is of another instance with the same worlds, or only that one, by a
+/// link. The worlds that are not shared are copied.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_world_is_not_copied_while_another_instance_plays_it() {
-    for before in [true, false] {
+    for (before, linked) in [(true, ""), (false, ""), (true, "Casa"), (false, "Casa")] {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path()).await;
         let id = instance(&core, "Mi mundo").await;
@@ -478,8 +479,11 @@ async fn a_world_is_not_copied_while_another_instance_plays_it() {
         std::fs::create_dir_all(saves.join("Casa")).unwrap();
         std::fs::write(saves.join("Casa/level.dat"), b"nivel").unwrap();
         let link = core.instance_game_dir(&other).unwrap().join("saves");
+        let link: std::path::PathBuf = link.join(linked).components().collect();
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
-        std::os::unix::fs::symlink(&saves, &link).unwrap();
+        std::os::unix::fs::symlink(saves.join(linked), &link).unwrap();
+        std::fs::create_dir_all(saves.join("Sola")).unwrap();
+        std::fs::write(saves.join("Sola/level.dat"), b"nivel").unwrap();
         let mut new = nuevo("Con amigos", ServerKind::Vanilla);
         new.instance_id = Some(id.clone());
         let server = core.create_hosted_server(new).await.unwrap().id;
@@ -505,7 +509,7 @@ async fn a_world_is_not_copied_while_another_instance_plays_it() {
         } else {
             let (copied, go_on) = crate::sessions::tests::pause_at(&work);
             let copying = tokio::spawn({
-                let core = core.clone();
+                let (core, server) = (core.clone(), server.clone());
                 async move { core.copy_world_to_server(&server, "Casa").await }
             });
             copied.await.unwrap();
@@ -515,9 +519,12 @@ async fn a_world_is_not_copied_while_another_instance_plays_it() {
         };
         assert!(
             matches!(&copy, Err(crate::Error::InstanceRunning(i)) if *i == other),
-            "before={before}: {copy:?}"
+            "before={before} {linked:?}: {copy:?}"
         );
         assert_eq!(std::fs::read_dir(&work).unwrap().count(), 0);
+        if !linked.is_empty() {
+            core.copy_world_to_server(&server, "Sola").await.unwrap();
+        }
     }
 }
 
