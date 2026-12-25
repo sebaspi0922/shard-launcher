@@ -320,17 +320,18 @@ pub fn asks_download_account(line: &str) -> bool {
 }
 
 /// What BoL (3.0.2 to 3.0.4) says when it gives up because of the connection: the errors of Python
-/// (by number: their text comes in the language of the system), its own words for them, and how the
-/// download of the game ends after trying every server.
+/// (those of the system by number: their text comes in its language), its own words for them, and
+/// how the download of the game ends after trying every server.
 static LOST_CONNECTION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"\[Errno (-2|-3|-5|100|101|103|104|110|111|113)\]",
-        r"|(urlopen error|read operation|connection to .+) timed out",
+        r"|(urlopen error|(read|handshake) operation|connection to .+) timed out",
+        r"|EOF occurred in violation of protocol|IncompleteRead|Remote end closed connection",
         r"|connection to .+ was cut|did not answer in time|refused the connection",
         r"|looks offline|no network connection|network is unreachable",
         r"|The lookup failed in this computer's DNS|had no route to the internet",
         r"|the connection failed every time|Nothing came from any of Microsoft's download servers",
-        r"|licensing service could not be reached",
+        r"|licensing service could not be reached|Could not reach Microsoft's servers",
     ))
     .unwrap()
 });

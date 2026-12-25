@@ -1923,6 +1923,27 @@ fn only_a_lost_connection_of_bol_is_taken_as_one() {
             "error  Could not read the list of Minecraft builds (<urlopen error [Errno 104] Förbindelse borttagen av partnern>).",
             true,
         ),
+        // It hangs or is cut before the answer, or halfway through it: Python gives no number.
+        (
+            "error  Could not read the list of Minecraft builds (<urlopen error _ssl.c:1018: The handshake operation timed out>).",
+            true,
+        ),
+        (
+            "error  Could not read the list of Minecraft builds (<urlopen error [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1035)>).",
+            true,
+        ),
+        (
+            "error  Could not read the list of Minecraft builds (IncompleteRead(1 bytes read, 99 more expected)).",
+            true,
+        ),
+        (
+            "error  Could not read the list of Minecraft builds (Remote end closed connection without response).",
+            true,
+        ),
+        (
+            "error  Could not reach Microsoft's servers to verify the download session. Your saved sign-in is still intact — check your network or proxy settings and try again.",
+            true,
+        ),
         // In two lines.
         (
             "error  Download failed after 5 attempts: https://github.com/x/engine.tar.xz\n\
