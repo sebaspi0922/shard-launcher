@@ -232,8 +232,10 @@ fn a_nested_copy_that_is_not_loaded_does_not_clash() {
         (&fabric_t, Some("5.11.0"), &["5.3.5"], nothing),
         (&fabric_t, Some("5.3.5"), &["5.11.0"], nothing),
         (&fabric_t, Some("5.3.5"), &["5.3.1"], clash),
-        (&fabric_t, None, &["5.3.5", "5.3.1"], clash),
+        // And leaves out one that is only nested, as Quilt does.
+        (&fabric_t, None, &["5.3.5", "5.3.1"], nothing),
         (&fabric_t, None, &["5.3.5", "5.11.0"], nothing),
+        (&quilt, None, &["5.3.5"], nothing),
         (&quilt, Some("5.11.0"), &["5.3.5"], clash),
     ] {
         let mut jars = vec![quark(t)];
@@ -250,6 +252,16 @@ fn a_nested_copy_that_is_not_loaded_does_not_clash() {
             t.loader.as_str()
         );
         assert!(ds.iter().all(|d| d.severity == Severity::Critical));
+    }
+    // With a mod that needs it, it cannot be left out.
+    for t in [&fabric_t, &quilt] {
+        let user = json!({"id": "user", "version": "1.0", "depends": {"curios": "*"}});
+        let jars = [
+            quark(t),
+            carries(t, "carrier.jar", "carrier", "1.0", "5.3.5"),
+            fabric("user.jar", user),
+        ];
+        assert_eq!(kinds(&check(&jars, t, &[])), clash);
     }
 }
 
@@ -414,4 +426,58 @@ fn fabric_takes_the_nested_copy_when_the_other_does_not_fit() {
     assert_eq!(kinds(&ds), ["dependency_version_mismatch"]);
     let ds = check(&[indium()], &t, &[]);
     assert_eq!(kinds(&ds), ["missing_dependency"]);
+}
+
+/// Tinkers' Construct: the NeoForge of 1.20.1 reads the file of Forge, and that of NeoForge is for
+/// 1.20.5 and later.
+#[test]
+fn neoforge_reads_its_own_file_since_it_has_one() {
+    let old = mod_toml("x", "1.0", &dep("x", "minecraft", "[1.17,1.20.4]"));
+    let new = mod_toml("x", "1.0", &dep("x", "minecraft", "[1.20.5,1.21.5]"));
+    let both = [
+        ("META-INF/mods.toml", old.as_bytes()),
+        ("META-INF/neoforge.mods.toml", new.as_bytes()),
+    ];
+    for (mc, neoforge) in [
+        ("1.20.1", "47.1.106"),
+        ("1.20.4", "20.4.237"),
+        ("1.20.5", "20.5.21-beta"),
+        ("1.21.1", "21.1.200"),
+    ] {
+        let t = target(LoaderKind::NeoForge, mc, neoforge);
+        assert_eq!(
+            kinds(&check(&[read_for("x.jar", &both, &t)], &t, &[])),
+            [""; 0],
+            "{mc}"
+        );
+    }
+}
+
+/// Koremods has no mods of its own for Forge: it is a service, and says in its manifest which jar
+/// it hands over.
+#[test]
+fn the_mod_that_koremods_hands_over_is_there() {
+    let inner = jar(&[(
+        "META-INF/mods.toml",
+        mod_toml("koremods", "1.0.0", "").as_bytes(),
+    )]);
+    let user = mod_toml("user", "1.0", &dep("user", "koremods", "[0.6,)"));
+    let manifest = b"Manifest-Version: 1.0\nAdditional-Dependencies-Mod: mod.jar\n";
+    let locator = "META-INF/services/net.minecraftforge.forgespi.locating.IModLocator";
+    let kinds_with = |extra: &[(&str, &[u8])]| {
+        let mut entries = vec![
+            ("META-INF/MANIFEST.MF", &manifest[..]),
+            ("mod.jar", &inner[..]),
+        ];
+        entries.extend(extra);
+        let jars = [
+            read_for("koremods.jar", &entries, &FORGE_1_20_1),
+            mod_for(&FORGE_1_20_1, "user.jar", &user, &[]),
+        ];
+        let ds = check(&jars, &FORGE_1_20_1, &[]);
+        ds.into_iter().map(|d| d.kind).collect::<Vec<_>>()
+    };
+    assert_eq!(kinds_with(&[(locator, b"some.mod.Locator\n")]), [""; 0]);
+    // Nobody hands it over.
+    assert_eq!(kinds_with(&[]), ["missing_dependency"]);
 }

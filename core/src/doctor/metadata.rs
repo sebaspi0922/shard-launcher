@@ -653,9 +653,11 @@ fn mods_in<R: Read + Seek>(
     let locates = LOCATOR_SERVICES
         .iter()
         .any(|s| zip.index_for_name(s).is_some());
-    // Where Connector 1.x says that its mod is; since 2.0 it uses the list of jarjar.
-    if locates && let Some(p) = attribute(&manifest, "Embedded-Dependencies-Mod") {
-        carries(p.to_owned(), &JARJAR);
+    // Where Connector 1.x and Koremods say that their mod is; Connector 2.0 uses the list of jarjar.
+    for name in ["Embedded-Dependencies-Mod", "Additional-Dependencies-Mod"] {
+        if locates && let Some(p) = attribute(&manifest, name) {
+            carries(p.to_owned(), &JARJAR);
+        }
     }
     // Forge ignores a jar without mods unless it says what it is or it is a service that finds
     // them; a nested one is a library.
@@ -1444,17 +1446,17 @@ fn count_mods<'a>(
             );
             continue;
         }
-        // A multi-loader jar: the loader's own format wins.
+        // A multi-loader jar: the loader's own format wins. NeoForge has its own since 1.20.5.
+        let own = match t.loader {
+            LoaderKind::Quilt => Some(MetaFormat::Quilt),
+            LoaderKind::NeoForge if is_before(t.mc, "1.20.5") => Some(MetaFormat::Forge),
+            LoaderKind::NeoForge => Some(MetaFormat::NeoForge),
+            _ => None,
+        };
         let preferred = ok
             .iter()
             .copied()
-            .filter(|m| {
-                matches!(
-                    (t.loader, m.format),
-                    (LoaderKind::Quilt, MetaFormat::Quilt)
-                        | (LoaderKind::NeoForge, MetaFormat::NeoForge)
-                )
-            })
+            .filter(|m| Some(m.format) == own)
             .collect::<Vec<_>>();
         loaded.extend(if preferred.is_empty() { ok } else { preferred });
     }
@@ -1753,10 +1755,17 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
                 };
                 let clashes = |v: &str| rule.matches(v) == Some(true);
                 let mut candidates: Vec<_> = providers.iter().collect();
+                let in_mods = |(v, o): &(&str, &ModMeta)| o.id == rule.id && o.version == *v;
+                // Fabric and Quilt leave out a nested mod that clashes, unless another one needs it.
+                if matches!(t.loader, LoaderKind::Fabric | LoaderKind::Quilt)
+                    && !providers.iter().any(in_mods)
+                    && !(loaded.iter()).any(|m| m.depends.iter().any(|d| d.id == rule.id))
+                {
+                    continue;
+                }
                 // The game only loads one copy: with one that goes with this mod, that can be it.
                 if t.loader != LoaderKind::Quilt {
                     // Forge and NeoForge take the one in `mods/`, whatever is nested.
-                    let in_mods = |(v, o): &(&str, &ModMeta)| o.id == rule.id && o.version == *v;
                     if t.loader != LoaderKind::Fabric && providers.iter().any(in_mods) {
                         candidates.retain(|p| in_mods(p));
                     }
