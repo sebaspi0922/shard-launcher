@@ -1461,6 +1461,74 @@ async fn old_forge_looks_at_the_class_and_not_at_mods_toml() {
     assert_eq!(blamed, [Some("modern.jar")]);
 }
 
+/// What Forge 1.7.10 writes in every game, also when nothing is wrong (rapid_optimization 1.7.10).
+const FORGE_SPECS: &str = "\
+[02:53:44] [Client thread/INFO] [STDOUT]: [cpw.mods.fml.client.SplashProgress:start:188]: ---- Minecraft Crash Report ----
+// Don't be sad. I'll do better next time, I promise!
+
+Time: 12/24/26 2:53 AM
+Description: Loading screen debug info
+
+This is just a prompt for computer specs to be printed. THIS IS NOT A ERROR
+
+
+A detailed walkthrough of the error, its code path and all known details is as follows:
+---------------------------------------------------------------------------------------
+
+-- System Details --
+Details:
+\tMinecraft Version: 1.7.10
+\tMixins in Stacktrace: 
+\t\tcpw.mods.fml.client.SplashProgress:
+\t\t\tmixins.angelica.early.json:angelica.archaic.AccessorSplashProgress from mod angelica
+";
+
+#[tokio::test]
+async fn the_specs_that_old_forge_writes_are_not_a_crash() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let inst = core
+        .create_instance(NewInstance {
+            name: "Old Forge".into(),
+            game: GameVersion {
+                mc: "1.7.10".into(),
+                loader: LoaderKind::Forge,
+                loader_version: Some("10.13.4.1614".into()),
+                extra: Default::default(),
+            },
+        })
+        .await
+        .unwrap();
+    let log = core.instance_dir(&inst.id).unwrap().join("logs/latest.log");
+    let end = "[02:54:09] [Sound Library Loader/INFO]: Sound engine started\n";
+
+    write(&log, &format!("{FORGE_SPECS}{end}"));
+    let report = core.diagnose(&inst.id).await.unwrap();
+    assert!(report.healthy, "{:?}", report.diagnoses);
+    assert_eq!(report.crash_excerpt, None);
+
+    // What Java itself writes when it dies has no time, and comes right after them.
+    write(
+        &log,
+        &format!(
+            "{FORGE_SPECS}#\n# There is insufficient memory for the Java Runtime Environment to continue.\n"
+        ),
+    );
+    let report = core.diagnose(&inst.id).await.unwrap();
+    assert_eq!(report.diagnoses[0].kind, "out_of_memory");
+
+    // A crash after them is still seen, and explained by its own lines.
+    let crash = "[02:54:10] [Client thread/INFO] [STDOUT]: ---- Minecraft Crash Report ----\n\
+        Description: Initializing game\n\njava.lang.OutOfMemoryError: Java heap space\n";
+    write(&log, &format!("{FORGE_SPECS}{end}{crash}"));
+    let report = core.diagnose(&inst.id).await.unwrap();
+    assert_eq!(report.diagnoses[0].kind, "out_of_memory");
+    assert_eq!(
+        report.crash_excerpt.as_deref(),
+        Some("Description: Initializing game")
+    );
+}
+
 #[tokio::test]
 async fn diagnostica_y_arregla() {
     let dir = tempfile::tempdir().unwrap();
