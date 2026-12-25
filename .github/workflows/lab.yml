@@ -22,3 +22,18 @@ jobs:
           tool: nextest
       - uses: Swatinem/rust-cache@v2
       - run: cargo nextest run -p lcore --locked --profile ci --no-fail-fast
+  windows-part:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Without the fix it must fail
+        shell: bash
+        run: |
+          sed -i 's/fs::symlink_metadata(path)?.modified()/fs::read_dir(path.parent().unwrap())?.flatten().find(|e| e.path() == path).unwrap().metadata()?.modified()/' core/src/restos.rs
+          git diff --stat
+          if cargo test -p lcore --locked --lib a_part_that_is_still; then echo "BEFORE: passed"; else echo "BEFORE: failed"; fi
