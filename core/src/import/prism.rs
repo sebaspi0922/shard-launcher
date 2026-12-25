@@ -803,6 +803,34 @@ mod no_pisa {
             .block_on(f)
     }
 
+    /// Cut while it copies, the import closes its task and places nothing.
+    #[tokio::test]
+    async fn a_dropped_import_closes_its_task() {
+        use crate::testutil::{closes, drop_at_first_progress, vaciar};
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, data) = (tmp.path().join("origen"), tmp.path().join("data"));
+        origen(&src, &["uno"]);
+        for i in 0..100 {
+            escribir(
+                &src.join(format!("instances/uno/.minecraft/config/{i}.txt")),
+                "x",
+            );
+        }
+        let core = abrir(&data).await;
+        let opts = PrismImport {
+            source: src,
+            ..Default::default()
+        };
+
+        let events = drop_at_first_progress(&core, core.import_prism(&opts)).await;
+        assert_eq!(closes(&events), [(false, None)]);
+        assert!(core.list_instances().await.unwrap().is_empty());
+
+        let mut rx = core.subscribe();
+        core.import_prism(&opts).await.unwrap();
+        assert_eq!(closes(&vaciar(&mut rx)), [(true, None)]);
+    }
+
     /// Plan made; then the user creates instances with `nombres` (with its own mark in
     /// `game/`); then the import is run with the old plan. With `rompe`, the last instance is
     /// missing a file that the plan took for granted, so its copy fails.

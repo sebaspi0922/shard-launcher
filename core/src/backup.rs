@@ -22,7 +22,7 @@ use tokio::sync::{Mutex, MutexGuard};
 use zip::CompressionMethod;
 use zip::write::SimpleFileOptions;
 
-use crate::events::{Event, EventBus, ProgressUnit};
+use crate::events::{Event, EventBus, ProgressUnit, TaskGuard};
 use crate::file_lock::{Busy, take_turn};
 use crate::fsutil::{mtime_secs, now_secs, read_json, write_json};
 use crate::install::next_task_id;
@@ -282,11 +282,12 @@ impl Core {
             task_id: next_task_id(),
             events: self.inner.events.clone(),
         };
-        let task_id = job.task_id;
+        let task = TaskGuard::new(&self.inner.events, job.task_id);
         let core = self.clone();
         let protegido = protegido.map(str::to_owned);
         // The entry goes in the same job as the zip: closing Shard drops whoever waits for the
-        // backup, but not its thread, and a zip without an entry reads as a manual backup.
+        // backup, but not its thread, and a zip without an entry reads as a manual backup. For the
+        // same reason that thread closes the task.
         let work = move || {
             let _turn = turn;
             let made = job.build().and_then(|()| {
@@ -298,15 +299,10 @@ impl Core {
             if made.is_err() {
                 let _ = fs::remove_file(&job.part);
             }
+            task.finish(&made);
             made
         };
-        let made = blocking(work, &part).await;
-        self.inner.events.emit(Event::TaskFinished {
-            task_id,
-            ok: made.is_ok(),
-            message: made.as_ref().err().map(|e| e.to_string()),
-        });
-        made
+        blocking(work, &part).await
     }
 
     /// Writes the entry of a finished `.part`, turns it into the zip and, if it is an automatic
@@ -511,17 +507,22 @@ impl Core {
             task_id: next_task_id(),
             events: self.inner.events.clone(),
         };
-        let task_id = job.task_id;
-        let report = blocking(move || job.run(), &zip).await;
-        if report.is_ok() && mode != RestoreMode::WorldsOnly {
-            self.forget_applied_fixes(&instance.id).await;
-        }
-        self.inner.events.emit(Event::TaskFinished {
-            task_id,
-            ok: report.is_ok(),
-            message: report.as_ref().err().map(|e| e.to_string()),
-        });
-        report
+        let task = TaskGuard::new(&self.inner.events, job.task_id);
+        let core = self.clone();
+        let dir = job.instance_dir.clone();
+        // All on the thread: closing Shard drops whoever waits for the restore, but it goes on.
+        let work = move || {
+            let report = job.run();
+            if report.is_ok() && mode != RestoreMode::WorldsOnly {
+                let _ = run_to_end(&dir, async {
+                    core.forget_applied_fixes(&instance.id).await;
+                    Ok(())
+                });
+            }
+            task.finish(&report);
+            report
+        };
+        blocking(work, &zip).await
     }
 
     /// The Minecraft version and loader that the `instance.json` of a full backup holds, already
@@ -4029,6 +4030,64 @@ mod tests {
         let names = zip_names(&dir.join(format!("{}.zip", copy.id)));
         let regions = names.iter().filter(|n| n.contains("/r.")).count();
         assert!(regions == 0 || regions == 2000, "{regions} regions of 2000");
+    }
+
+    /// An instance with enough files for a `Progress` before the last one.
+    async fn instance_with_files(core: &Core) -> String {
+        let id = instance(core, "Pruebas").await;
+        let config = core.instance_game_dir(&id).unwrap().join("config");
+        for i in 0..100 {
+            put(&config.join(format!("{i}.txt")), "one");
+        }
+        id
+    }
+
+    /// Nobody waits for the backup any more, but its thread finishes it: the task says so.
+    #[tokio::test]
+    async fn a_dropped_backup_closes_its_task_with_what_its_thread_did() {
+        use crate::testutil::{closes, drop_at_first_progress, vaciar};
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance_with_files(&core).await;
+
+        let create = || core.create_backup(&id, BackupRequest::default());
+        let events = drop_at_first_progress(&core, create()).await;
+        assert_eq!(closes(&events), [(true, None)]);
+        assert_eq!(core.list_backups(&id).await.unwrap().len(), 1);
+
+        let mut rx = core.subscribe();
+        create().await.unwrap();
+        assert_eq!(closes(&vaciar(&mut rx)), [(true, None)]);
+    }
+
+    /// The same with a restore, which also forgets the applied fixes before it says it ended.
+    #[tokio::test]
+    async fn a_dropped_restore_closes_its_task_with_what_its_thread_did() {
+        use crate::testutil::{closes, drop_at_first_progress, vaciar};
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance_with_files(&core).await;
+        let backup = core
+            .create_backup(&id, BackupRequest::default())
+            .await
+            .unwrap();
+        let file = core.instance_game_dir(&id).unwrap().join("config/0.txt");
+        put(&file, "two");
+        let fixes = core.instance_dir(&id).unwrap().join("doctor-applied.json");
+        put(&fixes, "[]");
+
+        let restore = |mode| core.restore_backup_without_safety_copy(&id, &backup.id, mode);
+        let events = drop_at_first_progress(&core, restore(RestoreMode::Full)).await;
+        assert_eq!(closes(&events), [(true, None)]);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "one");
+        assert!(!fixes.exists());
+
+        let mut rx = core.subscribe();
+        restore(RestoreMode::Full).await.unwrap();
+        assert_eq!(closes(&vaciar(&mut rx)), [(true, None)]);
+        // The backup has no worlds.
+        let error = restore(RestoreMode::WorldsOnly).await.unwrap_err();
+        assert_eq!(closes(&vaciar(&mut rx)), [(false, Some(error.to_string()))]);
     }
 
     fn entrada(id: &str, created_at: i64, automatic: bool, pinned: bool) -> BackupEntry {

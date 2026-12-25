@@ -21,7 +21,7 @@ use crate::backup::{BackupEntry, BackupRequest};
 use crate::doctor::metadata::{JarMeta, ModMeta};
 use crate::doctor::{ModFile, list_mods, read_jars};
 use crate::download::{DownloadTask, Verify, download_all, download_one, sha1_file};
-use crate::events::{Event, ProgressUnit};
+use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::install::next_task_id;
 use crate::instance::Instance;
 use crate::paths::single_segment;
@@ -575,6 +575,7 @@ impl Content {
             .collect();
 
         let task_id = next_task_id();
+        let task = TaskGuard::new(&self.core.inner.events, task_id);
         let events = self.core.inner.events.clone();
         let concurrency = self.core.settings().await.max_concurrent_downloads;
         let mut result = download_all(
@@ -648,7 +649,7 @@ impl Content {
             }
             Err(e) => Err(e),
         };
-        if let Err(e) = recorded {
+        if recorded.is_err() {
             // What another install recorded in the meantime (a shared dependency) is its file now.
             // An entry from before is not: its file was missing.
             let recorded = load_index(&index_path).await.unwrap_or_default();
@@ -658,18 +659,9 @@ impl Content {
                     let _ = tokio::fs::remove_file(&path).await;
                 }
             }
-            self.core.inner.events.emit(Event::TaskFinished {
-                task_id,
-                ok: false,
-                message: Some(e.to_string()),
-            });
-            return Err(e);
         }
-        self.core.inner.events.emit(Event::TaskFinished {
-            task_id,
-            ok: true,
-            message: None,
-        });
+        task.finish(&recorded);
+        recorded?;
 
         Ok(outcome(inst.id, false, plan))
     }

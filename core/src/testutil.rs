@@ -128,6 +128,46 @@ pub(crate) fn tareas_bien_cerradas(
     Ok(con_progreso)
 }
 
+/// Drops `op` at its first `Progress` (the interface cancels) and returns every event up to the
+/// close of the task: what was already on a blocking thread goes on.
+pub(crate) async fn drop_at_first_progress<T>(
+    core: &Core,
+    op: impl std::future::Future<Output = T>,
+) -> Vec<crate::events::Event> {
+    use crate::events::Event;
+    let mut rx = core.subscribe();
+    let mut watch = core.subscribe();
+    tokio::select! {
+        biased;
+        () = async { while !matches!(watch.recv().await, Ok(Event::Progress { .. })) {} } => {}
+        _ = op => panic!("it was not cut"),
+    }
+    let mut events = Vec::new();
+    let closed = async {
+        while !matches!(events.last(), Some(Event::TaskFinished { .. })) {
+            events.push(rx.recv().await.unwrap());
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), closed)
+        .await
+        .expect("the task never closes");
+    events.extend(vaciar(&mut rx));
+    // No `Progress` after the close.
+    assert!(matches!(events.last(), Some(Event::TaskFinished { .. })));
+    events
+}
+
+/// `ok` and `message` of each `TaskFinished` in `events`, in order.
+pub(crate) fn closes(events: &[crate::events::Event]) -> Vec<(bool, Option<String>)> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            crate::events::Event::TaskFinished { ok, message, .. } => Some((*ok, message.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Whatever is in the receiver right now.
 pub(crate) fn vaciar(
     rx: &mut tokio::sync::broadcast::Receiver<crate::events::Event>,
