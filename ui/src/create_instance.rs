@@ -805,11 +805,7 @@ impl CreateInstance {
             .update(|s| s.picker.select_mc(&id)));
         on!(me, st, on_select_loader, |c, l| c
             .update(|s| s.picker.select_loader(&l)));
-        on!(me, st, on_select_edition, |c, e| c.update(|s| {
-            if s.picker.select_edition(&e) {
-                s.picking = false;
-            }
-        }));
+        on!(me, st, on_select_edition, |c, e| c.select_edition(&e));
         on!(me, st, on_back, |c| c.update(|s| s.picking = true));
         on!(me, st, on_select_engine, |c, id| c
             .update(|s| s.picker.select_engine(&id)));
@@ -1054,6 +1050,26 @@ impl CreateInstance {
                 s.error = Some(f);
             }
         });
+    }
+
+    fn select_edition(&self, edition: &str) {
+        // With no engine installed, they are looked at again: the person may have just installed
+        // one from the page its button opened. Meanwhile, the list that was there stays.
+        let again = edition == BEDROCK
+            && self
+                .session
+                .borrow()
+                .as_ref()
+                .and_then(|s| s.picker.engines())
+                .is_some_and(|l| !l.iter().any(|e| e.installed));
+        self.update(|s| {
+            if s.picker.select_edition(edition) {
+                s.picking = false;
+            }
+        });
+        if again {
+            self.actions.bedrock_engines();
+        }
     }
 
     /// Button of a missing engine.

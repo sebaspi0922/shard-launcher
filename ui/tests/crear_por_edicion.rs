@@ -346,6 +346,23 @@ fn crear_por_edicion() {
     snap(&a.ui, &out.join("crear-1-bedrock-windows.png"));
     a.create.close();
 
+    // Windows without the game: «Instalar» opens the Store. The person installs it there, comes
+    // back to this same dialog and chooses Bedrock again: the engines are looked at again.
+    let mut without_game = windows();
+    without_game[0] = engine("windows_store", "Microsoft Store", true, None);
+    a.abrir(without_game);
+    click(&tarjeta(&a.ui, "Bedrock"));
+    a.rec.take();
+    click(&by_id(&a.ui, "engine-action")[0]);
+    assert_eq!(a.rec.take(), ["engine-action windows_store"]);
+    assert!(!st.get_can_create());
+    click(&by_label(&a.ui, "Atrás"));
+    click(&tarjeta(&a.ui, "Bedrock"));
+    assert_eq!(a.rec.take(), ["bedrock-engines"]);
+    create_instance::with(|d| d.engines_loaded(Ok(windows())));
+    assert!(st.get_can_create());
+    a.create.close();
+
     // Horizon: the build and what it is, without loaders or a version list.
     a.abrir(linux(Some("3.0.2")));
     click(&tarjeta(&a.ui, "Horizon"));
