@@ -168,6 +168,11 @@ Horizon instance installs from the registry. JSON format in
   or loader filter. «Añadir» in «Contenido» opens «Explorar» this way. `.hmod` files do not count
   as «origen desconocido» (they are not on Modrinth or CurseForge). In «Ajustes» the
   memory and the JVM arguments do not appear.
+- The «Más opciones» menu does not offer «Cambiar versión»: the build brings the Minecraft
+  version, and that dialog only has Java loaders. When there is a newer build, the menu offers
+  «Actualizar loader a nightly …», which does what `horizon update` does, with a backup first.
+  It only offers a build from a later day than the installed one, and the release list it looks
+  at can be 30 minutes old.
 - In the core: `content().add_file`, `horizon_shader` / `set_horizon_shader`.
   `shard content enable <inst> shader/<archivo>` does the same in the CLI.
 - Screenshots: `cargo test -p shard-ui --test horizon` leaves them in

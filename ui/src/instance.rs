@@ -13,13 +13,15 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use lcore::instance::{GameVersion, LoaderKind};
 use slint::ComponentHandle;
 
 use crate::accounts::fill;
 use crate::backend::Backend;
 use crate::controller::Controller;
-use crate::create_instance::version_line;
+use crate::create_instance::{reload_instances, version_line};
 use crate::errors::Failure;
+use crate::instances::horizon_build;
 use crate::{InstanceState, InstanceTab, MainWindow, Route, i18n};
 
 /// What the detail needs from an instance besides `instances::Record` (which already has
@@ -561,6 +563,54 @@ pub fn open_path(path: &Path) {
     }
 }
 
+/// What «Actualizar loader» ("Update loader") would move `id` to, as it is shown ("" = nothing):
+/// only if its loader is already pinned and there is a newer stable one, or in Horizon a newer
+/// build. The lists come from the cache if they are recent.
+async fn newer_loader(core: &lcore::Core, id: &str) -> lcore::Result<String> {
+    let game = core.get_instance(id).await?.game;
+    if game.loader == LoaderKind::Horizon {
+        let newer = core
+            .newer_horizon_build(game.loader_version.as_deref().unwrap_or_default())
+            .await?;
+        return Ok(newer.map(|tag| horizon_build(&tag)).unwrap_or_default());
+    }
+    let u = core.update_loader(id, true, None).await?;
+    Ok(if u.updated && u.from.is_some() {
+        u.to
+    } else {
+        String::new()
+    })
+}
+
+/// «Actualizar loader» ("Update loader"), with a backup `label` first; returns the new version as
+/// it is shown. In Horizon it is the newest build, which brings its Minecraft version.
+async fn update_loader_in_core(
+    core: &lcore::Core,
+    id: &str,
+    label: String,
+) -> lcore::Result<String> {
+    if core.get_instance(id).await?.game.loader != LoaderKind::Horizon {
+        return Ok(core.update_loader(id, false, Some(label)).await?.to);
+    }
+    let install = core.install_horizon_build("latest", false).await?;
+    let build = install
+        .build
+        .ok_or_else(|| lcore::Error::InvalidInput("the build was not installed".into()))?;
+    let to = horizon_build(&build.tag);
+    // Read after the download, which can be long: another update may have finished.
+    let game = core.get_instance(id).await?.game;
+    if game.loader_version.as_deref() != Some(build.tag.as_str()) {
+        let game = GameVersion {
+            mc: build.info.minecraft,
+            loader: LoaderKind::Horizon,
+            loader_version: Some(build.tag),
+            ..game
+        };
+        core.change_instance_version(id, game, Some(label)).await?;
+    }
+    Ok(to)
+}
+
 /// [`InstanceActions`] against the core.
 pub struct CoreInstance(pub Backend);
 
@@ -604,17 +654,11 @@ impl InstanceActions for CoreInstance {
             if !ok {
                 return;
             }
-            // «Actualizar loader» ("Update loader") only if it is already pinned and there is a
-            // newer stable one (the list comes from the cache if it is recent; if it cannot be
-            // known, it is not offered).
-            let to = match core.update_loader(&id, true, None).await {
-                Ok(u) if u.updated && u.from.is_some() => u.to,
-                Ok(_) => String::new(),
-                Err(e) => {
-                    tracing::debug!(id, error = %e, "no se pudo mirar si hay un loader más nuevo");
-                    String::new()
-                }
-            };
+            // If it cannot be known, it is not offered.
+            let to = newer_loader(&core, &id).await.unwrap_or_else(|e| {
+                tracing::debug!(id, error = %e, "no se pudo mirar si hay un loader más nuevo");
+                String::new()
+            });
             post(move |d| d.loader_checked(&id, &to));
         });
     }
@@ -645,10 +689,11 @@ impl InstanceActions for CoreInstance {
         let core = self.0.core.clone();
         let (id, label) = (id.to_owned(), label.to_owned());
         self.0.rt.spawn(async move {
-            let r = core
-                .update_loader(&id, false, Some(label))
-                .await
-                .map(|u| u.to);
+            let r = update_loader_in_core(&core, &id, label).await;
+            if r.is_ok() {
+                // The header's version comes from the list, and a Horizon build changes it.
+                reload_instances(&core).await;
+            }
             post(move |d| d.loader_updated(&id, r.map_err(|e| Failure::new(&d.lang(), &e))));
         });
     }

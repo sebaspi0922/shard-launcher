@@ -38,6 +38,8 @@ pub use api::{BuildContent, BuildInfo};
 
 /// How long `--launch-api` may take (it starts nothing).
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
+/// How old the release list may be to say whether there is a newer build (as in Fabric and Forge).
+const RELEASES_TTL: Duration = Duration::from_secs(30 * 60);
 /// `horizon-prepare` messages that are kept for the report.
 const KEPT_MESSAGES: usize = 20;
 
@@ -190,6 +192,33 @@ impl Core {
         .await
     }
 
+    async fn horizon_releases_url(&self) -> String {
+        let url = self
+            .settings()
+            .await
+            .horizon_releases_url
+            .unwrap_or_else(|| release::DEFAULT_RELEASES_URL.to_owned());
+        format!("{url}?per_page=100")
+    }
+
+    /// Tag of the newest published build, if it is from a later day than the build `tag`. The
+    /// window looks each time it opens a Horizon instance, and GitHub limits the requests: the
+    /// list can be [`RELEASES_TTL`] old, and `tag` newer than all of it.
+    pub async fn newer_horizon_build(&self, tag: &str) -> Result<Option<String>> {
+        let releases: Vec<release::Release> = self
+            .http()
+            .get_json_cached(&self.horizon_releases_url().await, RELEASES_TTL)
+            .await?;
+        let latest = release::platform_archive()
+            .and_then(|archive| release::pick(&releases, "latest", archive))
+            .map(|pick| pick.version);
+        let day = |tag: &str| release::day(&releases, tag);
+        Ok(latest.filter(|latest| match (day(tag), day(latest)) {
+            (Some(old), Some(new)) => new > old,
+            _ => false,
+        }))
+    }
+
     /// `archive`: name of the package in the release, `None` if there is none for this platform.
     pub(crate) async fn install_horizon_build_with(
         &self,
@@ -214,13 +243,10 @@ impl Core {
         let archive = archive.ok_or_else(|| {
             Error::HorizonIncompatible("Horizon publishes no builds for this platform".into())
         })?;
-        let url = self
-            .settings()
-            .await
-            .horizon_releases_url
-            .unwrap_or_else(|| release::DEFAULT_RELEASES_URL.to_owned());
-        let releases: Vec<release::Release> =
-            self.http().get_json(&format!("{url}?per_page=100")).await?;
+        let releases: Vec<release::Release> = self
+            .http()
+            .get_json(&self.horizon_releases_url().await)
+            .await?;
         let release::Pick {
             release: chosen,
             version: tag,
