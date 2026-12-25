@@ -855,14 +855,17 @@ impl Core {
     /// to the original), nor symbolic links; play time starts from zero. The default name is
     /// "<nombre> (copia)" and the id comes from it as on create (`-2`, `-3`… if taken): it never
     /// writes over another instance. With the game open it fails with `instance_running` (the
-    /// worlds would be copied half saved); a backup or a restore under way is waited for. In
+    /// worlds would be copied half saved), also if it is the one of another instance that plays
+    /// these worlds by a link; a backup or a restore under way is waited for. In
     /// Bedrock only the record is copied: the packs and worlds live in the engine's folder, which
     /// both share.
     pub async fn duplicate_instance(&self, id: &str, name: Option<&str>) -> Result<Instance> {
         // Until the copy is made: in the middle of a restore it would mix two states.
         let (original, _turn) = self.copy_turn(id).await?;
+        let has_its_worlds = self.has_its_worlds(&original.id)?;
         let last_game = self.last_game_opened(&original.id).await;
-        self.ensure_instance_stopped(&original.id).await?;
+        let last_games = self.last_games_in_worlds(&original.id).await;
+        self.ensure_own_worlds_free(&original.id).await?;
         let name = match name.map(str::trim) {
             Some("") => return Err(Error::InvalidInput("the name cannot be empty".into())),
             Some(n) => n.to_owned(),
@@ -915,7 +918,14 @@ impl Core {
             Ok(()) if self.last_game_opened(&original.id).await != last_game => {
                 Err(Error::InstanceRunning(original.id.clone()))
             }
-            Ok(()) => self.ensure_instance_stopped(&original.id).await,
+            Ok(()) if has_its_worlds => {
+                self.ensure_not_played_since(&original.id, &last_games)
+                    .await
+            }
+            e => e,
+        };
+        let copiada = match copiada {
+            Ok(()) => self.ensure_own_worlds_free(&original.id).await,
             e => e,
         };
         let copia = Instance {
@@ -1046,7 +1056,7 @@ impl Core {
         // From here on, the real folder id: `id` may come with other case (Windows, macOS) and
         // would not match the one of the watched game.
         let id = instance.id.as_str();
-        self.ensure_deletable(id).await?;
+        self.ensure_own_worlds_free(id).await?;
         let from = self.instance_dir(id)?;
         // A link in the trash cannot be recovered (relative, it is not even listed; absolute, it
         // fails on restore): it is rejected before touching anything. The original is not touched.
@@ -1137,16 +1147,20 @@ impl Core {
         })
     }
 
-    /// Its game is closed, and so are those of the instances that play its worlds by a link. If the
-    /// link is this one's, the worlds stay where they are.
-    async fn ensure_deletable(&self, id: &str) -> Result<()> {
+    /// Its `saves/` is inside the instance, and not in another place by a link.
+    fn has_its_worlds(&self, id: &str) -> Result<bool> {
         let real = |path: PathBuf| std::fs::canonicalize(path).ok();
         let dir = real(self.instance_dir(id)?);
         let saves = real(self.instance_game_dir(id)?.join("saves"));
-        if dir
+        Ok(dir
             .zip(saves)
-            .is_some_and(|(dir, saves)| saves.starts_with(dir))
-        {
+            .is_some_and(|(dir, saves)| saves.starts_with(dir)))
+    }
+
+    /// Its game is closed, and so are those of the instances that play its worlds by a link. If the
+    /// link is this one's, the worlds stay where they are.
+    async fn ensure_own_worlds_free(&self, id: &str) -> Result<()> {
+        if self.has_its_worlds(id)? {
             self.ensure_worlds_free(id).await
         } else {
             self.ensure_instance_stopped(id).await
@@ -1161,7 +1175,7 @@ impl Core {
         // No backup is made or restored meanwhile: the copy would not have it.
         let _backup = self.copy_turn(id).await?;
         let last_games = self.last_games_in_worlds(id).await;
-        self.ensure_deletable(id).await?;
+        self.ensure_own_worlds_free(id).await?;
         let trash = self.paths().trash_dir();
         let staged = self.staging_dir_in(&trash).await?;
         let copy = staged.join("instance");
@@ -1183,7 +1197,7 @@ impl Core {
             // may have been saving the worlds.
             self.get_instance(id).await?;
             self.ensure_not_played_since(id, &last_games).await?;
-            self.ensure_deletable(id).await?;
+            self.ensure_own_worlds_free(id).await?;
             blocking(move || {
                 // What was saved in it during the copy.
                 let json = from.join("instance.json");
@@ -4391,6 +4405,74 @@ mod tests {
             let left = std::fs::read_dir(core.paths().instances_dir()).unwrap();
             assert_eq!(left.count(), 1);
         }
+    }
+
+    /// The worlds of an instance are not copied while another one plays them, by a link: neither if
+    /// its game was open before nor if it opens meanwhile, even if it has already ended. The one
+    /// that only has the link has no worlds to copy, and it is duplicated.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn duplicating_the_owner_of_shared_worlds_looks_at_the_other_game() {
+        let mut wrong = Vec::new();
+        for duplicated in ["owner", "other"] {
+            for game in ["open before", "opens meanwhile", "opens and closes"] {
+                let dir = tempfile::tempdir().unwrap();
+                let core = core(dir.path()).await;
+                nueva(&core, "Owner").await;
+                nueva(&core, "Other").await;
+                let saves = core.instance_game_dir("owner").unwrap().join("saves");
+                let link = core.instance_game_dir("other").unwrap().join("saves");
+                std::fs::create_dir_all(saves.join("m")).unwrap();
+                std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+                std::os::unix::fs::symlink(&saves, &link).unwrap();
+                let playing = if duplicated == "owner" {
+                    "other"
+                } else {
+                    "owner"
+                };
+
+                if game == "open before" {
+                    partida_en_marcha(&core, playing);
+                }
+                let (copied, go_on) =
+                    crate::sessions::tests::pause_at(&core.instance_dir(duplicated).unwrap());
+                let copying = tokio::spawn({
+                    let core = core.clone();
+                    async move { core.duplicate_instance(duplicated, None).await }
+                });
+                // It does not get there if it is refused at the start.
+                let copied = tokio::time::timeout(std::time::Duration::from_millis(500), copied);
+                if copied.await.is_ok() {
+                    if game == "opens meanwhile" {
+                        partida_en_marcha(&core, playing);
+                    } else if game == "opens and closes" {
+                        let record = crate::sessions::LaunchRecord {
+                            started_at: now_secs(),
+                            pid: None,
+                            running: false,
+                            ended_at: Some(now_secs()),
+                            stop_requested: false,
+                            ending: None,
+                        };
+                        core.write_launch_record(playing, &record).await.unwrap();
+                    }
+                    go_on.send(()).unwrap();
+                }
+                let copy = copying.await.unwrap().map(|i| i.id);
+                let refused = matches!(&copy, Err(Error::InstanceRunning(id)) if id == playing);
+                // Nothing is left of a copy that is refused.
+                let folders = std::fs::read_dir(core.paths().instances_dir()).unwrap();
+                let right = if duplicated == "owner" {
+                    refused && folders.count() == 2
+                } else {
+                    copy.is_ok()
+                };
+                if !right {
+                    wrong.push(format!("{duplicated}, {game}: {copy:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     /// While a backup of the instance is being restored, duplicating it waits: the copy has the
