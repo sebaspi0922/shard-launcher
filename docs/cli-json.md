@@ -194,6 +194,9 @@ on Windows and macOS they would be the same folder. When importing (Prism or
 one is left out. If two like that are already on disk (copied by hand),
 `instance list` lists them and warns in `warnings`.
 
+An instance whose `instance.json` cannot be read (cut by a full disk, edited by
+hand) is not in `instance list`; `warnings` says which file and why.
+
 ## Warnings
 
 What does not prevent finishing (a version that could not be checked, a file

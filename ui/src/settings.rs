@@ -469,6 +469,7 @@ impl Settings {
         self.actions.load(req);
         self.actions.load_autostart();
         self.rescan_java();
+        crate::curseforge::recheck();
         self.refresh_prefs();
     }
 

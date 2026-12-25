@@ -60,6 +60,10 @@ impl AccountActions for CoreAccounts {
         });
     }
 
+    fn panel_opened(&self) {
+        self.load();
+    }
+
     fn set_active(&self, id: &str) {
         let (core, lang, id) = (self.backend.core.clone(), self.lang.clone(), id.to_owned());
         self.backend.rt.spawn(async move {

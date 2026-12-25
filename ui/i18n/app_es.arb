@@ -236,6 +236,17 @@
     }
   },
   "launchFailed": "No se pudo iniciar",
+  "launchFailedWhy": "No se pudo iniciar «{name}». {reason}",
+  "@launchFailedWhy": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
   "launchCrashed": "El juego se cerró con un error",
   "launchExitCode": "El juego terminó con el código {code}.",
   "@launchExitCode": {
@@ -444,6 +455,7 @@
   "friendsMore": "Más opciones de e4mc",
   "friendsTurnOff": "Desactivar e4mc",
   "friendsTurnedOff": "e4mc desactivado",
+  "friendsTurnedOffOpen": "e4mc no se cargará la próxima vez que juegues. Para dejar de compartir ahora, cierra el mundo.",
   "friendsAbout": "Qué es e4mc",
   "friendsConfirmTitle": "Antes de instalar e4mc",
   "friendsPrivacy": "Mientras el mundo esté abierto a LAN, el tráfico del juego suele pasar por un servidor de e4mc, que lleva una sola persona. No tiene política de privacidad publicada. Si tú y tu amigo tienen una versión reciente de e4mc, la conexión puede ser directa y cada uno podría ver la IP del otro. Con e4mc instalado, cada vez que abras a LAN el mundo queda accesible desde internet.",
@@ -1436,6 +1448,7 @@
   "fixDisableModDone": "Se desactivó {value}. Puedes activarlo de nuevo en la pestaña Contenido de la instancia.",
   "fixSetMemory": "Asignar {value} MB de memoria",
   "fixSetMemoryDone": "Se asignaron {value} MB a esta instancia.",
+  "fixSetMemoryArgs": "Se quitó {value} de sus argumentos JVM porque lo impedía.",
   "fixInstallJava": "Instalar Java {value}",
   "fixInstallJavaDone": "Java {value} ya está disponible.",
   "fixRemoveJvmArg": "Quitar el argumento JVM {value}",

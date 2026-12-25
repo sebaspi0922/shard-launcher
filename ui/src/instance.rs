@@ -10,6 +10,7 @@
 //! results with [`post`].
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -101,6 +102,9 @@ pub struct InstanceDetail {
     /// BedrockOnLinux's `login` is running. It is the engine's, not the instance's: it is
     /// not reset when another instance opens, so a second one cannot start.
     xbox_signing_in: Cell<bool>,
+    /// Instances whose loader is being updated: it is not requested twice, whatever is read from
+    /// disk meanwhile.
+    updating_loader: RefCell<HashSet<String>>,
 }
 
 impl InstanceDetail {
@@ -120,6 +124,7 @@ impl InstanceDetail {
             art_timer: slint::Timer::default(),
             listeners: RefCell::default(),
             xbox_signing_in: Cell::new(false),
+            updating_loader: RefCell::default(),
         });
         DETAIL.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<InstanceState>();
@@ -313,6 +318,7 @@ impl InstanceDetail {
 
     /// Resultado de [`InstanceActions::load`].
     pub fn loaded(&self, id: &str, result: Result<Detail, Failure>) {
+        self.forget_if_gone(id, &result);
         if self.id().as_deref() != Some(id) {
             return;
         }
@@ -350,6 +356,7 @@ impl InstanceDetail {
     /// «Actualizar loader» ("Update loader") appears in the menu.
     pub fn loader_checked(&self, id: &str, to: &str) {
         if self.id().as_deref() == Some(id)
+            && !self.updating_loader.borrow().contains(id)
             && let Some(ui) = self.ui.upgrade()
         {
             ui.global::<InstanceState>().set_loader_update(to.into());
@@ -361,6 +368,10 @@ impl InstanceDetail {
     fn update_loader(&self) {
         let Some(d) = self.detail() else { return };
         let Some(ui) = self.ui.upgrade() else { return };
+        let id = d.instance.id.clone();
+        if !self.updating_loader.borrow_mut().insert(id) {
+            return;
+        }
         let lang = self.lang();
         let game = &d.instance.game;
         let mut old = version_line(&lang, &game.mc, game.loader.as_str());
@@ -368,13 +379,14 @@ impl InstanceDetail {
             old = format!("{old} {v}");
         }
         let label = fill(&i18n::text(&lang, "changeVersionBackupLabel"), &old);
-        // Out of the menu while it updates: it is not requested twice.
+        // Out of the menu while it updates.
         ui.global::<InstanceState>().set_loader_update("".into());
         self.actions.update_loader(&d.instance.id, &label);
     }
 
     /// Result of [`InstanceActions::update_loader`]: the new version or the failure.
     pub fn loader_updated(&self, id: &str, result: Result<String, Failure>) {
+        self.updating_loader.borrow_mut().remove(id);
         match result {
             Ok(to) => {
                 let msg = fill(&i18n::text(&self.lang(), "instanceLoaderUpdated"), &to);
@@ -477,16 +489,28 @@ impl InstanceDetail {
         true
     }
 
+    /// The id of a deleted instance is free: nothing of it is left for the next one.
+    fn forget(&self, id: &str) {
+        crate::content::with(|c| c.instance_deleted(id));
+        crate::console::with(|c| c.instance_deleted(id));
+        self.ctl.instance_deleted(id);
+    }
+
+    fn forget_if_gone<T>(&self, id: &str, result: &Result<T, Failure>) {
+        if matches!(result, Err(f) if f.kind == "instance_not_found") {
+            self.forget(id);
+        }
+    }
+
     /// Resultado de [`InstanceActions::delete`]: aviso y vuelta a la lista.
     pub fn deleted(&self, id: &str, name: &str, result: Result<(), Failure>) {
-        let lang = self.lang();
+        // Also if it was already gone (deleted from outside).
+        self.forget_if_gone(id, &result);
         match result {
             Ok(()) => {
-                let msg = i18n::text(&lang, "instanceDeleted").replace("{name}", name);
+                self.forget(id);
+                let msg = i18n::text(&self.lang(), "instanceDeleted").replace("{name}", name);
                 self.ctl.toast(&msg, false);
-                crate::content::with(|c| c.instance_deleted(id));
-                crate::console::with(|c| c.instance_deleted(id));
-                self.ctl.instance_deleted(id);
                 if self.id().as_deref() == Some(id) {
                     self.close();
                 }
@@ -607,8 +631,13 @@ impl InstanceActions for CoreInstance {
                 }
                 .await;
             let ok = r.is_ok();
+            let gone = matches!(r, Err(lcore::Error::InstanceNotFound(_)));
             let id2 = id.clone();
             post(move |d| d.loaded(&id2, r.map_err(|e| Failure::new(&d.lang(), &e))));
+            if gone {
+                // Deleted from outside: without its card, the page says that it no longer exists.
+                crate::create_instance::reload_instances(&core).await;
+            }
             if !ok {
                 return;
             }
@@ -643,6 +672,9 @@ impl InstanceActions for CoreInstance {
                 tokio::task::spawn_blocking(move || {
                     crate::screenshots::ThumbCache::forget_instance(&paths, &id)
                 });
+            }
+            // Also if it was already gone (deleted from outside): its card goes away.
+            if matches!(r, Ok(()) | Err(lcore::Error::InstanceNotFound(_))) {
                 b.load();
             }
             post(move |d| d.deleted(&id, &name, r.map_err(|e| Failure::new(&d.lang(), &e))));

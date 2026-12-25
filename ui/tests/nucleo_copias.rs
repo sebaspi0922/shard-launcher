@@ -20,7 +20,7 @@ use shard_ui::backups::{Backups, CoreBackups};
 use shard_ui::controller::Controller;
 use shard_ui::instance::{CoreInstance, InstanceDetail};
 use shard_ui::instances::Record;
-use shard_ui::{BackupsState, InstanceTab, MainWindow, Route, SelectMenu};
+use shard_ui::{BackupsState, InstanceState, InstanceTab, MainWindow, Route, SelectMenu};
 use slint::{ComponentHandle, Model};
 
 const ID: &str = "prueba";
@@ -341,6 +341,14 @@ fn copias_con_el_nucleo_real() {
         "{list:?}"
     );
 
+    opening_backups_shows_the_settings_on_disk(&ui, &detail, &core, &rt);
+    the_open_tab_shows_the_automatic_backup_just_made(&ui, &backend);
+    // The test above turned them off.
+    let auto = BackupSettings {
+        auto: true,
+        ..Default::default()
+    };
+    rt.block_on(core.update_backup_settings(ID, auto)).unwrap();
     shard_ui::backend::install(ctl.clone());
     a_failed_automatic_backup_is_said(&ui, &backend);
     let other = Instance {
@@ -387,5 +395,63 @@ fn all_the_failed_automatic_backups_are_said(ui: &MainWindow, backend: &Backend)
     wait("the notice with both names", move || {
         let said = w.unwrap().get_toast_message();
         said.contains("Prueba") && said.contains("otra")
+    });
+}
+
+/// The automatic backups run while the app is open: the one they make shows in the open tab.
+fn the_open_tab_shows_the_automatic_backup_just_made(ui: &MainWindow, backend: &Backend) {
+    let before = ui.global::<BackupsState>().get_items().row_count();
+    backend.pump_events();
+    let automatic = lcore::backup::BackupRequest {
+        automatic: true,
+        ..Default::default()
+    };
+    backend
+        .rt
+        .block_on(backend.core.create_backup(ID, automatic))
+        .unwrap();
+    wait_items(ui, before + 1);
+}
+
+/// The CLI changes the automatic backups while another tab is open: opening Backups shows them as
+/// they are on disk.
+fn opening_backups_shows_the_settings_on_disk(
+    ui: &MainWindow,
+    detail: &InstanceDetail,
+    core: &Core,
+    rt: &tokio::runtime::Runtime,
+) {
+    // Another entry to the instance, as from the list, and Backups not seen yet.
+    detail.close();
+    detail.open(ID, Some(InstanceTab::Logs));
+    let w = ui.as_weak();
+    wait("the instance", move || {
+        !w.unwrap().global::<InstanceState>().get_id().is_empty()
+    });
+    detail.select_tab(InstanceTab::Backups);
+    let w = ui.as_weak();
+    wait("the settings", move || {
+        let ui = w.unwrap();
+        let st = ui.global::<BackupsState>();
+        !st.get_loading() && st.get_settings_ready() && st.get_keep() == 1
+    });
+    detail.select_tab(InstanceTab::Logs);
+
+    rt.block_on(core.update_backup_settings(
+        ID,
+        BackupSettings {
+            auto: false,
+            interval_hours: Some(6),
+            max_count: Some(12),
+            extra: Default::default(),
+        },
+    ))
+    .unwrap();
+    detail.select_tab(InstanceTab::Backups);
+    let w = ui.as_weak();
+    wait("Backups shows what is on disk", move || {
+        let ui = w.unwrap();
+        let st = ui.global::<BackupsState>();
+        !st.get_auto() && st.get_interval() == 6 && st.get_keep() == 12
     });
 }

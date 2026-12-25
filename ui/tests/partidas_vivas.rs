@@ -13,8 +13,9 @@
 mod comun;
 use comun::wait_hasta;
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::process::Stdio;
+use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -23,7 +24,10 @@ use lcore::{Core, Options};
 use shard_ui::MainWindow;
 use shard_ui::backend::{self, Backend, CoreActions};
 use shard_ui::controller::Controller;
+use shard_ui::friends::{CoreFriends, Friends, FriendsActions};
+use shard_ui::instance::{CoreInstance, InstanceDetail};
 use shard_ui::instances::Phase;
+use shard_ui::{FriendsState, InstanceTab};
 use slint::ComponentHandle;
 
 /// Runs the event loop until `cond` holds (30 s at most).
@@ -96,6 +100,38 @@ fn abrir_juego_ajeno(rt: &tokio::runtime::Runtime, core: &Core, id: &str, hace: 
         "el juego ajeno está vivo y su registro lo dice"
     );
     juego
+}
+
+/// The Friends tab of a game of another process keeps the link while its world is open, also when
+/// the line that brought it is too far back to be read, and loses it when the world closes.
+fn the_link_survives_a_long_log(ui: &MainWindow, ctl: &Rc<Controller>, core: &Core, id: &str) {
+    // A runtime of its own: without tasks, every read of the log has answered.
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let b = Backend::new(core.clone(), rt.handle().clone());
+    let detail = InstanceDetail::new(ui, ctl.clone(), Box::new(CoreInstance(b.clone())));
+    let friends = Friends::new(ui, &detail, Box::new(CoreFriends(b.clone())));
+    let log = core.instance_game_dir(id).unwrap().join("logs/latest.log");
+    let domain_after = |lines: &str| {
+        let mut f = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+        f.write_all(lines.as_bytes()).unwrap();
+        CoreFriends(b.clone()).read_link(id, friends.epoch(id));
+        let m = rt.metrics();
+        wait("the log read", move || m.num_alive_tasks() == 0);
+        wait("its answer on screen", || true);
+        ui.global::<FriendsState>().get_domain()
+    };
+    detail.open(id, Some(InstanceTab::Friends));
+    let link = "[12:00:00] [Netty Server IO #3/INFO]: Domain assigned: brave-otter.eu.e4mc.link\n";
+    assert_eq!(domain_after(link), "brave-otter.eu.e4mc.link");
+    let noise = "[12:00:01] [Render thread/INFO]: an ordinary line of a noisy mod\n".repeat(80_000);
+    assert_eq!(domain_after(&noise), "brave-otter.eu.e4mc.link");
+    let end = "[12:00:02] [Server thread/INFO]: Stopping server\n";
+    assert_eq!(domain_after(end), "");
+    assert_eq!(domain_after(link), "brave-otter.eu.e4mc.link");
+    // A short log that says nothing is a new one.
+    std::fs::write(&log, "").unwrap();
+    assert_eq!(domain_after("[12:00:03] [main/INFO]: ready\n"), "");
+    detail.close();
 }
 
 #[test]
@@ -182,6 +218,7 @@ fn la_ui_refleja_las_partidas_de_otros_procesos() {
     let (f, b2) = (fase.clone(), b.clone());
     wait("B en juego tras --detach", move || f(&b2) == Phase::Running);
     assert_eq!(fase(&a), Phase::Idle);
+    the_link_survives_a_long_log(&ui, &ctl, &core, &b);
     drop(juego_b);
     let (f, b2) = (fase.clone(), b.clone());
     wait("B inactiva al cerrarse", move || f(&b2) == Phase::Idle);

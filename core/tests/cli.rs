@@ -134,6 +134,25 @@ fn una_importacion_a_medias_dice_lo_que_entro() {
     assert!(data.join("instances/uno/instance.json").is_file());
 }
 
+/// `instance list` skips an instance whose `instance.json` cannot be read, and says so in
+/// `warnings` (`docs/cli-json.md`, "Warnings").
+#[test]
+fn the_list_warns_about_a_damaged_instance() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    assert!(instancia_a_mano(data, "buena"));
+    write(data.join("instances/rota/instance.json"), r#"{"id": "ro"#);
+    // A loose file is no instance: nothing to warn about.
+    write(data.join("instances/.DS_Store"), "x");
+    let l = shard(data, &["instance", "list"]);
+    assert_eq!(l.code, 0, "{}", l.stderr);
+    assert_eq!(l.json.as_array().unwrap().len(), 1);
+    let v: Value = serde_json::from_str(l.stderr.trim()).unwrap_or_default();
+    let warnings = v["warnings"].as_array().cloned().unwrap_or_default();
+    assert_eq!(warnings.len(), 1, "{:?}", l.stderr);
+    assert!(warnings[0].as_str().unwrap().contains("rota"), "{v}");
+}
+
 #[test]
 fn nombres_repetidos_dan_ambigua_y_codigos_por_clase() {
     let dir = tempfile::tempdir().unwrap();
@@ -2119,6 +2138,33 @@ fn set_curseforge_key_asks_for_the_key_in_a_terminal() {
     let piped = run(Stdio::null()).wait_with_output().unwrap();
     let piped = String::from_utf8_lossy(&piped.stderr);
     assert!(!piped.contains("Paste"), "{piped}");
+}
+
+/// The memory fix takes out arguments that the player wrote: `--auto` says it, like `--fix`.
+#[test]
+fn doctor_auto_says_what_each_fix_did() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let created = shard(data, &["instance", "create", "Humo", "--mc", "1.21.1"]);
+    assert_eq!(created.code, 0, "{}", created.stderr);
+    let args = ["instance", "set", "humo", "jvm-args", "-Xmx512M"];
+    let set = shard(data, &args);
+    assert_eq!(set.code, 0, "{}", set.stderr);
+    let logs = data.join("instances/humo/game/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let oom = "java.lang.OutOfMemoryError: Java heap space";
+    std::fs::write(logs.join("latest.log"), oom).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_shard"))
+        .arg("--data-dir")
+        .arg(data)
+        .args(["--offline", "doctor", "humo", "--auto"])
+        .env_remove("SHARD_DATA_DIR")
+        .env("RUST_LOG", "off")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("[DONE]"), "{said}");
+    assert!(said.contains("Removed -Xmx512M"), "{said}");
 }
 
 /// With an active copy and a disabled one of the same name, `remove x.disabled` deletes the

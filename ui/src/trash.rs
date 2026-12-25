@@ -251,6 +251,10 @@ impl Trash {
             }
             Err(f) => {
                 self.shell.toast(&f.message, true);
+                // It may no longer be there: recovered or deleted from outside.
+                if self.is_open() {
+                    self.request_list();
+                }
                 self.refresh();
             }
         }

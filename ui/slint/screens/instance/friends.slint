@@ -211,7 +211,23 @@ export component FriendsLayer inherits Rectangle {
                 activated => { FriendsState.menu-open = false; FriendsState.about(); }
             }
         }
-        if !FriendsState.enabled: MenuPanel {
+        // Turned off with the world open: the address still takes a friend there.
+        if !FriendsState.enabled && FriendsState.view == FriendsView.link: MenuPanel {
+            x: FriendsState.menu-x;
+            y: FriendsState.menu-y + 4px;
+            accessible-id: "friends-menu";
+            MenuEntry {
+                icon: Icons.content-copy;
+                text: @tr("friendsCopyAddress");
+                activated => { FriendsState.menu-open = false; FriendsState.copy-address(); }
+            }
+            MenuEntry {
+                icon: Icons.open-in-new;
+                text: @tr("friendsAbout");
+                activated => { FriendsState.menu-open = false; FriendsState.about(); }
+            }
+        }
+        if !FriendsState.enabled && FriendsState.view != FriendsView.link: MenuPanel {
             x: FriendsState.menu-x;
             y: FriendsState.menu-y + 4px;
             accessible-id: "friends-menu";

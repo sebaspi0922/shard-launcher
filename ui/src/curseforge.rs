@@ -34,6 +34,11 @@ pub fn post(f: impl FnOnce(&Keys) + Send + 'static) {
     crate::slot::post_to(&KEYS, move |x| f(x));
 }
 
+/// Asks again whether there is a key: `shard` may have saved or removed it with the window open.
+pub fn recheck() {
+    crate::slot::with_slot(&KEYS, |k| k.actions.check());
+}
+
 type Listener = Box<dyn Fn(bool)>;
 
 pub struct Keys {
@@ -188,10 +193,11 @@ impl KeyActions for CoreKeys {
         self.backend.rt.spawn(async move {
             match core.has_curseforge_key().await {
                 Ok(has) => post(move |k| k.state(has)),
-                // Without a readable keyring it is treated as no key (Flutter: `?? false`).
+                // Without a readable keyring it is treated as no key (Flutter: `?? false`), unless
+                // the answer was already known.
                 Err(e) => {
                     tracing::warn!(error = %e, "no se pudo saber si hay clave de CurseForge");
-                    post(|k| k.state(false));
+                    post(|k| k.state(k.has_key().unwrap_or(false)));
                 }
             }
         });

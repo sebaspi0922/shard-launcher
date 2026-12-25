@@ -107,6 +107,9 @@ impl Login {
 pub trait AccountActions {
     /// Lista de cuentas → [`Accounts::set_accounts`].
     fn load(&self);
+    /// The panel opened: `shard account use` or an agent may have changed the accounts →
+    /// [`Accounts::set_accounts`]. Without a core nobody else changes them.
+    fn panel_opened(&self) {}
     /// → [`Accounts::activated`].
     fn set_active(&self, id: &str);
     /// → [`Accounts::removed`].
@@ -193,6 +196,7 @@ impl Accounts {
                 }
             }
         };
+        st.on_shown(with(Box::new(|a| a.actions.panel_opened())));
         st.on_add_microsoft(with(Box::new(|a| a.start_login())));
         st.on_login_retry(with(Box::new(|a| a.start_login())));
         st.on_login_cancel(with(Box::new(|a| a.cancel_login())));

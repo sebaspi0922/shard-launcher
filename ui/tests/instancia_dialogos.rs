@@ -531,12 +531,23 @@ fn actualizar_loader_desde_el_menu() {
         "mientras se actualiza no se pide otra vez"
     );
     st.set_menu_open(false);
+    // Opening Settings meanwhile reads the instance again, which still has the old loader.
+    a.detail.loader_checked("survival-amigos", "0.17.0");
+    click(&by_label(&a.ui, "Más opciones"));
+    assert!(
+        !hay(&a.ui, "Actualizar loader a 0.17.0"),
+        "it can be asked for twice after opening Settings"
+    );
+    st.set_menu_open(false);
 
     // It fails (e.g. with the game open): the reason is reported.
     a.detail.loader_updated("survival-amigos", Err(failure()));
     settle();
     assert_eq!(toast(&a.ui), "Sin conexión");
     assert!(a.ui.get_toast_error());
+    // From then on it can be offered again.
+    a.detail.loader_checked("survival-amigos", "0.17.0");
+    assert_eq!(st.get_loader_update(), "0.17.0");
 
     // It works: notice, and the detail is reloaded.
     a.detail
@@ -672,6 +683,19 @@ fn papelera_recuperar_borrar_y_vaciar() {
     let _ = &a.ctl;
 }
 
+/// Recovering fails if the instance is no longer in the trash (the CLI took it out): the list is
+/// read again, as after a failed «Borrar para siempre».
+fn a_failed_restore_reads_the_trash_again() {
+    let a = app("es");
+    a.trash.open();
+    a.trash.listed(Ok(fixtures::trash::sample_trash()));
+    settle();
+    click(&by_id(&a.ui, "outlined")[0]);
+    a.rec.take();
+    a.trash.restored(Err(failure()));
+    assert_eq!(a.rec.take(), ["trash"]);
+}
+
 /// The trash says of each edition the same as the other lists, and the confirmation does not
 /// promise to delete the worlds of Bedrock, which are not in the trash.
 fn papelera_de_las_tres_ediciones() {
@@ -788,5 +812,6 @@ fn dialogos_de_instancias() {
     cambiar_version_con_y_sin_copia();
     actualizar_loader_desde_el_menu();
     papelera_recuperar_borrar_y_vaciar();
+    a_failed_restore_reads_the_trash_again();
     papelera_de_las_tres_ediciones();
 }

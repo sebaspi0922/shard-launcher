@@ -518,7 +518,11 @@ impl Worlds {
                 self.refresh(true);
                 self.discard_read_under_way(instance);
             }
-            Err(f) => self.detail.controller().toast(&f.message, true),
+            Err(f) => {
+                self.detail.controller().toast(&f.message, true);
+                // Its folder may be gone (deleted in the file manager).
+                self.load();
+            }
         }
     }
 

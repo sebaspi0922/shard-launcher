@@ -201,6 +201,21 @@ fn fijar_y_etiquetar_con_respuestas_cruzadas() {
     assert!(a.item(0).pinned);
 }
 
+/// The scheduler or the CLI deleted a backup that the open tab still shows: a change to it fails,
+/// and the list is read again.
+fn a_change_to_a_backup_that_is_gone_reads_the_list_again() {
+    let a = app("es");
+    // What the core answers about a backup that does not exist.
+    let gone = || Failure {
+        kind: "invalid_input".into(),
+        ..failure("Hay un dato que no es válido")
+    };
+    a.b.updated(ID, Err(gone()));
+    assert_eq!(a.rec.take(), [format!("backups {ID}")], "pin or label");
+    a.b.deleted(ID, Err(gone()));
+    assert_eq!(a.rec.take(), [format!("backups {ID}")], "delete");
+}
+
 fn crear_con_etiqueta_fijada_y_progreso() {
     let a = app("es");
     let st = a.st();
@@ -660,6 +675,7 @@ fn pestana_copias() {
     lista_resumen_y_ajustes();
     fijar_y_desfijar();
     fijar_y_etiquetar_con_respuestas_cruzadas();
+    a_change_to_a_backup_that_is_gone_reads_the_list_again();
     crear_con_etiqueta_fijada_y_progreso();
     restaurar_avisa_solo_sin_copia_previa();
     restaurar_solo_mundos_con_copia_previa();
