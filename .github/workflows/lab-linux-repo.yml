@@ -1,0 +1,165 @@
+name: Lab linux repo
+on:
+  push:
+    branches: ["lab/linux-repo-*"]
+permissions:
+  contents: read
+  actions: read
+env:
+  OLD: 0.2.1
+  NEW: 0.2.2
+jobs:
+  packages:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix: { kind: [deb, rpm] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: "plain-*", path: dist, merge-multiple: true, run-id: "51727431874", github-token: "${{ github.token }}" }
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth rpm imagemagick curl
+      - run: SMOKE_SHOTS=shots SMOKE_OLD="dist/Shard-$OLD-linux-x86_64.${{ matrix.kind }}" bash tools/release/smoke-package.sh "dist/Shard-$NEW-linux-x86_64.${{ matrix.kind }}"
+      - name: Without the old one, as in release.yml
+        run: bash tools/release/smoke-package.sh "dist/Shard-$NEW-linux-x86_64.${{ matrix.kind }}" ${{ matrix.kind == 'deb' && 'debian:13' || 'fedora:45' }}
+      - name: CLI and notice of the .rpm
+        if: matrix.kind == 'rpm'
+        run: |
+          export SHARD_VERSION=$NEW
+          docker run --rm -e SHARD_VERSION -e APPIMAGE=/tmp/Other.AppImage -v "$PWD:/shard:ro" fedora:45 bash -ec '
+            dnf -y -q install jq python3 xorg-x11-server-Xvfb "/shard/dist/Shard-$SHARD_VERSION-linux-x86_64.rpm"
+            bash /shard/tools/release/smoke-cli.sh /usr/bin/shard linux-x86_64-rpm
+            xvfb-run -a bash /shard/tools/release/smoke-update-notice.sh /usr/bin/shard-ui linux-x86_64-rpm'
+      - name: rpmlint
+        if: matrix.kind == 'rpm'
+        run: docker run --rm -v "$PWD/dist:/dist:ro" fedora:45 bash -c "dnf -y -q install rpmlint > /dev/null 2>&1; rpmlint /dist/Shard-$NEW-linux-x86_64.rpm; rpm -qp --requires /dist/Shard-$NEW-linux-x86_64.rpm" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "shots-package-${{ matrix.kind }}", path: shots, if-no-files-found: ignore }
+  repo:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: art, pattern: "*-0.2.*", run-id: "51727431874", github-token: "${{ github.token }}" }
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends createrepo-c dpkg-dev minisign rpm
+      - name: Repositories with a key that dies with this job
+        run: |
+          set -x
+          export GNUPGHOME=$(mktemp -d) SHARD_REPO_KEY=$PWD/key.asc
+          gpg --batch --quiet --passphrase '' --quick-generate-key 'Lab key <lab@example.invalid>' rsa4096 sign never
+          gpg --armor --export > key.asc
+          mkdir -p out/plain-before out/plain-after out/adds-before out/adds-after p
+          cp art/plain-$OLD/* p/; bash tools/release/linux-repo.sh p out/site-plain-before
+          cp art/plain-$NEW/* p/; bash tools/release/linux-repo.sh p out/site-plain-after
+          # Same input, same bytes.
+          export SOURCE_DATE_EPOCH=$(date +%s)
+          bash tools/release/linux-repo.sh p r1 > /dev/null; sleep 2; bash tools/release/linux-repo.sh p r2 > /dev/null
+          diff -r r1 r2 && echo REPRODUCIBLE
+          unset SOURCE_DATE_EPOCH
+          # Packages that add the repository.
+          for v in $OLD $NEW; do
+            rm -rf target; tar -xf art/bins-$v/bins.tar
+            SHARD_ADD_REPO=on SHARD_VERSION=$v bash tools/release/deb.sh
+            SHARD_ADD_REPO=on SHARD_VERSION=$v bash tools/release/rpm.sh
+          done
+          mkdir q out/adds; cp dist/*-$OLD-* q/; cp dist/*-$OLD-* out/adds/; bash tools/release/linux-repo.sh q out/site-adds-before
+          cp dist/*-$NEW-* q/; bash tools/release/linux-repo.sh q out/site-adds-after
+          dpkg-deb -c dist/*-$NEW-*.deb | grep etc; rpm -qpl dist/*-$NEW-*.rpm | grep etc
+          # Without the public key, the packages are made anyway.
+          SHARD_REPO_KEY=/nowhere SHARD_ADD_REPO=on SHARD_VERSION=$NEW bash tools/release/deb.sh | grep warning
+          ! dpkg-deb -c dist/*-$NEW-*.deb | grep etc/
+          # An .rpm that someone else signed, in an index signed with the good key.
+          export GOOD=$GNUPGHOME; mkdir -m 700 bad
+          GNUPGHOME=$PWD/bad gpg --batch --quiet --passphrase '' --quick-generate-key 'Someone else <else@example.invalid>' rsa3072 sign never
+          for how in other none; do
+            cp -r out/site-plain-after out/site-rpm-$how
+            d=out/site-rpm-$how/rpm/stable; f=$d/shard-launcher-$NEW-1.x86_64.rpm
+            rpmsign --delsign $f
+            [ $how = none ] || GNUPGHOME=$PWD/bad rpmsign --define '_gpg_name Someone else' --addsign $f
+            rm -r $d/repodata; createrepo_c -q $d; gpg --batch --armor --detach-sign $d/repodata/repomd.xml
+          done
+          rm -rf "$GNUPGHOME" bad
+      - uses: actions/upload-artifact@v4
+        with: { name: sites, path: out }
+  test:
+    needs: repo
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:13", "ubuntu:24.04", "ubuntu:26.04", "fedora:44", "fedora:45"]
+        how: [plain, adds, flow]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: sites, path: out }
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb imagemagick
+      - run: |
+          # As linux-repo.yml does, with packages that set up the repository.
+          if [ ${{ matrix.how }} = flow ]; then exec bash tools/release/smoke-linux-repo.sh out/site-adds-after '${{ matrix.image }}'; fi
+          export SMOKE_SHOTS=shots SMOKE_BEFORE=out/site-${{ matrix.how }}-before
+          [ ${{ matrix.how }} = plain ] || export SMOKE_ADDS=out/adds
+          bash tools/release/smoke-linux-repo.sh out/site-${{ matrix.how }}-after '${{ matrix.image }}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "shots-${{ matrix.how }}-${{ strategy.job-index }}", path: shots, if-no-files-found: ignore }
+  one:
+    name: Only one version, as the first time
+    needs: repo
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: sites, path: out }
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb
+      - run: bash tools/release/smoke-linux-repo.sh out/site-plain-before debian:13 fedora:45
+      - name: The previous version from the same repository
+        run: bash tools/release/smoke-linux-repo.sh out/site-plain-after ubuntu:26.04 fedora:45
+  signer:
+    name: An .rpm without a signature or with another one, in a good index
+    needs: repo
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: sites, path: out }
+      - run: |
+          for f in 44 45; do for how in other none good; do
+            site=out/site-rpm-$how; [ $how = good ] && site=out/site-plain-after
+            docker run --rm -v "$PWD/$site:/site:ro" fedora:$f bash -c '
+              cp /site/shard-launcher.asc /etc/pki/rpm-gpg/RPM-GPG-KEY-shard-launcher
+              sed "s|^baseurl=.*|baseurl=file:///site/rpm/stable|" /site/shard-launcher.repo > /etc/yum.repos.d/shard-launcher.repo
+              dnf -y -q --setopt=install_weak_deps=False install shard-launcher; rpm -q shard-launcher' > log 2>&1 || true
+            tail -8 log
+            if grep -q "^shard-launcher-0.2.2" log; then got=yes; else got=no; fi
+            echo "fedora:$f, .rpm $how: installed=$got"
+            [ $how = good ] && want=yes || want=no; [ $got = $want ]
+          done; done
+  rotate:
+    name: Change of key (${{ matrix.image }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:13", "ubuntu:24.04", "ubuntu:26.04", "fedora:44", "fedora:45"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: art, pattern: "bins-*", run-id: "51727431874", github-token: "${{ github.token }}" }
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends createrepo-c dpkg-dev rpm xvfb imagemagick
+      - run: bash lab-rotate.sh art/bins-0.2.1/bins.tar art/bins-0.2.2/bins.tar '${{ matrix.image }}'
+      - name: The version that brings the second key, as linux-repo.yml tests it
+        if: always()
+        run: bash tools/release/smoke-linux-repo.sh rot/s2 '${{ matrix.image }}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "shots-rotate-${{ strategy.job-index }}", path: rot/shots, if-no-files-found: ignore }
