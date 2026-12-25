@@ -1431,3 +1431,38 @@ fn betas_go_before_their_final_version() {
     assert!(!replaces(json!([1, 4, 2])));
     assert!(replaces(json!([1, 4, 3])));
 }
+
+#[test]
+fn files_next_to_the_world_folder_do_not_hide_the_world() {
+    let e = env();
+    let mut files = world_files("MyMap/", "My map");
+    files.push((
+        "MyMap/behavior_packs/bp/manifest.json".into(),
+        manifest(BP, "Embedded", [1, 0, 0], "data", &[]),
+    ));
+    files.push(("README.txt".into(), b"Thanks for playing".to_vec()));
+    let r = import(&e, &e.input("MyMap.zip", &zip_of(&files)), None).unwrap();
+    assert_eq!(kinds(&r), [(ContentType::World, "My map".into())]);
+    let world = e
+        .worlds
+        .join("minecraftWorlds")
+        .join(&r.installed[0].folder);
+    assert!(world.join("db/CURRENT").is_file());
+    // The packs of the world stay in it: they are not for the whole game.
+    assert!(world.join("behavior_packs/bp/manifest.json").is_file());
+    assert!(!e.packs.join("behavior_packs").exists());
+    assert!(!world.join("README.txt").exists());
+
+    // A pack next to the folder is installed as well.
+    let textures = mcpack(RP, "Textures", [1, 0, 0], "resources");
+    files.push(("Textures.mcpack".into(), textures));
+    let r = import(&e, &e.input("MyMap.zip", &zip_of(&files)), None).unwrap();
+    assert_eq!(
+        kinds(&r),
+        [
+            (ContentType::ResourcePack, "Textures".into()),
+            (ContentType::World, "My map".into())
+        ]
+    );
+    assert!(!e.packs.join("behavior_packs").exists());
+}

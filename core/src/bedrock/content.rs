@@ -828,7 +828,8 @@ fn zip_names(path: &Path) -> Result<Vec<String>> {
 }
 
 /// If the zip is a world: `Some("")` with `level.dat` and `db/` at the root, or
-/// `Some("<carpeta>/")` if they are inside a single container folder.
+/// `Some("<carpeta>/")` if they are inside a single container folder. Files next to that folder, like
+/// a readme, do not count.
 fn world_prefix(names: &[String]) -> Option<String> {
     let names: Vec<&str> = names
         .iter()
@@ -845,9 +846,9 @@ fn world_prefix(names: &[String]) -> Option<String> {
     let mut tops = names
         .iter()
         .filter_map(|n| n.split_once('/').map(|(d, _)| d));
-    let first = tops.next()?;
+    let first = single_segment(tops.next()?).ok()?;
     let prefix = format!("{first}/");
-    (names.iter().all(|n| n.starts_with(&prefix)) && is_world(&prefix)).then_some(prefix)
+    (tops.all(|t| t == first) && is_world(&prefix)).then_some(prefix)
 }
 
 fn file_stem(path: &Path) -> String {
@@ -860,7 +861,7 @@ fn import_archive(ctx: &mut Ctx, path: &Path, depth: usize) -> Result<()> {
     let names = zip_names(path)?;
     let stem = file_stem(path);
     match world_prefix(&names) {
-        Some(prefix) => import_world(ctx, path, &prefix, &stem),
+        Some(prefix) => import_world(ctx, path, &prefix, &stem, depth),
         None => import_packs(ctx, path, &stem, depth),
     }
 }
@@ -875,7 +876,7 @@ fn new_world_id(dir: &Path) -> String {
     }
 }
 
-fn import_world(ctx: &mut Ctx, path: &Path, prefix: &str, stem: &str) -> Result<()> {
+fn import_world(ctx: &mut Ctx, path: &Path, prefix: &str, stem: &str, depth: usize) -> Result<()> {
     let root = ctx.dirs.worlds()?;
     std::fs::create_dir_all(&root).map_err(|e| Error::io(&root, e))?;
     let staging = Staging::new(&root)?;
@@ -883,6 +884,15 @@ fn import_world(ctx: &mut Ctx, path: &Path, prefix: &str, stem: &str) -> Result<
     let world = if prefix.is_empty() {
         staging.0.clone()
     } else {
+        // The packs next to the folder of the world are for the whole game.
+        let mut archives = Vec::new();
+        for entry in read_dir_sorted(&staging.0)? {
+            let path = entry.path();
+            if path.is_file() && is_archive(&entry.file_name().to_string_lossy()) {
+                archives.push(path);
+            }
+        }
+        import_nested(ctx, archives, depth)?;
         staging.0.join(prefix.trim_end_matches('/'))
     };
     let manifest = std::fs::read(world.join("manifest.json"))
@@ -966,6 +976,10 @@ fn import_packs(ctx: &mut Ctx, path: &Path, stem: &str, depth: usize) -> Result<
         };
         install_pack(ctx, &dir, &fallback)?;
     }
+    import_nested(ctx, archives, depth)
+}
+
+fn import_nested(ctx: &mut Ctx, archives: Vec<PathBuf>, depth: usize) -> Result<()> {
     for archive in archives {
         let name = archive
             .file_name()
