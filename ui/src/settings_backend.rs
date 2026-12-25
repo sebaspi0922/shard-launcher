@@ -126,46 +126,68 @@ pub fn registry_exe(exe: &str) -> String {
     }
 }
 
+/// `root` for the autostart (absolute, without a separator at the end), if it is not the folder
+/// that Shard opens on its own: one from `--data-dir` or from a variable that the session may not
+/// have.
+fn own_data_dir(root: &Path) -> Option<PathBuf> {
+    let root = std::path::absolute(root).ok()?;
+    let usual = lcore::paths::host_data_dir().map(|d| d.join(lcore::paths::APP_ID));
+    (Some(&root) != usual.as_ref()).then(|| root.components().collect())
+}
+
 /// Autostart with the session on Windows (registry) and macOS (LaunchAgent), with
 /// `--background`. On Linux `autostart_linux` handles it (XDG directory, escaped `Exec` and
 /// `Icon=`).
 #[cfg(not(target_os = "linux"))]
-fn autostart() -> Result<auto_launch::AutoLaunch, String> {
+fn autostart(data_dir: Option<&Path>) -> Result<auto_launch::AutoLaunch, String> {
     autostart_for(
         &std::env::current_exe()
             .map_err(|e| e.to_string())?
             .display()
             .to_string(),
+        data_dir.map(|d| d.display().to_string()).as_deref(),
     )
 }
 
-/// The autostart of `exe` (`build()` touches neither the registry nor the LaunchAgent).
+/// The autostart of `exe` with its data folder, if it is not the usual one (`build()` touches
+/// neither the registry nor the LaunchAgent).
 /// Separate from `autostart` so it can be tested with any path.
 #[cfg(not(target_os = "linux"))]
-pub fn autostart_for(exe: &str) -> Result<auto_launch::AutoLaunch, String> {
+pub fn autostart_for(exe: &str, data_dir: Option<&str>) -> Result<auto_launch::AutoLaunch, String> {
     // On macOS the path goes as is (the LaunchAgent stores it separately).
     let path = if cfg!(windows) {
         registry_exe(exe)
     } else {
         exe.to_owned()
     };
+    let mut args = Vec::new();
+    if let Some(dir) = data_dir {
+        args.push("--data-dir".to_owned());
+        args.push(if cfg!(windows) {
+            registry_exe(dir)
+        } else {
+            // `auto-launch` writes it into the XML of the LaunchAgent as is.
+            dir.replace('&', "&amp;").replace('<', "&lt;")
+        });
+    }
+    args.push("--background".to_owned());
     auto_launch::AutoLaunchBuilder::new()
         .set_app_name("Shard")
         .set_app_path(&path)
-        .set_args(&["--background"])
+        .set_args(&args)
         .build()
         .map_err(|e| e.to_string())
 }
 
 #[cfg(not(target_os = "linux"))]
 fn autostart_is_enabled() -> Result<bool, String> {
-    autostart()?.is_enabled().map_err(|e| e.to_string())
+    autostart(None)?.is_enabled().map_err(|e| e.to_string())
 }
 
 #[cfg(not(target_os = "linux"))]
-fn autostart_set(on: bool) -> lcore::Result<bool> {
+fn autostart_set(on: bool, data_dir: Option<&Path>) -> lcore::Result<bool> {
     let set = || -> Result<bool, String> {
-        let a = autostart()?;
+        let a = autostart(data_dir)?;
         if on { a.enable() } else { a.disable() }.map_err(|e| e.to_string())?;
         a.is_enabled().map_err(|e| e.to_string())
     };
@@ -267,8 +289,9 @@ impl SettingsActions for CoreSettings {
 
     fn set_autostart(&self, on: bool) {
         let lang = self.lang.clone();
+        let data_dir = own_data_dir(self.backend.core.paths().root());
         self.backend.rt.spawn_blocking(move || {
-            let r = autostart_set(on).map_err(|e| Failure::new(&lang, &e));
+            let r = autostart_set(on, data_dir.as_deref()).map_err(|e| Failure::new(&lang, &e));
             settings::post(move |s| s.autostart_set(r));
         });
     }

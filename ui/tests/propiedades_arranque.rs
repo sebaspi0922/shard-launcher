@@ -272,11 +272,16 @@ fn la_ruta_de_program_files_no_parte_en_dos() {
 fn el_autoarranque_de_windows_parte_en_ruta_y_argumento() {
     use shard_ui::settings_backend::autostart_for;
     let valor = |exe: &str| {
-        let a = autostart_for(exe).expect("build no escribe en el registro");
+        let a = autostart_for(exe, None).expect("build no escribe en el registro");
         format!("{} {}", a.get_app_path(), a.get_args().join(" "))
     };
     let exe = r"C:\Program Files\Shard\shard-ui.exe";
     assert_eq!(partir(&valor(exe)), [exe, "--background"]);
+    // With a data folder of its own.
+    let dir = r"D:\My library";
+    let a = autostart_for(exe, Some(dir)).expect("build no escribe en el registro");
+    let value = format!("{} {}", a.get_app_path(), a.get_args().join(" "));
+    assert_eq!(partir(&value), [exe, "--data-dir", dir, "--background"]);
     let r = TestRunner::new(config(256)).run(&ruta_windows(), |ruta| {
         prop_assert_eq!(
             partir(&valor(&ruta)),

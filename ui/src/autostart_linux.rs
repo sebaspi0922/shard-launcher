@@ -16,6 +16,7 @@ pub const FILE: &str = "Shard.desktop";
 
 /// Argument the autostart launches with.
 pub const BACKGROUND_ARG: &str = "--background";
+const DATA_DIR_ARG: &str = "--data-dir";
 
 /// `autostart` directory. Outside Flatpak, `$XDG_CONFIG_HOME/autostart`; inside,
 /// `$HOST_XDG_CONFIG_HOME/autostart` (the sandbox's `XDG_CONFIG_HOME` points to
@@ -190,13 +191,22 @@ fn command() -> Result<Vec<String>, String> {
     Ok(vec![program, BACKGROUND_ARG.into()])
 }
 
-/// Enables or disables autostart and returns the resulting state. Disk failures give
-/// `Error::Io` (the UI says whether it is permissions, full disk...).
-pub fn set(on: bool) -> lcore::Result<bool> {
+/// Enables or disables autostart and returns the resulting state. `data_dir`: the data folder to
+/// open, if it is not the usual one. Disk failures give `Error::Io` (the UI says whether it is
+/// permissions, full disk...).
+pub fn set(on: bool, data_dir: Option<&Path>) -> lcore::Result<bool> {
     let invalid = |e: String| lcore::Error::InvalidInput(format!("autoarranque: {e}"));
     let (dir, legacy) = system_paths().map_err(invalid)?;
     let r = if on {
-        let argv = command().map_err(invalid)?;
+        let mut argv = command().map_err(invalid)?;
+        if let Some(dir) = data_dir {
+            let dir = dir
+                .to_str()
+                .ok_or_else(|| invalid(format!("ruta no UTF-8: {}", dir.display())))?;
+            // `is_ours` looks for `--background` at the end.
+            let end = argv.len() - 1;
+            argv.splice(end..end, [DATA_DIR_ARG.to_owned(), dir.to_owned()]);
+        }
         let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
         enable_in(&dir, legacy.as_deref(), &desktop_entry(&exec_line(&argv)))
     } else {
