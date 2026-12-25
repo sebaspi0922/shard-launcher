@@ -110,6 +110,8 @@ pub struct Controller {
     toast_timer: slint::Timer,
     /// Groups of ids that differ only in case that were already reported (see `case_conflicts`).
     case_conflicts: RefCell<Vec<Vec<String>>>,
+    /// `created_at` of each instance in the lists read, to know when an id has passed to another.
+    created: RefCell<HashMap<String, i64>>,
     listeners: RefCell<Vec<Listener>>,
     opener: RefCell<Option<Opener>>,
     new_instance_hook: RefCell<Option<Hook>>,
@@ -235,6 +237,7 @@ impl Controller {
             actions,
             toast_timer: slint::Timer::default(),
             case_conflicts: RefCell::default(),
+            created: RefCell::default(),
             listeners: RefCell::default(),
             opener: RefCell::default(),
             new_instance_hook: RefCell::default(),
@@ -508,6 +511,7 @@ impl Controller {
     /// Another instance may take the id of a deleted one: neither its launch, its error nor its
     /// unexpected-exit notice are for it.
     pub fn instance_deleted(&self, id: &str) {
+        self.created.borrow_mut().remove(id);
         self.model.borrow_mut().launches.forget(id);
         let mut crashes = self.crashes.borrow_mut();
         if crashes.notice.as_ref().is_some_and(|n| n.instance_id == id) {
@@ -849,10 +853,27 @@ impl Controller {
     }
 
     fn listed(&self, n: usize) {
+        self.forget_replaced();
         self.refresh();
         crate::timing::ready(n);
         // The name of the notice's instance may have arrived now.
         self.refresh_notices();
+    }
+
+    /// Deleted from outside (CLI, MCP) and created again with the same id: nobody else says it.
+    /// One that is only missing may come back from the trash, and its launch goes on.
+    fn forget_replaced(&self) {
+        let mut replaced = vec![];
+        for r in &self.model.borrow().all {
+            let before = self.created.borrow_mut().insert(r.id.clone(), r.created_at);
+            if before.is_some_and(|b| b != r.created_at) {
+                replaced.push((r.id.clone(), r.created_at));
+            }
+        }
+        for (id, created_at) in replaced {
+            self.instance_deleted(&id);
+            self.created.borrow_mut().insert(id, created_at);
+        }
     }
 
     pub fn set_failed(&self, message: String, detail: String) {
