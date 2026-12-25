@@ -435,3 +435,82 @@ async fn updating_a_library_says_which_mods_miss_what_it_no_longer_has() {
         }
     }
 }
+
+/// Mounts a project with a single version, `id`-1, whose jar is `jar`.
+async fn mount_mod(env: &Env, id: &str, number: &str, jar: &[u8]) {
+    let (project, file) = (id.to_uppercase(), format!("{id}-1.jar"));
+    let version = format!("{id}-1");
+    let mut v = Ver::new(&version, &project, &file, jar);
+    v.number = number;
+    mount_project(&env.server, &project, "mod").await;
+    mount_versions(&env.server, &project, vec![v.json(&env.server)]).await;
+    mount_file(&env.server, &file, jar).await;
+}
+
+/// Iris from Explore, where the Sodium that is there says that it does not work with it, or the
+/// other way round.
+#[tokio::test]
+async fn installing_says_which_mods_do_not_go_with_the_new_one() {
+    let none = json!({});
+    for (old, new, said) in [
+        (json!({"breaks": {"new": "<=1.12.0"}}), none.clone(), 1),
+        (none.clone(), json!({"breaks": {"old": "<=0.9.4"}}), 1),
+        // The site does not say that it needs it.
+        (none.clone(), json!({"depends": {"old": ">=1.0.0"}}), 1),
+        // Another version: they go together.
+        (json!({"breaks": {"new": "<=1.0.0"}}), none.clone(), 0),
+        (json!({"conflicts": {"new": "<=1.12.0"}}), none.clone(), 0),
+    ] {
+        let env = env().await;
+        let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+        for (id, number, rules, said) in [
+            ("old", "0.9.4", &old, 0),
+            ("new", "1.11.7", &new, said),
+            // It is not because of this one.
+            ("other", "1.0.0", &none, 0),
+        ] {
+            mount_mod(&env, id, number, &fabric_mod(id, number, rules.clone())).await;
+            let project = id.to_uppercase();
+            let out = env
+                .content
+                .install(&inst.id, Source::Modrinth, &project, None, None)
+                .await
+                .unwrap();
+            assert_eq!(out.installed.len(), 1);
+            assert_eq!(
+                (out.warnings.len(), out.missing_dependencies),
+                (said, said),
+                "{id}, {old} {new}: {:?}",
+                out.warnings
+            );
+        }
+    }
+}
+
+/// The new version of A needs LIB, which B says that it does not work with.
+#[tokio::test]
+async fn updating_says_which_mods_do_not_go_with_a_library_that_it_brings() {
+    for (breaks, said) in [(">=0.110.0", 1), ("<0.110.0", 0)] {
+        let env = env().await;
+        let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+        let a = mount(&env, OLD_MC).await;
+        let b = fabric_mod("b", "1.0.0", json!({"breaks": {"lib": breaks}}));
+        mount_mod(&env, "b", "1.0.0", &b).await;
+        mount_version(
+            &env,
+            "a-1",
+            &Ver::new("a-1", "A", "a-1.jar", b"old a").json(&env.server),
+        )
+        .await;
+        mount_file(&env.server, "a-1.jar", b"old a").await;
+        mount_updates(&env, json!({ sha1_hex(b"old a"): a })).await;
+        for (project, version) in [("B", None), ("A", Some("a-1"))] {
+            env.content
+                .install(&inst.id, Source::Modrinth, project, version, None)
+                .await
+                .unwrap();
+        }
+        let done = env.content.update(&inst.id, "a-1.jar").await.unwrap();
+        assert_eq!(done.unwrap().missing_dependencies, said, "{breaks}");
+    }
+}

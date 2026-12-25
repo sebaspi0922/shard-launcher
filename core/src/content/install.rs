@@ -65,8 +65,8 @@ pub struct InstallOutcome {
     pub installed: Vec<InstalledItem>,
     pub skipped: Vec<SkippedItem>,
     pub warnings: Vec<String>,
-    /// Required dependencies that could not be installed, are disabled or do not fit; `warnings`
-    /// says why.
+    /// Required dependencies that could not be installed, are disabled or do not fit, and mods that
+    /// do not go with another one; `warnings` says why.
     #[serde(skip)]
     pub missing_dependencies: usize,
 }
@@ -179,6 +179,8 @@ struct Run<'a> {
     said: Mutex<HashSet<String>>,
     /// Dependencies said not to fit: (mod that asks for it, its file).
     unfit_said: Mutex<Vec<(ModMeta, String)>>,
+    /// Mods installed: they were not there before.
+    installed: Mutex<HashSet<String>>,
 }
 
 /// The update that `install_queue` brings dependencies for.
@@ -437,9 +439,8 @@ async fn warn_unfit(
     }
 }
 
-/// Once the updates of `run` are `done`: says which mods no longer accept another one, by the rules
-/// of the Doctor. What was already wrong with the jars `before` is not theirs. It is counted in the
-/// first one: only the sum is shown.
+/// `refused` once the updates of `run` are `done`. It is counted in the first one: only the sum is
+/// shown.
 async fn warn_refused<'a>(
     inst: &Instance,
     game_dir: &Path,
@@ -447,12 +448,26 @@ async fn warn_refused<'a>(
     run: &Run<'_>,
     mut done: impl Iterator<Item = &'a mut UpdatedContent>,
 ) -> Vec<String> {
-    let mut warnings = Vec::new();
     let Some(first) = done.find(|u| u.kind == ContentKind::Mod) else {
-        return warnings;
+        return Vec::new();
     };
+    let (warnings, missing) = refused(inst, game_dir, before, run).await;
+    first.missing_dependencies += missing;
+    warnings
+}
+
+/// After what `run` updated or installed: says which mods do not accept another one, by the rules of
+/// the Doctor, and how many are not accepted. What was already wrong with the jars `before` is not
+/// said.
+async fn refused(
+    inst: &Instance,
+    game_dir: &Path,
+    before: Option<Vec<JarMeta>>,
+    run: &Run<'_>,
+) -> (Vec<String>, usize) {
+    let (mut warnings, mut missing) = (Vec::new(), 0);
     let (Some(before), Some(after)) = (before, active_jars(inst, game_dir).await) else {
-        return warnings;
+        return (warnings, missing);
     };
     let target = target(inst);
     // The mod that complains and the one that it complains about.
@@ -482,6 +497,7 @@ async fn warn_refused<'a>(
     let unfit: Vec<_> = (unfit.iter())
         .filter(|(by, _)| (mods.iter()).any(|m| (&m.id, &m.version) == (&by.id, &by.version)))
         .collect();
+    let installed = run.installed.lock().unwrap();
     let mut said = HashSet::new();
     // It is one dependency, however many mods refuse it.
     let mut counted: HashSet<&str> = unfit.iter().map(|(_, file)| file.as_str()).collect();
@@ -494,15 +510,20 @@ async fn warn_refused<'a>(
         };
         // Of an incompatible mod that could not be read before, `old` says nothing. And of a
         // dependency that was not there, whoever installs those of the new version does.
-        let unknown = d.kind != "dependency_version_mismatch" && !is_present(&before, &target, &id);
+        let is_new = d.kind == "incompatible_mods"
+            && (["mod_file", "other_file"].iter())
+                .any(|k| (d.params.get(*k)).is_some_and(|f| installed.contains(f)));
+        let unknown = d.kind != "dependency_version_mismatch"
+            && !is_new
+            && !is_present(&before, &target, &id);
         let already = (unfit.iter()).any(|(m, file)| m.id == by && gives(file, &id));
         if unknown || already || old.contains(&(by.clone(), id)) || !said.insert((by, file)) {
             continue;
         }
         warnings.push(d.explanation.clone());
-        first.missing_dependencies += usize::from(counted.insert(file));
+        missing += usize::from(counted.insert(file));
     }
-    warnings
+    (warnings, missing)
 }
 
 /// Removes (from the plan and from disk) what another install recorded in `index` while this one
@@ -903,13 +924,27 @@ impl Content {
                 depth: 0,
             })
             .collect();
+        let run = Run::default();
         let updating = Updating {
             mods: Vec::new(),
             file: "",
-            run: &Run::default(),
+            run: &run,
         };
-        self.install_queue(inst, source, queue, world, &updating, dry_run)
-            .await
+        let game_dir = self.core.instance_game_dir(&inst.id)?;
+        let jars = if dry_run {
+            None
+        } else {
+            active_jars(&inst, &game_dir).await
+        };
+        let mut done = self
+            .install_queue(inst.clone(), source, queue, world, &updating, dry_run)
+            .await?;
+        if !run.installed.lock().unwrap().is_empty() {
+            let (warnings, missing) = refused(&inst, &game_dir, jars, &run).await;
+            done.warnings.extend(warnings);
+            done.missing_dependencies += missing;
+        }
+        Ok(done)
     }
 
     /// `install_many` from its queue: depth 0 is what was requested; the rest, dependencies (of
@@ -1081,6 +1116,9 @@ impl Content {
         task.finish(&recorded);
         recorded?;
 
+        let mods = (plan.planned.iter().filter(free)).filter(|p| p.kind == ContentKind::Mod);
+        let mods = mods.map(|p| p.entry_file.clone());
+        updating.run.installed.lock().unwrap().extend(mods);
         Ok(outcome(inst.id, false, plan))
     }
 

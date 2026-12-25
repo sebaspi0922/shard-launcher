@@ -1239,7 +1239,9 @@ impl Shard {
                        for a local file and install_modpack for a whole modpack. Call it \
                        with `dry_run: true` first and review the returned plan (Java and \
                        Horizon: `installed`, `skipped`, `warnings`; Bedrock: `projects`, \
-                       `warnings`). On Java and Horizon it backs up the instance first \
+                       `warnings`). The `warnings` of a Java install also say if a new mod \
+                       and another one do not go together: the game may not open. \
+                       On Java and Horizon it backs up the instance first \
                        (returned as `backup`; undo with restore_backup), unless everything is \
                        already on disk; Bedrock makes no backup and replaces a pack with the \
                        same uuid. Without dry_run it needs `confirm: true`. Needs network. \
