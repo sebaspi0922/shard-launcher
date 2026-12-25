@@ -799,6 +799,12 @@ impl Core {
             let asked_here = core.inner.stopped.lock().unwrap().remove(&game_id);
             // Shard also closes it from another process (`stop_instance`).
             let asked = asked_here || core.stop_requested(&instance_id, pid, started_at).await;
+            // Detached, nobody reads its output: the real Java of a wrapper may still be saving.
+            if asked && let (Some(pid), Ok(dir)) = (pid, core.instance_game_dir(&instance_id)) {
+                while crate::sessions::game_in_group(pid, &dir) {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+            }
             // The code of a game Shard closed (1 from taskkill, 143 from a JVM) is not a failure.
             let code = if asked {
                 code.filter(|c| *c == 0)

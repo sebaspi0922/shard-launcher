@@ -430,7 +430,9 @@ nothing is rejected). With
 `instance set mc` to another version on Fabric, Quilt, Forge or NeoForge the
 loader version is dropped (it becomes "the latest", as with the app's version
 change; `instance set loader` also drops it). Pin one again with `instance set
-loader-version`. `instance set
+loader-version`. Like `instance create`, it checks that the version exists
+(`version_not_found`). A relative path in `instance set java-path` is taken from
+the current folder. `instance set
 loader horizon` is rejected (the build fixes the version): use `horizon
 create`.
 

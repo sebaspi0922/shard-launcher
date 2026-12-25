@@ -309,7 +309,7 @@ impl Core {
                 // The start goes first: if the pid changes hands in between, it is not that of the
                 // other process.
                 .map(|pid| (pid, inicio_de(pid)))
-                .filter(|(pid, _)| process_alive(*pid, &game_dir, r.started_at))
+                .filter(|(pid, _)| record_alive(&r, *pid, &game_dir))
                 .map(|(pid, inicio)| (r, pid, inicio)),
             _ => None,
         };
@@ -494,7 +494,7 @@ impl Core {
                 game_dir,
                 started_at,
                 ..
-            } => !process_alive(pid, game_dir, *started_at),
+            } => !process_alive(pid, game_dir, *started_at) && !game_in_group(pid, game_dir),
         }
     }
 
@@ -574,7 +574,7 @@ impl Core {
             };
             if record
                 .pid
-                .is_some_and(|pid| process_alive(pid, &game_dir, record.started_at))
+                .is_some_and(|pid| record_alive(&record, pid, &game_dir))
             {
                 ids.push(id);
             }
@@ -645,7 +645,7 @@ impl Core {
         record.running
             && record
                 .pid
-                .is_some_and(|pid| process_alive(pid, &game_dir, record.started_at))
+                .is_some_and(|pid| record_alive(&record, pid, &game_dir))
     }
 
     /// Adds the time of the games that were left open in the record and whose process no
@@ -729,12 +729,14 @@ impl Core {
             let game_dir = self.instance_game_dir(&id)?;
             if record
                 .pid
-                .is_some_and(|pid| process_alive(pid, &game_dir, record.started_at))
+                .is_some_and(|pid| record_alive(&record, pid, &game_dir))
             {
                 continue;
             }
+            let shards_log = self.instance_dir(&id)?.join("logs").join("latest.log");
             let ended_at = log_mtime(&game_dir.join("logs").join("latest.log"))
                 .await
+                .max(log_mtime(&shards_log).await)
                 .filter(|t| *t >= record.started_at)
                 .unwrap_or(record.started_at);
             let seconds = estimated_seconds(record.started_at, ended_at);
@@ -821,6 +823,42 @@ fn process_alive(pid: u32, game_dir: &Path, started_at: i64) -> bool {
             (started_at.saturating_sub(MARGEN_ARRANQUE)..=started_at).contains(&inicio)
         }
     }
+}
+
+/// The game of a record is open. Once Shard asked it to close, also while only the real Java that a
+/// wrapper opened is left, saving.
+fn record_alive(record: &LaunchRecord, pid: u32, game_dir: &Path) -> bool {
+    process_alive(pid, game_dir, record.started_at)
+        || (record.stop_requested && game_in_group(pid, game_dir))
+}
+
+/// `true` if the group that `pid` opened still holds a process of the game: the real Java that a
+/// wrapper opened as its child.
+#[cfg(unix)]
+pub(crate) fn game_in_group(pid: u32, game_dir: &Path) -> bool {
+    use sysinfo::{ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind};
+    let pid = pid as i32;
+    if pid <= 1 || unsafe { libc::kill(-pid, 0) } != 0 {
+        return false;
+    }
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing()
+            .with_cmd(UpdateKind::Always)
+            .without_tasks(),
+    );
+    sys.processes().iter().any(|(p, process)| {
+        process.status() != ProcessStatus::Zombie
+            && unsafe { libc::getpgid(p.as_u32() as i32) } == pid
+            && has_game_dir(process.cmd(), game_dir)
+    })
+}
+
+#[cfg(not(unix))]
+pub(crate) fn game_in_group(_pid: u32, _game_dir: &Path) -> bool {
+    false
 }
 
 /// Seconds that may pass between opening the game and stamping its record.
