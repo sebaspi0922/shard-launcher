@@ -113,3 +113,73 @@ async fn a_name_with_accents_is_found_in_any_case() {
         assert_eq!(found.ok(), Some(id.clone()), "{name:?} as {query:?}");
     }
 }
+
+/// By name it is not another one either. Its name is read if the file is still JSON; if not, its id
+/// says which name it was created with.
+#[tokio::test]
+async fn its_name_does_not_give_another_instance() {
+    for json in [
+        r#"{"schema": 1, "name": "Survival", "game": 7}"#,
+        "{ no es json",
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = abrir_sin_red(tmp.path()).await;
+        let (first, other) = (
+            create(&core, "Survival").await,
+            create(&core, "Survival").await,
+        );
+        let path = core.paths().instances_dir().join(&first);
+        std::fs::write(path.join("instance.json"), json).unwrap();
+        let world = core.instance_game_dir(&other).unwrap().join("saves/World");
+        write(world.join("level.dat"), b"other");
+        for query in ["Survival", "SURVIVAL"] {
+            let out = Command::new(env!("CARGO_BIN_EXE_shard"))
+                .arg("--data-dir")
+                .arg(tmp.path())
+                .args(["--offline", "world", "delete", query, "World", "--yes"])
+                .output()
+                .unwrap();
+            assert!(
+                world.join("level.dat").is_file(),
+                "{json}: {query} deleted the world of {other}"
+            );
+            assert_eq!(out.status.code(), Some(4), "ambiguous");
+        }
+        // The start of its id.
+        let found = core.find_instance("surv").await.map(|i| i.id);
+        assert!(
+            matches!(found, Err(Error::AmbiguousInstance { .. })),
+            "{found:?}"
+        );
+        // The other one is still there by its id, and by a name that is only its own.
+        assert_eq!(core.find_instance(&other).await.unwrap().id, other);
+        core.update_instance(&other, |i| i.name = "Creativo".into())
+            .await
+            .unwrap();
+        assert_eq!(core.find_instance("creativo").await.unwrap().id, other);
+        // And with no other called like that, the error says what is wrong with it.
+        let found = core.find_instance("Survival").await.map(|i| i.id);
+        assert!(matches!(found, Err(Error::Json { .. })), "{found:?}");
+    }
+}
+
+/// Two names that only differ in case: the one that is written as it is wins.
+#[tokio::test]
+async fn the_exact_name_wins_over_one_in_another_case() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = abrir_sin_red(tmp.path()).await;
+    for (one, two) in [("Época", "época"), ("Hardcore", "HARDCORE")] {
+        let ids = [create(&core, one).await, create(&core, two).await];
+        for (name, id) in [(one, &ids[0]), (two, &ids[1])] {
+            let found = core.find_instance(name).await.map(|i| i.id);
+            assert_eq!(found.ok().as_ref(), Some(id), "{name}");
+        }
+        let mixed = core
+            .find_instance(&two.to_uppercase().replace('H', "h"))
+            .await;
+        assert!(
+            matches!(mixed, Err(Error::AmbiguousInstance { .. })),
+            "{mixed:?}"
+        );
+    }
+}

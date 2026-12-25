@@ -581,23 +581,37 @@ impl Core {
                 Err(_) => {}
             }
         }
-        let all = self.list_instances().await?;
-        let name = query.to_lowercase();
-        let by_name: Vec<_> = all
-            .iter()
-            .filter(|i| i.name.to_lowercase() == name)
+        let mut all: Vec<(String, Option<String>)> = self
+            .list_instances()
+            .await?
+            .into_iter()
+            .map(|i| (i.id, Some(i.name)))
             .collect();
-        let matches = if by_name.is_empty() {
-            all.iter().filter(|i| i.id.starts_with(query)).collect()
-        } else {
-            by_name
+        // Those that cannot be read count too: another one is not to be taken for them.
+        let dir = self.paths().instances_dir();
+        all.extend(blocking(move || Ok(unreadable_instances(&dir))).await?);
+        let named = |same: &dyn Fn(&str) -> bool| -> Vec<&String> {
+            let is = |name: &Option<String>| name.as_deref().is_some_and(same);
+            all.iter().filter(|i| is(&i.1)).map(|i| &i.0).collect()
         };
+        let mut matches = named(&|n| n == query);
+        if matches.is_empty() {
+            let name = query.to_lowercase();
+            matches = named(&|n| n.to_lowercase() == name);
+        }
+        let slug = slugify(query);
+        let nameless = all.iter().filter(|i| i.1.is_none()).map(|i| &i.0);
+        matches.extend(nameless.filter(|id| could_be_named(id, &slug)));
+        if matches.is_empty() {
+            let ids = all.iter().map(|(id, _)| id);
+            matches = ids.filter(|id| id.starts_with(query)).collect();
+        }
         match matches.as_slice() {
             [] => Err(Error::InstanceNotFound(query.to_owned())),
-            [one] => Ok((*one).clone()),
+            [one] => self.get_instance(one).await,
             many => Err(Error::AmbiguousInstance {
                 query: query.to_owned(),
-                candidates: many.iter().map(|i| i.id.clone()).collect(),
+                candidates: many.iter().map(|id| (*id).clone()).collect(),
             }),
         }
     }
@@ -1491,6 +1505,40 @@ fn leer_instancias(dir: &Path) -> Result<Vec<Instance>> {
         }
     }
     Ok(out)
+}
+
+/// The id of the instances of `dir` whose `instance.json` cannot be read, with their name if it is
+/// still JSON.
+fn unreadable_instances(dir: &Path) -> Vec<(String, Option<String>)> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Ok(id) = entry.file_name().into_string() else {
+            continue;
+        };
+        if id.starts_with(IMPORT_STAGING) || single_segment(&id).is_err() {
+            continue;
+        }
+        let name = match std::fs::read(entry.path().join("instance.json")) {
+            Ok(bytes) if serde_json::from_slice::<Instance>(&bytes).is_ok() => continue,
+            Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
+                .ok()
+                .and_then(|v| Some(v.get("name")?.as_str()?.to_owned())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => None,
+        };
+        out.push((id, name));
+    }
+    out
+}
+
+/// Whether `id` is one that `free_id` gives to a name of slug `slug`: it, or `<slug>-<n>`.
+fn could_be_named(id: &str, slug: &str) -> bool {
+    id.strip_prefix(slug).is_some_and(|rest| {
+        rest.is_empty()
+            || rest
+                .strip_prefix('-')
+                .is_some_and(|n| n.parse::<u32>().is_ok())
+    })
 }
 
 /// `now` with the top-level fields that changed from `before` to `after`.

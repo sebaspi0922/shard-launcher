@@ -179,9 +179,11 @@ system's glibc is older than the one the binaries need, the AppRun does not
 start the CLI: it says so on stderr, writes no JSON and exits with 127, like
 the loader.
 
-An instance is looked up by exact id, by name (case-insensitive) or by id
-prefix. If the name or the prefix matches several, it is `ambiguous_instance`
-(4): repeat with one of the `candidates`.
+An instance is looked up by exact id, by name (case-insensitive, but the one
+written as it is comes first) or by id prefix. If the name or the prefix matches
+several, it is `ambiguous_instance` (4): repeat with one of the `candidates`.
+One whose `instance.json` cannot be read counts too: another instance is never
+taken for it.
 
 An instance's id is the name of its folder in `instances/`. Creating or
 importing one whose id differs only in letter case from a folder that already
