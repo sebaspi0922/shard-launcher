@@ -419,10 +419,12 @@ pub fn pick_best(versions: Vec<ContentVersion>) -> Option<ContentVersion> {
 
 /// What to offer when updating `instalada`: `ultima` (what Modrinth gives as newest) if its
 /// channel is the same or more stable; if not, the newest of `todas` with such a channel
-/// that is also later than the installed one. It never goes down a channel (release > beta >
+/// that is also later than the installed one, if that one `fits` the instance: after changing
+/// Minecraft, the newest that fits may be older. It never goes down a channel (release > beta >
 /// alpha).
 pub(crate) fn elegir_actualizacion(
     instalada: &ContentVersion,
+    fits: bool,
     ultima: ContentVersion,
     todas: Vec<ContentVersion>,
 ) -> Option<ContentVersion> {
@@ -435,7 +437,7 @@ pub(crate) fn elegir_actualizacion(
         .filter(|v| {
             v.release.rank() >= minimo
                 && v.id != instalada.id
-                && v.date_published > instalada.date_published
+                && (!fits || v.date_published > instalada.date_published)
         })
         .max_by(|a, b| a.date_published.cmp(&b.date_published))
 }

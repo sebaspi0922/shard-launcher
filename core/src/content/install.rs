@@ -1196,7 +1196,8 @@ impl Content {
                         .modrinth
                         .project_versions(&ultima.project_id, Some(&inst.game.mc), loaders)
                         .await?;
-                    if let Some(v) = elegir_actualizacion(instalada, ultima.clone(), todas) {
+                    let fits = is_compatible(instalada, Some(&inst.game.mc), loaders);
+                    if let Some(v) = elegir_actualizacion(instalada, fits, ultima.clone(), todas) {
                         found.push((item, hash, v));
                     }
                 } else {
