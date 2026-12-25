@@ -459,6 +459,50 @@ fn outcome(instance_id: String, dry_run: bool, plan: Plan) -> InstallOutcome {
     }
 }
 
+/// Resource pack `old` is now called `new`: if it is chosen in `options.txt`, it stays chosen, in
+/// its place. Minecraft drops the ones whose file is gone.
+async fn follow_resource_pack(game_dir: &Path, old: &str, new: &str) -> Result<()> {
+    let path = game_dir.join("options.txt");
+    // It is not there until the game opens once. In another encoding (an old Minecraft on
+    // Windows) it is left as it is.
+    let Ok(text) = tokio::fs::read_to_string(&path).await else {
+        return Ok(());
+    };
+    let with_new: String = text
+        .split_inclusive('\n')
+        .map(|line| renamed_pack(line, old, new).unwrap_or_else(|| line.to_owned()))
+        .collect();
+    if with_new == text {
+        return Ok(());
+    }
+    crate::fsutil::write_atomic(&path, with_new.as_bytes()).await
+}
+
+/// `line` of `options.txt` with the pack `new` instead of `old`; `None` if it does not name it.
+fn renamed_pack(line: &str, old: &str, new: &str) -> Option<String> {
+    let body = line.trim_end();
+    let (key, list) = body.split_once(':')?;
+    if !matches!(key, "resourcePacks" | "incompatibleResourcePacks") {
+        return None;
+    }
+    let mut packs: Vec<String> = serde_json::from_str(list).ok()?;
+    let mut found = false;
+    for pack in &mut packs {
+        // Up to Minecraft 1.12 the names go without `file/`.
+        let prefix = if pack.starts_with("file/") {
+            "file/"
+        } else {
+            ""
+        };
+        if pack[prefix.len()..] == *old {
+            *pack = format!("{prefix}{new}");
+            found = true;
+        }
+    }
+    let list = serde_json::to_string(&packs).ok().filter(|_| found)?;
+    Some(format!("{key}:{list}{}", &line[body.len()..]))
+}
+
 impl Content {
     /// Installs a project and its required dependencies (up to 3 levels).
     ///
@@ -1261,11 +1305,14 @@ impl Content {
             Ok(())
         })
         .await?;
-        // Horizon chooses its shader by file name: if the chosen one changes name, the choice
-        // follows it.
+        // Horizon chooses its shader by file name, and Minecraft its packs: if a chosen one
+        // changes name, the choice follows it.
         if update.file != new_entry_file {
             self.follow_horizon_shader(&inst, update.kind, &update.file, Some(&new_entry_file))
                 .await?;
+            if update.kind == ContentKind::ResourcePack {
+                follow_resource_pack(&game_dir, &update.file, &new_entry_file).await?;
+            }
         }
         Ok(UpdatedContent {
             kind: update.kind,

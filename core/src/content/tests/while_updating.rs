@@ -88,3 +88,61 @@ async fn update_all_stops_when_the_game_opens() {
     assert!(backup.is_some());
     assert_eq!(mod_names(&env, &inst), ["a-2.jar", "b-1.jar"]);
 }
+
+/// Instance with the pack `tex-1.zip`, which has a new version `tex-2.zip`, and `options.txt`.
+async fn with_a_pack(env: &Env, options: &str) -> Instance {
+    let inst = instance(env, "1.21.1", LoaderKind::Fabric).await;
+    mount_simple(&env.server, "T", "resourcepack", "tex-1.zip", b"one").await;
+    env.content
+        .install(&inst.id, Source::Modrinth, "T", None, None)
+        .await
+        .unwrap();
+    let new = Ver::new("T2", "T", "tex-2.zip", b"two");
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ sha1_hex(b"one"): new.json(&env.server) })),
+        )
+        .mount(&env.server)
+        .await;
+    mount_file(&env.server, "tex-2.zip", b"two").await;
+    std::fs::write(game_dir(env, &inst).join("options.txt"), options).unwrap();
+    inst
+}
+
+/// Minecraft forgets a chosen pack whose file is not there: the choice goes with the new name.
+#[tokio::test]
+async fn a_pack_chosen_in_the_game_is_still_chosen_after_its_update() {
+    for (before, after) in [
+        (
+            "fov:70\r\nresourcePacks:[\"vanilla\",\"file/tex-1.zip\",\"file/tex-1.zip.old\"]\r\nincompatibleResourcePacks:[\"file/tex-1.zip\"]\r\nlang:es_es\r\n",
+            "fov:70\r\nresourcePacks:[\"vanilla\",\"file/tex-2.zip\",\"file/tex-1.zip.old\"]\r\nincompatibleResourcePacks:[\"file/tex-2.zip\"]\r\nlang:es_es\r\n",
+        ),
+        // Up to Minecraft 1.12, without `file/`.
+        (
+            "resourcePacks:[\"tex-1.zip\"]",
+            "resourcePacks:[\"tex-2.zip\"]",
+        ),
+        // Not chosen, or something that is not a list: as it was.
+        (
+            "resourcePacks:[ \"vanilla\" ]\nlastServer:file/tex-1.zip\n",
+            "resourcePacks:[ \"vanilla\" ]\nlastServer:file/tex-1.zip\n",
+        ),
+        ("resourcePacks:tex-1.zip\n", "resourcePacks:tex-1.zip\n"),
+    ] {
+        let env = env().await;
+        let inst = with_a_pack(&env, before).await;
+        env.content
+            .update(&inst.id, "tex-1.zip")
+            .await
+            .unwrap()
+            .unwrap();
+        let game = game_dir(&env, &inst);
+        assert!(game.join("resourcepacks/tex-2.zip").is_file());
+        assert_eq!(
+            std::fs::read_to_string(game.join("options.txt")).unwrap(),
+            after
+        );
+    }
+}
