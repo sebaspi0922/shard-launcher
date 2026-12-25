@@ -45,6 +45,41 @@ fn param<'a>(d: &'a Diagnosis, key: &str) -> &'a str {
 
 // --- Java y memoria --------------------------------------------------------------
 
+/// «Before 16» is a limit, not the Java to install.
+#[test]
+fn a_mod_that_does_not_go_with_a_newer_java() {
+    let mut input = log(
+        "[main/ERROR]: Incompatible mod set!\nA potential solution has been determined:\n\t - Replace 'OpenJDK 64-Bit Server VM' (java) 21 with any version between 8 (inclusive) and 16 (exclusive).\nUnmet dependency listing:\n\t - Mod 'Hydrogen' (hydrogen) 0.2 requires any version before 16 of 'OpenJDK 64-Bit Server VM' (java), but only the wrong version is present: 21!\n",
+    );
+    input.required_java = Some(8);
+    let d = analyze(&input);
+    let j = get(&d, "java_version_mismatch");
+    assert_eq!(j.fix, Some(FixAction::InstallJava { major: 8 }));
+    assert_eq!(param(j, "only_for"), "hydrogen");
+    // The limit itself is out.
+    input.log_tail = (input.log_tail).map(|l| l.replace("21!", "16!"));
+    let d = analyze(&input);
+    let j = get(&d, "java_version_mismatch");
+    assert_eq!(j.fix, Some(FixAction::InstallJava { major: 8 }));
+    // If the one of the game does not go with it either, no Java solves it: the mod is another.
+    input.mods = vec![m("hydrogen-0.2.jar")];
+    for java in [16, 17, 21] {
+        input.required_java = Some(java);
+        let d = analyze(&input);
+        assert_eq!(kinds(&d), ["dependency_version_mismatch"]);
+        assert_eq!(d[0].culprit.as_deref(), Some("hydrogen-0.2.jar"));
+    }
+    // The other way round, the number is what it needs.
+    input.log_tail = Some("- Mod 'Foo' (foo) 1.0 requires any version after 16 of 'OpenJDK 64-Bit Server VM' (java), but only the wrong version is present: 16!\n".into());
+    input.required_java = Some(17);
+    let d = analyze(&input);
+    assert!(
+        !get(&d, "java_version_mismatch")
+            .params
+            .contains_key("only_for")
+    );
+}
+
 #[test]
 fn java_demasiado_antigua() {
     let input = crash(
