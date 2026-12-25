@@ -222,12 +222,12 @@ fn target(inst: &Instance) -> Target<'_> {
 /// With the dependencies already downloaded: removes (from the plan and from disk) those
 /// that the user had put by hand in `mods/` with another file name. The mod is recognized by
 /// the id its jar declares, and a jar for another loader or Minecraft does not count. If `mods/`
-/// cannot be read or the file cannot be deleted, the dependency stays as it was. `asking` are mods
-/// that need those dependencies and are not in the plan: a copy has to be good for them too.
+/// cannot be read or the file cannot be deleted, the dependency stays as it was. A copy has to be
+/// good for the mods of `updating` too, and not be in the file that it replaces.
 async fn quitar_puestas_a_mano(
     inst: &Instance,
     game_dir: &Path,
-    asking: &[ModMeta],
+    updating: &Updating<'_>,
     plan: &mut Plan,
 ) {
     let nuevas: Vec<(usize, String)> = plan
@@ -246,7 +246,8 @@ async fn quitar_puestas_a_mano(
     };
     let presentes: Vec<ModFile> = listado
         .into_iter()
-        .filter(|m| m.enabled && !nuevas.iter().any(|(_, n)| *n == m.file_name))
+        .filter(|m| m.enabled && m.file_name != updating.file)
+        .filter(|m| !nuevas.iter().any(|(_, n)| *n == m.file_name))
         .collect();
     let bajadas: Vec<ModFile> = nuevas
         .iter()
@@ -279,7 +280,12 @@ async fn quitar_puestas_a_mano(
         }
     }
     presentes.extend(stand_ins);
-    let todos: Vec<ModMeta> = bajadas.iter().flatten().chain(asking).cloned().collect();
+    let todos: Vec<ModMeta> = bajadas
+        .iter()
+        .flatten()
+        .chain(&updating.mods)
+        .cloned()
+        .collect();
 
     let mut quitar = Vec::new();
     for ((i, _), mods) in nuevas.iter().zip(&bajadas) {
@@ -833,7 +839,7 @@ impl Content {
                 download_all(self.core.http(), gone, concurrency, Verify::Size, |_, _| {}).await;
         }
         if result.is_ok() {
-            quitar_puestas_a_mano(&inst, &game_dir, &updating.mods, &mut plan).await;
+            quitar_puestas_a_mano(&inst, &game_dir, updating, &mut plan).await;
             warn_unfit(&inst, &game_dir, updating, &mut plan).await;
         }
         let recorded = match result {

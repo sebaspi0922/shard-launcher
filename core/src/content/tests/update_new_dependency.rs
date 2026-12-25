@@ -117,3 +117,49 @@ async fn updating_does_not_add_a_library_that_another_jar_replaces() {
         assert_eq!(mods.join("fabric-api.jar").exists(), !replaces);
     }
 }
+
+/// The old jar has two mods, and the new version moved the second one to a project of its own: the
+/// copy in the jar that is about to be replaced does not count.
+#[tokio::test]
+async fn a_library_that_the_old_jar_had_inside_is_kept() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Forge).await;
+    let jar = |mods: &[&str]| {
+        let mut toml = String::from("modLoader=\"javafml\"\nloaderVersion=\"[1,)\"\n");
+        for id in mods {
+            toml += &format!("[[mods]]\nmodId=\"{id}\"\nversion=\"1.0\"\n");
+        }
+        crate::doctor::metadata::tests::jar(&[("META-INF/mods.toml", toml.as_bytes())])
+    };
+    let (old, new, library) = (jar(&["a", "alib"]), jar(&["a"]), jar(&["alib"]));
+    let mut v1 = Ver::new("v1", "A", "a-1.jar", &old);
+    let mut v2 = Ver::new("v2", "A", "a-2.jar", &new);
+    let mut lib = Ver::new("v-LIB", "LIB", "alib.jar", &library);
+    v2.deps = vec![("LIB", "required")];
+    for v in [&mut v1, &mut v2, &mut lib] {
+        v.loader = "forge";
+        mount_file(&env.server, v.file, v.data).await;
+    }
+    for v in [&v1, &lib] {
+        mount_project(&env.server, v.project, "mod").await;
+        mount_versions(&env.server, v.project, vec![v.json(&env.server)]).await;
+    }
+    let latest = json!({ sha1_hex(&old): v2.json(&env.server) });
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(latest))
+        .mount(&env.server)
+        .await;
+    env.content
+        .install(&inst.id, Source::Modrinth, "A", None, None)
+        .await
+        .unwrap();
+
+    env.content.update(&inst.id, "a-1.jar").await.unwrap();
+    let mods = game_dir(&env, &inst).join("mods");
+    assert!(mods.join("a-2.jar").is_file() && !mods.join("a-1.jar").exists());
+    assert!(
+        mods.join("alib.jar").is_file(),
+        "the required LIB is missing"
+    );
+}
