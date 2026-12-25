@@ -3777,6 +3777,13 @@ fn parse_instance_setting(key: InstanceKey, value: &str) -> Result<InstanceApply
             v.parse().map(Some).map_err(|_| bad(what))
         }
     };
+    let yes_or_no = |what: &str| -> Result<bool> {
+        if default {
+            Ok(false)
+        } else {
+            parse_bool(&v).ok_or_else(|| bad(what))
+        }
+    };
     Ok(match key {
         InstanceKey::Name => {
             if default {
@@ -3804,7 +3811,7 @@ fn parse_instance_setting(key: InstanceKey, value: &str) -> Result<InstanceApply
             Box::new(move |i| i.window.height = n)
         }
         InstanceKey::Fullscreen => {
-            let b = parse_bool(&v).ok_or_else(|| bad("fullscreen"))?;
+            let b = yes_or_no("fullscreen (true|false)")?;
             Box::new(move |i| i.window.fullscreen = b)
         }
         InstanceKey::JavaPath => {
@@ -3812,7 +3819,7 @@ fn parse_instance_setting(key: InstanceKey, value: &str) -> Result<InstanceApply
             Box::new(move |i| i.java.path = p)
         }
         InstanceKey::DevConsole => {
-            let b = parse_bool(&v).ok_or_else(|| bad("dev-console"))?;
+            let b = yes_or_no("dev-console (true|false)")?;
             Box::new(move |i| i.dev_console = b)
         }
         InstanceKey::Mc => {

@@ -1966,3 +1966,22 @@ fn a_damaged_settings_file_is_said_and_kept() {
     assert_eq!(r.json["error"], "json", "{}", r.json);
     assert_eq!(std::fs::read_to_string(file).unwrap(), damaged);
 }
+/// The help offers `default` for the settings of an instance: also for the two that are yes or no.
+#[test]
+fn instance_set_default_works_for_the_yes_or_no_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let made = shard(data, &["instance", "create", "Uno", "--mc", "1.21.1"]);
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    for key in ["fullscreen", "dev-console"] {
+        for value in ["true", "default"] {
+            let r = shard(data, &["instance", "set", "uno", key, value]);
+            assert_eq!(r.code, 0, "{key} {value}: {}", r.json);
+        }
+    }
+    let now = shard(data, &["instance", "show", "uno"]).json;
+    assert_eq!(now["window"]["fullscreen"], false, "{now}");
+    assert_ne!(now["dev_console"], true, "{now}");
+}
+
