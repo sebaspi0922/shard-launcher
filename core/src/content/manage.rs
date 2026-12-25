@@ -11,7 +11,9 @@ use super::{Content, SOURCE_UNKNOWN, horizon, load_index, update_index};
 use crate::fsutil::{blocking, copy_whole};
 use crate::instance::LoaderKind;
 use crate::paths::{safe_join, single_segment};
-use crate::world::{DISABLED_DIR as DATAPACK_DISABLED_DIR, datapack_disabled_paths, datapack_off};
+use crate::world::{
+    DISABLED_DIR as DATAPACK_DISABLED_DIR, datapack_disabled_paths, datapack_off, move_datapack,
+};
 use crate::{Error, Result};
 
 pub(super) const DISABLED_SUFFIX: &str = ".disabled";
@@ -587,9 +589,13 @@ impl Content {
                 .await
                 .map_err(|e| Error::io(dir, e))?;
         }
-        tokio::fs::rename(&from, &to)
-            .await
-            .map_err(|e| Error::io(&from, e))?;
+        if item.kind == ContentKind::Datapack {
+            blocking(move || move_datapack(&from, &to).map_err(|e| Error::io(&from, e))).await?;
+        } else {
+            tokio::fs::rename(&from, &to)
+                .await
+                .map_err(|e| Error::io(&from, e))?;
+        }
         item.enabled = enabled;
         let (kind, name) = (item.kind.as_str(), item.file.clone());
         update_index(self, &inst.id, |idx| {

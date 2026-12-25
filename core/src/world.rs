@@ -16,7 +16,7 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use serde::Serialize;
 
-use crate::fsutil::{blocking, copy_whole, mtime_secs};
+use crate::fsutil::{blocking, copy_whole, make_link, mtime_secs};
 use crate::launcher::Core;
 use crate::notice::{self, Notice};
 use crate::paths::single_segment;
@@ -314,7 +314,7 @@ impl Core {
                     "a datapack named {name} already exists at the destination"
                 ))),
                 (true, false, Some(from)) => {
-                    fs::rename(&from, &active).map_err(|e| Error::io(&from, e))
+                    move_datapack(&from, &active).map_err(|e| Error::io(&from, e))
                 }
                 (false, false, Some(_)) => Ok(()),
                 (_, false, None) => Err(no_datapack(&name)),
@@ -325,7 +325,7 @@ impl Core {
                     let [to, _] = datapack_disabled_paths(&packs, name.as_ref());
                     fs::create_dir_all(packs.join(DISABLED_DIR))
                         .map_err(|e| Error::io(&packs, e))?;
-                    fs::rename(&active, &to).map_err(|e| Error::io(&active, e))
+                    move_datapack(&active, &to).map_err(|e| Error::io(&active, e))
                 }
             }
         })
@@ -869,6 +869,37 @@ pub(crate) fn datapack_off(packs: &Path, name: &OsStr) -> Option<PathBuf> {
         .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
         && fs::metadata(&suffix).is_ok_and(|m| m.is_file());
     old.then_some(suffix)
+}
+
+/// Moves a datapack between `datapacks/` and `.disabled/`. A relative link counts from the folder
+/// it is in, so it is made again with the path from the new one. A link that leads nowhere is
+/// moved as it is: older versions did that when disabling, and putting it back mends it.
+pub(crate) fn move_datapack(from: &Path, to: &Path) -> io::Result<()> {
+    let (target, meta) = match (fs::read_link(from), fs::metadata(from)) {
+        (Ok(target), Ok(meta)) if !target.has_root() && from.parent() != to.parent() => {
+            (target, meta)
+        }
+        _ => return fs::rename(from, to),
+    };
+    let target = if to.parent().is_some_and(|dir| dir.ends_with(DISABLED_DIR)) {
+        Path::new("..").join(target)
+    } else {
+        match target.strip_prefix("..") {
+            Ok(rest) => rest.to_path_buf(),
+            Err(_) => Path::new(DISABLED_DIR).join(target),
+        }
+    };
+    let remove = |link: &Path| {
+        if cfg!(windows) && meta.is_dir() {
+            fs::remove_dir(link)
+        } else {
+            fs::remove_file(link)
+        }
+    };
+    make_link(&target, to, meta.is_dir())?;
+    remove(from).inspect_err(|_| {
+        let _ = remove(to);
+    })
 }
 
 /// Is there an entry in `dir` named exactly `name`? (`exists` does not distinguish case on

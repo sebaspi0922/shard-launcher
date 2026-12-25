@@ -86,6 +86,21 @@ pub(crate) fn copy_whole(from: &Path, to: &Path) -> std::io::Result<u64> {
     Ok(size)
 }
 
+/// Creates the symbolic link `link` to `target`; Windows tells apart the ones to a folder.
+#[cfg(unix)]
+pub(crate) fn make_link(target: &Path, link: &Path, _to_dir: bool) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(windows)]
+pub(crate) fn make_link(target: &Path, link: &Path, to_dir: bool) -> std::io::Result<()> {
+    if to_dir {
+        std::os::windows::fs::symlink_dir(target, link)
+    } else {
+        std::os::windows::fs::symlink_file(target, link)
+    }
+}
+
 /// Like `write_json`, but on the current thread (to use inside `blocking`).
 pub(crate) fn write_json_std<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let mut bytes =
