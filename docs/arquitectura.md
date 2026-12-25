@@ -165,7 +165,7 @@ Root `<data>`: `~/.local/share/<app-id>` (Linux), `%APPDATA%\<app-id>` (Windows)
   settings.json            global settings (language, theme, close, default memory and JVM, rpc…)
   accounts.json            accounts: uuid, name, type (msa|offline), cached skin, active account. No tokens
   servers.json             quick servers
-  update-installed.json    last version the updater left in the AppImage, with its path and date: it does not go down in version between processes
+  update-installed.json    last version the updater left in each AppImage, with its path and date: it does not go down in version between processes
   .import.lock             locked while an import from another launcher runs
   locks/                   empty files that order the work of several Shard processes (`core/src/file_lock.rs`)
   cache/http/              JSON responses with cache metadata
