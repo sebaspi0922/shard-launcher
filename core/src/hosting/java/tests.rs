@@ -329,6 +329,24 @@ fn copy_mods(from: &Path, to: &Path, e4mc: &[String]) -> Result<(Vec<String>, Ve
     Ok((staged.copied, staged.left_out))
 }
 
+/// The new mods are on the disk before the ones of the server are deleted: after a power cut there
+/// would be neither.
+#[test]
+fn the_new_mods_are_on_the_disk_before_the_old_ones_are_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("mods"), dir.path().join("server/mods"));
+    std::fs::create_dir_all(&from).unwrap();
+    std::fs::create_dir_all(&to).unwrap();
+    std::fs::write(from.join("mod-2.jar"), fabric_mod("m", Some("*"), &[])).unwrap();
+    std::fs::write(to.join("mod-1.jar"), fabric_mod("m", Some("*"), &[])).unwrap();
+    let staged = stage_mods(&from, &to, &[]).unwrap();
+    let synced = crate::fsutil::SYNCED.lock().unwrap().clone();
+    assert!(synced.contains(&to.join(NEW_MODS)));
+    assert!(to.join("mod-1.jar").exists());
+    place_mods(&to, &staged.copied).unwrap();
+    assert!(to.join("mod-2.jar").exists() && !to.join("mod-1.jar").exists());
+}
+
 #[test]
 fn only_mods_that_run_on_the_server_are_copied() {
     let dir = tempfile::tempdir().unwrap();
@@ -909,4 +927,7 @@ async fn the_port_of_a_server_that_is_still_loading_is_taken() {
     let b = core.hosted_server(&b.id).await.unwrap();
     let b = core.free_server_port(b).await.unwrap();
     assert_ne!(b.port, port, "both servers would open the same port");
+    // A second start of `a` itself does not move it to another port.
+    let a = core.hosted_server(&a.id).await.unwrap();
+    assert_eq!(core.free_server_port(a).await.unwrap().port, port);
 }

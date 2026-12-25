@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use super::{HostState, HostStatus, HostedServer, ServerKind, ServerLaunch, WORK_DIR};
 use crate::doctor::metadata::{FabricSide, JarMeta, fabric_side, read_jar};
 use crate::download::{DownloadTask, Verify, download_all, is_valid, maven_sha1};
-use crate::fsutil::blocking;
+use crate::fsutil::{blocking, sync_dir, sync_tree};
 use crate::instance::LoaderKind;
 use crate::launcher::Core;
 use crate::meta::library::Library;
@@ -378,10 +378,13 @@ impl Core {
         // `server.json` says which one it is.
         let mut in_use = Vec::new();
         for other in self.hosted_servers().await? {
-            if self
-                .hosted_server_status(&other.id)
-                .await
-                .is_ok_and(|s| s.state != HostState::Stopped)
+            // Itself, if another start got ahead: that one fails later, and the port saved is
+            // still the one it opens.
+            if other.id != server.id
+                && self
+                    .hosted_server_status(&other.id)
+                    .await
+                    .is_ok_and(|s| s.state != HostState::Stopped)
             {
                 in_use.push(other.port);
             }
@@ -692,6 +695,8 @@ fn stage_mods(from: &Path, to: &Path, e4mc: &[String]) -> Result<StagedMods> {
             return Err(Error::io(to.join(file), e));
         }
     }
+    // On the disk before the old ones go: a power cut would leave empty files.
+    sync_tree(&new)?;
     Ok(StagedMods {
         copied,
         left_out,
@@ -722,6 +727,7 @@ fn place_mods(to: &Path, copied: &[String]) -> Result<()> {
         std::fs::rename(new.join(file), &dest).map_err(|e| Error::io(&dest, e))?;
     }
     let _ = std::fs::remove_dir(&new);
+    sync_dir(to);
     // Last: if one cannot be deleted, the new ones are already there.
     remove_jars(&|n| !copied.iter().any(|f| f == n))
 }
