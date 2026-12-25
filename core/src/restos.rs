@@ -226,7 +226,8 @@ impl Core {
                     continue;
                 };
                 let turn = format!("horizon-{version}");
-                if let Ok(_turn) = take_turn(root, &turn, Some(Duration::ZERO)).await
+                // On a disk without locks nobody can tell, and it stays.
+                if let Ok(Some(_turn)) = take_turn(root, &turn, Some(Duration::ZERO)).await
                     && is_old_staging(&path)
                 {
                     let _ = tokio::task::spawn_blocking(move || remove_any(&path)).await;
