@@ -7,7 +7,7 @@
 mod comun;
 use comun::{by_id, by_label, click_y_settle as click, mixta, settle, teclado, type_text};
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
@@ -2009,6 +2009,40 @@ fn se_adapta_al_ancho_de_la_ventana() {
     );
 }
 
+/// Shard stays open for two days: Home and Instances say how long ago it was played now, not when
+/// they were last painted.
+fn last_played_is_up_to_date_when_a_page_opens() {
+    let ui = MainWindow::new().unwrap();
+    ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    ui.set_animate_background(false);
+    let now = Rc::new(Cell::new(fixtures::NOW));
+    let clock = now.clone();
+    let ctl = Controller::new(
+        &ui,
+        "es",
+        Box::new(move || clock.get()),
+        Box::new(Log::default()),
+    );
+    ctl.set_instances(fixtures::sample_instances());
+    ui.set_route(Route::Instances);
+    ui.show().unwrap();
+    settle();
+    assert_eq!(
+        labels(&ui, "card-line")[0],
+        "1.21.4 · Fabric · hace 2 horas"
+    );
+
+    now.set(fixtures::NOW + 48 * 3600);
+    click(&by_label(&ui, "Inicio"));
+    assert_eq!(
+        labels(&ui, "hero-meta"),
+        ["1.21.4 · Fabric · 86 h jugadas · última partida hace 2 días"]
+    );
+    now.set(fixtures::NOW + 72 * 3600);
+    click(&by_label(&ui, "Instancias"));
+    assert_eq!(labels(&ui, "card-line")[0], "1.21.4 · Fabric · hace 3 días");
+}
+
 /// Resize as winit sends it: physical size converted with the window's current scale (the
 /// test backend would use scale 1).
 fn resize_physical(ui: &MainWindow, w: f32, h: f32) {
@@ -2077,4 +2111,5 @@ fn interacciones() {
     cabe_en_1366x768_con_escala_alta();
     la_escala_cambia_con_la_ventana_abierta();
     se_adapta_al_ancho_de_la_ventana();
+    last_played_is_up_to_date_when_a_page_opens();
 }

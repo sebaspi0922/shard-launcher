@@ -392,6 +392,10 @@ impl Controller {
             if r == Route::Home {
                 c.actions.refresh_servers();
             }
+            // «Hace 2 horas» is worked out when it is painted: hours may have passed.
+            if matches!(r, Route::Home | Route::Instances) {
+                c.refresh();
+            }
             // Outside Skins the viewer's depth buffer is not needed.
             if r != Route::Skins {
                 crate::skin_mesh::soltar_profundidad();
