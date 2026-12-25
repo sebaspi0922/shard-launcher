@@ -1551,6 +1551,47 @@ async fn mcpelauncher_se_abre_sin_esperar() {
     assert_eq!(std::fs::read_to_string(&marca).unwrap().trim(), "run x");
 }
 
+/// Ctrl+C in the terminal where Shard was opened goes to Shard's whole process group: like any
+/// other game (`launch::detach`), mcpelauncher must not be in it.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn mcpelauncher_is_not_in_the_process_group_of_shard() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("group");
+    // Field 5 of /proc/<pid>/stat: the process group.
+    fake(
+        dir.path(),
+        mcpelauncher::EXE,
+        &format!(
+            "read -r _ _ _ _ g _ < /proc/$$/stat; echo \"$g\" > '{0}.tmp' && /bin/mv '{0}.tmp' '{0}'",
+            file.display()
+        ),
+    );
+    let h = host(Os::Linux, dir.path());
+    let d = mcpelauncher::detect(&h).await.unwrap();
+    let Launch::Handoff(handoff) = mcpelauncher::launch(&h, &d) else {
+        panic!("mcpelauncher is a handoff");
+    };
+    host::open(&handoff).await.unwrap();
+    for _ in 0..250 {
+        if file.is_file() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let game: i32 = std::fs::read_to_string(&file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    // SAFETY: getpgrp only reads and cannot fail.
+    let shard = unsafe { libc::getpgrp() };
+    assert_ne!(
+        game, shard,
+        "mcpelauncher is in Shard's process group: Ctrl+C would close the game"
+    );
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn mcpelauncher_en_mac_es_la_app_swift() {

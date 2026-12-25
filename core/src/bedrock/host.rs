@@ -321,11 +321,14 @@ pub(crate) async fn open(handoff: &Handoff) -> Result<()> {
     }
 }
 
-/// A program that keeps going on its own (Linux): Shard does not wait for it.
+/// A program that keeps going on its own (Linux): Shard does not wait for it, and closing Shard with
+/// Ctrl+C does not close it (see `launch::detach`).
 #[cfg(not(windows))]
 fn spawn_detached(p: &Path, args: &[String]) -> Result<()> {
+    use std::os::unix::process::CommandExt;
     engine_command(p)
         .args(args)
+        .process_group(0)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
