@@ -15,7 +15,7 @@ pub struct UpdateView {
     pub can_install: bool,
     /// Package file or downloads page.
     pub download_url: String,
-    /// Command that installs the downloaded file (`.deb`).
+    /// Command that installs the downloaded file (`.deb`, `.rpm`).
     pub install_command: Option<String>,
 }
 

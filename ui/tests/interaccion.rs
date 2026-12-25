@@ -1240,11 +1240,12 @@ fn the_deb_notice_copies_its_command() {
 }
 
 /// The other packages have no command to copy: their notices stay as they were.
-fn only_the_deb_notice_has_a_copy_button() {
+fn only_the_system_packages_have_a_copy_button() {
     use lcore::update::{Artifact, Package, UpdateInfo};
     let a = home_app("es");
     for package in [
         Package::Deb,
+        Package::Rpm,
         Package::AppImage {
             path: "/home/ana/Shard.AppImage".into(),
         },
@@ -1280,7 +1281,7 @@ fn only_the_deb_notice_has_a_copy_button() {
             .map(|b| b.accessible_label().unwrap().to_string())
             .collect();
         let want: &[&str] = match info.package {
-            Package::Deb => &["Descargar", "Copiar comando", "Novedades", "Cerrar"],
+            Package::Deb | Package::Rpm => &["Descargar", "Copiar comando", "Novedades", "Cerrar"],
             Package::AppImage { .. } => &["Actualizar", "Novedades", "Cerrar"],
             _ => &["Descargar", "Novedades", "Cerrar"],
         };
@@ -2241,7 +2242,7 @@ fn interacciones() {
     aviso_de_version_nueva();
     the_deb_notice_says_how_to_update();
     the_deb_notice_copies_its_command();
-    only_the_deb_notice_has_a_copy_button();
+    only_the_system_packages_have_a_copy_button();
     the_deb_notice_fits();
     los_avisos_ocupan_su_sitio();
     inicio_cabe_con_dos_avisos();

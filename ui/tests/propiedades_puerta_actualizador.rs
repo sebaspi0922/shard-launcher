@@ -72,6 +72,7 @@ fn paquete() -> impl Strategy<Value = Package> {
         Just(Package::Flatpak),
         Just(Package::Arch),
         Just(Package::Deb),
+        Just(Package::Rpm),
         Just(Package::WindowsInstaller),
         Just(Package::Archive),
         Just(Package::MacApp),
