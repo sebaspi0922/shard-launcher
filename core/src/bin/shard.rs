@@ -990,7 +990,8 @@ enum InstanceCmd {
     },
     /// One instance with its settings.
     Show { instance: String },
-    /// Change an instance setting (`default` goes back to the global value).
+    /// Change one of the instance settings: name, memory, JVM args, window size, full screen,
+    /// Java, dev console, Minecraft version or loader (`default` goes back to the global value).
     Set {
         instance: String,
         /// Setting to change.
