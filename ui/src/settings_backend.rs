@@ -116,6 +116,24 @@ pub fn copy_background(src: &Path, dir: &Path) -> lcore::Result<PathBuf> {
     Ok(dest)
 }
 
+/// Copies the image that the person chose, if Shard can show it: a HEIC photo renamed to .jpg would
+/// take the place of the background and nothing would be seen.
+pub fn import_background(src: &Path, dir: &Path) -> lcore::Result<PathBuf> {
+    use image::ImageError;
+    match crate::backdrop::open_photo(src) {
+        // The copy says it better if it is the disk that fails. A file that is cut is not that.
+        Err(ImageError::IoError(e)) if e.kind() != std::io::ErrorKind::UnexpectedEof => {}
+        Err(e) => {
+            return Err(lcore::Error::InvalidInput(format!(
+                "unreadable image {}: {e}",
+                src.display()
+            )));
+        }
+        Ok(_) => {}
+    }
+    copy_background(src, dir)
+}
+
 /// Executable as it goes in the Windows registry value: a path with spaces
 /// (`C:\Program Files\…`) in quotes; otherwise it would split in two.
 pub fn registry_exe(exe: &str) -> String {
@@ -314,7 +332,7 @@ impl SettingsActions for CoreSettings {
                 return;
             };
             let src = file.path().to_owned();
-            let r = tokio::task::spawn_blocking(move || copy_background(&src, &dir))
+            let r = tokio::task::spawn_blocking(move || import_background(&src, &dir))
                 .await
                 .unwrap_or_else(|e| Err(lcore::Error::InvalidInput(e.to_string())))
                 .map(Some)
@@ -416,6 +434,32 @@ mod tests {
         copy_background(&out.join("wedding.jpg"), &out).unwrap();
         assert_eq!(photos.map(|f| out.join(f).exists()), [true; 4]);
         assert_eq!(leftovers.map(|f| out.join(f).exists()), [false; 2]);
+    }
+
+    /// A damaged photo, or a HEIC one with the name of a JPEG: there is nothing to show.
+    #[test]
+    fn a_file_that_is_not_an_image_is_not_a_background() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("backgrounds");
+        let src = dir.path().join("phone.png");
+        let kind = || import_background(&src, &out).map_err(|e| e.kind());
+        assert_eq!(kind(), Err("io"), "it is not there");
+        image::RgbImage::new(64, 64).save(&src).unwrap();
+        let png = fs::read(&src).unwrap();
+        let bad: [&[u8]; 3] = [
+            b"\0\0\0\x18ftypheic\0\0\0\0mif1heic",
+            &png[..png.len() / 2],
+            b"",
+        ];
+        for bytes in bad {
+            fs::write(&src, bytes).unwrap();
+            assert_eq!(kind(), Err("invalid_input"), "{} bytes", bytes.len());
+            let copies = fs::read_dir(&out).map_or(0, |d| d.count());
+            assert_eq!(copies, 0, "no copy is left");
+        }
+        fs::write(&src, &png).unwrap();
+        let copy = import_background(&src, &out).unwrap();
+        assert_eq!(fs::read(copy).unwrap(), png);
     }
 
     #[test]
