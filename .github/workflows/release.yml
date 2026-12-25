@@ -81,6 +81,9 @@ jobs:
           test -d "$work/seed/instances"
       - name: Paquete .deb
         if: runner.os == 'Linux'
+        env:
+          # `on`: the .deb and the .rpm also set up our repository (docs/linux-repo.md).
+          SHARD_ADD_REPO: ${{ vars.LINUX_REPO_IN_PACKAGES }}
         run: bash tools/release/deb.sh
       # Clean Debian stable and the last two Ubuntu LTS in docker: install, open, update and remove.
       - name: .deb en sistemas limpios
@@ -96,6 +99,8 @@ jobs:
           sudo apt-get purge -y shard-launcher
       - name: Paquete .rpm
         if: runner.os == 'Linux'
+        env:
+          SHARD_ADD_REPO: ${{ vars.LINUX_REPO_IN_PACKAGES }}
         run: bash tools/release/rpm.sh
       # The last two Fedora in docker: install, open, update and remove.
       - name: .rpm en sistemas limpios
