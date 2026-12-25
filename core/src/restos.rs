@@ -200,6 +200,11 @@ impl Core {
         }
         let paths = self.paths().clone();
         let _ = tokio::task::spawn_blocking(move || barrer(&paths)).await;
+        for dir in instance_dirs(self.paths()) {
+            if let Err(e) = self.take_out_backups(&dir).await {
+                tracing::warn!(error = %e, "the backups are still inside the instance");
+            }
+        }
         self.sweep_horizon().await;
     }
 
@@ -228,6 +233,20 @@ impl Core {
                 }
             }
         }
+    }
+
+    /// Shard was killed while it restored the instance from the trash, before taking its backups
+    /// out: they go to where they are looked for, with those made since then.
+    async fn take_out_backups(&self, instance: &Path) -> Result<()> {
+        let inside = instance.join(TRASH_BACKUPS);
+        let Some(id) = instance.file_name().and_then(|n| n.to_str()) else {
+            return Ok(());
+        };
+        let backups = self.paths().backups_dir().join(id);
+        if inside.is_dir() && backups.exists() {
+            return self.merge_backups(id, &inside).await;
+        }
+        colocar_backups(&inside, &backups)
     }
 
     /// Finishes a restore whose Shard was killed after swapping the files, so that they do not stay
@@ -295,7 +314,6 @@ fn barrer(paths: &Paths) {
         remove_half_extracted(&instancia, &instancia, "game");
         remove_half_extracted(&instancia, &game, "saves");
         remove_dead_markers(&instancia);
-        take_out_backups(paths, &instancia);
         for carpeta in CONTENIDO {
             barrer_part(&game.join(carpeta), false);
         }
@@ -368,21 +386,6 @@ fn barrer_viejos(dir: &Path, recursivo: bool, es_resto: &dyn Fn(&str) -> bool) {
         {
             let _ = fs::remove_file(e.path());
         }
-    }
-}
-
-/// Shard was killed while it restored the instance from the trash, before taking its backups out:
-/// they go to where they are looked for.
-fn take_out_backups(paths: &Paths, instance: &Path) {
-    let inside = instance.join(TRASH_BACKUPS);
-    let Some(id) = instance.file_name() else {
-        return;
-    };
-    let backups = paths.backups_dir().join(id);
-    if !backups.exists()
-        && let Err(e) = colocar_backups(&inside, &backups)
-    {
-        tracing::warn!(error = %e, "the backups are still inside the instance");
     }
 }
 

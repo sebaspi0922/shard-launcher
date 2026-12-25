@@ -808,6 +808,42 @@ impl Core {
         Ok(entries)
     }
 
+    /// Adds to the backups of the instance those of the folder `from`, without replacing any: one
+    /// with the same name stays there.
+    pub(crate) async fn merge_backups(&self, instance_id: &str, from: &Path) -> Result<()> {
+        let dir = self.backups_dir_of(instance_id)?;
+        let _turn = self.index_turn().await;
+        let index = from.join("backups.json");
+        // Unreadable, the zips are found without it.
+        let brought = read_json::<BackupIndex>(&index).await.ok().flatten();
+        let mut entries = self.load_entries(instance_id).await?;
+        for e in brought.map(|i| i.entries).unwrap_or_default() {
+            if entries.iter().all(|x| x.id != e.id) {
+                entries.push(e);
+            }
+        }
+        // First the list: if it is cut here, the next start goes on.
+        self.save_entries(instance_id, entries).await?;
+        let mut clash = 0;
+        for item in fs::read_dir(from).map_err(|e| Error::io(from, e))? {
+            let path = item.map_err(|e| Error::io(from, e))?.path();
+            let to = dir.join(path.file_name().unwrap_or_default());
+            if path == index {
+                continue;
+            }
+            if to.symlink_metadata().is_ok() {
+                clash += 1;
+                continue;
+            }
+            fs::rename(&path, &to).map_err(|e| Error::io(&path, e))?;
+        }
+        if clash > 0 {
+            tracing::warn!(path = %from.display(), clash, "backups with the name of another one stay there");
+            return Ok(());
+        }
+        fs::remove_dir_all(from).map_err(|e| Error::io(from, e))
+    }
+
     async fn save_entries(&self, instance_id: &str, entries: Vec<BackupEntry>) -> Result<()> {
         let path = self.backups_dir_of(instance_id)?.join("backups.json");
         write_json(
@@ -3079,8 +3115,6 @@ mod tests {
         }
     }
 
-    /// Killed before the swap ends, everything goes back as it was: neither the version nor the
-    /// records are those of the backup.
     /// `saves` is a link to another disk and Shard is killed between the two renames of a restore of
     /// the worlds: the link that was set aside goes back.
     #[cfg(unix)]
@@ -3163,6 +3197,8 @@ mod tests {
         );
     }
 
+    /// Killed before the swap ends, everything goes back as it was: neither the version nor the
+    /// records are those of the backup.
     #[tokio::test]
     async fn a_restore_killed_before_the_swap_ends_changes_nothing() {
         for (mode, target) in [
