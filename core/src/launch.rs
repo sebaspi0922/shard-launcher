@@ -1662,7 +1662,7 @@ mod tests {
         let java_21 = core.paths().java_dir().join("21/bin/java");
         assert_eq!(program(&core).await, java_21);
 
-        // One from outside Shard's folder is never changed for another.
+        // One that is not in a `java/<version>/` folder is never changed for another.
         let chosen = dir.path().join("jdk-21/bin/java");
         core.update_instance(&id, |i| i.java.path = Some(chosen.clone()))
             .await
@@ -1703,7 +1703,7 @@ mod tests {
             .unwrap();
         assert_eq!(program().await, java("25"));
 
-        // One from outside Shard's folder is never changed for another.
+        // One that is not in a `java/<version>/` folder is never changed for another.
         let chosen = dir.path().join("jdk-21/bin/java");
         core.update_instance(&id, |i| i.java.path = Some(chosen.clone()))
             .await
