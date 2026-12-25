@@ -135,7 +135,9 @@ exact action; without it nothing changes.
    and applies (`applied`). The libraries that a new version needs and were
    missing come with it (`dependencies`); the plan does not list them. If
    `warnings` says that the loader is too old for a mod, tell them: it stays as it
-   is until `shard --json instance update-loader <id>`.
+   is until `shard --json instance update-loader <id>`. If it says that a mod
+   does not accept the new version of another one, the game may not open: tell
+   them, and offer step 5.
 4. `shard --json doctor <id>` to check that nothing new shows up.
 5. If something breaks: `shard --json backup restore <id> <backup.id>` (with the
    game closed) and tell them which update failed.

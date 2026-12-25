@@ -227,3 +227,132 @@ async fn the_warning_about_a_curseforge_library_does_not_send_to_the_updates() {
         "{warnings:?}"
     );
 }
+
+/// How LIB is updated: alone, choosing its version, or with everything else.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum How {
+    One,
+    Version,
+    All,
+    AllInWindow,
+}
+use How::*;
+
+/// (id, its jar, the jar of its new version if it has one; an empty one cannot be downloaded).
+type Other<'a> = (&'a str, &'a [u8], Option<&'a [u8]>);
+
+/// LIB 0.92.2, which has 0.116.0, installed with `mods`. Updates it and returns the warnings, if
+/// they can be seen, and the count of the window.
+async fn update_lib(how: How, mods: &[Other<'_>]) -> (Vec<String>, usize) {
+    let env = env().await;
+    mount(&env, OLDER).await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let new = lib_jar(RIGHT);
+    let mut lib = Ver::new(RIGHT.0, "LIB", RIGHT.1, &new);
+    lib.number = RIGHT.4;
+    let mut latest = serde_json::Map::new();
+    latest.insert(sha1_hex(&lib_jar(OLDER)), lib.json(&env.server));
+    let mut files = vec![format!("mod/{}", OLDER.1)];
+    let mut install = vec![("LIB".to_owned(), OLDER.0.to_owned())];
+    for (id, old, new) in mods {
+        let project = id.to_uppercase();
+        mount_project(&env.server, &project, "mod").await;
+        for (number, jar) in [("1", Some(*old)), ("2", *new)] {
+            let Some(jar) = jar else { continue };
+            let (version, file) = (format!("{id}-{number}"), format!("{id}-{number}.jar"));
+            let mut v = Ver::new(&version, &project, &file, jar);
+            v.number = number;
+            v.deps = vec![("LIB", "required")];
+            let v = v.json(&env.server);
+            mount_version(&env, &version, &v).await;
+            if !jar.is_empty() {
+                mount_file(&env.server, &file, jar).await;
+            }
+            latest.insert(sha1_hex(old), v);
+        }
+        files.push(format!("mod/{id}-1.jar"));
+        install.push((project, format!("{id}-1")));
+    }
+    files.sort();
+    mount_updates(&env, latest.into()).await;
+    for (project, version) in &install {
+        env.content
+            .install(&inst.id, Source::Modrinth, project, Some(version), None)
+            .await
+            .unwrap();
+    }
+    let (content, id) = (&env.content, &inst.id);
+    let mut warnings = Vec::new();
+    let done = match how {
+        One => vec![content.update(id, OLDER.1).await.unwrap().unwrap()],
+        Version => vec![(content.change_version(id, OLDER.1, RIGHT.0).await.unwrap()).0],
+        All => {
+            let report = content.apply_updates(id, false, &mut None).await.unwrap();
+            warnings = report.warnings;
+            report.applied
+        }
+        AllInWindow => {
+            let done = content.update_files(id, &files).await.unwrap();
+            done.into_iter().filter_map(|d| d.ok().flatten()).collect()
+        }
+    };
+    let mods = game_dir(&env, &inst).join("mods");
+    assert!(mods.join(RIGHT.1).is_file() && !mods.join(OLDER.1).exists());
+    (warnings, done.iter().map(|d| d.missing_dependencies).sum())
+}
+
+/// Sodium goes past what Iris accepts, and Iris has nothing newer: the game would not open.
+#[tokio::test]
+async fn updating_a_library_says_which_mods_no_longer_accept_it() {
+    for (rules, said) in [
+        (json!({"depends": {"lib": "<0.110.0"}}), 1),
+        (json!({"depends": {"lib": "<0.200.0"}}), 0),
+        (json!({"breaks": {"lib": ">=0.110.0"}}), 1),
+        (json!({"conflicts": {"lib": ">=0.110.0"}}), 0),
+        // It was already wrong: it is not because of the update.
+        (json!({"depends": {"lib": ">=0.120.0"}}), 0),
+        (json!({"depends": {"lib": "<0.90.0"}}), 0),
+        (json!({"breaks": {"lib": ">=0.90.0"}}), 0),
+    ] {
+        let b = fabric_mod("b", "1.0.0", rules.clone());
+        for how in [One, Version, All, AllInWindow] {
+            let (warnings, missing) = update_lib(how, &[("b", &b, None)]).await;
+            assert_eq!(missing, said, "{how:?} {rules}");
+            if how == All {
+                assert_eq!(warnings.len(), said, "{rules}: {warnings:?}");
+                let named = |w: &String| w.contains("'b'") && w.contains("0.116.0");
+                assert!(warnings.iter().all(named), "{warnings:?}");
+            }
+        }
+    }
+    let (_, missing) = update_lib(One, &[("b", b"not a jar", None)]).await;
+    assert_eq!(missing, 0, "what cannot be read says nothing");
+}
+
+/// B is updated before LIB and Z after it.
+#[tokio::test]
+async fn updating_everything_judges_the_other_mods_by_their_new_version() {
+    let jar = |id, version, lib| fabric_mod(id, version, json!({"depends": {"lib": lib}}));
+    let (b, z) = (jar("b", "1.0.0", "<0.110.0"), jar("z", "1.0.0", "<0.110.0"));
+    let fits = (jar("b", "2.0.0", ">=0.110.0"), jar("z", "2.0.0", "*"));
+    let not = (jar("b", "2.0.0", "<0.111.0"), jar("z", "2.0.0", "<0.111.0"));
+    for (new_b, new_z, said) in [
+        (Some(&fits.0[..]), Some(&fits.1[..]), 0),
+        (Some(&not.0), Some(&not.1), 2),
+        (Some(&fits.0), Some(&not.1), 1),
+        (Some(&not.0), Some(&fits.1), 1),
+        (None, None, 2),
+    ] {
+        for how in [All, AllInWindow] {
+            let mods = [("b", &b[..], new_b), ("z", &z[..], new_z)];
+            let (warnings, missing) = update_lib(how, &mods).await;
+            if how == All {
+                assert_eq!(warnings.len(), said, "once for each mod: {warnings:?}");
+            }
+            assert_eq!(missing, said.min(1), "LIB is one dependency");
+        }
+    }
+    // Its update fails: the old one is still there.
+    let mods = [("z", &z[..], Some(&b""[..]))];
+    assert_eq!(update_lib(AllInWindow, &mods).await.1, 1);
+}

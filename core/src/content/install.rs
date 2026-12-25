@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use serde::Serialize;
@@ -21,9 +22,9 @@ use super::{
 };
 use crate::backup::{BackupEntry, BackupRequest};
 use crate::doctor::metadata::{
-    JarMeta, ModMeta, Target, check, does_not_serve, only_loaded, own_provides,
+    JarMeta, ModMeta, Target, check, does_not_serve, is_present, only_loaded, own_provides,
 };
-use crate::doctor::{ModFile, list_mods, read_jars, read_jars_for};
+use crate::doctor::{Diagnosis, ModFile, Severity, list_mods, read_jars, read_jars_for};
 use crate::download::{DownloadTask, Verify, download_all, download_one, part_path, sha1_file};
 use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::install::next_task_id;
@@ -89,7 +90,7 @@ pub struct UpdatedContent {
     pub from_version: Option<String>,
     pub to_version: String,
     /// Required dependencies of the new version that could not be installed, are disabled or do not
-    /// fit.
+    /// fit, and one more if it is itself what another mod no longer accepts.
     #[serde(skip)]
     pub missing_dependencies: usize,
 }
@@ -106,7 +107,8 @@ pub struct UpdatesReport {
     pub applied: Vec<UpdatedContent>,
     /// The required dependencies of the new versions that were missing.
     pub dependencies: Vec<InstalledItem>,
-    /// Of installing them: which could not be, are disabled or do not fit, and why.
+    /// Of installing them: which could not be, are disabled or do not fit, and why. Also which mods
+    /// no longer accept what was updated.
     pub warnings: Vec<String>,
 }
 
@@ -171,6 +173,8 @@ struct Run<'a> {
     files: &'a [String],
     /// It is a single loader: the first one that asks for a newer build says it for all.
     old_loader_said: AtomicBool,
+    /// Dependencies said not to fit: (mod that asks for it, its file).
+    unfit_said: Mutex<Vec<(ModMeta, String)>>,
 }
 
 /// The update that `install_queue` brings dependencies for.
@@ -262,6 +266,14 @@ fn target(inst: &Instance) -> Target<'_> {
         loader: inst.game.loader,
         loader_version: inst.game.loader_version.as_deref(),
     }
+}
+
+/// The active jars of `mods/`, or `None` if the folder cannot be read.
+async fn active_jars(inst: &Instance, game_dir: &Path) -> Option<Vec<JarMeta>> {
+    let dir = game_dir.join("mods");
+    let mut listed = list_mods(&dir).await.ok()?;
+    listed.retain(|m| m.enabled);
+    read_jars_for(inst, &dir, listed).await.ok()
 }
 
 /// With the dependencies already downloaded: removes (from the plan and from disk) those
@@ -397,11 +409,7 @@ async fn warn_unfit(
     if kept.is_empty() {
         return;
     }
-    let Ok(mut listed) = list_mods(&dir).await else {
-        return;
-    };
-    listed.retain(|m| m.enabled);
-    let Ok(jars) = read_jars_for(inst, &dir, listed).await else {
+    let Some(jars) = active_jars(inst, game_dir).await else {
         return;
     };
     let asking = only_loaded(mods_de(asking).concat(), &target);
@@ -417,8 +425,78 @@ async fn warn_unfit(
             plan.missing(format!(
                 "'{title}' is required and the installed {file} does not fit: {how}"
             ));
+            let mut said = updating.run.unfit_said.lock().unwrap();
+            said.extend(asking.iter().map(|m| (m.clone(), file.clone())));
         }
     }
+}
+
+/// Once the updates of `run` are `done`: says which mods do not accept them, by the rules of the
+/// Doctor, and counts it in each one. What was already wrong with the jars `before` is not theirs.
+async fn warn_refused<'a>(
+    inst: &Instance,
+    game_dir: &Path,
+    before: Option<Vec<JarMeta>>,
+    run: &Run<'_>,
+    done: impl Iterator<Item = &'a mut UpdatedContent>,
+) -> Vec<String> {
+    let mut warnings = Vec::new();
+    let done: Vec<_> = done.filter(|u| u.kind == ContentKind::Mod).collect();
+    if done.is_empty() {
+        return warnings;
+    }
+    let (Some(before), Some(after)) = (before, active_jars(inst, game_dir).await) else {
+        return warnings;
+    };
+    let target = target(inst);
+    // The mod that complains and the one that it complains about.
+    let pair = |d: &Diagnosis| {
+        let param = |k: &str| d.params.get(k).cloned();
+        match d.kind.as_str() {
+            "missing_dependency" | "dependency_version_mismatch" => {
+                Some((param("required_by")?, param("dependency")?))
+            }
+            "incompatible_mods" if d.severity == Severity::Critical => {
+                Some((d.culprit.clone()?, param("other")?))
+            }
+            _ => None,
+        }
+    };
+    let old: Vec<_> = (check(&before, &target, &[]).iter())
+        .filter_map(pair)
+        .collect();
+    // (the mod that complains, the file that it complains about, what it says)
+    let refused: Vec<_> = check(&after, &target, &[])
+        .into_iter()
+        .filter_map(|d| {
+            let pair = pair(&d)?;
+            // Of an incompatible mod that could not be read before, `old` says nothing.
+            let unknown = d.kind == "incompatible_mods" && !is_present(&before, &target, &pair.1);
+            let file = d.params.get("other_file").or(d.params.get("mod_file"))?;
+            (!unknown && !old.contains(&pair)).then(|| (pair.0, file.clone(), d.explanation))
+        })
+        .collect();
+    let mods = mods_de(after).concat();
+    let is_there =
+        |by: &ModMeta| (mods.iter()).any(|m| (&m.id, &m.version) == (&by.id, &by.version));
+    let unfit = run.unfit_said.lock().unwrap();
+    for u in done {
+        // What an update said and then failed does not count: its old mod is still there.
+        let mut said: HashSet<&str> = (unfit.iter())
+            .filter(|(by, file)| *file == u.file && is_there(by))
+            .map(|(by, _)| by.id.as_str())
+            .collect();
+        // It is one dependency, however many mods refuse it.
+        let mut counted = !said.is_empty();
+        for (by, _, why) in refused.iter().filter(|(_, file, _)| *file == u.file) {
+            if said.insert(by) {
+                warnings.push(why.clone());
+                u.missing_dependencies += usize::from(!counted);
+                counted = true;
+            }
+        }
+    }
+    warnings
 }
 
 /// Removes (from the plan and from disk) what another install recorded in `index` while this one
@@ -1442,10 +1520,15 @@ impl Content {
     pub async fn update(&self, instance: &str, file: &str) -> Result<Option<UpdatedContent>> {
         let inst = self.core.find_instance(instance).await?;
         let before = self.list_disk(&inst.id).await?;
+        let game_dir = self.core.instance_game_dir(&inst.id)?;
+        let jars = active_jars(&inst, &game_dir).await;
         let mut backup = None;
-        let done = self
+        let mut done = self
             .update_with_backup(&inst.id, file, &[], &mut backup)
             .await;
+        if let Ok(Some(u)) = &mut done {
+            warn_refused(&inst, &game_dir, jars, &Run::default(), [u].into_iter()).await;
+        }
         if let (Err(_), Some(made)) = (&done, backup) {
             self.drop_unused_backup(&inst.id, &before, &made).await;
         }
@@ -1538,6 +1621,9 @@ impl Content {
         instance: &str,
         files: &[String],
     ) -> Result<Vec<Result<Option<UpdatedContent>>>> {
+        let inst = self.core.find_instance(instance).await?;
+        let game_dir = self.core.instance_game_dir(&inst.id)?;
+        let jars = active_jars(&inst, &game_dir).await;
         let before = self.list_disk(instance).await;
         let mut backup = None;
         let mut results = Vec::with_capacity(files.len());
@@ -1564,6 +1650,8 @@ impl Content {
             };
             results.push(done);
         }
+        let done = results.iter_mut().filter_map(|r| r.as_mut().ok()?.as_mut());
+        warn_refused(&inst, &game_dir, jars, &run, done).await;
         if let (Ok(before), Some(made)) = (before, backup) {
             self.drop_unused_backup(instance, &before, &made).await;
         }
@@ -1607,7 +1695,8 @@ impl Content {
             current_version: item.version_number,
             latest,
         };
-        let plan = check_update(self, &self.core.instance_game_dir(&inst.id)?, &update).await?;
+        let game_dir = self.core.instance_game_dir(&inst.id)?;
+        let plan = check_update(self, &game_dir, &update).await?;
         // A project can have both a data pack (.zip) and a mod (.jar): the game only loads jars
         // from `mods/`.
         if update.kind != ContentKind::Mod
@@ -1622,13 +1711,14 @@ impl Content {
         let made = self
             .backup_before(&inst.id, "antes de actualizar contenido")
             .await?;
-        let changed = self
-            .replace_file(&inst, &update, Some(&Run::default()))
-            .await;
+        let jars = active_jars(&inst, &game_dir).await;
+        let run = Run::default();
+        let changed = self.replace_file(&inst, &update, Some(&run)).await;
         if changed.is_err() {
             self.drop_unused_backup(&inst.id, &list, &made).await;
         }
-        let (done, added) = changed?;
+        let (mut done, added) = changed?;
+        warn_refused(&inst, &game_dir, jars, &run, [&mut done].into_iter()).await;
         Ok((done, added.map_or_else(Vec::new, |a| a.installed)))
     }
 
@@ -1763,6 +1853,7 @@ impl Content {
             files: &files,
             ..Run::default()
         };
+        let jars = active_jars(&inst, &game_dir).await;
         for u in &report.updates {
             // The game may have been opened since the backup, as in `backup_once`.
             self.core.ensure_instance_stopped(&inst.id).await?;
@@ -1775,6 +1866,8 @@ impl Content {
             }
             report.applied.push(done);
         }
+        let refused = warn_refused(&inst, &game_dir, jars, &run, report.applied.iter_mut()).await;
+        report.warnings.extend(refused);
         Ok(report)
     }
 

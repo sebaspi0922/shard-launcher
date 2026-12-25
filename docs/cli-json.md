@@ -347,8 +347,9 @@ stops before the next one with `instance_running` (7). With `--dry-run` it only 
 The required dependencies that a new version needs and are missing are
 installed before it, unless the file is disabled; `dependencies` lists them
 (with the shape of `installed` above) and `warnings` says which could not be
-installed, are disabled or do not fit, and if a new version asks for a newer
-loader than the instance has. `--dry-run` does not look for any of this.
+installed, are disabled or do not fit, if a new version asks for a newer loader
+than the instance has, and which mods do not accept the new version of another
+one (it is not undone). `--dry-run` does not look for any of this.
 A file is not in the list if its new version is already next to it and only one
 of the two is enabled: the other one is a copy kept to go back. Neither is a
 disabled file if the update of an enabled one is the same file.
