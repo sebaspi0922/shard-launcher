@@ -475,6 +475,8 @@ async fn follow_resource_pack(game_dir: &Path, old: &str, new: &str) -> Result<(
     if with_new == text {
         return Ok(());
     }
+    // If it is a link (settings shared by several instances), the file it leads to is written.
+    let path = tokio::fs::canonicalize(&path).await.unwrap_or(path);
     crate::fsutil::write_atomic(&path, with_new.as_bytes()).await
 }
 
