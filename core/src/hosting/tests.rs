@@ -315,6 +315,17 @@ fn lee_la_respuesta_de_list() {
     );
 }
 
+/// The game's text from 1.13 to 1.15.2 has one `of` less than since 1.16.
+#[test]
+fn reads_the_answer_to_list_from_1_13_to_1_15() {
+    let p = parse_list(
+        "[12:00:05] [Server thread/INFO]: There are 2 of a max 20 players online: Ana, Beto",
+    )
+    .unwrap();
+    assert_eq!((p.online, p.max), (2, 20));
+    assert_eq!(p.names, ["Ana", "Beto"]);
+}
+
 /// The console log of a server left on for days stops growing at its size limit: the
 /// current file moves to `.1` and a new one starts.
 #[tokio::test]

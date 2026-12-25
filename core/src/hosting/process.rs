@@ -615,13 +615,13 @@ pub(super) fn is_ready_line(line: &str) -> bool {
     bedrock.trim_end() == "Server started."
 }
 
-/// The response to `list`: `There are 1 of a max of 20 players online: Ana` (Java 1.13+),
-/// `There are 1/20 players online:` (old Java and Bedrock). It has to come from the server
-/// (`java_message` or the whole line): a player who types that in the chat comes out as `]: <Beto>
-/// There are…` and does not count.
+/// The response to `list`: `There are 1 of a max of 20 players online: Ana` (Java 1.16+; from 1.13
+/// to 1.15.2, `of a max 20`), `There are 1/20 players online:` (old Java and Bedrock). It has to
+/// come from the server (`java_message` or the whole line): a player who types that in the chat
+/// comes out as `]: <Beto> There are…` and does not count.
 pub(super) fn parse_list(line: &str) -> Option<Players> {
     static LIST: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"^There are (\d+)(?: of a max of |/)(\d+) players online:(.*)$")
+        regex::Regex::new(r"^There are (\d+)(?: of a max (?:of )?|/)(\d+) players online:(.*)$")
             .expect("regex de list")
     });
     let caps = LIST.captures(java_message(line).unwrap_or(line))?;
