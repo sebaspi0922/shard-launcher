@@ -18,7 +18,7 @@ use crate::launcher::Core;
 use crate::meta::VersionInfo;
 use crate::meta::rules::{Features, Platform};
 use crate::meta::version::ArgEntry;
-use crate::servers::{display_endpoint, resolve_endpoint, split_address};
+use crate::servers::{DEFAULT_PORT, ascii_host, display_endpoint, resolve_endpoint, split_address};
 use crate::{Error, Result};
 
 pub const LAUNCHER_NAME: &str = "shard";
@@ -417,14 +417,15 @@ impl Core {
         };
 
         let mut server = opts.server.as_deref().map(parse_server).transpose()?;
-        // Up to 1.16.5 the game connects to `--server` and `--port` without looking up the SRV
-        // record: it gets the place where the ping goes.
+        // Up to 1.16.5 the game connects to `--server` and `--port` as they are, without looking up
+        // the SRV record: it gets the place where the ping goes.
         if let Some(address) = &opts.server
             && !has_quick_play(&installed.version)
-            && !self.http().is_offline()
-            && let Ok((host, None)) = split_address(address)
+            && let Ok((host, port)) = split_address(address)
         {
-            server = Some(resolve_endpoint(&host, None).await);
+            // With a port nothing is looked up.
+            let port = port.or(self.http().is_offline().then_some(DEFAULT_PORT));
+            server = Some(resolve_endpoint(&ascii_host(host), port).await);
         }
         let mut jvm_args = instance
             .java

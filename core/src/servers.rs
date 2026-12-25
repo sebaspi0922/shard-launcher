@@ -43,7 +43,7 @@ pub const MAX_MOTD_BYTES: usize = 4 * 1024;
 pub const MAX_VERSION_BYTES: usize = 256;
 /// Bytes of the base64 favicon (a 64×64 one is a few KiB).
 pub const MAX_FAVICON_BASE64_BYTES: usize = 256 * 1024;
-const DEFAULT_PORT: u16 = 25565;
+pub(crate) const DEFAULT_PORT: u16 = 25565;
 const PING_CONCURRENCY: usize = 8;
 const SRV_TIMEOUT: Duration = Duration::from_secs(4);
 /// Maximum wait for the pong once the status has been received.
@@ -590,14 +590,8 @@ pub async fn ping_server(address: &str) -> Result<ServerStatus> {
 
 /// Like [`ping_server`], without a cache and with options.
 pub async fn ping_server_with(address: &str, opts: &PingOptions) -> Result<ServerStatus> {
-    let (mut host, port) = split_address(address)?;
-    // Not every system resolves an international name (`müller.example`): its ASCII form
-    // (`xn--…`) works in all of them.
-    if !host.is_ascii()
-        && let Ok(ascii) = url::Host::parse(&host)
-    {
-        host = ascii.to_string();
-    }
+    let (host, port) = split_address(address)?;
+    let host = ascii_host(host);
     let (target_host, target_port) = resolve_endpoint(&host, port).await;
     let resolved = display_endpoint(&target_host, target_port);
     let started = Instant::now();
@@ -829,6 +823,15 @@ fn push_chat(v: &Value, out: &mut String, depth: u32) {
 // ---------------------------------------------------------------------------
 // Resolution (SRV)
 // ---------------------------------------------------------------------------
+
+/// Not every system resolves an international name (`müller.example`): its ASCII form (`xn--…`)
+/// works in all of them.
+pub(crate) fn ascii_host(host: String) -> String {
+    if host.is_ascii() {
+        return host;
+    }
+    url::Host::parse(&host).map_or(host, |ascii| ascii.to_string())
+}
 
 /// Without a port: SRV `_minecraft._tcp.<host>`; if there is none, `host:25565`.
 pub(crate) async fn resolve_endpoint(host: &str, port: Option<u16>) -> (String, u16) {
@@ -1219,14 +1222,19 @@ mod tests {
         let mapped = "--server mc-eu.example.com --port 25570";
         let named = "--server play.example.com --port 25565";
         let missing = "--server missing.example.com --port 25565";
+        let ascii = "--server xn--mller-kva.missing.example --port 25565";
         let quick = "--quickPlayMultiplayer play.example.com:25565";
         for (core, id, address, expected) in [
             (&online, old, "play.example.com", mapped),
             // Without a record, or with a port written, the address stays.
             (&online, old, "missing.example.com", missing),
             (&online, old, "play.example.com:25565", named),
+            // The game does not resolve an international name as it is written.
+            (&online, old, "müller.missing.example", ascii),
+            (&online, old, "müller.missing.example:25565", ascii),
             // `--offline` asks nobody.
             (&offline, old, "play.example.com", named),
+            (&offline, old, "müller.missing.example", ascii),
             (&online, new, "play.example.com", quick),
         ] {
             let opts = crate::launch::LaunchOptions {
