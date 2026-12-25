@@ -12,6 +12,43 @@ Shard es un launcher de Minecraft de código abierto (GPL-3.0) para Linux, Windo
 
 La [guía de usuario](docs/guide.md) (en inglés) explica cómo instalar Shard, crear una instancia y usar el Doctor. Las notas de diseño están en `docs/`.
 
+<!-- HOLD: Linux repositories. Hidden until they are on: docs/linux-repo.md#turn-them-on
+
+## Instalar y actualizar en Debian, Ubuntu y Fedora
+
+Con nuestro repositorio, las versiones nuevas de Shard llegan con las demás actualizaciones del sistema. Para añadirlo e instalar Shard en Debian 12, Ubuntu 22.04 o cualquier versión más nueva:
+
+```sh
+sudo wget -O /etc/apt/sources.list.d/shard-launcher.sources https://packages.shardlauncher.com/shard-launcher.sources
+sudo apt update
+sudo apt install shard-launcher
+```
+
+En Fedora 44 o más nueva:
+
+```sh
+sudo curl -fLo /etc/pki/rpm-gpg/RPM-GPG-KEY-shard-launcher https://packages.shardlauncher.com/shard-launcher.asc
+sudo curl -fLo /etc/yum.repos.d/shard-launcher.repo https://packages.shardlauncher.com/shard-launcher.repo
+sudo dnf install shard-launcher
+```
+
+La primera vez, dnf pregunta si confías en la llave de Shard. Si ya tenías el `.deb` o el `.rpm`, haz lo mismo: no hace falta quitarlo. Desde ahí, `sudo apt upgrade` o `sudo dnf upgrade` traen las versiones nuevas, y también la aplicación de software del sistema. Lo que Debian y Ubuntu actualizan solos, sin ti, son nada más sus propios paquetes.
+
+| Para… | Debian, Ubuntu | Fedora |
+| --- | --- | --- |
+| Ver las versiones que hay (las últimas cinco) | `apt list -a shard-launcher` | `dnf list --showduplicates shard-launcher` |
+| Volver a una | `sudo apt install shard-launcher=<v>` | `sudo dnf downgrade shard-launcher-<v>` |
+| Quedarte en ella | `sudo apt-mark hold shard-launcher` | `sudo dnf versionlock add shard-launcher` |
+| Actualizar otra vez | `sudo apt-mark unhold shard-launcher` | `sudo dnf versionlock delete shard-launcher` |
+| Quitar Shard | `sudo apt purge shard-launcher` | `sudo dnf remove shard-launcher` |
+| Quitar el repositorio | `sudo rm -f /etc/apt/sources.list.d/shard-launcher.sources` | `sudo rm -f /etc/yum.repos.d/shard-launcher.repo /etc/pki/rpm-gpg/RPM-GPG-KEY-shard-launcher` |
+
+Nada de esto toca tus instancias, mundos y ajustes, que siguen en `~/.local/share/shard`.
+
+Después de pasar a una versión nueva de Ubuntu, repite la primera orden: ese cambio apaga los repositorios que no son de Ubuntu. En Fedora, si después de volver a una versión anterior no llegan las nuevas, repite las dos órdenes de `curl`.
+
+HOLD ends -->
+
 ## Con agentes de IA
 
 Shard maneja las tres ediciones (Java, Bedrock y Horizon) con las mismas órdenes. Resumen para agentes, en inglés: [llms.txt](llms.txt).
