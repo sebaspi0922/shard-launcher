@@ -244,7 +244,8 @@ fn filter_versions(src: &Source, all: &[String]) -> Vec<String> {
         let prefix = format!("{}-", src.mc);
         all.iter()
             .filter_map(|v| v.strip_prefix(&prefix))
-            .filter(|v| !v.is_empty())
+            // Before 7.8 (Minecraft 1.5.2) no Forge has an installer.
+            .filter(|v| sort_key(v).0 >= vec![7, 8])
             .map(str::to_owned)
             .collect()
     } else {
@@ -1195,6 +1196,27 @@ mod tests {
         assert_eq!(err.kind(), "invalid_input", "{err}");
         assert!(err.to_string().contains(&url), "{err}");
         assert!(!xml_cache_path(&core, &url).exists());
+    }
+
+    /// The Maven also lists the builds from before the installer existed (Minecraft 1.5.1 and
+    /// older), which have only a universal zip and cannot be installed.
+    #[tokio::test]
+    async fn a_forge_without_an_installer_is_not_offered() {
+        let list = "<version>1.5.2-7.8.0.684</version><version>1.5.1-7.7.2.682</version>\
+                    <version>1.4.7-6.6.2.534</version><version>1.2.5-3.4.9.171</version>";
+        let (_server, _) = maven_answering(list).await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_un_intento(dir.path(), false).await;
+
+        let first = versions(&core, Flavor::Forge, "1.5.2").await.unwrap();
+        assert_eq!(first[0].version, "7.8.0.684");
+        for mc in ["1.5.1", "1.4.7", "1.2.5"] {
+            let offered = versions(&core, Flavor::Forge, mc).await;
+            assert!(
+                matches!(offered, Err(Error::VersionNotFound(_))),
+                "{mc}: {offered:?}"
+            );
+        }
     }
 
     /// An older Shard saved whatever came with a 200.
