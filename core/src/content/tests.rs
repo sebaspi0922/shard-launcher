@@ -2573,6 +2573,9 @@ async fn instala_un_modpack_de_curseforge() {
         .await
         .unwrap_err();
     assert!(err.to_string().contains("777"), "{err}");
+    // What the app looks for to say why.
+    let gone = crate::notice::GONE_FROM_CURSEFORGE;
+    assert!(matches!(&err, Error::InvalidInput(why) if why.contains(gone)));
     assert_eq!(env.core.list_instances().await.unwrap().len(), before);
 }
 

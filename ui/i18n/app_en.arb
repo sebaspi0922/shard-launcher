@@ -84,6 +84,7 @@
   "errHashMismatch": "A downloaded file arrived corrupted. Try again.",
   "errIo": "Couldn’t read from or write to disk.",
   "errInvalidInput": "Some input is not valid.",
+  "errPackFileGone": "This modpack needs a file that is no longer on CurseForge. Another version of the modpack may work.",
   "errInstanceIdCase": "There’s already a folder in instances with the same name except for letter case: on Windows and macOS they would be the same folder. Use another name or rename that folder.",
   "errImportRunning": "Another import is already running. Wait for it to finish and try again.",
   "instancesCaseConflict": "Some instance ids differ only in letter case ({ids}): on Windows and macOS they would be the same folder. Rename one of their folders in instances.",

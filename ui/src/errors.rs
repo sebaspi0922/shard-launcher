@@ -25,6 +25,7 @@ fn cause_key(kind: &str, cause: &str) -> Option<&'static str> {
         ("io", "read_only") => "errIoReadOnly",
         ("io", "not_found") => "errIoNotFound",
         ("auth_unexpected", "shard_account") => "errAuthShardUnexpected",
+        ("invalid_input", "pack_file_gone") => "errPackFileGone",
         _ => return None,
     })
 }
@@ -80,7 +81,8 @@ fn kind_key(kind: &str) -> &'static str {
 
 /// The cause the UI goes by: the core's (`Error::cause`) or, for an unexpected failure of the
 /// Shard account, `shard_account`. The service only travels in the variant, not in the
-/// `kind`, and that error is not a Microsoft one. Whatever keeps only the `kind` and the cause
+/// `kind`, and that error is not a Microsoft one. A modpack that needs a file that is no longer on
+/// CurseForge is `pack_file_gone`: the person entered nothing wrong. Whatever keeps only the `kind` and the cause
 /// (a failed launch on the card) still tells them apart.
 pub fn cause(e: &lcore::Error) -> Option<&'static str> {
     match e {
@@ -88,6 +90,9 @@ pub fn cause(e: &lcore::Error) -> Option<&'static str> {
             if *service == lcore::auth::SERVICIO_SHARD =>
         {
             Some("shard_account")
+        }
+        lcore::Error::InvalidInput(why) if why.contains(lcore::notice::GONE_FROM_CURSEFORGE) => {
+            Some("pack_file_gone")
         }
         _ => e.cause(),
     }
