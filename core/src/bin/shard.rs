@@ -2185,6 +2185,25 @@ async fn bedrock_instance(core: &Core, query: &str) -> Result<Option<Instance>> 
     Ok((inst.game.loader == LoaderKind::Bedrock).then_some(inst))
 }
 
+/// The instance, for the commands that only look at its `game/` folder: Bedrock does not use it, so
+/// there they would find nothing and say that all is well. `why` completes the error.
+async fn not_bedrock(core: &Core, query: &str, why: &str) -> Result<Instance> {
+    let inst = core.find_instance(query).await?;
+    if inst.game.loader == LoaderKind::Bedrock {
+        return Err(Error::InvalidInput(format!(
+            "{} is a Bedrock instance: {why}",
+            inst.id
+        )));
+    }
+    Ok(inst)
+}
+
+const NO_BEDROCK_BACKUPS: &str = "its worlds and packs live in the engine's folder, which Shard \
+                                  does not back up";
+const NO_BEDROCK_WORLDS: &str = "these commands only know Java worlds; `shard content list` shows \
+                                 the Bedrock ones";
+const NO_BEDROCK_DOCTOR: &str = "the Doctor does not check Bedrock";
+
 /// `content enable|disable` of a Bedrock instance (`None` if it is not one).
 async fn bedrock_set_enabled(
     core: &Core,
@@ -3840,7 +3859,7 @@ fn print_java(j: &JavaInstall) {
 }
 
 async fn doctor(core: &Core, out: &Out, query: &str, fix: Option<&str>) -> Result<()> {
-    let instance = core.find_instance(query).await?;
+    let instance = not_bedrock(core, query, NO_BEDROCK_DOCTOR).await?;
     let report = core.diagnose(&instance.id).await?;
     let Some(fix_id) = fix else {
         out.value(&report, || {
@@ -3883,7 +3902,7 @@ async fn doctor(core: &Core, out: &Out, query: &str, fix: Option<&str>) -> Resul
 }
 
 async fn doctor_auto(core: &Core, out: &Out, query: &str, dry_run: bool) -> Result<()> {
-    let instance = core.find_instance(query).await?;
+    let instance = not_bedrock(core, query, NO_BEDROCK_DOCTOR).await?;
     let plan = core.identify_and_fix(&instance.id, dry_run).await?;
     out.value(&plan, || {
         if plan.offline {
@@ -3935,7 +3954,7 @@ async fn doctor_auto(core: &Core, out: &Out, query: &str, dry_run: bool) -> Resu
 
 async fn doctor_bisect(core: &Core, out: &Out, query: &str, timeout: u64) -> Result<()> {
     use lcore::doctor::BisectOutcome;
-    let instance = core.find_instance(query).await?;
+    let instance = not_bedrock(core, query, NO_BEDROCK_DOCTOR).await?;
     if !out.json {
         eprintln!(
             "Bisection of '{}': the game will be launched several times (up to {timeout} s each). Mods and settings are restored when done.",
@@ -3987,7 +4006,7 @@ async fn doctor_bisect(core: &Core, out: &Out, query: &str, timeout: u64) -> Res
 }
 
 async fn doctor_identify(core: &Core, out: &Out, query: &str) -> Result<()> {
-    let instance = core.find_instance(query).await?;
+    let instance = not_bedrock(core, query, NO_BEDROCK_DOCTOR).await?;
     let ident = core.content().identify_files(&instance.id, true).await?;
     out.value(&ident, || {
         if ident.offline {
@@ -4792,7 +4811,7 @@ async fn backup(core: &Core, out: &Out, cmd: BackupCmd) -> Result<()> {
             label,
             pin,
         } => {
-            let id = core.find_instance(&instance).await?.id;
+            let id = not_bedrock(core, &instance, NO_BEDROCK_BACKUPS).await?.id;
             let progress = (!out.json).then(|| spawn_progress(core, false));
             let entry = core
                 .create_backup(
@@ -4882,7 +4901,12 @@ async fn backup(core: &Core, out: &Out, cmd: BackupCmd) -> Result<()> {
             interval_hours,
             max,
         } => {
-            let inst = core.find_instance(&instance).await?;
+            // Those that an earlier version turned on there can still be turned off.
+            let inst = if disable {
+                core.find_instance(&instance).await?
+            } else {
+                not_bedrock(core, &instance, NO_BEDROCK_BACKUPS).await?
+            };
             let mut settings = inst.backups.clone();
             if enable {
                 settings.auto = true;
@@ -4996,6 +5020,11 @@ fn print_backup(b: &BackupEntry) {
 }
 
 async fn world(core: &Core, out: &Out, cmd: WorldCmd) -> Result<()> {
+    let (WorldCmd::List { instance }
+    | WorldCmd::Rename { instance, .. }
+    | WorldCmd::Set { instance, .. }
+    | WorldCmd::Delete { instance, .. }) = &cmd;
+    not_bedrock(core, instance, NO_BEDROCK_WORLDS).await?;
     match cmd {
         WorldCmd::List { instance } => {
             let id = core.find_instance(&instance).await?.id;

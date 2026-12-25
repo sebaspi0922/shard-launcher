@@ -780,7 +780,8 @@ impl Shard {
                        from here; if launch_instance itself failed, its error is the answer, \
                        and until the game runs again this shows the old run. Returns \
                        {instance_id, doctor: {healthy, diagnoses: [{id, title, explanation, \
-                       culprit, fix}]}, crash_report, latest_log}. Local, no network.",
+                       culprit, fix}]}, crash_report, latest_log}; `doctor` is null for a \
+                       Bedrock instance, which the doctor does not check. Local, no network.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -790,8 +791,13 @@ impl Shard {
     )]
     async fn diagnose(&self, Parameters(a): Parameters<DiagnoseArgs>) -> ToolResult {
         let r = async {
-            let id = self.id(&a.instance).await?;
-            let report = self.core.diagnose(&id).await?;
+            let instance = self.core.find_instance(&a.instance).await?;
+            let id = instance.id;
+            let report = if instance.game.loader == LoaderKind::Bedrock {
+                None
+            } else {
+                Some(self.core.diagnose(&id).await?)
+            };
             let crash = self.core.read_log(&id, LogSource::Crash, 200).await?;
             let log = self
                 .core
@@ -1614,8 +1620,9 @@ impl Shard {
         description = "Makes a manual backup of an instance: instance.json, content.json and \
                        the game folder (worlds, mods, config), without logs or crash reports. \
                        Use it before a risky change that no tool backs up, such as editing \
-                       files by hand; it does not cover Bedrock packs and worlds, which live \
-                       in the engine's folder. Returns {id, created_at, size_bytes, label}; \
+                       files by hand. A Bedrock instance is refused with invalid_input: its \
+                       packs and worlds live in the engine's folder, which no backup covers. \
+                       Returns {id, created_at, size_bytes, label}; \
                        pass `id` to restore_backup to go back. The zip is about the size of \
                        the game folder, so big worlds take a while; manual backups are never \
                        deleted automatically. If the game is running it fails with \
@@ -1630,7 +1637,9 @@ impl Shard {
     async fn create_backup(&self, Parameters(a): Parameters<BackupArgs>) -> ToolResult {
         // The same as `shard backup create` (BackupCmd::Create), without pinning it.
         let r = async {
-            let id = self.id(&a.instance).await?;
+            let id = crate::not_bedrock(&self.core, &a.instance, crate::NO_BEDROCK_BACKUPS)
+                .await?
+                .id;
             self.core
                 .create_backup(
                     &id,

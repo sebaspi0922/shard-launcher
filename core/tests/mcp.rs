@@ -2619,3 +2619,34 @@ fn a_client_that_goes_away_does_not_cut_a_running_tool() {
     let index: Value = serde_json::from_str(&index.unwrap()).unwrap();
     assert_eq!(index["entries"].as_array().unwrap().len(), 1, "{index}");
 }
+
+/// The backups are only for Java: on Bedrock `create_backup` would save nothing, so it is
+/// refused.
+#[test]
+fn create_backup_is_refused_on_bedrock() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Servidor::nuevo(dir.path());
+    let (err, inst) = s.herramienta(
+        "create_instance",
+        json!({"name": "Bedrock", "edition": "bedrock"}),
+    );
+    assert!(!err, "{inst}");
+    let (err, r) = s.herramienta("create_backup", json!({"instance": "bedrock"}));
+    assert!(err, "{r}");
+    assert_eq!(r["error"], "invalid_input", "{r}");
+    assert!(s.c_backups("bedrock").is_empty());
+}
+
+/// The doctor does not check Bedrock: `diagnose` gives the logs without calling it healthy.
+#[test]
+fn diagnose_does_not_call_bedrock_healthy() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Servidor::nuevo(dir.path());
+    let args = json!({"name": "Bedrock", "edition": "bedrock"});
+    let (err, inst) = s.herramienta("create_instance", args);
+    assert!(!err, "{inst}");
+    let (err, r) = s.herramienta("diagnose", json!({"instance": "bedrock"}));
+    assert!(!err, "{r}");
+    assert_eq!(r["doctor"], Value::Null, "{r}");
+    assert!(r["latest_log"].is_object(), "{r}");
+}
