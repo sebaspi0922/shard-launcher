@@ -1,26 +1,8 @@
 [
- {
-  "pack": "guns-cars-and-morph",
-  "index": "shaderpack"
- },
- {
-  "pack": "guns-cars-and-morph",
-  "index": "oculus"
- },
- {
-  "pack": "guns-cars-and-morph",
-  "index": "complementary"
- },
- {
-  "pack": "heroes",
-  "index": "mods"
- },
- {
-  "pack": "society-sunlit-valley",
-  "jar": "missingmods"
- },
- {
-  "pack": "the-vanilla-experience",
-  "jar": "collective"
- }
+ {"pack": "hope-and-despair", "jar": "omnia"},
+ {"pack": "hope-and-despair", "jar": "koremods", "inner": ["services/", "jarjar"]},
+ {"pack": "hope-and-despair", "index": "koremods"},
+ {"pack": "tinkers-construct-pack", "jar": "spawnanimations"},
+ {"pack": "waddon1sperformancemodpack", "jar": "cesium"},
+ {"pack": "waddon1sperformancemodpack", "jar": "c2me"}
 ]
