@@ -4329,7 +4329,7 @@ async fn servers(core: &Core, out: &Out, cmd: ServersCmd, offline: bool) -> Resu
     Ok(())
 }
 
-/// Exact id, unique id prefix or unique name (case-insensitive).
+/// Exact id, unique name (case-insensitive) or unique id prefix, like `find_instance`.
 fn find_server<'a>(list: &'a [Server], query: &str) -> Result<&'a Server> {
     // With an empty query every id is a "prefix": the only server would be picked by itself.
     if query.trim().is_empty() {
@@ -4340,17 +4340,16 @@ fn find_server<'a>(list: &'a [Server], query: &str) -> Result<&'a Server> {
     if let Some(s) = list.iter().find(|s| s.id == query) {
         return Ok(s);
     }
-    let by_prefix: Vec<_> = list.iter().filter(|s| s.id.starts_with(query)).collect();
-    if let [one] = by_prefix.as_slice() {
-        return Ok(one);
-    }
-    let by_name: Vec<_> = list
+    let mut found: Vec<_> = list
         .iter()
         .filter(|s| s.name.to_lowercase() == query.to_lowercase())
         .collect();
-    match by_name.as_slice() {
+    if found.is_empty() {
+        found = list.iter().filter(|s| s.id.starts_with(query)).collect();
+    }
+    match found.as_slice() {
         [one] => Ok(one),
-        [] if by_prefix.is_empty() => Err(Error::InvalidInput(format!(
+        [] => Err(Error::InvalidInput(format!(
             "server {query} does not exist"
         ))),
         _ => Err(Error::InvalidInput(format!(
@@ -5278,6 +5277,23 @@ fn fmt_utc(secs: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A server called `4` is that one, even if the id of another starts with 4: like
+    /// `find_instance`, an exact name goes before an id prefix.
+    #[test]
+    fn a_server_name_wins_over_the_id_of_another() {
+        let server = |id: &str, name: &str| Server {
+            id: id.into(),
+            name: name.into(),
+            address: "example.com".into(),
+            instance_id: None,
+            account_id: None,
+            extra: Default::default(),
+        };
+        let list = [server("4076fa64", "11"), server("670551de", "4")];
+        assert_eq!(find_server(&list, "407").unwrap().name, "11");
+        assert_eq!(find_server(&list, "4").unwrap().name, "4");
+    }
 
     #[test]
     fn el_aviso_de_tarea_sale_en_texto_y_como_evento_con_json() {
