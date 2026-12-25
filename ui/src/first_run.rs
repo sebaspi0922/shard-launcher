@@ -513,7 +513,7 @@ impl FirstRun {
         match self.roxy.borrow().as_ref() {
             None => st.set_roxy_plan_state(LoadState::Loading),
             Some(Err(f)) => {
-                st.set_roxy_plan_error(f.message.as_str().into());
+                st.set_roxy_plan_error(f.text(&lang).into());
                 st.set_roxy_plan_state(LoadState::Failed);
             }
             Some(Ok(p)) => {
@@ -556,7 +556,7 @@ impl FirstRun {
         match self.minecraft.borrow().as_ref() {
             None => st.set_minecraft_plan_state(LoadState::Loading),
             Some(Err(f)) => {
-                st.set_minecraft_plan_error(f.message.as_str().into());
+                st.set_minecraft_plan_error(f.text(&lang).into());
                 st.set_minecraft_plan_state(LoadState::Failed);
             }
             Some(Ok(p)) => {

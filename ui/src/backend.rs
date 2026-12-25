@@ -90,8 +90,7 @@ pub(crate) async fn read_instances(core: &Core, show_error: bool) {
             post(move |c| c.set_instances_read(seq, list, conflicts));
         }
         Err(e) if show_error => post(move |c| {
-            let (msg, detail) = errors::describe(&c.lang(), &e);
-            c.set_failed_read(seq, msg, detail);
+            c.set_failed_read(seq, errors::Failure::new(&c.lang(), &e));
         }),
         Err(e) => tracing::warn!(error = %e, "no se pudo recargar la lista de instancias"),
     }
@@ -368,7 +367,7 @@ impl Backend {
             Err(e) => {
                 tracing::info!(error = %e, "no se pudo consultar si hay versión nueva");
                 post(move |c| {
-                    let err = errors::describe(&c.lang(), &e);
+                    let err = errors::Failure::new(&c.lang(), &e);
                     c.update_check_failed(err, manual);
                 });
             }
@@ -714,7 +713,7 @@ impl Actions for CoreActions {
                 Err(e) => {
                     tracing::warn!(error = %e, "no se pudo instalar la versión nueva");
                     post(move |c| {
-                        let err = errors::describe(&c.lang(), &e);
+                        let err = errors::Failure::new(&c.lang(), &e);
                         c.update_installed(Err(err));
                     })
                 }

@@ -2124,6 +2124,46 @@ fn modpack_avisos_en_el_idioma_de_la_interfaz() {
     }
 }
 
+/// An error that is on the screen changes with the language, like the rest of its page.
+fn an_error_on_the_screen_follows_the_language() {
+    use shard_ui::SettingsState;
+    let offline = lcore::Error::Offline { url: "x".into() };
+    let a = app("es");
+    a.ui.set_route(Route::Content);
+    a.content.shown();
+    let generation = a.content.search_state().generation();
+    a.content
+        .page(generation, Err(Failure::new("es", &offline)));
+    a.ctl
+        .update_check_failed(Failure::new("es", &offline), true);
+    a.servers.load_failed(&offline);
+    a.ctl
+        .set_failed_read(u64::MAX, Failure::new("es", &offline));
+    settle();
+    let written = |lang: &str| {
+        let t = |k| shard_ui::i18n::text(lang, k);
+        [
+            t("errOffline"),
+            format!("{}: {}", t("updateFailed"), t("errOffline")),
+            t("errOffline"),
+            t("errOffline"),
+        ]
+    };
+    let shown = || {
+        [
+            a.ui.global::<ContentState>().get_error_message(),
+            a.ui.global::<SettingsState>().get_update_description(),
+            a.ui.global::<ServersState>().get_error(),
+            a.ui.global::<shard_ui::HomeState>().get_error_message(),
+        ]
+        .map(|s| s.to_string())
+    };
+    assert_eq!(shown(), written("es"));
+    a.ctl.set_language("en");
+    settle();
+    assert_eq!(shown(), written("en"), "[Explore, Updates, Servers, Home]");
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2170,4 +2210,5 @@ fn contenido_y_servidores() {
     servidores_estrecho_con_nombres_largos();
     servidores_dialogo();
     servidores_menu_importar_y_orden();
+    an_error_on_the_screen_follows_the_language();
 }

@@ -4,6 +4,8 @@
 
 use lcore::instance::Edition;
 
+use crate::errors::Failure;
+
 /// What the screen needs from a core instance.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Record {
@@ -185,10 +187,7 @@ pub enum Load {
     #[default]
     Loading,
     Ready,
-    Failed {
-        message: String,
-        detail: String,
-    },
+    Failed(Failure),
 }
 
 #[derive(Debug, Default)]
@@ -228,10 +227,10 @@ impl Model {
     }
 
     /// Read `seq` failed. `false` if it arrived late and was discarded.
-    pub fn fail_read(&mut self, seq: u64, message: String, detail: String) -> bool {
+    pub fn fail_read(&mut self, seq: u64, error: Failure) -> bool {
         let accepted = self.accept_read(seq);
         if accepted {
-            self.load = Load::Failed { message, detail };
+            self.load = Load::Failed(error);
         }
         accepted
     }
