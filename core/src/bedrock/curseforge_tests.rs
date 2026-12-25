@@ -1,7 +1,7 @@
 //! Bedrock content from CurseForge against a mocked server (wiremock) and the fake structure
 //! of the BedrockOnLinux prefix. Nothing goes out to the network.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -253,12 +253,33 @@ fn killed_import(dir: PathBuf) -> PathBuf {
     let left = dir.join(".shard-import-0badf00d");
     std::fs::create_dir_all(&left).unwrap();
     std::fs::write(left.join("armas.mcpack"), mcpack()).unwrap();
+    age(&left);
+    left
+}
+
+/// Dates everything in `dir` years ago.
+#[cfg(unix)]
+fn age(dir: &Path) {
     let old = std::process::Command::new("find")
-        .arg(&left)
+        .arg(dir)
         .args(["-exec", "touch", "-t", "202001010000", "{}", "+"])
         .status();
     assert!(old.unwrap().success());
-    left
+}
+
+/// The computer slept for days halfway through an import: another one does not delete what the
+/// first is still using.
+#[cfg(unix)]
+#[test]
+fn an_import_in_use_is_not_swept_by_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = Staging::new(dir.path()).unwrap();
+    std::fs::write(first.0.join("armas.mcpack"), mcpack()).unwrap();
+    age(dir.path());
+    let second = Staging::new(dir.path()).unwrap();
+    assert!(first.0.join("armas.mcpack").exists());
+    drop((first, second));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
 /// Shard is killed while it downloads from CurseForge or unpacks: a later start, or the next
@@ -277,7 +298,14 @@ async fn what_a_killed_import_left_is_deleted_later() {
         killed_import(env.tmp.path().join("datos/cache")),
         killed_import(env.root().join("Users/Shared/games/com.mojang")),
     ];
+    // As it is left by a version that locks it.
+    std::fs::write(left[1].join(".in-use"), "").unwrap();
+    age(&left[1]);
     crate::testutil::core(&env.tmp.path().join("datos")).await;
+    assert!(
+        !left[0].exists(),
+        "opening Shard is enough for its own cache"
+    );
     env.install(&["42"], None).await.unwrap();
     assert!(env.behavior_packs().join("Armas_11111111").is_dir());
     let still: Vec<_> = left.iter().filter(|p| p.exists()).collect();

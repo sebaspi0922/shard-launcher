@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::backup::{RestoreMode, is_settings_entry, remove_any, swap_paths};
 use crate::file_lock::take_turn;
 use crate::fsutil::{now_secs, write_json_std};
+use crate::horizon::release::version_of_download;
 use crate::instance::{GameVersion, JavaSettings, TRASH_BACKUPS, colocar_backups};
 use crate::launcher::Core;
 use crate::paths::Paths;
@@ -199,6 +200,34 @@ impl Core {
         }
         let paths = self.paths().clone();
         let _ = tokio::task::spawn_blocking(move || barrer(&paths)).await;
+        self.sweep_horizon().await;
+    }
+
+    /// The archives of the Horizon builds, which are deleted once installed, and what was being
+    /// unpacked. With the turn of whoever installs that version: a computer can sleep for days
+    /// halfway through an install.
+    async fn sweep_horizon(&self) {
+        let root = self.paths().root();
+        for sub in ["downloads", "builds"] {
+            let dir = root.join("horizon").join(sub);
+            for name in names_in(&dir) {
+                let (path, name) = (dir.join(&name), name.to_string_lossy());
+                let version = if sub == "downloads" {
+                    version_of_download(&name)
+                } else {
+                    unpacked_version(&name)
+                };
+                let Some(version) = version.filter(|_| is_old_staging(&path)) else {
+                    continue;
+                };
+                let turn = format!("horizon-{version}");
+                if let Ok(_turn) = take_turn(root, &turn, Some(Duration::ZERO)).await
+                    && is_old_staging(&path)
+                {
+                    let _ = tokio::task::spawn_blocking(move || remove_any(&path)).await;
+                }
+            }
+        }
     }
 
     /// Finishes a restore whose Shard was killed after swapping the files, so that they do not stay
@@ -249,12 +278,7 @@ fn barrer(paths: &Paths) {
     for sub in ["downloads", "server"] {
         barrer_part(&paths.root().join("horizon").join(sub), false);
     }
-    // The archives of the builds, which are deleted once installed, and what is being unpacked.
-    let horizon = paths.root().join("horizon");
-    sweep_staging(&horizon.join("downloads"), |_| true);
-    sweep_staging(&horizon.join("builds"), |n| {
-        n.starts_with('.') && n.ends_with(".tmp")
-    });
+    crate::bedrock::content::sweep_imports(&paths.root().join("cache"));
     barrer_part(&paths.root().join("bedrock/engines/bol"), false);
     for server in read_dir_dirs(&paths.hosting_dir()) {
         barrer_part(&server.join("server"), false);
@@ -347,17 +371,6 @@ fn barrer_viejos(dir: &Path, recursivo: bool, es_resto: &dyn Fn(&str) -> bool) {
     }
 }
 
-/// Deletes the files and folders of `dir` with a name of `is_ours` that nobody has touched for a
-/// day: what an install or an import that was killed was unpacking.
-pub(crate) fn sweep_staging(dir: &Path, is_ours: impl Fn(&str) -> bool) {
-    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let old = |t: SystemTime| t.elapsed().is_ok_and(|age| age >= STAGING_MIN_AGE);
-        if is_ours(&e.file_name().to_string_lossy()) && last_written(&e.path()).is_ok_and(old) {
-            let _ = remove_any(&e.path());
-        }
-    }
-}
-
 /// Shard was killed while it restored the instance from the trash, before taking its backups out:
 /// they go to where they are looked for.
 fn take_out_backups(paths: &Paths, instance: &Path) {
@@ -371,6 +384,21 @@ fn take_out_backups(paths: &Paths, instance: &Path) {
     {
         tracing::warn!(error = %e, "the backups are still inside the instance");
     }
+}
+
+/// Whether nobody has touched `path` for a day.
+fn is_old_staging(path: &Path) -> bool {
+    let old = |t: SystemTime| t.elapsed().is_ok_and(|age| age >= STAGING_MIN_AGE);
+    last_written(path).is_ok_and(old)
+}
+
+/// The version of a folder where a Horizon build is unpacked (`.<version>.<hex>.tmp`).
+fn unpacked_version(name: &str) -> Option<&str> {
+    let (version, hex) = name
+        .strip_prefix('.')?
+        .strip_suffix(".tmp")?
+        .rsplit_once('.')?;
+    (is_random(hex) && !version.is_empty()).then_some(version)
 }
 
 /// Not `DirEntry::metadata`: on Windows it gives what the folder has noted, which does not change
@@ -396,11 +424,13 @@ fn es_part_del_nucleo(nombre: &str) -> bool {
     {
         return !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
     }
-    base.rsplit_once('.').is_some_and(|(antes, hex)| {
-        !antes.is_empty()
-            && hex.len() == 8
-            && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    })
+    base.rsplit_once('.')
+        .is_some_and(|(antes, hex)| !antes.is_empty() && is_random(hex))
+}
+
+/// The eight hexadecimal digits that Shard puts in the names of its temporary files.
+fn is_random(hex: &str) -> bool {
+    hex.len() == 8 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// If `carpeta/nombre` is missing and there is any `carpeta/nombre.old-<epoch>[-<n>]`

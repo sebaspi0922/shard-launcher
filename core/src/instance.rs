@@ -443,7 +443,7 @@ impl std::ops::Deref for Staging {
 
 /// Whether the staging folder `dir`, created at `created`, was left by an import or a modpack
 /// interrupted more than a day before `now`.
-fn is_stale_staging(dir: &Path, created: i64, now: i64) -> bool {
+pub(crate) fn is_stale_staging(dir: &Path, created: i64, now: i64) -> bool {
     let old = |t: i64| now - t >= IMPORT_STAGING_MAX_SECS;
     if !old(created) {
         return false;
