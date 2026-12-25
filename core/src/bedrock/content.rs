@@ -20,7 +20,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::host::{self, Host};
-use super::{EngineId, engine_of};
+use super::{EngineId, OTHER_SYSTEM, engine_of};
 use crate::backup::remove_any;
 use crate::doctor::version::Version as SemVer;
 use crate::file_lock::take_turn;
@@ -1364,9 +1364,7 @@ impl Core {
     ) -> Result<ContentDirs> {
         let engine = engine_of(&instance.game)?;
         if !engine.available_on(host.os) {
-            return Err(Error::InvalidInput(format!(
-                "{engine} does not work on this system"
-            )));
+            return Err(Error::InvalidInput(format!("{engine} {OTHER_SYSTEM}")));
         }
         let detected = host::detect(engine, host).await;
         host::content_dirs(engine, host, detected.as_ref(), instance).await

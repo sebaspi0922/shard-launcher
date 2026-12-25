@@ -85,6 +85,7 @@
   "errIo": "Couldn’t read from or write to disk.",
   "errInvalidInput": "Some input is not valid.",
   "errBedrockNotInstalled": "Minecraft or its Bedrock engine isn’t installed, or some of its files are missing. Install it and try again.",
+  "errBedrockOtherSystem": "This Bedrock engine doesn’t work on this system. To play here, create a new Bedrock instance.",
   "errInstanceIdCase": "There’s already a folder in instances with the same name except for letter case: on Windows and macOS they would be the same folder. Use another name or rename that folder.",
   "errImportRunning": "Another import is already running. Wait for it to finish and try again.",
   "instancesCaseConflict": "Some instance ids differ only in letter case ({ids}): on Windows and macOS they would be the same folder. Rename one of their folders in instances.",

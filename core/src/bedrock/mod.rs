@@ -464,9 +464,7 @@ impl Core {
     ) -> Result<Detected> {
         let host = self.bedrock_host();
         if !engine.available_on(host.os) {
-            return Err(Error::InvalidInput(format!(
-                "{engine} does not work on this system"
-            )));
+            return Err(Error::InvalidInput(format!("{engine} {OTHER_SYSTEM}")));
         }
         match engine {
             EngineId::BedrockOnLinux => {
@@ -729,12 +727,14 @@ async fn status(engine: EngineId, host: &Host) -> EngineStatus {
 /// apart from other `invalid_input`.
 pub const NOT_INSTALLED: &str = "is not installed";
 
+/// Part of the error of an engine of another system (an instance whose data folder was moved): the
+/// app tells it apart too.
+pub const OTHER_SYSTEM: &str = "does not work on this system";
+
 /// The detected engine, or the error that explains why it cannot be used.
 pub(crate) async fn installed(engine: EngineId, host: &Host) -> Result<Detected> {
     if !engine.available_on(host.os) {
-        return Err(Error::InvalidInput(format!(
-            "{engine} does not work on this system"
-        )));
+        return Err(Error::InvalidInput(format!("{engine} {OTHER_SYSTEM}")));
     }
     host::detect(engine, host).await.ok_or_else(|| {
         Error::InvalidInput(format!(

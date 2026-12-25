@@ -70,6 +70,9 @@ Content tab is the Bedrock one (see [Content](#content)).
 If the detected version of an engine is from a different major series than the tested one, Shard
 warns (`version_warning`) and lets you try anyway.
 
+An instance of an engine that does not work on this system (the data folder came from another one)
+stays in the list, but opening it fails with `invalid_input`; the app says to create a new one.
+
 ## Windows: Microsoft Store
 
 - **Detect**: a single PowerShell call, `Get-AppxPackage -Name
