@@ -3975,6 +3975,8 @@ async fn updating_everything_stops_when_the_game_opens() {
         mods.contains_key("b-1.jar") && !mods.contains_key("b-2.jar"),
         "b was replaced with the game open"
     );
+    // Nor the one that was downloading, whose turn to replace it comes later.
+    assert!(mods.contains_key("a-1.jar"), "{:?}", mods.keys());
     assert_eq!(report.unwrap_err().kind(), "instance_running");
 }
 

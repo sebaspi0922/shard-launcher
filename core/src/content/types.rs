@@ -314,6 +314,10 @@ pub fn loader_names(loader: LoaderKind, mc: &str) -> Vec<&'static str> {
     }
 }
 
+pub(crate) fn is_for_neoforge(v: &ContentVersion) -> bool {
+    v.loaders.iter().any(|l| l.eq_ignore_ascii_case("neoforge"))
+}
+
 /// Modrinth "loaders" of the types that do not depend on the game's loader.
 pub const NON_MOD_LOADERS: &[&str] = &[
     "minecraft",

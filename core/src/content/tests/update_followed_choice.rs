@@ -193,3 +193,32 @@ async fn a_shader_is_updated_even_if_its_options_cannot_follow_it() {
     assert_eq!(read(&game, IRIS), format!("shaderPack={new}\n"));
     assert!(game.join("shaderpacks/s-1.zip.txt").is_file());
 }
+
+/// The settings of the game cannot be written: the new file is already there, so it is a warning
+/// and not a failed update.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_shader_is_updated_even_if_the_choice_cannot_follow_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let env = env().await;
+    let settings = [(IRIS, "shaderPack=s-1.zip\n")];
+    let inst = old_pack(&env, "shader", ["s-1.zip", "s-2.zip"], &settings).await;
+    let game = game_dir(&env, &inst);
+    let config = game.join("config");
+    let mode = |m| std::fs::set_permissions(&config, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o555);
+    let is_root = std::fs::write(config.join("probe"), "").is_ok();
+    let done = env.content.apply_updates(&inst.id, false, &mut None).await;
+    mode(0o755);
+    if is_root {
+        return; // permissions do not stop it.
+    }
+    let done = done.unwrap();
+    assert_eq!(done.applied[0].file, "s-2.zip");
+    assert!(
+        done.warnings.len() == 1 && done.warnings[0].contains("s-1.zip"),
+        "{:?}",
+        done.warnings
+    );
+    assert!(game.join("shaderpacks/s-2.zip").is_file());
+}

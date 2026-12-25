@@ -14,7 +14,7 @@ use super::manage::{
 };
 use super::types::{
     ContentKind, ContentVersion, NON_MOD_LOADERS, ProjectHit, ReleaseType, Source, VersionFile,
-    loader_names,
+    is_for_neoforge, loader_names,
 };
 use super::{
     Content, ContentFile, SOURCE_UNKNOWN, elegir_actualizacion, is_compatible, load_index,
@@ -287,6 +287,27 @@ async fn active_jars(inst: &Instance, game_dir: &Path) -> Option<Vec<JarMeta>> {
     let mut listed = list_mods(&dir).await.ok()?;
     listed.retain(|m| m.enabled);
     read_jars_for(inst, &dir, listed).await.ok()
+}
+
+/// Does the game have the mod of one of the disabled `files` of `mods/` anyway, from another jar (a
+/// copy put by hand)?
+async fn given_by_another(inst: &Instance, game_dir: &Path, files: Vec<String>) -> bool {
+    let off = files
+        .into_iter()
+        .map(|f| ModFile {
+            file_name: format!("{f}.disabled"),
+            enabled: false,
+        })
+        .collect();
+    let Ok(off) = read_jars(&game_dir.join("mods"), off).await else {
+        return false;
+    };
+    let ids = mods_de(off).concat();
+    if ids.is_empty() {
+        return false;
+    }
+    let jars = active_jars(inst, game_dir).await.unwrap_or_default();
+    ids.iter().any(|m| is_present(&jars, &target(inst), &m.id))
 }
 
 /// With the dependencies already downloaded: removes (from the plan and from disk) those
@@ -1194,7 +1215,13 @@ impl Content {
                         plan.kept.push((project.title.clone(), e.file.clone()));
                     }
                     Some(_) => {}
-                    None => plan.disabled_dependency(&project.title)?,
+                    None => {
+                        let off = installed_files(index, site, &project.id, asked, world);
+                        let off = off.map(|e| e.file.clone()).collect();
+                        if !given_by_another(inst, game_dir, off).await {
+                            plan.disabled_dependency(&project.title)?;
+                        }
+                    }
                 }
             }
             plan.skipped.push(SkippedItem {
@@ -1357,6 +1384,9 @@ impl Content {
             // Another build of the dependency, put by hand: it is left as it is.
             Err(Error::InvalidInput(_)) if !root => {
                 if !dest.exists() {
+                    if given_by_another(inst, game_dir, vec![entry_file]).await {
+                        return Ok(());
+                    }
                     return plan.disabled_dependency(&project.title);
                 }
                 if kind == ContentKind::Mod {
@@ -1371,7 +1401,10 @@ impl Content {
             }
             r => r?,
         };
-        if !root && matches!(state, DestState::Identical { disabled: true }) {
+        if !root
+            && matches!(state, DestState::Identical { disabled: true })
+            && !given_by_another(inst, game_dir, vec![entry_file.clone()]).await
+        {
             plan.disabled_dependency(&project.title)?;
         }
         if file.fallback_url {
@@ -1500,13 +1533,26 @@ impl Content {
             .map(str::to_owned)
             .collect();
         let other_loaders: Vec<String> = NON_MOD_LOADERS.iter().map(|s| (*s).to_owned()).collect();
-        // Both groups at once (each is a trip to Modrinth). If both fail, the mods' error is
+        // On NeoForge 1.20.1 a mod made for it is not replaced by a version only for Forge (see
+        // `Content::versions`).
+        let native_loaders = vec!["neoforge".to_owned()];
+        let mut native = Vec::new();
+        if mod_loaders.len() > 1 && mod_loaders.contains(&native_loaders[0]) {
+            let hashes: Vec<String> = mods.iter().map(|(_, h)| h.clone()).collect();
+            let installed = self.modrinth.versions_by_hashes(&hashes).await?;
+            (native, mods) = mods
+                .into_iter()
+                .partition(|(_, h)| installed.get(h).is_some_and(is_for_neoforge));
+        }
+        // The groups at once (each is a trip to Modrinth). If all fail, the mods' error is
         // returned, as when they went one after the other.
-        let (de_mods, de_otros) = tokio::join!(
+        let (de_native, de_mods, de_otros) = tokio::join!(
+            self.latest_de_grupo(&native, &native_loaders, &mc),
             self.latest_de_grupo(&mods, &mod_loaders, &mc),
             self.latest_de_grupo(&others, &other_loaders, &mc),
         );
         for (group, latest, loaders) in [
+            (native, de_native?, &native_loaders),
             (mods, de_mods?, &mod_loaders),
             (others, de_otros?, &other_loaders),
         ] {
@@ -1991,6 +2037,8 @@ impl Content {
             // old one at the start and copies it later. Not before the download, which would make
             // the backups wait for the network.
             let (_, turn) = self.core.copy_turn(&inst.id).await?;
+            // The game may have been opened in the meantime.
+            self.core.ensure_instance_stopped(&inst.id).await?;
             // The backup and the download take a while: the file may be on or off since then.
             let now = UpdateAvailable {
                 enabled: enabled_now(&game_dir, update)?,
@@ -2067,7 +2115,16 @@ impl Content {
             {
                 added.get_or_insert_default().warnings.push(w);
             }
-            follow_pack_choice(&game_dir, update.kind, &update.file, &new_entry_file).await?;
+            // The file is already the new one: it is no failed update.
+            if let Err(e) =
+                follow_pack_choice(&game_dir, update.kind, &update.file, &new_entry_file).await
+            {
+                added.get_or_insert_default().warnings.push(format!(
+                    "{new_entry_file} was updated, but the settings of the game may still choose \
+                     {}: {e}",
+                    update.file
+                ));
+            }
             self.follow_horizon_shader(inst, update.kind, &update.file, Some(&new_entry_file))
                 .await?;
         }

@@ -77,7 +77,7 @@ async fn it_finds_the_update_of_a_forge_mod() {
     mount_project(&env.server, "A", "mod").await;
     Mock::given(method("GET"))
         .and(path("/v2/version/v1"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(old))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&old))
         .mount(&env.server)
         .await;
     mount_file(&env.server, "a-1.jar", b"old").await;
@@ -103,7 +103,61 @@ async fn it_finds_the_update_of_a_forge_mod() {
         })
         .mount(&env.server)
         .await;
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ sha1_hex(b"old"): old })))
+        .mount(&env.server)
+        .await;
     let updates = env.content.check_updates(&inst.id).await.unwrap();
     let found: Vec<_> = updates.iter().map(|u| &*u.latest.version_number).collect();
     assert_eq!(found, ["2.0.0"]);
+}
+
+/// A project with both: the newest is only for Forge, and may ask for one later than the 47.1 that
+/// NeoForge 1.20.1 is. The one made for NeoForge is installed, and is not replaced by the other.
+#[tokio::test]
+async fn it_prefers_the_version_made_for_neoforge() {
+    let env = env().await;
+    let inst = instance(&env, "1.20.1", LoaderKind::NeoForge).await;
+    let version = |id, loader, file, bytes, date| {
+        let mut v = Ver::new(id, "A", file, bytes);
+        (v.game, v.loader, v.number) = ("1.20.1", loader, id);
+        let mut v = v.json(&env.server);
+        v["date_published"] = json!(date);
+        v
+    };
+    let v1 = version("1", "neoforge", "a-1.jar", b"one", "2026-01-01T00:00:00Z");
+    let v2 = version("2", "neoforge", "a-2.jar", b"two", "2026-02-01T00:00:00Z");
+    let v3 = version("3", "forge", "a-3.jar", b"three", "2026-03-01T00:00:00Z");
+    mount_project(&env.server, "A", "mod").await;
+    mount_versions_by_loader(&env.server, "A", vec![v1.clone(), v3.clone()]).await;
+    mount_file(&env.server, "a-1.jar", b"one").await;
+    let out = env
+        .content
+        .install(&inst.id, Source::Modrinth, "A", None, None)
+        .await
+        .unwrap();
+    assert_eq!(out.installed[0].file, "a-1.jar");
+
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ sha1_hex(b"one"): v1 })))
+        .mount(&env.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(move |req: &wiremock::Request| {
+            let body: Value = req.body_json().unwrap();
+            let forge = body["loaders"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("forge"));
+            let latest = if forge { &v3 } else { &v2 };
+            ResponseTemplate::new(200).set_body_json(json!({ sha1_hex(b"one"): latest }))
+        })
+        .mount(&env.server)
+        .await;
+    let updates = env.content.check_updates(&inst.id).await.unwrap();
+    let found: Vec<_> = updates.iter().map(|u| &*u.latest.version_number).collect();
+    assert_eq!(found, ["2"]);
 }

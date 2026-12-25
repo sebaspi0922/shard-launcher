@@ -374,6 +374,11 @@ impl Content {
             Source::Horizon => unreachable!("handled above"),
         };
         versions.retain(|v| is_compatible(v, mc, &loaders));
+        // NeoForge 1.20.1 never went past Forge 47.1: what is made for it goes before what is only
+        // for Forge, which may ask for a later one.
+        if loader == Some(LoaderKind::NeoForge) && versions.iter().any(types::is_for_neoforge) {
+            versions.retain(types::is_for_neoforge);
+        }
         versions.sort_by(|a, b| b.date_published.cmp(&a.date_published));
         Ok(versions)
     }
