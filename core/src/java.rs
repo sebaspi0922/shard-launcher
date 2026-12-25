@@ -846,7 +846,20 @@ fn make_symlink(root: &Path, link: &Path, target: &str) -> Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(Error::io(link, e)),
     }
-    std::os::unix::fs::symlink(target, link).map_err(|e| Error::io(link, e))
+    match std::os::unix::fs::symlink(target, link) {
+        // The disk has no links (exFAT, FAT). A Java package uses them for repeated licences and
+        // manuals, which it does not need to run: they are skipped, as on Windows.
+        Err(e)
+            if matches!(
+                e.raw_os_error(),
+                Some(libc::EPERM | libc::ENOTSUP | libc::ENOSYS)
+            ) =>
+        {
+            tracing::debug!(link = %link.display(), "skipping a symbolic link: {e}");
+            Ok(())
+        }
+        done => done.map_err(|e| Error::io(link, e)),
+    }
 }
 
 #[cfg(not(unix))]
@@ -901,7 +914,10 @@ fn extract_tar_gz(archive: &Path, root: &Path) -> Result<()> {
                 make_symlink(root, &out, link)?;
             } else {
                 let _ = std::fs::remove_file(&out);
-                std::fs::hard_link(&src, &out).map_err(|e| Error::io(&out, e))?;
+                // A disk without links (exFAT, FAT) gets a copy.
+                if std::fs::hard_link(&src, &out).is_err() {
+                    std::fs::copy(&src, &out).map_err(|e| Error::io(&out, e))?;
+                }
             }
         } else if kind.is_file() {
             entry.unpack(&out).map_err(|e| Error::io(&out, e))?;
@@ -2040,6 +2056,104 @@ mod tests {
         let size = fake_jre_tar_gz("21.0.5").len() as u64;
         assert_eq!(last, Some((size, size)));
         assert!(finished);
+    }
+
+    /// From here on this thread, and the ones it starts, cannot make links: the system answers
+    /// `EPERM`, as Linux does on an exFAT or FAT disk.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn disk_without_links() {
+        const RET: u16 = (libc::BPF_RET | libc::BPF_K) as u16;
+        let step = |code: u16, k: u32, jt: u8| libc::sock_filter { code, jt, jf: 0, k };
+        // The number of the call is the first field of `seccomp_data`.
+        let mut steps = vec![step(
+            (libc::BPF_LD | libc::BPF_W | libc::BPF_ABS) as u16,
+            0,
+            0,
+        )];
+        let calls = [
+            libc::SYS_symlink,
+            libc::SYS_symlinkat,
+            libc::SYS_link,
+            libc::SYS_linkat,
+        ];
+        for (i, call) in calls.iter().enumerate() {
+            let to_refuse = (calls.len() - i) as u8;
+            let jump = (libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K) as u16;
+            steps.push(step(jump, *call as u32, to_refuse));
+        }
+        steps.push(step(RET, libc::SECCOMP_RET_ALLOW, 0));
+        steps.push(step(RET, libc::SECCOMP_RET_ERRNO | libc::EPERM as u32, 0));
+        let filter = libc::sock_fprog {
+            len: steps.len() as u16,
+            filter: steps.as_mut_ptr(),
+        };
+        // SAFETY: `filter` points to `steps`, alive during the call, which copies it.
+        let done = unsafe {
+            libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0
+                && libc::prctl(libc::PR_SET_SECCOMP, libc::SECCOMP_MODE_FILTER, &filter) == 0
+        };
+        assert!(done, "{}", std::io::Error::last_os_error());
+    }
+
+    /// The data folder on a disk shared with Windows (exFAT): it has no links, and the ones in a
+    /// Java package are repeated licences. That Java is installed all the same.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn java_is_installed_on_a_disk_without_links() {
+        let test = async {
+            let bytes = tar_gz(|b| {
+                let script = b"#!/bin/sh\necho '    java.version = 21.0.5' >&2\n";
+                let file = tar::EntryType::Regular;
+                raw_entry(b, "jdk-jre/bin/java", file, None, 0o755, script);
+                let license = "jdk-jre/legal/java.base/LICENSE";
+                raw_entry(b, license, file, None, 0o644, b"GPL");
+                raw_entry(
+                    b,
+                    "jdk-jre/legal/java.logging/LICENSE",
+                    tar::EntryType::Symlink,
+                    Some("../java.base/LICENSE"),
+                    0o777,
+                    b"",
+                );
+                let copy = "jdk-jre/legal/COPY";
+                raw_entry(b, copy, tar::EntryType::Link, Some(license), 0o644, b"");
+            });
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/v3/assets/latest/21/hotspot"))
+                .respond_with(ResponseTemplate::new(200).set_body_string(asset_json(
+                    &format!("{}/files/jre.tar.gz", server.uri()),
+                    "jre.tar.gz",
+                    &bytes,
+                )))
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/files/jre.tar.gz"))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
+                .mount(&server)
+                .await;
+            let dir = tempfile::tempdir().unwrap();
+            let e = std::os::unix::fs::symlink("a", dir.path().join("b")).unwrap_err();
+            assert_eq!(e.raw_os_error(), Some(libc::EPERM));
+
+            let core = core(dir.path()).await;
+            let mut installed = core.install_java_from(&server.uri(), 21, 1).await;
+            while is_etxtbsy(&installed) {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                installed = core.install_java_from(&server.uri(), 21, 1).await;
+            }
+            let installed = installed.expect("the Java is installed");
+            assert_eq!(installed.major, 21);
+            let home = Path::new(&installed.path).ancestors().nth(2).unwrap();
+            assert_eq!(std::fs::read(home.join("legal/COPY")).unwrap(), b"GPL");
+        };
+        std::thread::spawn(move || {
+            disk_without_links();
+            tokio::runtime::Runtime::new().unwrap().block_on(test);
+        })
+        .join()
+        .unwrap();
     }
 
     /// Cut while it downloads, the install closes its task; left alone, with its error.
