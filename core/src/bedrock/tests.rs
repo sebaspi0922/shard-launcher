@@ -2040,3 +2040,60 @@ async fn the_worlds_of_a_default_bol_instance_are_those_of_the_game_that_opens()
         assert_eq!(worlds, Some(roaming.join(folder)));
     }
 }
+
+/// The zip of Blockintosh is asked for again when the connection drops in the middle of it, like
+/// any other file.
+#[tokio::test]
+async fn a_blockintosh_download_that_is_cut_is_tried_again() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    const ZIP: usize = 256 * 1024;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let appcast = format!(
+        "<rss><channel><item><sparkle:version>85</sparkle:version>\
+         <sparkle:shortVersionString>0.7.1</sparkle:shortVersionString>\
+         <enclosure url=\"{base}/zip\" length=\"{ZIP}\" sparkle:edSignature=\"AAAA\"/>\
+         </item></channel></rss>"
+    );
+    let zips = Arc::new(AtomicUsize::new(0));
+    let asked = zips.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await.unwrap());
+            }
+            let zip = vec![7u8; ZIP];
+            let (length, body) = if !request.starts_with(b"GET /zip ") {
+                (appcast.len(), appcast.as_bytes())
+            } else if asked.fetch_add(1, Ordering::SeqCst) == 0 {
+                // The connection drops halfway.
+                (ZIP, &zip[..ZIP / 2])
+            } else {
+                (ZIP, &zip[..])
+            };
+            let head =
+                format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n");
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(body).await.unwrap();
+            socket.shutdown().await.unwrap();
+        }
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let core = crate::testutil::core_un_intento(dir.path(), false).await;
+    let err = core
+        .install_blockintosh(&host(Os::Mac, dir.path()), &format!("{base}/appcast.xml"))
+        .await
+        .unwrap_err();
+    // The whole zip arrived: what stops it is only that Blockintosh did not sign it.
+    assert_eq!(
+        (err.kind(), zips.load(Ordering::SeqCst)),
+        ("signature_invalid", 2),
+        "{err}"
+    );
+}

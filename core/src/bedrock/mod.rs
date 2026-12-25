@@ -517,19 +517,24 @@ impl Core {
         let task_id = crate::install::next_task_id();
         let tarea = TaskGuard::new(&self.inner.events, task_id);
         let result = async {
-            let mut resp = crate::net::check_status(self.http().send(|c| c.get(&item.url)).await?)?;
-            let mut data = Vec::with_capacity(item.length.min(2 << 30) as usize);
-            while let Some(chunk) = resp.chunk().await? {
-                data.extend_from_slice(&chunk);
-                self.inner.events.emit(Event::Progress {
-                    task_id,
-                    owner: None,
-                    stage: "bedrock_engine_download".into(),
-                    done: data.len() as u64,
-                    total: item.length,
-                    unit: ProgressUnit::Bytes,
-                });
-            }
+            let data = crate::download::retrying(self.http(), &item.url, || async {
+                let resp = self.http().send(|c| c.get(&item.url)).await?;
+                let mut resp = crate::net::check_status(resp)?;
+                let mut data = Vec::with_capacity(item.length.min(2 << 30) as usize);
+                while let Some(chunk) = resp.chunk().await? {
+                    data.extend_from_slice(&chunk);
+                    self.inner.events.emit(Event::Progress {
+                        task_id,
+                        owner: None,
+                        stage: "bedrock_engine_download".into(),
+                        done: data.len() as u64,
+                        total: item.length,
+                        unit: ProgressUnit::Bytes,
+                    });
+                }
+                Ok(data)
+            })
+            .await?;
             blockintosh::verify(&data, &item.signature, blockintosh::PUBLIC_KEY)?;
             let dir = host.data.join("downloads");
             tokio::fs::create_dir_all(&dir)
