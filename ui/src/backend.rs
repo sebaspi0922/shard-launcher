@@ -189,7 +189,10 @@ impl Backend {
         };
         match saved {
             Ok(()) => *known = Some(p.clone()),
-            Err(e) => tracing::warn!(error = %e, "no se pudo guardar ui.json"),
+            Err(e) => {
+                tracing::warn!(error = %e, "no se pudo guardar ui.json");
+                post(Controller::settings_not_saved);
+            }
         }
     }
 

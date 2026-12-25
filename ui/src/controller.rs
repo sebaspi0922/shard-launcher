@@ -568,6 +568,11 @@ impl Controller {
         );
     }
 
+    /// What was chosen is on screen, but the next start will not have it.
+    pub fn settings_not_saved(&self) {
+        self.toast(&i18n::text(&self.lang(), "settingsSaveFailed"), true);
+    }
+
     pub fn automatic_backup_failed(&self, id: &str, e: &lcore::Error) {
         let name = self.model.borrow().by_id(id).map(|r| r.name.clone());
         let (error, _) = errors::describe(&self.lang(), e);
