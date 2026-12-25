@@ -1788,11 +1788,13 @@ fn contenido_por_mcp_en_java_y_en_bedrock() {
     );
     assert!(err);
     assert_eq!(b["error"], "invalid_input");
-    let (err, b) = s.herramienta(
-        "remove_content",
-        json!({"confirm": true, "instance": "java", "file": "noexiste.zip"}),
-    );
-    assert!(err, "{b}");
+    for file in ["noexiste.zip", "Textura.zip.disabled"] {
+        let (err, b) = s.herramienta(
+            "remove_content",
+            json!({"confirm": true, "instance": "java", "file": file}),
+        );
+        assert!(err, "{b}");
+    }
     assert!(
         s.c_backups("java").is_empty(),
         "sin backup si no hay nada que borrar"
