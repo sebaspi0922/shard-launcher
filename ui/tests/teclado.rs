@@ -2133,6 +2133,69 @@ fn cuentas_con_teclado() {
     );
 }
 
+/// «Nueva instancia» with a menu of loader versions that was opened with the mouse and closed
+/// with a click on an option, or outside it.
+fn create_dialog_after_a_menu_with_the_mouse(pick: bool) -> App {
+    use shard_ui::fixtures::versions::{sample_loader_versions, sample_versions};
+
+    let a = app(Route::Instances);
+    a.create.open();
+    a.create.versions_loaded(false, Ok(sample_versions(false)));
+    settle();
+    a.ui.global::<CreateInstanceState>()
+        .invoke_select_loader("fabric".into());
+    a.create
+        .loader_versions_loaded("fabric", "1.21.5", Ok(sample_loader_versions()));
+    settle();
+    click(&by_id(&a.ui, "loader-version")[0]);
+    let menu = a.ui.global::<SelectMenu>();
+    assert!(menu.get_open());
+    if pick {
+        click(&by_id(&a.ui, "select-option")[1]);
+        assert_eq!(
+            a.ui.global::<CreateInstanceState>().get_picker().lv_value,
+            menu.get_options().row_data(1).unwrap().value
+        );
+    } else {
+        let position = slint::LogicalPosition::new(4.0, 400.0);
+        let button = PointerEventButton::Left;
+        for event in [
+            slint::platform::WindowEvent::PointerPressed { position, button },
+            slint::platform::WindowEvent::PointerReleased { position, button },
+        ] {
+            a.ui.window().dispatch_event(event);
+        }
+        settle();
+    }
+    assert!(!menu.get_open());
+    assert!(a.ui.global::<CreateInstanceState>().get_open());
+    a
+}
+
+/// A menu used with the mouse gives the keyboard back to its dialog: Esc closes it.
+fn esc_closes_the_dialog_after_a_menu_with_the_mouse() {
+    for pick in [true, false] {
+        let a = create_dialog_after_a_menu_with_the_mouse(pick);
+        teclado::esc(&a.ui);
+        assert!(
+            !a.ui.global::<CreateInstanceState>().get_open(),
+            "Esc does not close the dialog after a menu closed with the mouse (pick: {pick})"
+        );
+    }
+}
+
+/// And Tab stays in the dialog.
+fn tab_stays_in_the_dialog_after_a_menu_with_the_mouse() {
+    for pick in [true, false] {
+        let a = create_dialog_after_a_menu_with_the_mouse(pick);
+        let stops = teclado::recorrer_con_tab(&a.ui, 30);
+        assert!(
+            !stops.iter().any(|p| p == BUSCADOR || p == "Minimizar"),
+            "Tab leaves the dialog after a menu closed with the mouse (pick: {pick}): {stops:?}"
+        );
+    }
+}
+
 /// The menu of the detail fits also with the long version of a loader.
 fn the_menu_with_a_long_loader_version_is_inside_the_window() {
     let a = app(Route::Instances);
@@ -2226,6 +2289,8 @@ fn recorridos_con_tab() {
     papelera_conserva_el_foco();
     cuentas_con_teclado();
     contenido_bedrock_con_teclado();
+    esc_closes_the_dialog_after_a_menu_with_the_mouse();
+    tab_stays_in_the_dialog_after_a_menu_with_the_mouse();
     the_menu_with_a_long_loader_version_is_inside_the_window();
     menu_arrows_with_a_newer_loader();
     propiedades::todas();

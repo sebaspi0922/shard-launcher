@@ -159,13 +159,15 @@ export component SelectButton inherits Rectangle {
         }
     }
     init => { owner = SelectMenu.new-owner(); }
-    // Opened with the keyboard: when it closes, the focus returns to the button.
+    // When the menu closes the focus returns to the button, or nobody would have it and the
+    // dialog under it would lose Esc and Tab. With the ring only if it was opened with the
+    // keyboard.
     property <bool> expanded: SelectMenu.open && SelectMenu.owner == root.owner;
     property <bool> by-key;
     changed expanded => {
-        if !expanded && by-key {
+        if !expanded {
+            if by-key { fr.grab(); } else { fr.focus(); }
             by-key = false;
-            fr.grab();
         }
     }
     height: 48px;
