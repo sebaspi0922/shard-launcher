@@ -1627,3 +1627,30 @@ fn importar_prism_sin_ruta_usa_la_carpeta_encontrada() {
     );
     assert_ne!(code, Some(0));
 }
+
+/// The memory fix takes out arguments that the player wrote: `--auto` says it, like `--fix`.
+#[test]
+fn doctor_auto_says_what_each_fix_did() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let created = shard(data, &["instance", "create", "Humo", "--mc", "1.21.1"]);
+    assert_eq!(created.code, 0, "{}", created.stderr);
+    let args = ["instance", "set", "humo", "jvm-args", "-Xmx512M"];
+    let set = shard(data, &args);
+    assert_eq!(set.code, 0, "{}", set.stderr);
+    let logs = data.join("instances/humo/game/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let oom = "java.lang.OutOfMemoryError: Java heap space";
+    std::fs::write(logs.join("latest.log"), oom).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_shard"))
+        .arg("--data-dir")
+        .arg(data)
+        .args(["--offline", "doctor", "humo", "--auto"])
+        .env_remove("SHARD_DATA_DIR")
+        .env("RUST_LOG", "off")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("[DONE]"), "{said}");
+    assert!(said.contains("Removed -Xmx512M"), "{said}");
+}

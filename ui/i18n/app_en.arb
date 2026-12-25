@@ -632,6 +632,7 @@
   "fixDisableModDone": "Disabled {value}. You can turn it back on in the instance's Content tab.",
   "fixSetMemory": "Allocate {value} MB of memory",
   "fixSetMemoryDone": "Allocated {value} MB to this instance.",
+  "fixSetMemoryArgs": "Removed {value} from its JVM arguments because it prevented this.",
   "fixInstallJava": "Install Java {value}",
   "fixInstallJavaDone": "Java {value} is ready.",
   "fixRemoveJvmArg": "Remove JVM argument {value}",

@@ -236,6 +236,7 @@ fn fase5_con_el_nucleo_real() {
         )
     );
     click(&by_label(&ui, "Close"));
+    the_memory_fix_says_what_it_took_out(&ui, &core, &rt, &doctor);
 
     // Go back to Spanish for the texts below.
     settings.scroll_to(0.0);
@@ -381,6 +382,72 @@ fn fase5_con_el_nucleo_real() {
         assert!(!ui.get_first_run());
     }
     drop(first_run);
+}
+
+/// More memory takes the player's own `-Xmx` out of the JVM arguments: the app says so.
+fn the_memory_fix_says_what_it_took_out(
+    ui: &MainWindow,
+    core: &Core,
+    rt: &tokio::runtime::Runtime,
+    doctor: &Doctor,
+) {
+    let id = "create-aeronautica";
+    rt.block_on(core.update_instance(id, |i| {
+        i.java.memory_mb = Some(2048);
+        i.java.jvm_args = Some(vec!["-Xmx1G".into(), "-XX:+UseZGC".into()]);
+    }))
+    .unwrap();
+    let logs = core.instance_game_dir(id).unwrap().join("logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::write(
+        logs.join("latest.log"),
+        "java.lang.OutOfMemoryError: Java heap space",
+    )
+    .unwrap();
+    doctor.open(id);
+    let w = ui.as_weak();
+    wait("memory report", move || {
+        w.unwrap().global::<DoctorState>().get_state() == LoadState::Ready
+    });
+    ui.set_toast_message("".into());
+    ui.global::<DoctorState>()
+        .invoke_apply("out_of_memory".into());
+    let w = ui.as_weak();
+    wait("memory fix", move || {
+        !w.unwrap().get_toast_message().is_empty()
+    });
+    assert!(!ui.get_toast_error(), "{}", ui.get_toast_message());
+    let args = rt.block_on(core.get_instance(id)).unwrap().java.jvm_args;
+    assert_eq!(args, Some(vec!["-XX:+UseZGC".into()]));
+    let said = ui.get_toast_message();
+    let w = ui.as_weak();
+    wait("new report", move || {
+        w.unwrap().global::<DoctorState>().get_state() == LoadState::Ready
+    });
+    assert!(said.contains("-Xmx1G"), "it only says: {said}");
+
+    // The same with «Review fixes», in the list of what was done.
+    rt.block_on(core.update_instance(id, |i| i.java.jvm_args = Some(vec!["-Xmx1G".into()])))
+        .unwrap();
+    let st = ui.global::<DoctorState>();
+    st.invoke_auto_fix();
+    let w = ui.as_weak();
+    wait("plan", move || {
+        w.unwrap().global::<DoctorState>().get_auto_stage() == 2
+    });
+    st.invoke_auto_apply();
+    let w = ui.as_weak();
+    wait("plan applied", move || {
+        let ui = w.unwrap();
+        let st = ui.global::<DoctorState>();
+        st.get_auto_stage() == 4 && !st.get_applying()
+    });
+    let done: Vec<_> = st.get_plan().iter().map(|p| p.description).collect();
+    assert!(
+        done.iter().any(|d| d.contains("-Xmx1G")),
+        "it only says: {done:?}"
+    );
+    click(&by_label(ui, "Close"));
 }
 
 /// A Roxy with one instance and the client jar of a version.

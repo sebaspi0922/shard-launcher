@@ -1424,6 +1424,7 @@
   "fixDisableModDone": "Se desactivó {value}. Puedes activarlo de nuevo en la pestaña Contenido de la instancia.",
   "fixSetMemory": "Asignar {value} MB de memoria",
   "fixSetMemoryDone": "Se asignaron {value} MB a esta instancia.",
+  "fixSetMemoryArgs": "Se quitó {value} de sus argumentos JVM porque lo impedía.",
   "fixInstallJava": "Instalar Java {value}",
   "fixInstallJavaDone": "Java {value} ya está disponible.",
   "fixRemoveJvmArg": "Quitar el argumento JVM {value}",

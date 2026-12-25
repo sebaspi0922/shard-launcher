@@ -3884,7 +3884,7 @@ async fn doctor_auto(core: &Core, out: &Out, query: &str, dry_run: bool) -> Resu
             if let Some(e) = &a.error {
                 println!("    {e}");
             }
-            if let Some(r) = result.filter(|r| !r.ok) {
+            if let Some(r) = result {
                 println!("    {}", r.message);
             }
         }

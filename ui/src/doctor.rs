@@ -43,6 +43,31 @@ fn fix_text(lang: &str, fix: &FixAction, done: bool) -> String {
     i18n::text(lang, &format!("fix{name}{suffix}")).replace("{value}", &value)
 }
 
+/// The `-Xmx` and `-Xms` that the instance starts with, its own or the default ones.
+async fn memory_args(core: &lcore::Core, id: &str) -> Vec<String> {
+    let args = match core.get_instance(id).await {
+        Ok(i) => i.java.jvm_args,
+        Err(_) => return Vec::new(),
+    };
+    let mut args = match args {
+        Some(args) => args,
+        None => core.settings().await.default_jvm_args,
+    };
+    args.retain(|a| a.starts_with("-Xm"));
+    args
+}
+
+/// [`fix_text`] of an applied fix. The memory one says the arguments it took out (`removed`): the
+/// player wrote them.
+fn done_text(lang: &str, fix: &FixAction, removed: &[String]) -> String {
+    let done = fix_text(lang, fix, true);
+    if removed.is_empty() || !matches!(fix, FixAction::SetMemory { .. }) {
+        return done;
+    }
+    let args = i18n::text(lang, "fixSetMemoryArgs").replace("{value}", &removed.join(" "));
+    format!("{done} {args}")
+}
+
 /// A diagnosis (`DiagnosisView`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Diagnosis {
@@ -785,14 +810,21 @@ impl DoctorActions for CoreDoctor {
                 let fix = d.fix.as_ref().ok_or_else(|| {
                     lcore::Error::InvalidInput(format!("diagnosis {did:?} has no automatic fix"))
                 })?;
-                b.core.apply_fix(&id, fix).await.map(|_| fix.clone())
+                let mut removed = memory_args(&b.core, &id).await;
+                b.core.apply_fix(&id, fix).await?;
+                let kept = memory_args(&b.core, &id).await;
+                removed.retain(|a| !kept.contains(a));
+                Ok((fix.clone(), removed))
             }
             .await
             .map_err(|e| Failure::new(&lang, &e));
             if r.is_ok() {
                 read_again(&b, &id);
             }
-            post(move |d| d.fixed(&id, r.map(|fix| fix_text(&d.shell.lang(), &fix, true))));
+            post(move |d| {
+                let r = r.map(|(fix, removed)| done_text(&d.shell.lang(), &fix, &removed));
+                d.fixed(&id, r);
+            });
         });
     }
 
@@ -800,6 +832,7 @@ impl DoctorActions for CoreDoctor {
         let b = self.backend.clone();
         let (lang, id) = (self.lang.clone(), instance_id.to_owned());
         self.backend.rt.spawn(async move {
+            let mut removed = memory_args(&b.core, &id).await;
             let r = b
                 .core
                 .identify_and_fix(&id, !apply)
@@ -808,7 +841,22 @@ impl DoctorActions for CoreDoctor {
             if apply && r.is_ok() {
                 read_again(&b, &id);
             }
-            post(move |d| d.planned(seq, r.map(|p| Plan::localized(&p, &d.shell.lang()))));
+            let kept = memory_args(&b.core, &id).await;
+            removed.retain(|a| !kept.contains(a));
+            post(move |d| {
+                let lang = d.shell.lang();
+                let plan = r.map(|p| {
+                    let mut plan = Plan::localized(&p, &lang);
+                    // The list shows what each action does, and the result only of a failed one.
+                    for (a, shown) in p.actions.iter().zip(&mut plan.actions) {
+                        if !removed.is_empty() && matches!(a.fix, FixAction::SetMemory { .. }) {
+                            shown.description = done_text(&lang, &a.fix, &removed);
+                        }
+                    }
+                    plan
+                });
+                d.planned(seq, plan);
+            });
         });
     }
 
