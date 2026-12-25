@@ -385,7 +385,7 @@ re!(
 
 /// Libraries that many mods use, by the start of their classes: a mod that forgets to declare one
 /// fails with the name of a class, and the loader cannot warn.
-const LIBRARIES: [(&str, &str); 32] = [
+const LIBRARIES: [(&str, &str); 33] = [
     ("com.yungnickyoung.minecraft.yungsapi.", "yungsapi"),
     ("me.shedaniel.clothconfig2.", "cloth-config"),
     ("me.shedaniel.autoconfig.", "cloth-config"),
@@ -418,6 +418,7 @@ const LIBRARIES: [(&str, &str); 32] = [
     ("baubles.", "baubles"),
     ("com.creativemd.creativecore.", "creativecore"),
     ("vazkii.arl.", "autoreglib"),
+    ("net.ilexiconn.llibrary.", "llibrary"),
 ];
 
 // Distant Horizons does not declare it: it closes the game and says so.
@@ -502,7 +503,14 @@ pub(crate) fn missing_library_in(input: &DoctorInput, text: &str) -> Option<Diag
         (!has_mod(input, id) && !optional_part(&text[end..], id)).then_some((id, end))
     })?;
     let mut d = library(id);
-    if let Some(by) = trace_owner(input, &text[end..]).flatten()
+    // With only the loader in the trace, it is the class of a mod that did not load for this.
+    let above = || {
+        let mods = MISSING_CLASS
+            .captures_iter(&text[..end])
+            .filter_map(|c| class_owner(input, &c[1]).filter(|m| names_the_mod(&c[1], m)));
+        mods.last()
+    };
+    if let Some(by) = trace_owner(input, &text[end..]).unwrap_or_else(above)
         && let Some(id) = stem_tokens(&by.file_name).first()
     {
         d = d.param("required_by", id);
@@ -805,12 +813,9 @@ pub(crate) fn of_the_computer(input: &DoctorInput) -> bool {
 /// A class (or a method) of an installed mod is missing: that mod is in a different
 /// version than the one the others expect.
 pub(crate) fn missing_class_of_installed_mod(input: &DoctorInput) -> Option<Diagnosis> {
-    let text = format!(
-        "{}\n{}",
-        input.crash_text.as_deref().unwrap_or(""),
-        input.log_tail.as_deref().unwrap_or("")
-    );
-    for c in MISSING_CLASS.captures_iter(&text) {
+    // Mixin also warns of the classes of the parts that are optional, and goes on.
+    let text = closing_error(input)?;
+    for c in MISSING_CLASS.captures_iter(text) {
         let class = &c[1];
         let Some(owner) = class_owner(input, class).filter(|m| names_the_mod(class, m)) else {
             continue;
