@@ -1885,3 +1885,25 @@ fn content_updates_does_not_vouch_for_files_it_does_not_check() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(stdout, "These files are not checked for updates.\n");
 }
+
+/// A `settings.json` with a typo does not lock the instances: the commands work, say it and do not
+/// write over the file.
+#[test]
+fn a_damaged_settings_file_is_said_and_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let made = shard(data, &["instance", "create", "Humo", "--mc", "1.21.1"]);
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    let file = data.join("settings.json");
+    let damaged = r#"{"language": "es" "default_memory_mb": 6144}"#;
+    write(file.clone(), damaged.as_bytes());
+
+    let r = shard(data, &["instance", "show", "humo"]);
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    let warnings = r.json["warnings"].to_string();
+    assert!(warnings.contains("settings.json"), "{warnings}");
+    let r = shard(data, &["settings", "set", "check-updates", "false"]);
+    assert_eq!(r.json["error"], "json", "{}", r.json);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), damaged);
+}

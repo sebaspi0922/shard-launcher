@@ -1371,6 +1371,11 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
 /// Runs a command with the core already open. The CLI calls it from `run` and the MCP from
 /// `run_command` (with `Out::capturing`), so both do exactly the same thing.
 async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
+    if let Some(e) = core.damaged_settings().await {
+        out.warn(format!(
+            "the settings are not in use and cannot be changed until you fix or delete the file: {e}"
+        ));
+    }
     match command {
         Command::Paths => {
             let p = core.paths();
