@@ -282,10 +282,10 @@ export component MainWindow inherits Window {
     ScreenshotsLayer { }
     FriendsLayer { }
     ContentLayer { covered: root.close-dialog-open; }
-    CurseforgeKeyLayer { }
     ServersLayer { }
     JoinLayer { }
     StopLayer { covered: root.close-dialog-open; }
+    CurseforgeKeyLayer { covered: root.close-dialog-open; }
     Snackbar {
         x: (parent.width - self.width) / 2;
         // Above the notices, whose buttons it would cover; they do not show in the first run.
