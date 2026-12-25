@@ -722,7 +722,8 @@ impl Content {
             return plan.soft(
                 root,
                 format!(
-                    "'{}' is a modpack: install it with `shard modpack install`",
+                    "'{}' is a modpack: install it with \
+                     `shard modpack install <file or URL>`",
                     project.title
                 ),
             );

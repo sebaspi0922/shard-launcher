@@ -3985,6 +3985,29 @@ async fn con_el_juego_abierto_se_activa_y_se_desactiva_sin_backup() {
     sin_carpeta_de_backups(&env, &inst);
 }
 
+/// The error for a modpack given to `content install` can be followed: `modpack install` reads the
+/// name of the project as a file, so it says that it takes a file or a URL (or gives the URL).
+#[tokio::test]
+async fn the_error_of_installing_a_modpack_as_content_says_what_modpack_install_takes() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    mount_simple(&env.server, "cozy", "modpack", "cozy-1.0.mrpack", b"pack").await;
+    let err = env
+        .content
+        .install(&inst.id, Source::Modrinth, "cozy", None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "invalid_input");
+    let said = err.to_string();
+    // What the person has at hand does not work there.
+    let slug = env.content.preview_modpack("cozy", None).await.unwrap_err();
+    assert!(
+        said.contains("cozy-1.0.mrpack") || said.contains("URL"),
+        "{said:?}, and with the name it says {:?}",
+        slug.to_string()
+    );
+}
+
 /// With the backup already made, the check that the game is closed is not skipped:
 /// the game may have opened between the backup and the change.
 #[tokio::test]
