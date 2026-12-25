@@ -2118,6 +2118,13 @@ async fn diagnostica_y_arregla() {
     assert!(msg.contains("sodium-fabric-0.5.8.jar"));
     assert!(!game.join("mods/sodium-fabric-0.5.8.jar").exists());
     assert!(game.join("mods/sodium-fabric-0.5.8.jar.disabled").exists());
+    // Again with that copy next to it: it is not replaced.
+    write(&game.join("mods/sodium-fabric-0.5.8.jar"), "new");
+    let err = core
+        .apply_fix(&inst.id, mixin.fix.as_ref().unwrap())
+        .await
+        .unwrap_err();
+    assert_eq!(err.cause(), Some("already_exists"), "{err}");
 
     // Borrar options.txt.
     let opts = get(&report.diagnoses, "corrupted_options").clone();

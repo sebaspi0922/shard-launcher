@@ -324,7 +324,7 @@ async fn check_update(
             Ok(DestState::Identical { .. })
         );
     if renamed && !cut && (active || off.is_some()) {
-        return Err(Error::InvalidInput(format!(
+        return Err(Error::AlreadyExists(format!(
             "cannot update: {} already exists",
             new_active.display()
         )));
@@ -404,7 +404,7 @@ async fn check_dest(
         if identical {
             return Ok(DestState::Identical { disabled });
         }
-        return Err(Error::InvalidInput(format!(
+        return Err(Error::AlreadyExists(format!(
             "{} already exists and is a different file; remove or move it first (`shard content remove`)",
             path.display()
         )));

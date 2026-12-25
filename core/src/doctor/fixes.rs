@@ -313,7 +313,7 @@ impl Core {
                 }
                 let to = disabled_path(&from);
                 if tokio::fs::try_exists(&to).await.unwrap_or(false) {
-                    return Err(Error::InvalidInput(format!(
+                    return Err(Error::AlreadyExists(format!(
                         "{name}.disabled already exists"
                     )));
                 }

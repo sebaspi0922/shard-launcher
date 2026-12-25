@@ -568,6 +568,7 @@ async fn no_sobrescribe_archivos_ajenos_salvo_que_sean_identicos() {
         .await
         .unwrap_err();
     assert!(err.to_string().contains("already exists"), "{err}");
+    assert_eq!(err.cause(), Some("already_exists"));
     assert_eq!(
         std::fs::read(mods.join("a.jar")).unwrap(),
         b"otro contenido"
