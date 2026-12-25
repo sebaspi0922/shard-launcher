@@ -166,11 +166,19 @@ class Player(marathon.Marathon):
             return True
         for p in sorted(game, key=lambda p: -self.rss(p)):
             r = self.tool("java", "-cp", self.probe / "attach", "Attach", p.pid, self.probe / "probe.jar", self.eyes)
+            failed = Path(self.eyes) / "failed.txt"
+            if r.returncode == 0 and failed.exists():
+                self.attach_error = "inside: " + failed.read_text(errors="replace")[:3000]
+                failed.unlink()
+                continue
             if r.returncode == 0:
                 self.attached = p.pid
                 time.sleep(3)
                 return True
-            self.attach_error = r.stderr[-600:]
+            if not self.attach_error:
+                seen = self.tool("jcmd", p.pid, "VM.system_properties").stdout
+                seen = [x[:300] for x in seen.splitlines() if re.search("loader|security|agent|instrument", x.split("=")[0])]
+                self.attach_error = r.stderr[-600:] + "\n".join(seen)
         return False
 
     @staticmethod

@@ -39,6 +39,20 @@ public class Probe {
     static String note = "";
 
     public static void agentmain(String args, Instrumentation i) {
+        try {
+            start(args, i);
+        } catch (Throwable e) {
+            StringBuilder why = new StringBuilder();
+            for (Throwable t = e; t != null; t = t.getCause()) why.append(t).append(' ').append(Arrays.toString(t.getStackTrace())).append('\n');
+            try {
+                Files.write(Paths.get(args, "failed.txt"), why.toString().getBytes(StandardCharsets.UTF_8));
+            } catch (Throwable ignored) {
+                // Then Attach says that it failed, without the reason.
+            }
+        }
+    }
+
+    static void start(String args, Instrumentation i) {
         boolean running = dir != null;
         dir = args;
         inst = i;
