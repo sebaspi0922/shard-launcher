@@ -506,6 +506,18 @@ async fn shaders_paquetes_y_datapacks_van_a_su_carpeta() {
     assert!(r.game().join("saves/Mundo/datapacks/dp.zip").is_file());
 }
 
+/// A datapack belongs to a world: having it in one does not put it in another.
+#[tokio::test]
+async fn a_registry_datapack_can_be_installed_in_a_second_world() {
+    let r = registro().await;
+    for world in ["Uno", "Dos"] {
+        std::fs::create_dir_all(r.game().join("saves").join(world)).unwrap();
+        let out = r.install_con(&["dp"], None, Some(world)).await.unwrap();
+        let file = r.game().join("saves").join(world).join("datapacks/dp.zip");
+        assert!(file.is_file(), "not in {world}: {:?}", out.skipped);
+    }
+}
+
 #[tokio::test]
 async fn activar_desactivar_y_quitar_conservan_las_lineas_ajenas() {
     let r = registro().await;

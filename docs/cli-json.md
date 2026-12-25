@@ -307,7 +307,8 @@ way: `content enable` turns it on.
 
 A datapack needs `--world`. A Modrinth project can be both a mod and a datapack:
 with `--world` its datapack is installed, and without it, the mod. With
-`--version`, what that version is.
+`--version`, what that version is. A datapack that is only in another world is
+not skipped: it is installed in the one asked for.
 
 ```json
 {

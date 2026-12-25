@@ -258,12 +258,12 @@ fn drop_installed_meanwhile(
     game_dir: &Path,
     index: &super::ContentIndex,
     source: Source,
+    world: Option<&str>,
     plan: &mut Plan,
 ) {
     let (planned, skipped) = (&mut plan.planned, &mut plan.skipped);
     planned.retain(|p| {
-        let other = index
-            .files_of(source.as_str(), &p.project.id)
+        let other = installed_files(index, source.as_str(), &p.project.id, world)
             .any(|e| e.file != p.entry_file && entry_on_disk(game_dir, e));
         let dropped =
             other && matches!(p.state, DestState::Free) && std::fs::remove_file(&p.dest).is_ok();
@@ -445,16 +445,32 @@ fn entry_on_disk(game_dir: &Path, entry: &ContentFile) -> bool {
     path.exists() || existing_off(kind, &path).is_some()
 }
 
-/// Is the project really installed? The `content.json` entry is not enough: its file (active
-/// or `.disabled`) must be on disk. An orphan entry (file deleted by hand) is ignored and
-/// the installation replaces it.
+/// Entries of the project that count for an install in `world`: a datapack is of its world, and
+/// having it in another one does not put it there.
+fn installed_files<'a>(
+    index: &'a super::ContentIndex,
+    source: &'a str,
+    project_id: &'a str,
+    world: Option<&'a str>,
+) -> impl Iterator<Item = &'a ContentFile> {
+    index.files_of(source, project_id).filter(move |e| {
+        world.is_none()
+            || e.kind != ContentKind::Datapack.as_str()
+            || e.file.split_once('/').map(|(w, _)| w) == world
+    })
+}
+
+/// Is the project really installed (a datapack, in `world`)? The `content.json` entry is not
+/// enough: its file (active or `.disabled`) must be on disk. An orphan entry (file deleted by
+/// hand) is ignored and the installation replaces it.
 pub(super) async fn installed_on_disk(
     game_dir: &Path,
     index: &super::ContentIndex,
     source: &str,
     project_id: &str,
+    world: Option<&str>,
 ) -> bool {
-    for entry in index.files_of(source, project_id) {
+    for entry in installed_files(index, source, project_id, world) {
         if entry_on_disk(game_dir, entry) {
             return true;
         }
@@ -466,14 +482,15 @@ fn is_not_found(e: &Error) -> bool {
     matches!(e, Error::HttpStatus { status: 404, .. })
 }
 
-/// Is any file of the project active on disk?
+/// Is any file of the project (a datapack, in `world`) active on disk?
 fn active_on_disk(
     game_dir: &Path,
     index: &super::ContentIndex,
     source: &str,
     project_id: &str,
+    world: Option<&str>,
 ) -> bool {
-    index.files_of(source, project_id).any(|entry| {
+    installed_files(index, source, project_id, world).any(|entry| {
         ContentKind::parse(&entry.kind)
             .and_then(|kind| content_path(game_dir, kind, &entry.file).ok())
             .is_some_and(|path| path.exists())
@@ -740,7 +757,7 @@ impl Content {
                     for (kind, file) in &orphans {
                         idx.remove(kind, file);
                     }
-                    drop_installed_meanwhile(&game_dir, idx, source, &mut plan);
+                    drop_installed_meanwhile(&game_dir, idx, source, world, &mut plan);
                     for p in &plan.planned {
                         let enabled = !matches!(p.state, DestState::Identical { disabled: true });
                         idx.upsert(entry_for(
@@ -804,7 +821,7 @@ impl Content {
             // (no network, the site is down) does stop everything.
             Err(e) if !root && is_not_found(&e) => {
                 let id = work.project.or(work.version).unwrap_or_default();
-                if active_on_disk(game_dir, index, source.as_str(), &id) {
+                if active_on_disk(game_dir, index, source.as_str(), &id, world) {
                     return Ok(());
                 }
                 let site = source.as_str();
@@ -824,13 +841,13 @@ impl Content {
             });
             return Ok(());
         }
-        if installed_on_disk(game_dir, index, source.as_str(), &project.id).await {
+        if installed_on_disk(game_dir, index, source.as_str(), &project.id, world).await {
             let reason = if root {
                 "already installed; to change version use the updates"
             } else {
                 "already installed"
             };
-            if !root && !active_on_disk(game_dir, index, source.as_str(), &project.id) {
+            if !root && !active_on_disk(game_dir, index, source.as_str(), &project.id, world) {
                 plan.disabled_dependency(&project.title)?;
             }
             plan.skipped.push(SkippedItem {
@@ -1026,7 +1043,7 @@ impl Content {
             if work.depth >= MAX_DEPTH {
                 if let Some(p) = &dep_project
                     && (plan.seen.contains(p)
-                        || installed_on_disk(game_dir, index, source.as_str(), p).await)
+                        || installed_on_disk(game_dir, index, source.as_str(), p, world).await)
                 {
                     continue;
                 }

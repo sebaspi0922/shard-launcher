@@ -919,7 +919,9 @@ impl Content {
                 });
                 continue;
             }
-            if super::install::installed_on_disk(&game_dir, &installed, "horizon", &p.id).await {
+            if super::install::installed_on_disk(&game_dir, &installed, "horizon", &p.id, world)
+                .await
+            {
                 skipped.push(SkippedItem {
                     project_id: p.id.clone(),
                     project_name: Some(p.name.clone()),

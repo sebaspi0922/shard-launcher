@@ -309,7 +309,8 @@ pub fn installed_version<'a>(versions: &'a [Version], x: &Installed) -> Option<&
 
 /// What is installed of a project, and whether it is what another version would replace: the
 /// same kind (a project can have both a mod and a datapack) and, for a datapack, in `world`.
-/// Installed elsewhere, the core does not install it again.
+/// Installed as another kind, the core does not install it again; a datapack of another world
+/// does not count.
 fn installed_project<'a>(
     list: &'a [Installed],
     project: &str,
@@ -321,6 +322,7 @@ fn installed_project<'a>(
     };
     list.iter()
         .filter(|x| x.project_id.as_deref() == Some(project))
+        .filter(|x| world.is_none() || x.kind != "datapack" || kind != "datapack" || here(x))
         .map(|x| (x, here(x)))
         .min_by_key(|(_, here)| !here)
 }
@@ -3301,7 +3303,7 @@ mod tests {
             file(&list, "datapack", Some("Dos")),
             Some(("Dos/d.zip".into(), true))
         );
-        assert_eq!(file(&list, "datapack", Some("Tres")), uno(false));
+        assert_eq!(file(&list, "datapack", Some("Tres")), None);
         assert_eq!(file(&list, "datapack", None), uno(false));
         // The mod of the same project never replaces the datapack.
         assert_eq!(file(&list, "mod", None), uno(false));
