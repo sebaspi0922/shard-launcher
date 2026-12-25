@@ -265,31 +265,37 @@ impl InstanceDetail {
             Some(InstanceTab::Friends) if !crate::friends::available(&loader) => None,
             t => t,
         };
-        self.tab.set(tab.unwrap_or(InstanceTab::Settings));
+        let tab = tab.unwrap_or(InstanceTab::Settings);
+        let again = self.tab.replace(tab) == tab && same && ui.get_route() == Route::Instances;
         let st = ui.global::<InstanceState>();
         st.set_confirm_delete(false);
         st.set_id(id.into());
-        st.set_tab(self.tab.get());
+        st.set_tab(tab);
         if ui.get_route() != Route::Instances {
             ui.set_route(Route::Instances);
             ui.invoke_route_changed(Route::Instances);
         }
         self.refresh();
         self.refresh_art();
-        self.emit(&DetailEvent::Shown {
-            id,
-            tab: self.tab.get(),
-        });
+        self.tab_shown(id, tab, again);
     }
 
     pub fn select_tab(&self, tab: InstanceTab) {
         let Some(id) = self.id() else { return };
         crate::stamp!("pestana", "tab={}", tab_name(tab));
-        self.tab.set(tab);
+        let again = self.tab.replace(tab) == tab;
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<InstanceState>().set_tab(tab);
         }
-        self.emit(&DetailEvent::Shown { id: &id, tab });
+        self.tab_shown(&id, tab, again);
+    }
+
+    /// `again` = it was already in view: the other tabs read their data again, but the Settings
+    /// form stays as it is, with what was typed.
+    fn tab_shown(&self, id: &str, tab: InstanceTab, again: bool) {
+        if !(again && tab == InstanceTab::Settings) {
+            self.emit(&DetailEvent::Shown { id, tab });
+        }
     }
 
     /// Vuelve a la lista de Instancias.
