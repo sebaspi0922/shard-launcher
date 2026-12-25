@@ -455,8 +455,11 @@ impl Core {
                 let used = if path == instance.java.path {
                     ""
                 } else {
-                    self.update_instance(instance_id, |i| i.java.path = path)
-                        .await?;
+                    self.update_instance(instance_id, |i| {
+                        i.java.major = path.is_some().then_some(*major);
+                        i.java.path = path;
+                    })
+                    .await?;
                     " This instance opens with it from now on."
                 };
                 Ok(format!(

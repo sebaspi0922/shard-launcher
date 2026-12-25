@@ -150,6 +150,10 @@ pub struct GameVersion {
 pub struct JavaSettings {
     /// Specific Java for this instance; `None` = automatic.
     pub path: Option<PathBuf>,
+    /// The version `path` was chosen for, if it was Doctor who chose it. If that Java is gone,
+    /// another one of this version is used.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub major: Option<u32>,
     /// `None` = valor global.
     pub memory_mb: Option<u32>,
     /// `None` = argumentos globales; `Some(vec![])` = ninguno.

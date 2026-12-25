@@ -1543,6 +1543,13 @@ fn the_jvm_args_example_of_the_help_works() {
     let shown = shard(data, &["instance", "show", "pack"]).json;
     assert_eq!(shown["name"], "Pack");
     assert_eq!(shown["java"]["path"], Value::Null);
+    // A Java given by hand does not keep the version of the one that Doctor chose.
+    let file = data.join("instances/pack/instance.json");
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    saved["java"]["major"] = json!(21);
+    std::fs::write(&file, saved.to_string()).unwrap();
+    let r = set(&["java-path", "/opt/jdk/bin/java"]);
+    assert_eq!(r.json["java"]["major"], Value::Null, "{}", r.json);
     assert_eq!(set(&["name", "--", "-rf"]).json["name"], "-rf");
     // A hyphen alone is not a flag.
     assert_eq!(set(&["name", "-"]).json["name"], "-");

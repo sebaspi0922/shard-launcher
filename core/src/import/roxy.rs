@@ -493,6 +493,7 @@ fn map_instance(raw: &RoxyInstance, original_id: &str, new_id: &str, src_dir: &P
         playtime_seconds: raw.playtime_seconds,
         java: JavaSettings {
             path: None,
+            major: None,
             memory_mb: raw.memory_mb,
             jvm_args: raw.jvm_args.as_deref().and_then(split_jvm_args),
             extra: Default::default(),

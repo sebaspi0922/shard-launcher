@@ -3776,7 +3776,10 @@ fn parse_instance_setting(key: InstanceKey, value: &str) -> Result<InstanceApply
                 }
                 p => Some(p),
             };
-            Box::new(move |i| i.java.path = p)
+            Box::new(move |i| {
+                i.java.path = p;
+                i.java.major = None;
+            })
         }
         InstanceKey::DevConsole => {
             let b = parse_bool(&v).ok_or_else(|| bad("dev-console"))?;

@@ -406,10 +406,13 @@ impl Core {
         self.map_assets_to_resources_with(&installed.assets, &game_dir, verify)
             .await?;
 
-        // A Java of Shard's own that is gone, because the data folder is not where it was or it was
-        // deleted: the same version is looked for as if it had no path.
+        // A Java of Shard's own or one that Doctor chose, and it is gone: the data folder is not where
+        // it was, or that Java was updated or deleted. The same version is looked for as if it had
+        // no path.
         let gone = match &instance.java.path {
-            Some(p) if !tokio::fs::try_exists(p).await.unwrap_or(false) => own_java_major(p),
+            Some(p) if !tokio::fs::try_exists(p).await.unwrap_or(false) => {
+                own_java_major(p).or(instance.java.major)
+            }
             _ => None,
         };
         let java = match &instance.java.path {
@@ -1642,12 +1645,27 @@ mod tests {
         let java_21 = core.paths().java_dir().join("21/bin/java");
         assert_eq!(program(&core).await, java_21);
 
-        // One from outside Shard's folder is never changed for another.
+        // One from outside Shard's folder that the person chose is never changed for another.
         let chosen = dir.path().join("jdk-21/bin/java");
         core.update_instance(&id, |i| i.java.path = Some(chosen.clone()))
             .await
             .unwrap();
         assert_eq!(program(&core).await, chosen);
+
+        // Doctor may give it one of the system, whose folder changes with an update.
+        let system = dir.path().join("jdk-21.0.5/bin/java");
+        std::fs::create_dir_all(system.parent().unwrap()).unwrap();
+        std::fs::rename(&java_21, &system).unwrap();
+        core.update_settings(|s| {
+            s.java_overrides.insert(21, system.clone());
+        })
+        .await
+        .unwrap();
+        let fix = crate::doctor::FixAction::InstallJava { major: 21 };
+        core.apply_fix(&id, &fix).await.unwrap();
+        assert_eq!(program(&core).await, system);
+        std::fs::rename(&system, &java_21).unwrap();
+        assert_eq!(program(&core).await, java_21);
     }
 
     #[test]

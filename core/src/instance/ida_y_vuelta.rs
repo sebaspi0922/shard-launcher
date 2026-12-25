@@ -81,11 +81,13 @@ fn java() -> impl Strategy<Value = JavaSettings> {
     (
         opcion(texto().prop_map(PathBuf::from)),
         opcion(any::<u32>()),
+        opcion(any::<u32>()),
         opcion(prop::collection::vec(texto(), 0..5)),
         extras(),
     )
-        .prop_map(|(path, memory_mb, jvm_args, extra)| JavaSettings {
+        .prop_map(|(path, major, memory_mb, jvm_args, extra)| JavaSettings {
             path,
+            major,
             memory_mb,
             jvm_args,
             extra,

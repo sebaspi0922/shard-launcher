@@ -599,6 +599,7 @@ impl Core {
             playtime_seconds: info.playtime_seconds,
             java: JavaSettings {
                 path: None,
+                major: None,
                 memory_mb: info.memory_mb,
                 jvm_args: info.jvm_args.clone(),
                 extra: Default::default(),
