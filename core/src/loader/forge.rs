@@ -19,6 +19,7 @@ use sha2::{Digest, Sha256};
 use super::LoaderVersion;
 use super::forge_client::ClientInstall;
 use crate::download::{DownloadTask, Verify, download_one, is_valid, maven_sha1, sha1_file};
+use crate::file_lock::take_turn;
 use crate::fsutil::{blocking, write_atomic};
 use crate::instance::LoaderKind;
 use crate::launcher::Core;
@@ -559,6 +560,9 @@ async fn install_from_jar(
     installer: &Path,
     java: &Path,
 ) -> Result<String> {
+    // Between processes too, the second waits and finds it done: the installer writes the version
+    // JSON and the client again, and whoever reads them meanwhile finds them half-written.
+    let _turn = take_turn(core.paths().root(), &src.installer_name(full), None).await;
     let jar = installer.to_path_buf();
     let info = blocking(move || inspect_installer(&jar)).await?;
 
@@ -577,7 +581,7 @@ async fn install_from_jar(
     write_atomic(&mark, b"").await?;
     run_installer(core, src, full, installer, java).await?;
     match tokio::fs::remove_file(&mark).await {
-        // Another process installed it too and ended first.
+        // On a disk without locks, another process installed it too and ended first.
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(Error::io(&mark, e)),
         _ => {}
     }
@@ -1650,9 +1654,9 @@ mod tests {
         }
     }
 
-    /// Two Shard processes (the app and the CLI) launch the same new NeoForge at once: both run
-    /// the installer and both delete the "unfinished" mark. The one that arrives second does not
-    /// find it, and that is not a failure.
+    /// Two Shard processes (the app and the CLI) launch the same new NeoForge at once: the second
+    /// waits for the first and finds it done. If both ran the installer, one would read the
+    /// version while the other writes it again.
     #[cfg(unix)]
     #[tokio::test]
     async fn two_processes_installing_the_same_loader_both_finish() {
@@ -1688,17 +1692,26 @@ mod tests {
         core.http()
             .seed_cache(crate::meta::MANIFEST_URL, &manifest.to_string())
             .await;
-        // Fake installer: it writes the version after a while.
+        // Fake installer. A second one empties the version that the first has just written, and
+        // takes a while to write it; the first ends then. Alone, it ends after a second.
         let java = dir.path().join("java");
         write(
             java.clone(),
             format!(
-                "#!/bin/sh\nsleep 0.3\nmkdir -p \"$4/versions/{id}\"\n\
-                 echo '{version}' > \"$4/versions/{id}/{id}.json\"\n"
+                "#!/bin/sh\ncd \"$4\"\njson=versions/{id}/{id}.json\nmkdir -p versions/{id}\n\
+                 if mkdir first 2>/dev/null; then\n\
+                 echo '{version}' > $json\ntouch written\n\
+                 for i in 1 2 3 4 5 6 7 8 9 10; do\n\
+                 test -z \"$1\" -o -e second || sleep 0.1\ndone\n\
+                 else\n\
+                 while ! test -e written; do sleep 0.01; done\n\
+                 : > $json\ntouch second\nsleep 1\necho '{version}' > $json\n\
+                 fi\n"
             )
             .as_bytes(),
         );
         std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::create_dir(dir.path().join("prueba")).unwrap();
         // ETXTBSY: wait until no other test has the script open for writing.
         while std::process::Command::new(&java)
             .args(["", "", "", dir.path().join("prueba").to_str().unwrap()])
@@ -1717,6 +1730,7 @@ mod tests {
             (Some(id), Some(id)),
             "{a:?} {b:?}"
         );
+        assert!(!core.paths().root().join("second").exists(), "it ran twice");
     }
 
     /// The official installer downloads Maven libraries on its own, outside the HTTP
