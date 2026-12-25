@@ -29,7 +29,7 @@ use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::file_lock::take_turn;
 use crate::fsutil::{BorraAlSoltar, blocking, now_secs, read_json, write_json};
 use crate::install::next_task_id;
-use crate::instance::{GameVersion, Instance, LoaderKind, NewInstance};
+use crate::instance::{GameVersion, Instance, LoaderKind, NewInstance, rename_waiting};
 use crate::launcher::Core;
 use crate::paths::single_segment;
 use crate::{Error, Result};
@@ -448,9 +448,9 @@ impl Core {
             let info = self.probe_horizon(&root).await?;
             let dest = self.horizon_build_dir(tag)?;
             let _ = tokio::fs::remove_dir_all(&dest).await;
-            tokio::fs::rename(&root, &dest)
-                .await
-                .map_err(|e| Error::io(&dest, e))?;
+            // On Windows, an antivirus can have one of the programs just run open.
+            let to = dest.clone();
+            blocking(move || rename_waiting(&root, &to).map_err(|e| Error::io(&to, e))).await?;
             let build = InstalledBuild {
                 tag: tag.to_owned(),
                 source,
