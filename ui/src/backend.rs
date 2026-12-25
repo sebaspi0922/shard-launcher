@@ -3,10 +3,12 @@
 //! core directly and returns the result to the UI thread with `post`.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ffi::OsString;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use lcore::Core;
 use lcore::events::Event;
@@ -27,6 +29,9 @@ use crate::tanda::Tanda;
 
 /// How many reads of the instance list have started.
 static READS: AtomicU64 = AtomicU64::new(0);
+
+/// The `instance.json` files as the last read of the list found them (`None` before the first).
+static LISTED: Mutex<Option<InstanceFiles>> = Mutex::new(None);
 
 /// Saves of what the person chose that have not finished, and the notice that one did.
 static SAVES: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
@@ -71,10 +76,46 @@ pub(crate) fn begin_read() -> u64 {
     READS.fetch_add(1, Ordering::SeqCst) + 1
 }
 
+/// Date and size of each `instance.json`, by folder.
+type InstanceFiles = HashMap<OsString, (Option<SystemTime>, u64)>;
+
+/// Only looks at the files: it is asked every few seconds, and reading them would also warn
+/// about a broken one each time.
+async fn instance_files(core: &Core) -> InstanceFiles {
+    let dir = core.paths().instances_dir();
+    let look = move || {
+        let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+        entries
+            .filter_map(|e| {
+                let m = std::fs::metadata(e.path().join("instance.json")).ok()?;
+                Some((e.file_name(), (m.modified().ok(), m.len())))
+            })
+            .collect()
+    };
+    tokio::task::spawn_blocking(look).await.unwrap_or_default()
+}
+
+/// Reads the list again if another process (the CLI, an agent) created, changed or deleted an
+/// instance since the last read.
+async fn read_instances_changed_outside(core: &Core) {
+    let files = instance_files(core).await;
+    let changed = LISTED
+        .lock()
+        .expect("instance files")
+        .as_ref()
+        .is_some_and(|listed| *listed != files);
+    if changed {
+        read_instances(core, false).await;
+    }
+}
+
 /// Reads the instance list and delivers it to the UI. With `show_error`, a failure is
 /// shown on screen; otherwise it is only logged.
 pub(crate) async fn read_instances(core: &Core, show_error: bool) {
     let seq = begin_read();
+    // Before the list: what changes while it is read is noticed later.
+    let files = instance_files(core).await;
+    *LISTED.lock().expect("instance files") = Some(files);
     match core.list_instances().await {
         Ok(list) => {
             let conflicts = lcore::instance::case_conflicts(&list);
@@ -127,7 +168,8 @@ pub const MANTENIMIENTO_ESPERA: Duration = Duration::from_secs(5);
 pub const BACKUPS_CADA: Duration = Duration::from_secs(15 * 60);
 
 /// How often the live games of other processes are checked (`--detach`, another CLI or a
-/// previous app session): they do not send events to this window.
+/// previous app session) and the instances that those processes change: they do not send
+/// events to this window.
 pub const EXTERNAL_GAMES_INTERVAL: Duration = Duration::from_secs(3);
 
 /// Package version (`0.1.0.r23`), set by the packaging at build time; empty in custom
@@ -255,6 +297,7 @@ impl Backend {
                     }
                     Err(e) => tracing::debug!(error = %e, "no se pudieron leer las partidas de otros procesos"),
                 }
+                read_instances_changed_outside(&core).await;
                 tokio::time::sleep(EXTERNAL_GAMES_INTERVAL).await;
             }
         });
