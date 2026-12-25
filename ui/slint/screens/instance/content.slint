@@ -267,7 +267,9 @@ component RowView inherits ListCell {
         Rectangle { width: 16px; }
         VerticalLayout {
             horizontal-stretch: 1;
-            alignment: center;
+            // Not as tall as the row: what fades would repaint the line next to it.
+            height: self.preferred-height;
+            y: (parent.height - self.height) / 2;
             spacing: 3px;
             opacity: root.item.enabled ? 1 : 0.75;
             animate opacity { duration: Theme.motion ? Theme.fast : 0ms; }
