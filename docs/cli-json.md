@@ -802,7 +802,8 @@ engine: `invalid_input`.
 
 (`--bedrock <engine>` still works.) Without `--mc` or `--loader`. It saves
 `game.loader: "bedrock"`, `game.loader_version` = the engine and `game.mc` =
-`latest` (whatever the engine has), `preview` or the build. Only an engine
+`latest` (whatever the engine has; if BedrockOnLinux has no game yet, `launch`
+downloads the newest release), `preview` or the build. Only an engine
 that lets you choose accepts a build (`invalid_input` otherwise). It does not
 check that the engine is installed: `launch` does that, and it gives
 `invalid_input` with how to install it. With a handoff engine, `launch` emits

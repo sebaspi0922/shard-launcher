@@ -22,7 +22,7 @@ It is one more `LoaderKind` (`loader: "bedrock"`):
 | Field | Value |
 | --- | --- |
 | `game.loader_version` | the engine: `windows_store`, `bedrock_on_linux`, `blockintosh` or `mcpelauncher` |
-| `game.mc` | `latest` (whichever the engine has), `preview` or a build if the engine lets you choose |
+| `game.mc` | `latest` (whichever the engine has; the newest release if BedrockOnLinux has none), `preview` or a build if the engine lets you choose |
 
 It has no Java, `game/` or mods: worlds live where the engine stores them. In the
 UI there are no Worlds, Screenshots, Backups or Doctor, and no memory, JVM or window
@@ -124,7 +124,8 @@ signing in or opening the game).
 - **Launch** (own process): `bedrock-on-linux play`, with stdout and stderr to Shard's
   log. With `preview` or a build, `setup --mc <release|preview>
   [--version <build>]` first, which leaves it selected (it may download it: it needs the account linked
-  in BoL). In a Flatpak, `flatpak run io.github.wyze3306.BedrockOnLinux …`.
+  in BoL). With `latest`, `setup --mc release` first only if `versions --installed` has no
+  build `in use`, as in a BoL just installed: `play` never downloads the first one. In a Flatpak, `flatpak run io.github.wyze3306.BedrockOnLinux …`.
   Shard starts every engine without `APPIMAGE`, `APPDIR`, `ARGV0` and `OWD`: BoL would take
   the `APPIMAGE` of Shard for its own and point its shortcuts at it.
 - **Profile**: BoL's Default, with its account and its worlds. One profile per

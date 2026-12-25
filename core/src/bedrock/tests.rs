@@ -1780,3 +1780,96 @@ esac
         assert!(!core.bedrock_sign_in_needed(&i).await, "{build}: {err}");
     }
 }
+
+/// A BedrockOnLinux that Shard has just installed has no Minecraft: `play` never downloads the
+/// first one (3.0.2 to 3.0.4 say `No game — choose a Minecraft version first.` and end with 1);
+/// `setup` does. The dialog's default (`latest`) opens too, and downloads only once.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_bol_without_a_game_downloads_it_before_playing() {
+    let dir = tempfile::tempdir().unwrap();
+    // A real BedrockOnLinux (PATH or Flatpak) would be found before the fake one.
+    if bol::detect(&host::Host::current(dir.path().join("sin-datos")))
+        .await
+        .is_some()
+    {
+        return;
+    }
+    let core = crate::testutil::core_un_intento(dir.path(), false).await;
+    let appimage = core.bedrock_dir().join(bol::APPIMAGE);
+    let script = format!(
+        r#"#!/bin/sh
+[ -n "$SHARD_FAKE_PROBE" ] && exit 0
+echo "$*" >> '{log}'
+case "$1" in
+  --version) echo 'BedrockOnLinux 3.0.3';;
+  versions)
+    if [ -f '{game}' ]; then
+      echo '  1.26.71.1        2.1 GiB  Minecraft for Windows  (in use)'
+      echo '      /home/ana/.local/share/bedrock-on-linux/games/release/1.26.71.1'
+    else
+      echo 'info   No Minecraft build is installed.'
+    fi;;
+  setup) : > '{game}'; echo 'ok     Done. Run:  bedrock-on-linux play';;
+  play)
+    if [ -f '{game}' ]; then
+      echo 'info   Starting Minecraft … your account is already linked; join your server from the Servers tab.'
+    else
+      echo 'error  No game — choose a Minecraft version first.'
+      exit 1
+    fi;;
+  *) exit 2;;
+esac
+"#,
+        log = dir.path().join("args.log").display(),
+        game = dir.path().join("game").display()
+    );
+    appimage_falsa(&appimage, &script);
+    let i = core
+        .create_bedrock_instance("Roca", EngineId::BedrockOnLinux, None)
+        .await
+        .unwrap();
+    let mut events = core.subscribe();
+    for _ in 0..2 {
+        let info = core.launch(&i.id, Default::default()).await.unwrap();
+        let code = loop {
+            if let crate::events::Event::GameExited { game_id, code, .. } =
+                events.recv().await.unwrap()
+                && game_id == info.game_id
+            {
+                break code;
+            }
+        };
+        assert_eq!(code, Some(0), "Minecraft did not open");
+    }
+    let log = std::fs::read_to_string(dir.path().join("args.log")).unwrap();
+    let ran: Vec<&str> = log
+        .lines()
+        .filter(|l| l.starts_with("setup") || l.starts_with("play"))
+        .collect();
+    assert_eq!(ran, ["setup --mc release", "play", "play"], "{log}");
+}
+
+/// What `versions --installed` prints (3.0.2 to 3.0.4) when `play` would find no game, and when
+/// it would.
+#[test]
+fn bol_without_a_game_in_use() {
+    let path = "      /home/ana/.local/share/bedrock-on-linux/games/release/1.26.71.1";
+    let total = "info   1 build(s), 2.1 GiB in total. Worlds, settings, screenshots and packs \
+                 are kept with your profile, not in these folders, so removing a build removes \
+                 only the download.";
+    let build = |notes| {
+        format!("  1.26.71.1        2.1 GiB  Minecraft for Windows{notes}\n{path}\n{total}\n")
+    };
+    assert!(bol::no_game("info   No Minecraft build is installed.\n"));
+    // The first download was cut: BoL has not chosen it yet.
+    assert!(bol::no_game(&build("  (incomplete)")));
+    // `play` finishes this one by itself.
+    assert!(!bol::no_game(&build("  (in use, incomplete)")));
+    assert!(!bol::no_game(&build("  (in use)")));
+    let own = build("  (in use, your own folder)");
+    assert!(!bol::no_game(&format!("{}{own}", build(""))));
+    // Something else: `play` decides.
+    assert!(!bol::no_game(""));
+    assert!(!bol::no_game(BOL_VERSIONS));
+}

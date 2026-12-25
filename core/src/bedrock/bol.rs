@@ -4,6 +4,7 @@
 //! - `--version` → `BedrockOnLinux 3.0.2`.
 //! - `versions --beta` → per edition a header `Nombre  (--mc <id>)` and one line per build
 //!   (`    1.26.71.1     installed`).
+//! - `versions --installed` → the builds on disk, the one `play` opens with `in use`.
 //! - `instances close default` (3.0.0 and later) asks the game to close and waits for it.
 //! - `play` opens the game (its own process); `setup --mc <release|preview> [--version B]`
 //!   installs a build and leaves it selected.
@@ -161,8 +162,30 @@ pub async fn channel(host: &Host, d: Option<&Detected>, instance: &Instance) -> 
     }
 }
 
-/// `play`, first with `setup` if the instance asks for Preview or a build.
-pub fn launch(host: &Host, d: &Detected, instance: &Instance, channel: Channel) -> Launch {
+/// Whether `versions --installed` says that `play` has nothing to open: no build, or none
+/// `in use` (the first download was cut). Any other output leaves it to `play`.
+pub fn no_game(out: &str) -> bool {
+    // `  1.26.71.1        2.1 GiB  Minecraft for Windows  (in use)`, and its folder below with
+    // more indentation.
+    let mut builds = out
+        .lines()
+        .filter_map(|l| l.strip_prefix("  "))
+        .filter(|l| l.starts_with(|c: char| c.is_ascii_digit()))
+        .peekable();
+    if builds.peek().is_none() {
+        return out
+            .lines()
+            .any(|l| split_line(l).1 == "No Minecraft build is installed.");
+    }
+    !builds.any(|l| {
+        l.rsplit_once('(')
+            .is_some_and(|(_, notes)| notes.starts_with("in use"))
+    })
+}
+
+/// `play`, first with `setup` if the instance asks for Preview or a build, or if BoL has no
+/// game yet (just installed): `play` never downloads the first one.
+pub async fn launch(host: &Host, d: &Detected, instance: &Instance, channel: Channel) -> Launch {
     let (program, base) = command(host, d);
     let with = |extra: &[&str]| {
         let mut a = base.clone();
@@ -170,7 +193,13 @@ pub fn launch(host: &Host, d: &Detected, instance: &Instance, channel: Channel) 
         a
     };
     let setup = match instance.game.mc.as_str() {
-        LATEST => None,
+        LATEST => {
+            let args = with(&["versions", "--installed"]);
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let out = host.output(&program, &args).await;
+            out.is_some_and(|o| no_game(&o))
+                .then(|| with(&["setup", "--mc", "release"]))
+        }
         PREVIEW => Some(with(&["setup", "--mc", "preview"])),
         build => Some(with(&[
             "setup",
