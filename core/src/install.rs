@@ -11,7 +11,7 @@ use tokio::task::JoinSet;
 
 use crate::download::{DownloadTask, Verify, download_all, is_valid, maven_sha1, sha1_file};
 use crate::events::{Event, NoticeKind, ProgressUnit, TaskGuard};
-use crate::fsutil::{BorraAlSoltar, blocking, read_json, sync_tree, write_atomic};
+use crate::fsutil::{BorraAlSoltar, blocking, copy_whole, read_json, sync_tree, write_atomic};
 use crate::launcher::Core;
 use crate::meta::VersionInfo;
 use crate::meta::library::{LibraryKind, ResolvedLibrary};
@@ -608,10 +608,10 @@ async fn copy_object(objects: &Path, hash: &str, dest: &Path) -> Result<()> {
             .await
             .map_err(|e| Error::io(parent, e))?;
     }
-    tokio::fs::copy(&src, dest)
-        .await
-        .map(|_| ())
-        .map_err(|e| Error::io(&src, e))
+    // Whole or nothing: `resources` never touches again a file that exists.
+    let dest = dest.to_owned();
+    blocking(move || copy_whole(&src, &dest).map_err(|e| Error::io(&src, e))).await?;
+    Ok(())
 }
 
 /// Copies the object to `dest` if it is missing or not valid according to `verify`: with
@@ -1354,6 +1354,81 @@ mod tests {
         assert_eq!(std::fs::read(&dst).unwrap(), CLIENTE);
         let left = std::fs::read_dir(dst.parent().unwrap()).unwrap().count();
         assert_eq!(left, 1, "temporary files were left");
+    }
+
+    /// Set in the child process of `a_sound_copy_cut_by_a_full_disk_is_redone`: its data folder.
+    #[cfg(unix)]
+    const FULL_DISK: &str = "SHARD_TEST_FULL_DISK_RESOURCES";
+
+    /// Playing a version before 1.6 with a disk that fills up while its sounds are copied to
+    /// `resources`: with room again, the next launch leaves the sound whole. The full disk is a
+    /// file size limit, which is for the whole process: it is set in a child one.
+    #[cfg(unix)]
+    #[test]
+    fn a_sound_copy_cut_by_a_full_disk_is_redone() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let sound = vec![b'o'; 1000];
+        let play = |root: PathBuf| {
+            rt.block_on(async move {
+                let core = core(&root).await;
+                let layout = AssetsLayout {
+                    index_name: "pre-1.6".into(),
+                    root: core.paths().assets_dir(),
+                    game_assets: core.paths().assets_dir(),
+                    map_to_resources: true,
+                };
+                // What a normal launch does.
+                core.map_assets_to_resources_with(&layout, &root.join("game"), Verify::Size)
+                    .await
+            })
+        };
+        if let Some(root) = std::env::var_os(FULL_DISK).map(PathBuf::from) {
+            let limit = libc::rlimit {
+                rlim_cur: 64,
+                rlim_max: 64,
+            };
+            // SAFETY: this process only runs this test. Without the handler, the system kills
+            // whoever goes over the limit instead of failing the write.
+            unsafe {
+                libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+                assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &limit), 0);
+            }
+            let e = play(root).unwrap_err();
+            assert!(matches!(e, Error::Io { .. }), "{e:?}");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let assets = dir.path().join("assets");
+        let hash = sha1_hex(&sound);
+        write(&assets.join("objects").join(&hash[..2]).join(&hash), &sound);
+        let index = json!({
+            "map_to_resources": true,
+            "objects": { "sound/step/grass1.ogg": { "hash": hash, "size": sound.len() } }
+        });
+        write(
+            &assets.join("indexes/pre-1.6.json"),
+            &serde_json::to_vec(&index).unwrap(),
+        );
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "install::tests::a_sound_copy_cut_by_a_full_disk_is_redone",
+            ])
+            .env(FULL_DISK, dir.path())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        // "1 passed": with another name the child would run nothing and also succeed.
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+
+        // There is room again.
+        play(dir.path().to_path_buf()).unwrap();
+        let copied = std::fs::read(dir.path().join("game/resources/sound/step/grass1.ogg"));
+        assert_eq!(copied.unwrap().len(), sound.len(), "the sound stays cut");
     }
 
     /// An assets index with odd hashes (short, non-ASCII or with `..`) gives an error, not a
