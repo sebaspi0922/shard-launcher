@@ -1505,6 +1505,28 @@ async fn blockintosh_detecta_la_app_y_su_version() {
 
 // --- mcpelauncher ------------------------------------------------------------------------
 
+/// The names of the official AppImages (the releases of minecraft-linux/appimage-builder).
+#[cfg(unix)]
+#[tokio::test]
+async fn mcpelauncher_official_appimage_is_detected() {
+    for name in [
+        "Minecraft_Bedrock_Launcher-x86_64-v1.1.1.802.AppImage",
+        "Minecraft_Bedrock_Launcher-bookworm-x86_64-v1.1.1.802.AppImage",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let h = host(Os::Linux, dir.path());
+        let apps = dir.path().join("home/Applications");
+        std::fs::create_dir_all(&apps).unwrap();
+        std::fs::write(apps.join(name), "").unwrap();
+        let d = mcpelauncher::detect(&h).await;
+        assert_eq!(
+            d.map(|d| (d.path, d.via)),
+            Some((apps.join(name), Via::AppImage)),
+            "{name}"
+        );
+    }
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn mcpelauncher_flatpak_path_o_appimage() {
