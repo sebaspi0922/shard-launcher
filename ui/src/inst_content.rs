@@ -1121,13 +1121,9 @@ impl ContentActions for CoreContent {
         let (core, id, keys) = (self.0.core.clone(), id.to_owned(), keys.to_vec());
         self.0.rt.spawn(async move {
             let (mut ok, mut failed, mut missing) = (0, 0, 0);
-            // A single backup for all of them, the one from before the first one that changes.
-            let mut backup = None;
-            for k in &keys {
-                match core
-                    .update_content_with_backup(&id, k, &keys, &mut backup)
-                    .await
-                {
+            let results = core.update_content_files(&id, &keys).await;
+            for (k, done) in keys.iter().zip(results) {
+                match done {
                     Ok(done) => {
                         ok += 1;
                         missing += done.map_or(0, |d| d.missing_dependencies);

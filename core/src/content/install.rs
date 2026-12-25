@@ -1425,6 +1425,26 @@ impl Content {
         let list = self.list_disk(&inst.id).await?;
         let item = resolve_one(&list, file)?.clone();
         let (Some(source), Some(project_id), false) =
+    /// Updates several `files` (`mod/a.jar`), one by one, with a single backup: one that fails does
+    /// not stop the others. Like `update`, if nothing changed the backup is deleted.
+    pub async fn update_files(
+        &self,
+        instance: &str,
+        files: &[String],
+    ) -> Vec<Result<Option<UpdatedContent>>> {
+        let before = self.list_disk(instance).await;
+        let mut backup = None;
+        let mut results = Vec::with_capacity(files.len());
+        for file in files {
+            let done = self.update_with_backup(instance, file, files, &mut backup);
+            results.push(done.await);
+        }
+        if let (Ok(before), Some(made)) = (before, backup) {
+            self.drop_unused_backup(instance, &before, &made).await;
+        }
+        results
+    }
+
             (Source::parse(&item.source), item.project_id, item.is_dir)
         else {
             return Err(Error::InvalidInput(format!(

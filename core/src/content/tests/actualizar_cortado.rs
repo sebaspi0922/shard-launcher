@@ -120,3 +120,34 @@ async fn a_backup_pinned_during_the_failed_update_is_kept() {
     let left = env.core.list_backups(&inst.id).await.unwrap();
     assert!(left.len() == 1 && left[0].pinned, "{left:?}");
 }
+
+/// "Update all" of the window: nothing could be downloaded, so nothing changed.
+#[tokio::test]
+async fn updating_several_files_without_success_leaves_no_copies() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    let files = ["mod/a-1.jar".to_owned(), "mod/b-1.jar".to_owned()];
+    for file in ["a-2.jar", "b-2.jar"] {
+        Mock::given(method("GET"))
+            .and(path(format!("/files/{file}")))
+            .respond_with(ResponseTemplate::new(404))
+            .with_priority(2)
+            .mount(&env.server)
+            .await;
+    }
+    let results = env.content.update_files(&inst.id, &files).await;
+    assert!(results.iter().all(Result::is_err), "{results:?}");
+    let left = env.core.list_backups(&inst.id).await.unwrap();
+    assert!(left.is_empty(), "{left:?}");
+
+    // With one of them updated, the copy from before stays.
+    Mock::given(method("GET"))
+        .and(path("/files/a-2.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"a-2.jar"))
+        .with_priority(1)
+        .mount(&env.server)
+        .await;
+    let results = env.content.update_files(&inst.id, &files).await;
+    assert!(results[0].is_ok() && results[1].is_err(), "{results:?}");
+    assert_eq!(env.core.list_backups(&inst.id).await.unwrap().len(), 1);
+}

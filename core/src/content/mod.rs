@@ -518,18 +518,14 @@ impl Core {
         self.content().update(instance, file).await
     }
 
-    /// Like `update_content`, to update several `files` (`mod/a.jar`), one by one, with a single
-    /// backup.
-    pub async fn update_content_with_backup(
+    /// Like `update_content`, for several `files` with a single backup (see
+    /// `Content::update_files`).
+    pub async fn update_content_files(
         &self,
         instance: &str,
-        file: &str,
         files: &[String],
-        backup: &mut Option<crate::backup::BackupEntry>,
-    ) -> Result<Option<UpdatedContent>> {
-        self.content()
-            .update_with_backup(instance, file, files, backup)
-            .await
+    ) -> Vec<Result<Option<UpdatedContent>>> {
+        self.content().update_files(instance, files).await
     }
 
     /// Changes an installed file to another version of its project, with a backup first, and
