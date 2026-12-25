@@ -22,9 +22,10 @@ use shard_ui::prefs::UiPrefs;
 use shard_ui::theme::Style;
 use shard_ui::window::{Shell, scale_changed};
 use shard_ui::{
-    AccountsState, Backdrop, BackdropKind, ContentState, Fmt, HeroSun, HomeState, InstanceState,
-    InstancesState, LaunchPhase, LoadState, MainWindow, ModpackNotice, Notices, Palette, Route,
-    StopState, Theme, Tips, UpdatePhase, fixtures,
+    AccountsState, Backdrop, BackdropKind, ContentRow, ContentState, Fmt, HeroSun, HomeState,
+    InstContentState, InstanceState, InstanceTab, InstancesState, LaunchPhase, LoadState,
+    MainWindow, ModpackNotice, Notices, Palette, ProjectItem, Route, ScreenshotsState, ServerCard,
+    ServersState, ShotItem, StopState, Theme, Tips, UpdatePhase, WorldItem, WorldsState, fixtures,
 };
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
@@ -2019,6 +2020,89 @@ fn resize_physical(ui: &MainWindow, w: f32, h: f32) {
     settle();
 }
 
+/// The software renderer cannot place a rounded clip past 32,767 physical pixels, not even one out
+/// of view, and it closed the app: lists of hundreds of rows with an image open and scroll.
+fn a_long_list_with_images_opens_and_scrolls() {
+    const ROWS: usize = 1200;
+    fn rows<T: Clone + 'static>(row: T) -> slint::ModelRc<T> {
+        slint::ModelRc::new(slint::VecModel::from(vec![row; ROWS]))
+    }
+    let a = app("es");
+    let picture = slint::Image::from_rgba8(slint::SharedPixelBuffer::new(40, 40));
+    let scroll = |list: &str| {
+        for delta_y in [0.0, -1.0e6] {
+            a.ui.window().dispatch_event(WindowEvent::PointerScrolled {
+                position: slint::LogicalPosition::new(640.0, 600.0),
+                delta_x: 0.0,
+                delta_y,
+            });
+            settle();
+            // Panics if a picture is too far away.
+            let shot = a.ui.window().take_snapshot().unwrap();
+            assert_eq!(shot.width(), 1280, "{list}");
+        }
+    };
+
+    let library = a.ui.global::<InstancesState>();
+    let instance = library.get_items().row_data(0).unwrap();
+    library.set_items(rows(instance.clone()));
+    for grid in [true, false] {
+        library.set_grid(grid);
+        scroll("instances");
+    }
+
+    a.ui.set_route(Route::Content);
+    let explore = a.ui.global::<ContentState>();
+    explore.set_items(rows(ProjectItem {
+        has_icon: true,
+        icon: picture.clone(),
+        ..Default::default()
+    }));
+    scroll("Explore");
+
+    a.ui.set_route(Route::Servers);
+    let servers = a.ui.global::<ServersState>();
+    servers.set_loaded(true);
+    servers.set_items(rows(ServerCard {
+        icon: picture.clone(),
+        ..Default::default()
+    }));
+    scroll("servers");
+
+    let _detail = InstanceDetail::new(
+        &a.ui,
+        a.ctl.clone(),
+        Box::new(fixtures::Recorder::default()),
+    );
+    a.ctl
+        .open_instance("survival-amigos", Some(InstanceTab::Content));
+    let content = a.ui.global::<InstContentState>();
+    content.set_load(LoadState::Ready);
+    content.set_any(true);
+    content.set_rows(rows(ContentRow {
+        has_icon: true,
+        icon: picture.clone(),
+        ..Default::default()
+    }));
+    scroll("content");
+
+    a.ctl
+        .open_instance("survival-amigos", Some(InstanceTab::Worlds));
+    a.ui.global::<WorldsState>().set_items(rows(WorldItem {
+        icon: picture.clone(),
+        ..Default::default()
+    }));
+    scroll("worlds");
+
+    a.ctl
+        .open_instance("survival-amigos", Some(InstanceTab::Screenshots));
+    a.ui.global::<ScreenshotsState>().set_items(rows(ShotItem {
+        image: picture,
+        ..Default::default()
+    }));
+    scroll("screenshots");
+}
+
 #[test]
 fn interacciones() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2077,4 +2161,5 @@ fn interacciones() {
     cabe_en_1366x768_con_escala_alta();
     la_escala_cambia_con_la_ventana_abierta();
     se_adapta_al_ancho_de_la_ventana();
+    a_long_list_with_images_opens_and_scrolls();
 }

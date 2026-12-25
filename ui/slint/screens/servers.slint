@@ -182,7 +182,7 @@ component Favicon inherits Rectangle {
     width: size;
     height: size;
     border-radius: size * 0.22;
-    clip: true;
+    clip: Theme.can-clip(self.absolute-position.y);
     accessible-role: image;
     Image {
         width: parent.width;
