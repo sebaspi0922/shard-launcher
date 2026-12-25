@@ -20,6 +20,8 @@ fn cause_key(kind: &str, cause: &str) -> Option<&'static str> {
         ("network", "connect") => "errNetConnect",
         ("network", "interrupted") => "errNetInterrupted",
         ("http_status", "server_error" | "rate_limited") => "errHttpServer",
+        ("http_status", "not_found") => "errHttpNotFound",
+        ("http_status", "forbidden") => "errHttpForbidden",
         ("http_status", "curseforge_key") => "errCurseforgeKeyRejected",
         ("io", "disk_full" | "quota") => "errIoDiskFull",
         ("io", "permission_denied") => "errIoPermission",
@@ -402,7 +404,7 @@ mod tests {
     }
 
     /// (kind, cause) → specific key; the causes come from `Error::cause`.
-    const POR_CAUSA: [(&str, &str, &str); 17] = [
+    const POR_CAUSA: [(&str, &str, &str); 18] = [
         ("network", "no_ca_certs", "errNetCerts"),
         ("network", "tls_cert_time", "errNetTlsCert"),
         ("network", "tls_cert_untrusted", "errNetTlsCert"),
@@ -413,6 +415,8 @@ mod tests {
         ("network", "interrupted", "errNetInterrupted"),
         ("http_status", "server_error", "errHttpServer"),
         ("http_status", "rate_limited", "errHttpServer"),
+        ("http_status", "not_found", "errHttpNotFound"),
+        ("http_status", "forbidden", "errHttpForbidden"),
         ("io", "disk_full", "errIoDiskFull"),
         ("io", "quota", "errIoDiskFull"),
         ("io", "permission_denied", "errIoPermission"),
@@ -420,10 +424,9 @@ mod tests {
         ("io", "not_found", "errIoNotFound"),
         // Without its own key: the kind's.
         ("io", "file_too_large", "errIo"),
-        ("http_status", "forbidden", "errNetwork"),
     ];
 
-    /// CurseForge answered: it is the key, not the connection. Elsewhere, the usual text.
+    /// CurseForge answered: it is the key, not the connection. Elsewhere, the text of a refusal.
     #[test]
     fn a_key_that_curseforge_rejects_is_not_a_connection_problem() {
         let shown = |status, base: &str| {
@@ -438,7 +441,7 @@ mod tests {
             );
             assert_eq!(
                 shown(status, lcore::content::modrinth::DEFAULT_BASE),
-                crate::i18n::text("en", "errNetwork")
+                crate::i18n::text("en", "errHttpForbidden")
             );
         }
         assert_eq!(
@@ -462,7 +465,10 @@ mod tests {
         assert_eq!(super::key("network", Some("nueva")), "errNetwork");
         assert_eq!(super::key("io", Some("dns")), "errIo");
         // HTTP's `not_found` is not the disk's.
-        assert_eq!(super::key("http_status", Some("not_found")), "errNetwork");
+        assert_eq!(
+            super::key("http_status", Some("not_found")),
+            "errHttpNotFound"
+        );
         assert_eq!(
             super::key("java_required", Some("timeout")),
             "errJavaRequired"

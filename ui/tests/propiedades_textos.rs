@@ -136,7 +136,7 @@ const CAUSAS: [&str; 18] = [
 ];
 
 /// (kind, cause) → its own key; the rest of the pairs, the kind's.
-const PROPIAS: [(&str, &str, &str); 16] = [
+const PROPIAS: [(&str, &str, &str); 18] = [
     ("network", "no_ca_certs", "errNetCerts"),
     ("network", "tls_cert_time", "errNetTlsCert"),
     ("network", "tls_cert_untrusted", "errNetTlsCert"),
@@ -147,6 +147,8 @@ const PROPIAS: [(&str, &str, &str); 16] = [
     ("network", "interrupted", "errNetInterrupted"),
     ("http_status", "server_error", "errHttpServer"),
     ("http_status", "rate_limited", "errHttpServer"),
+    ("http_status", "not_found", "errHttpNotFound"),
+    ("http_status", "forbidden", "errHttpForbidden"),
     ("io", "disk_full", "errIoDiskFull"),
     ("io", "quota", "errIoDiskFull"),
     ("io", "permission_denied", "errIoPermission"),
@@ -421,7 +423,8 @@ proptest! {
         prop_assert!(f.detail.contains(&sistema), "texto del sistema: {}", f.detail);
     }
 
-    /// An HTTP failure distinguishes a server that is down and the request limit from the rest.
+    /// An HTTP failure distinguishes a server that is down, the request limit, a file that is not
+    /// there and a refusal from the rest.
     #[test]
     fn un_error_http_dice_su_causa(
         // The codes with their own cause and their neighbors, or any.
@@ -434,8 +437,8 @@ proptest! {
         let (key, causa) = match status {
             500..=599 => ("errHttpServer", Some("server_error")),
             429 => ("errHttpServer", Some("rate_limited")),
-            401 | 403 => ("errNetwork", Some("forbidden")),
-            404 => ("errNetwork", Some("not_found")),
+            401 | 403 => ("errHttpForbidden", Some("forbidden")),
+            404 => ("errHttpNotFound", Some("not_found")),
             _ => ("errNetwork", None),
         };
         prop_assert_eq!(&f.message, &i18n::text(lang, key));

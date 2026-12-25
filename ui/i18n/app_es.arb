@@ -141,6 +141,8 @@
   "errNetConnect": "No se pudo conectar con el servidor. Revisa tu conexión, el cortafuegos o el proxy.",
   "errNetInterrupted": "La conexión se cortó a medias. Vuelve a intentarlo.",
   "errHttpServer": "El servidor no está disponible ahora. Vuelve a intentarlo más tarde.",
+  "errHttpNotFound": "El servidor respondió, pero no tiene ese archivo. Puede que lo hayan quitado.",
+  "errHttpForbidden": "El servidor respondió, pero no permite el acceso.",
   "errIoDiskFull": "No queda espacio en el disco. Libera espacio y vuelve a intentarlo.",
   "errIoPermission": "Shard no tiene permiso para leer o escribir un archivo o una carpeta. Revisa sus permisos.",
   "errIoReadOnly": "El disco es de solo lectura. Elige otra carpeta o móntalo con permiso de escritura.",
