@@ -25,7 +25,7 @@ use shard_ui::servers::Servers;
 use shard_ui::window::{Shell, quit_from_tray};
 use shard_ui::{
     ContentState, CurseforgeKey, HomeState, MainWindow, ModpackNotice, ModpackPhase, Notices,
-    Route, ServersState, Tips,
+    Route, SelectMenu, ServersState, Tips,
 };
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model};
@@ -2394,20 +2394,41 @@ fn a_waiting_notice_does_not_cover_what_came_later() {
     assert!(shown >= 4, "on screen {shown} half seconds");
 }
 
-/// Of two notices that wait, the one that says that something is missing is not lost.
-fn two_notices_that_wait_are_both_read() {
+/// Several installs fail together: each failure is shown at once, and the ones that it covered
+/// before they could be read come back.
+fn failures_that_come_together_are_all_read() {
+    let a = anadir_a_survival();
+    let id = "survival-amigos";
+    let fails = |project: &str, title: &str, result| {
+        a.content.install_done(&pedido(id, project, title), result);
+        assert!(a.ui.get_toast_shown() && a.ui.get_toast_error());
+        assert!(toast(&a.ui).contains(title), "{}", toast(&a.ui));
+    };
+    fails("lithium", "Lithium", Err(fail()));
+    fails("iris", "Iris", partial());
+    settle();
+    fails("sodium", "Sodium", Err(fail()));
+    assert!(half_seconds_shown(&a, "Lithium") >= 4);
+    assert!(half_seconds_shown(&a, "Iris") >= 4);
+    // Each one is said again only once.
+    settle();
+    assert!(!a.ui.get_toast_shown(), "{}", toast(&a.ui));
+}
+
+/// A failure that has had its time does not come back after the next one.
+fn a_failure_already_read_does_not_come_back() {
     let a = anadir_a_survival();
     let id = "survival-amigos";
     a.content
         .install_done(&pedido(id, "lithium", "Lithium"), Err(fail()));
+    for _ in 0..6 {
+        settle();
+    }
+    assert!(a.ui.get_toast_shown());
     a.content
-        .install_done(&pedido(id, "iris", "Iris"), partial());
-    settle();
-    settle();
-    a.content
-        .install_done(&pedido(id, "sodium", "Sodium"), Ok(Outcome::default()));
-    let shown = half_seconds_shown(&a, "Iris");
-    assert!(shown >= 4, "on screen {shown} half seconds");
+        .install_done(&pedido(id, "sodium", "Sodium"), Err(fail()));
+    assert!(toast(&a.ui).contains("Sodium"));
+    assert_eq!(half_seconds_shown(&a, "Lithium"), 0);
 }
 
 /// An install that left out a dependency is said nowhere else either.
@@ -2422,9 +2443,9 @@ fn an_install_with_something_missing_can_be_read() {
     assert!(shown >= 4, "on screen {shown} half seconds");
 }
 
-/// The project that failed is installed at last: that is said at once, and what was waiting for
-/// its failure to be read comes after.
-fn a_new_try_that_ends_well_does_not_lose_a_waiting_notice() {
+/// The project that failed is installed at last: that waits for the failure of another one to be
+/// read, and what its first try said does not come back.
+fn a_new_try_that_ends_well_replaces_its_failure() {
     let a = anadir_a_survival();
     let id = "survival-amigos";
     let lithium = pedido(id, "lithium", "Lithium");
@@ -2433,21 +2454,25 @@ fn a_new_try_that_ends_well_does_not_lose_a_waiting_notice() {
         .install_done(&pedido(id, "iris", "Iris"), partial());
     settle();
     a.content.install_done(&lithium, Ok(Outcome::default()));
+    assert!(toast(&a.ui).contains("Iris") && a.ui.get_toast_error());
+    while toast(&a.ui).contains("Iris") {
+        settle();
+    }
     assert!(toast(&a.ui).contains("Lithium") && !a.ui.get_toast_error());
-    let shown = half_seconds_shown(&a, "Iris");
-    assert!(shown >= 4, "on screen {shown} half seconds");
+    assert!(half_seconds_shown(&a, "Lithium") >= 4);
+    assert!(!a.ui.get_toast_shown());
 }
 
-/// Two installs fail at once and the second is tried again: while it downloads, the notice of its
+/// Two installs fail at once and the first is tried again: while it downloads, the notice of its
 /// first try does not come up.
 fn a_new_try_drops_the_waiting_notice_of_the_one_before() {
     for from_page in [false, true] {
         let a = anadir_a_survival();
         let id = "survival-amigos";
         a.content
-            .install_done(&pedido(id, "lithium", "Lithium"), Err(fail()));
-        a.content
             .install_done(&pedido(id, "sodium", "Sodium"), Err(fail()));
+        a.content
+            .install_done(&pedido(id, "lithium", "Lithium"), Err(fail()));
         settle();
         if from_page {
             a.content.open_sheet("sodium");
@@ -2473,9 +2498,131 @@ fn a_failure_does_not_lose_a_good_notice_that_waits() {
     settle();
     a.content
         .install_done(&pedido(id, "iris", "Iris"), Err(fail()));
+    assert!(toast(&a.ui).contains("Iris"), "a failure is said at once");
+    assert!(half_seconds_shown(&a, "Iris") >= 4);
     let shown = half_seconds_shown(&a, "Sodium");
     assert!(shown >= 4, "on screen {shown} half seconds");
-    assert!(half_seconds_shown(&a, "Iris") >= 4);
+}
+
+/// The project page moved to another instance while it installs in the first one: it offers to
+/// install there too, and the end of the first install does not close it.
+fn the_page_on_another_instance_does_not_wait_for_the_first_one() {
+    let a = anadir_a_survival();
+    a.content.open_sheet("lithium");
+    let versions = |mc: &str, loader: &str| {
+        a.content.versions_loaded(
+            a.content.versions_seq(),
+            Ok(fixtures::sample_versions("lithium", Some(mc), Some(loader))),
+        );
+        settle();
+    };
+    versions("1.21.4", "fabric");
+    click(&by_id(&a.ui, "latest-play")[0]);
+    assert_eq!(
+        installs(&a.rec),
+        ["install survival-amigos lithium None None"]
+    );
+    let st = a.ui.global::<ContentState>();
+    assert!(st.get_sheet_latest_busy());
+
+    let pick = |id: &str| {
+        a.ui.global::<ContentState>()
+            .invoke_sheet_pick_instance(id.into());
+        settle();
+    };
+    pick("quilt-pruebas");
+    versions("1.21.5", "quilt");
+    let wrong_wait = st.get_sheet_latest_busy();
+    // Back on the first one, its install is still on its way.
+    pick("survival-amigos");
+    versions("1.21.4", "fabric");
+    assert!(st.get_sheet_latest_busy(), "it goes on in Survival");
+    pick("quilt-pruebas");
+    versions("1.21.5", "quilt");
+
+    instalado(&a, "survival-amigos", "lithium", "Lithium");
+    assert_eq!(toast(&a.ui), "Lithium instalado en Survival con amigos");
+    let open = a.content.sheet_open();
+    assert!(
+        !wrong_wait && open,
+        "on the page of another instance: spinner = {wrong_wait}, still open at the end = {open}"
+    );
+    assert_eq!(st.get_sheet_instance(), "quilt-pruebas");
+    a.rec.take();
+    click(&by_id(&a.ui, "latest-play")[0]);
+    assert_eq!(
+        installs(&a.rec),
+        ["install quilt-pruebas lithium None None"]
+    );
+    instalado(&a, "quilt-pruebas", "lithium", "Lithium");
+    assert!(!a.content.sheet_open(), "its own install closes it");
+}
+
+/// The project page moved to another world of the same instance while a datapack is installed in
+/// the first one: the end of that install does not close it.
+fn the_page_on_another_world_stays_when_the_first_one_ends() {
+    let a = app("es");
+    open_content(&a);
+    on_kind(&a, "Datapacks");
+    a.content.open_sheet("terralith");
+    let st = a.ui.global::<ContentState>();
+    st.invoke_sheet_pick_instance("survival-amigos".into());
+    let world = |x: &str| (x.to_owned(), x.to_owned());
+    a.content
+        .worlds_loaded("survival-amigos", vec![world("Uno"), world("Dos")]);
+    a.content.versions_loaded(
+        a.content.versions_seq(),
+        Ok(fixtures::sample_versions("terralith", Some("1.21.4"), None)),
+    );
+    settle();
+    click(&by_id(&a.ui, "world-select")[0]);
+    elegir(&a, "Uno");
+    a.rec.take();
+    click(&by_id(&a.ui, "latest-play")[0]);
+    assert_eq!(
+        installs(&a.rec),
+        ["install survival-amigos terralith None Some(\"Uno\")"]
+    );
+    click(&by_id(&a.ui, "world-select")[0]);
+    elegir(&a, "Dos");
+    let mut first = pedido("survival-amigos", "terralith", "Terralith");
+    first.world = Some("Uno".into());
+    a.content.install_done(&first, Ok(Outcome::default()));
+    settle();
+    assert!(
+        a.content.sheet_open(),
+        "the page closed by itself with «Dos» chosen and nothing installed there"
+    );
+    assert_eq!(st.get_sheet_world(), "Dos");
+    click(&by_id(&a.ui, "latest-play")[0]);
+    assert_eq!(
+        installs(&a.rec),
+        ["install survival-amigos terralith None Some(\"Dos\")"]
+    );
+}
+
+/// The page closes by itself when its install ends, and takes its open menu with it.
+fn the_menu_of_the_page_closes_with_it() {
+    let a = anadir_a_survival();
+    a.content.open_sheet("lithium");
+    a.content.versions_loaded(
+        a.content.versions_seq(),
+        Ok(fixtures::sample_versions(
+            "lithium",
+            Some("1.21.4"),
+            Some("fabric"),
+        )),
+    );
+    settle();
+    click(&by_id(&a.ui, "latest-play")[0]);
+    click(&by_id(&a.ui, "sheet-select")[0]);
+    assert!(a.ui.global::<SelectMenu>().get_open());
+    instalado(&a, "survival-amigos", "lithium", "Lithium");
+    assert!(!a.content.sheet_open());
+    assert!(
+        !a.ui.global::<SelectMenu>().get_open(),
+        "the menu stays over Explore, without its page"
+    );
 }
 
 /// Twelve servers in a window of 1280 × 720, with the list at its end.
@@ -2686,6 +2833,9 @@ fn contenido_y_servidores() {
     la_instancia_de_la_ficha_desaparece();
     la_ficha_sigue_a_su_instancia();
     cambiar_de_destino();
+    the_page_on_another_instance_does_not_wait_for_the_first_one();
+    the_menu_of_the_page_closes_with_it();
+    the_page_on_another_world_stays_when_the_first_one_ends();
     el_menu_del_destino_con_un_nombre_largo();
     el_nombre_del_destino_antes_que_su_version();
     sin_instancia_deja_el_foco_en_buscar();
@@ -2718,9 +2868,10 @@ fn contenido_y_servidores() {
     a_failed_install_can_be_read_when_another_one_ends();
     a_mod_page_without_instances_does_not_ask_to_choose_one();
     a_waiting_notice_does_not_cover_what_came_later();
-    two_notices_that_wait_are_both_read();
+    failures_that_come_together_are_all_read();
+    a_failure_already_read_does_not_come_back();
     an_install_with_something_missing_can_be_read();
-    a_new_try_that_ends_well_does_not_lose_a_waiting_notice();
+    a_new_try_that_ends_well_replaces_its_failure();
     a_failure_does_not_lose_a_good_notice_that_waits();
     a_new_try_drops_the_waiting_notice_of_the_one_before();
     the_menu_of_the_last_server_is_inside_the_window();

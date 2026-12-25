@@ -32,7 +32,7 @@ use crate::inst_content::plural;
 use crate::instances::Record;
 use crate::{
     ContentState, InstanceItem, InstanceTab, LaunchState, MainWindow, ModpackNotice, ModpackPhase,
-    Notices, PillItem, ProjectItem, Route, SelectOption, SheetVersion, art, i18n,
+    Notices, PillItem, ProjectItem, Route, SelectMenu, SelectOption, SheetVersion, art, i18n,
 };
 
 // --- Pure logic ---------------------------------------------------------
@@ -956,8 +956,9 @@ pub struct Content {
     /// Progreso de la etapa `modpack` (hecho, total).
     modpack_progress: Cell<Option<(u64, u64)>>,
     debounce: slint::Timer,
-    /// The last install notice shown, and those that wait for it to be read.
+    /// The last install notice shown, the time it needs to be read, and those that wait.
     install_notice: RefCell<InstallNotice>,
+    reading_timer: slint::Timer,
     waiting_notices: RefCell<Vec<InstallNotice>>,
     notices_timer: slint::Timer,
     items: Rc<VecModel<ProjectItem>>,
@@ -1135,6 +1136,7 @@ impl Content {
             modpack_progress: Cell::new(None),
             debounce: slint::Timer::default(),
             install_notice: RefCell::default(),
+            reading_timer: slint::Timer::default(),
             waiting_notices: RefCell::default(),
             notices_timer: slint::Timer::default(),
             items: Rc::new(VecModel::default()),
@@ -1690,41 +1692,60 @@ impl Content {
         self.refresh();
     }
 
-    /// Notice of an install that ended. What went wrong in another one is said nowhere else:
-    /// while it is on screen, this one waits.
+    /// Notice of an install that ended. What went wrong is said nowhere else: it is shown at
+    /// once, and a good one waits while it is on screen.
     fn toast_install(&self, req: &InstallRequest, text: String, error: bool) {
         let install = (req.instance_id.clone(), req.project.clone());
-        let covers = {
-            let shown = self.install_notice.borrow();
-            shown.error
-                && shown.install != install
-                && self.ui().is_some_and(|ui| {
-                    ui.get_toast_shown() && ui.get_toast_message() == shown.text.as_str()
-                })
-        };
         // Of the good ones only the last is said, and a new try replaces what the last one said.
         self.waiting_notices
             .borrow_mut()
             .retain(|n| (n.error || error) && n.install != install);
+        let another_failed = {
+            let shown = self.install_notice.borrow();
+            shown.error && shown.install != install
+        };
         let notice = InstallNotice {
             install,
             text,
             error,
         };
-        if !covers {
-            return self.show_install_notice(notice);
+        if another_failed && !error && self.install_notice_on_screen() {
+            self.waiting_notices.borrow_mut().push(notice);
+            return self.wait_for_notices();
         }
-        self.waiting_notices.borrow_mut().push(notice);
+        let unread = another_failed && self.reading_timer.running();
+        let before = self.show_install_notice(notice);
+        // A failure covered before it could be read comes back, unless it is being tried again.
+        if unread && !self.busy.borrow().contains(&before.install) {
+            let mut waiting = self.waiting_notices.borrow_mut();
+            let at = waiting.iter().take_while(|n| n.error).count();
+            waiting.insert(at, before);
+            drop(waiting);
+            self.wait_for_notices();
+        }
+    }
+
+    fn install_notice_on_screen(&self) -> bool {
+        self.ui().is_some_and(|ui| {
+            ui.get_toast_shown()
+                && ui.get_toast_message() == self.install_notice.borrow().text.as_str()
+        })
+    }
+
+    /// Shows it and returns the one before.
+    fn show_install_notice(&self, notice: InstallNotice) -> InstallNotice {
+        self.shell.toast(&notice.text, notice.error);
+        self.reading_timer
+            .start(slint::TimerMode::SingleShot, Duration::from_secs(2), || {});
+        self.install_notice.replace(notice)
+    }
+
+    fn wait_for_notices(&self) {
         self.notices_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(250),
             || with(|c| c.next_install_notice()),
         );
-    }
-
-    fn show_install_notice(&self, notice: InstallNotice) {
-        self.shell.toast(&notice.text, notice.error);
-        *self.install_notice.borrow_mut() = notice;
     }
 
     /// The first notice that waits, once there is no other on screen (from any part of the app).
@@ -1874,6 +1895,12 @@ impl Content {
 
     fn sheet_instance(&self, id: &str) {
         if let Some(s) = self.sheet.borrow_mut().as_mut() {
+            // The install that was started goes on, but the page no longer waits for it: `busy`
+            // says it if its instance is chosen again.
+            if s.instance.as_deref() != Some(id) {
+                s.installing = None;
+                s.installing_in = None;
+            }
             s.instance = Some(id.into());
             s.world = None;
         }
@@ -1883,7 +1910,13 @@ impl Content {
     /// World of the project page ("" = none, where it is optional).
     fn sheet_world(&self, world: &str) {
         if let Some(s) = self.sheet.borrow_mut().as_mut() {
-            s.world = Some(world.to_owned()).filter(|w| !w.is_empty());
+            let world = Some(world.to_owned()).filter(|w| !w.is_empty());
+            // As with another instance: the page no longer waits for the install it started.
+            if s.world != world {
+                s.installing = None;
+                s.installing_in = None;
+            }
+            s.world = world;
         }
         self.refresh();
     }
@@ -2621,6 +2654,10 @@ impl Content {
     fn refresh_sheet(&self, ui: &MainWindow, lang: &str) {
         let st = ui.global::<ContentState>();
         let sheet = self.sheet.borrow();
+        // The page can close by itself with one of its menus open.
+        if st.get_sheet_open() && sheet.is_none() {
+            ui.global::<SelectMenu>().invoke_close();
+        }
         st.set_sheet_open(sheet.is_some());
         let Some(s) = sheet.as_ref() else {
             sync(&self.versions, vec![]);
