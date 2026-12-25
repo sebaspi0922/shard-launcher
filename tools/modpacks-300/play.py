@@ -150,7 +150,7 @@ class Player(marathon.Marathon):
         if not WINDOWS:
             # Minecraft 26 asks for a window in sRGB, which the virtual screen does not have and a real one does.
             self.env.setdefault("SDL_OPENGL_FORCE_SRGB_FRAMEBUFFER", "skip")
-        self.eyes = self.work / "eyes"
+        self.eyes, self.own_world = self.work / "eyes", False
         jdk = os.environ.get("LAB_JDK")
         self.jdk = Path(jdk) / "bin" if jdk else None
 
@@ -390,6 +390,15 @@ class Player(marathon.Marathon):
                 if not go or clicks.get(name, 0) > 2:
                     out["error_screen"] = short(s)
                     return "world_error" if asked else "menu_error"
+            play = self.own_world and self.button(s, ("selectWorld.select",))
+            if play and still > 2 and now - clicks.get("at", 0) > 5 and clicks.get("own", 0) < 6:
+                # The first of the list, and then its button.
+                first = {"x": s["size"][0] / 2 - 20, "y": 58, "w": 40, "h": 20, "c": "", "text": "the world of the pack"}
+                turn = clicks["own"] = clicks.get("own", 0) + 1
+                if self.tap(game, s, first if turn % 2 else play):
+                    clicks["at"] = now
+                    asked = None if turn % 2 else now
+                continue
             create = self.button(s, (CREATE,), NEW_WORLD, CREATE_OLD)
             single = self.button(s, (SINGLE,), None, SINGLE_OLD) or self.button(s, (), PLAY)
             if create and clicks.get(name, 0) < 6:
@@ -555,8 +564,13 @@ class Player(marathon.Marathon):
                     break
             result["opens"] = good.count(True) > good.count(False)
             if not result["opens"]:
-                # A person opens it again: some mods finish their own installation and ask for it.
+                # A person opens it again: some mods finish their own installation and ask for it. And who
+                # installs a map opens its world, instead of creating one.
+                result["own_world"] = self.own_world = any((self.work / "clean").glob("**/saves/*/level.dat"))
+                if self.own_world:
+                    sync(self.work / "clean", self.inst)
                 result["again"] = self.look("again")
+                self.own_world = False
                 result["opens"] = result["again"]["game"]["world"] == "world"
                 save()
             lost = all(x["game"]["world"] == "lab_lost" for x in result["tries"] if x["game"]["world"] != "world")

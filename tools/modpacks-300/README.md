@@ -94,6 +94,8 @@ half is played once, with the lab as it ends here.
 - Some mods ask for OpenGL 4.6 and Mesa says 4.5. If a game does not open its window for that (GLFW error
   65543), it is tried again with Mesa saying 4.6, and only those tries count (`opengl_46` in the result).
 - Minecraft 26 asks for an sRGB window, which the virtual screen does not have: SDL is told not to insist.
+- A map brings its own world and can refuse a new one. If the new one fails, that start opens the world of the
+  pack from a clean copy (`own_world`).
 - A mod can load a second copy of the classes of the game that never runs: the probe takes the one that runs.
 - The Windows machine has no Vulkan: the loader of LunarG and the driver of Mesa are added.
 - A mod can finish its own installation in the first start and ask to open the game again. After the failed
