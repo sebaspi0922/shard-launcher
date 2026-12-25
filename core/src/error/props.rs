@@ -550,7 +550,7 @@ fn las_causas_son_las_documentadas() {
     .map(|c| par("network", c.as_str()))
     .collect();
     for status in 0..=u16::MAX {
-        if let Some(c) = http_cause(status) {
+        if let Some(c) = http_cause(status, "") {
             en_codigo.insert(par("http_status", c));
         }
     }

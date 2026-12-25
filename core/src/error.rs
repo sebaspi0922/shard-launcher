@@ -205,7 +205,7 @@ impl Error {
     pub fn cause(&self) -> Option<&'static str> {
         match self {
             Error::Network(e) => classify_net(e).map(NetCause::as_str),
-            Error::HttpStatus { status, .. } => http_cause(*status),
+            Error::HttpStatus { status, url } => http_cause(*status, url),
             Error::Io { source, .. } => classify_io(source).map(IoCause::as_str),
             _ => None,
         }
@@ -420,8 +420,10 @@ fn net_message(e: &reqwest::Error) -> String {
     }
 }
 
-fn http_cause(status: u16) -> Option<&'static str> {
+fn http_cause(status: u16, url: &str) -> Option<&'static str> {
     match status {
+        // Shard only asks GitHub's API for public lists: a 403 there is its request limit.
+        403 if url.starts_with("https://api.github.com/") => Some("rate_limited"),
         500..=599 => Some("server_error"),
         429 => Some("rate_limited"),
         401 | 403 => Some("forbidden"),
@@ -436,13 +438,13 @@ fn http_message(status: u16, url: &str) -> String {
         .as_ref()
         .and_then(|u| u.host_str())
         .unwrap_or("the server");
-    match http_cause(status) {
+    match http_cause(status, url) {
         Some("server_error") => {
             format!("server {host} is failing right now (HTTP {status}): try again later")
         }
-        Some("rate_limited") => format!(
-            "{host} asks you to wait (too many requests, HTTP {status}): try again in a minute"
-        ),
+        Some("rate_limited") => {
+            format!("{host} asks you to wait (too many requests, HTTP {status}): try again later")
+        }
         Some("forbidden") => format!(
             "{host} denied access (HTTP {status}) to {url}: if it uses your account, sign out and back in; otherwise the resource may no longer be available"
         ),
@@ -660,6 +662,21 @@ mod tests {
             e(418).to_string(),
             "HTTP 418 at https://api.modrinth.com/v2/x"
         );
+    }
+
+    /// GitHub's API also says 403 when the request limit runs out: it passes by itself.
+    #[test]
+    fn the_request_limit_of_github_is_not_a_refusal() {
+        for url in [
+            crate::horizon::release::DEFAULT_RELEASES_URL,
+            crate::bedrock::bol::LATEST_RELEASE_URL,
+            crate::update::RELEASES_URL,
+        ] {
+            let url = url.to_owned();
+            let e = Error::HttpStatus { status: 403, url };
+            assert_eq!(e.cause(), Some("rate_limited"));
+            assert!(e.to_string().contains("too many requests"), "{e}");
+        }
     }
 
     fn io_err(source: io::Error) -> Error {

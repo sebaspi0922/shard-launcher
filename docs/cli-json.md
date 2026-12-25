@@ -89,8 +89,8 @@ login`. With `--json` nothing changes; `engines status` carries the state
 | `network` | `connect` | the connection failed (refused, network or host unreachable) |
 | `network` | `interrupted` | the response was cut off halfway |
 | `http_status` | `server_error` | 5xx |
-| `http_status` | `rate_limited` | 429 |
-| `http_status` | `forbidden` | 401 or 403 |
+| `http_status` | `rate_limited` | 429, or 403 from GitHub's API |
+| `http_status` | `forbidden` | 401, or 403 from any other server |
 | `http_status` | `not_found` | 404 or 410 |
 | `io` | `disk_full` | no space left on the disk |
 | `io` | `quota` | the user's disk quota ran out |

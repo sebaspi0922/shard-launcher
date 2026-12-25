@@ -82,9 +82,8 @@ fn kind_key(kind: &str) -> &'static str {
 }
 
 /// The cause the UI goes by: the core's (`Error::cause`) or, if CurseForge denies access,
-/// `curseforge_key` (all it asks for is the key); if GitHub's API does, `rate_limited` (Shard only
-/// asks it for public lists, and it answers 403 when the request limit runs out); and, for an
-/// unexpected failure of the Shard account, `shard_account`. The service only travels in the variant, not in the
+/// `curseforge_key` (all it asks for is the key) and, for an unexpected failure of the
+/// Shard account, `shard_account`. The service only travels in the variant, not in the
 /// `kind`, and that error is not a Microsoft one. Whatever keeps only the `kind` and the cause
 /// (a failed launch on the card) still tells them apart.
 pub fn cause(e: &lcore::Error) -> Option<&'static str> {
@@ -98,11 +97,6 @@ pub fn cause(e: &lcore::Error) -> Option<&'static str> {
             status: 401 | 403,
             url,
         } if url.starts_with(lcore::content::curseforge::DEFAULT_BASE) => Some("curseforge_key"),
-        lcore::Error::HttpStatus { status: 403, url }
-            if url.starts_with("https://api.github.com/") =>
-        {
-            Some("rate_limited")
-        }
         _ => e.cause(),
     }
 }
