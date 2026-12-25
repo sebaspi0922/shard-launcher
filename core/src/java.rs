@@ -2054,6 +2054,66 @@ mod tests {
         assert_eq!(java.unwrap().path, bin);
     }
 
+    /// An Apple Silicon Mac that got everything from an Intel one (Migration Assistant, Time
+    /// Machine), without Rosetta: same path, sizes, dates and permissions, and the Java that was
+    /// downloaded there does not run here. Play downloads the one that does. Here «of another
+    /// processor» is a script whose interpreter is not on this computer.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_java_brought_from_a_computer_with_another_processor_is_replaced() {
+        let server = MockServer::start().await;
+        mount_java_21(&server, Duration::ZERO).await;
+        let uri = server.uri();
+        let only = [Source::adoptium(&uri)];
+        let search = SystemSearch::default();
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("shard");
+        let play = async |core: &Core| {
+            for _ in 0..20 {
+                let java = core
+                    .java_for_game_with(LoaderKind::Vanilla, 21, None, &search, &only)
+                    .await;
+                if !is_etxtbsy(&java) {
+                    return java.unwrap();
+                }
+            }
+            panic!("always ETXTBSY");
+        };
+
+        // The old computer: its Java, from months ago, answered once and that is saved.
+        let old = core(&data).await;
+        let java = play(&old).await.path;
+        let processor = dir.path().join("old-processor");
+        std::os::unix::fs::symlink("/bin/sh", &processor).unwrap();
+        let script = std::fs::read_to_string(&java).unwrap();
+        let script = script.replacen("/bin/sh", processor.to_str().unwrap(), 1);
+        std::fs::write(&java, script).unwrap();
+        let months_ago = std::time::SystemTime::now() - Duration::from_secs(90 * 24 * 3600);
+        for file in [&java, &data.join("java/21/release")] {
+            let file = std::fs::File::options().write(true).open(file).unwrap();
+            file.set_modified(months_ago).unwrap();
+        }
+        probe_retry(&java).await.unwrap();
+        assert_eq!(play(&old).await.path, java);
+        let saved = old.paths().java_probe_cache_file();
+        let text = std::fs::read_to_string(&saved).unwrap();
+        assert!(text.contains("21.0.5"), "{text}");
+        drop(old);
+
+        // The new one: the saved answers are of another processor.
+        std::fs::remove_file(&processor).unwrap();
+        std::fs::write(&saved, text.replace(std::env::consts::ARCH, "another")).unwrap();
+        probe(&java).await.unwrap_err();
+
+        let java = play(&core(&data).await).await;
+        let runs = probe_retry(&java.path).await;
+        assert!(
+            runs.is_ok(),
+            "Play opens the game with {java:?}, which does not run here: {}",
+            runs.unwrap_err()
+        );
+    }
+
     /// The same from two processes (the app and the CLI), which do not wait for each other: the
     /// one that ends later keeps the Java that is there, because a game may be starting with it.
     #[cfg(unix)]

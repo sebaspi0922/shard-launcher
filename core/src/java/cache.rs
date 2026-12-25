@@ -7,11 +7,12 @@
 //! fingerprint combines size and mtime (ns) of the executable, of the `release` file and of
 //! those that contain the JVM and the base classes; if any of them changes (or appears or
 //! disappears), it is really probed. On Unix the fingerprint also includes the permissions,
-//! so as not to accept a Java that can no longer be run. A recently touched file is not
-//! saved: its mtime could repeat after another write. A `java` without any of those files (a
-//! jenv/asdf/mise shim, the Windows `javapath` stub) is not saved either: its version depends
-//! on the environment and the fingerprint would not see it change. Only successful probes are
-//! saved; failures are always repeated.
+//! so as not to accept a Java that can no longer be run. It always includes the processor: a
+//! data folder copied to another computer brings this cache and a Java that may not run there.
+//! A recently touched file is not saved: its mtime could repeat after another write. A `java`
+//! without any of those files (a jenv/asdf/mise shim, the Windows `javapath` stub) is not saved
+//! either: its version depends on the environment and the fingerprint would not see it change.
+//! Only successful probes are saved; failures are always repeated.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -181,7 +182,7 @@ fn fingerprint(java: &Path) -> Option<Print> {
     let key = exe.to_str()?.to_owned();
     let home = exe.parent()?.parent()?;
     let now = SystemTime::now();
-    let mut stamp = String::new();
+    let mut stamp = format!("{};", std::env::consts::ARCH);
     let mut recent = false;
     let mut vigilados = 0;
     let files = std::iter::once(exe.clone()).chain(WATCHED.iter().map(|rel| home.join(rel)));
