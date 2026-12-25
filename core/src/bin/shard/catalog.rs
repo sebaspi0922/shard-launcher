@@ -1243,6 +1243,16 @@ mod tests {
         assert!(missing.is_empty(), "not in docs/cli-json.md: {missing:?}");
     }
 
+    /// Only the open app makes the automatic backups: the command that turns them on says so.
+    #[test]
+    fn backup_auto_says_when_the_backups_are_made() {
+        let found = find(Some("backup auto"), None).unwrap();
+        let auto = &found["commands"][0];
+        assert_eq!(auto["command"], "backup auto");
+        let text = auto["description"].as_str().unwrap();
+        assert!(text.contains("open"), "{text}");
+    }
+
     /// A new command that nobody decided makes the test above fail.
     #[test]
     fn una_orden_nueva_sin_decidir_se_detecta() {
