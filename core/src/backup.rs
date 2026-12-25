@@ -1247,6 +1247,20 @@ struct Item {
     kind: ItemKind,
 }
 
+impl Item {
+    /// Its path and its name in the zip once turned on or off (`<name>.disabled`).
+    fn switched(&self) -> (PathBuf, String) {
+        match self.name.strip_suffix(".disabled") {
+            Some(name) => (self.abs.with_extension(""), name.to_owned()),
+            None => {
+                let mut abs = self.abs.clone().into_os_string();
+                abs.push(".disabled");
+                (abs.into(), format!("{}.disabled", self.name))
+            }
+        }
+    }
+}
+
 impl ZipJob {
     /// Leaves the whole zip in `part`.
     fn build(&self) -> Result<()> {
@@ -1292,16 +1306,25 @@ impl ZipJob {
                         .map_err(|e| zip_error(&self.part, e))?;
                 }
                 ItemKind::File { size, mode } => {
+                    let mut name = item.name.clone();
                     let mut src = match fs::File::open(&item.abs) {
                         Ok(f) => f,
-                        // It disappeared between the listing and the copy.
-                        Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                        // It disappeared between the listing and the copy, or was turned on or off.
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                            let (abs, switched) = item.switched();
+                            let Ok(f) = fs::File::open(abs) else { continue };
+                            if items.iter().any(|i| i.name == switched) {
+                                continue;
+                            }
+                            name = switched;
+                            f
+                        }
                         Err(e) => return Err(Error::io(&item.abs, e)),
                     };
                     let opts = base
                         .unix_permissions(mode)
                         .large_file(size >= u64::from(u32::MAX));
-                    zip.start_file(item.name.as_str(), opts)
+                    zip.start_file(name.as_str(), opts)
                         .map_err(|e| zip_error(&self.part, e))?;
                     io::copy(&mut src, &mut zip).map_err(|e| Error::io(&item.abs, e))?;
                 }

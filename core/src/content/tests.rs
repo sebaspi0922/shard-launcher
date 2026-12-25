@@ -3598,6 +3598,38 @@ async fn sin_actualizacion_no_hace_backup() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
         .with_priority(1)
         .mount(&env.server)
+/// The switch of a mod does not wait for a backup that is being written: the copy has the mod, on or
+/// off.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mod_switched_during_the_backup_is_in_it() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    // What a pack has before `mods/`: the copy takes a while to get to them.
+    let config = game_dir(&env, &inst).join("config");
+    for i in 0..60u8 {
+        std::fs::write(config.join(format!("{i}.bin")), vec![i; 1 << 20]).unwrap();
+    }
+    let backups = env.dir.path().join("backups").join(&inst.id);
+    let switch = async {
+        // With something written, the files to copy are already listed.
+        while !std::fs::read_dir(&backups).is_ok_and(|d| {
+            d.flatten()
+                .any(|e| e.metadata().is_ok_and(|m| m.is_file() && m.len() > 0))
+        }) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        env.content.set_enabled(&inst.id, "b-1.jar", false).await
+    };
+    let (updated, switched) = tokio::join!(env.content.update(&inst.id, "a-1.jar"), switch);
+    updated.unwrap().expect("there was an update");
+    switched.unwrap();
+
+    let made = env.core.list_backups(&inst.id).await.unwrap();
+    let names = nombres_del_zip(&env, &inst, &made[0].id);
+    let mods: Vec<_> = names.iter().filter(|n| n.contains("mods/b-")).collect();
+    assert_eq!(mods, ["game/mods/b-1.jar.disabled"]);
+}
+
         .await;
     assert!(
         env.content
