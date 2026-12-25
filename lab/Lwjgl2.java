@@ -1,6 +1,6 @@
 import org.lwjgl.opengl.*;
 import org.lwjgl.input.*;
-import java.awt.*;
+import java.awt.Canvas; import java.awt.Dimension; import java.awt.Frame; import java.awt.Robot;
 public class Lwjgl2 {
   static void loop(String what) throws Exception {
     Robot r = null;
