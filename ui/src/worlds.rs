@@ -116,6 +116,8 @@ pub struct Worlds {
     running: Cell<bool>,
     /// Number of the last read requested: only its answer is applied.
     list_seq: Cell<u64>,
+    /// The last one answered.
+    list_seen: Cell<u64>,
     revision: Cell<i32>,
     items: Rc<VecModel<WorldItem>>,
     packs: Rc<VecModel<DatapackItem>>,
@@ -141,6 +143,7 @@ impl Worlds {
             selected: RefCell::default(),
             running: Cell::new(false),
             list_seq: Cell::new(0),
+            list_seen: Cell::new(0),
             revision: Cell::new(0),
             items: Rc::new(VecModel::default()),
             packs: Rc::new(VecModel::default()),
@@ -228,6 +231,7 @@ impl Worlds {
     /// Forgets the list (another instance or back to Instances).
     fn reset(&self, id: Option<&str>) {
         *self.instance.borrow_mut() = id.map(str::to_owned);
+        self.list_seen.set(self.list_seq.get());
         self.list.borrow_mut().clear();
         self.icons.borrow_mut().clear();
         *self.selected.borrow_mut() = None;
@@ -277,12 +281,21 @@ impl Worlds {
         self.listed_seq(instance, self.list_seq.get(), result);
     }
 
+    /// After a change: a read already under way may bring what there was before it, so its answer
+    /// does not count and the list is requested again.
+    fn discard_read_under_way(&self, id: &str) {
+        if self.list_seen != self.list_seq {
+            self.request_list(id);
+        }
+    }
+
     /// Result of [`WorldActions::list`], with the `seq` of its request: if another read was
     /// already requested, this answer does not count.
     pub fn listed_seq(&self, instance: &str, seq: u64, result: Result<Vec<WorldInfo>, Failure>) {
         if seq != self.list_seq.get() || self.instance.borrow().as_deref() != Some(instance) {
             return;
         }
+        self.list_seen.set(seq);
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<WorldsState>();
         st.set_loading(false);
@@ -321,7 +334,13 @@ impl Worlds {
         let sel = selected_index(&list, self.selected.borrow().as_deref());
         let folder = list.get(sel).map(|w| w.folder.clone());
         drop(list);
-        *self.selected.borrow_mut() = folder.clone();
+        let before = self.selected.replace(folder.clone());
+        if before.is_some() && before != folder {
+            // The world of the open dialog is gone: it does not pass to the one that is chosen now.
+            st.set_rename_open(false);
+            st.set_delete_open(false);
+            st.set_remove_pack("".into());
+        }
         sync(&self.items, items);
         st.set_selected(sel as i32);
         self.bump();
@@ -476,6 +495,7 @@ impl Worlds {
                     *x = w;
                 }
                 self.refresh(false);
+                self.discard_read_under_way(instance);
             }
             Err(f) => {
                 self.detail.controller().toast(&f.message, true);
@@ -496,6 +516,7 @@ impl Worlds {
                 let msg = i18n::text(&self.lang(), "worldDeleted").replace("{name}", name);
                 self.detail.controller().toast(&msg, false);
                 self.refresh(true);
+                self.discard_read_under_way(instance);
             }
             Err(f) => self.detail.controller().toast(&f.message, true),
         }
