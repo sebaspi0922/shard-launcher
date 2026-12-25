@@ -124,6 +124,113 @@ fn asm_no_entiende_la_java_no_propone_instalar() {
     );
 }
 
+/// Legacy Minecraft (1.12.2) and Rapid Optimization (1.7.10) with Java 21: all that the game says.
+#[test]
+fn old_forge_with_a_newer_java() {
+    for text in [
+        "Exception in thread \"main\" java.lang.ClassCastException: class jdk.internal.loader.ClassLoaders$AppClassLoader cannot be cast to class java.net.URLClassLoader (jdk.internal.loader.ClassLoaders$AppClassLoader and java.net.URLClassLoader are in module java.base of loader 'bootstrap')\n\tat net.minecraft.launchwrapper.Launch.<init>(Launch.java:34)\n\tat net.minecraft.launchwrapper.Launch.main(Launch.java:28)\n",
+        // Java 9 and 10 say it like this.
+        "Exception in thread \"main\" java.lang.ClassCastException: java.base/jdk.internal.loader.ClassLoaders$AppClassLoader cannot be cast to java.base/java.net.URLClassLoader\n\tat net.minecraft.launchwrapper.Launch.<init>(Launch.java:34)\n",
+    ] {
+        let mut input = log(text);
+        input.required_java = Some(8);
+        input.mc = Some("1.12.2".into());
+        let d = analyze(&input);
+        assert_eq!(kinds(&d), ["java_version_mismatch"]);
+        assert_eq!(d[0].severity, Severity::Critical);
+        assert_eq!(param(&d[0], "only_for"), "Minecraft 1.12.2");
+        assert!(d[0].evidence.is_some());
+        assert_eq!(d[0].fix, Some(FixAction::InstallJava { major: 8 }));
+    }
+}
+
+/// A relauncher opens old Forge with a newer Java, and there a mod can fail the same way without
+/// closing anything.
+#[test]
+fn the_cast_of_the_class_loader_only_counts_at_the_start() {
+    let mut input = log(
+        "[main/WARN] [somemod]: no classpath\njava.lang.ClassCastException: class jdk.internal.loader.ClassLoaders$AppClassLoader cannot be cast to class java.net.URLClassLoader (x)\n\tat com.example.somemod.Core.init(Core.java:40)\n\tat net.minecraft.launchwrapper.Launch.launch(Launch.java:135)\n\tat net.minecraft.launchwrapper.Launch.<init>(Launch.java:34)\n",
+    );
+    input.required_java = Some(8);
+    assert_eq!(analyze(&input), []);
+}
+
+/// The Pixelmon Modpack (1.16.5) with Java 21: Mixin cannot read the classes of that Java, and the
+/// mod whose turn it was is not to blame.
+#[test]
+fn a_java_that_mixin_cannot_read_blames_no_mod() {
+    let text = "\
+[03:23:03] [main/WARN] [mixin/]: Error loading class: java/lang/String (java.lang.IllegalArgumentException: Class file major version 65 is not supported by active ASM (version 9.0 supports class version 61), reading java.lang.String)
+[03:23:03] [main/FATAL] [mixin/]: Mixin apply failed notenoughcrashes.forge.mixins.json:client.MixinMain -> net.minecraft.client.main.Main: org.spongepowered.asm.mixin.transformer.throwables.InvalidMixinException Unexpecteded ClassMetadataNotFoundException whilst transforming the mixin class
+[03:23:03] [main/INFO] [STDERR/]: [java.lang.ThreadGroup:uncaughtException:-1]: org.spongepowered.asm.mixin.transformer.throwables.MixinTransformerError: An unexpected critical error was encountered
+[03:23:03] [main/INFO] [STDERR/]: [java.lang.Throwable:lockedPrintStackTrace:-1]: Caused by: org.spongepowered.asm.mixin.throwables.ClassMetadataNotFoundException: java.lang.String
+";
+    let mut input = log(text);
+    input.required_java = Some(8);
+    input.mods = vec![m("notenoughcrashes-4.1.4+1.16.5-forge.jar")];
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["java_version_mismatch"]);
+    assert_eq!(d[0].severity, Severity::Critical);
+    assert_eq!(d[0].fix, Some(FixAction::InstallJava { major: 8 }));
+
+    // Another mod fails after that one was put up with: what counts is the last error.
+    let after = "MixinTransformerError: An unexpected critical error was encountered\nCaused by: InvalidInjectionException: Critical injection failure: othermod.mixins.json:B\n";
+    let known = input.log_tail.replace(format!("{text}{after}"));
+    get(&analyze(&input), "mixin_crash_known");
+    input.log_tail = known;
+
+    // With the Java of the game, or if what cannot be read is not of Java, it is the mod's.
+    let other = text.replace("java/lang/String", "com/foo/Bar");
+    input.log_tail = Some(other.replace("java.lang.String", "com.foo.Bar"));
+    get(&analyze(&input), "mixin_crash_known");
+    input.log_tail = Some(text.into());
+    input.required_java = Some(21);
+    get(&analyze(&input), "mixin_crash_known");
+    input.required_java = Some(8);
+    input.log_tail = Some(text.replace(
+        "Exception: java.lang.String",
+        "Exception: net.minecraft.class_310",
+    ));
+    get(&analyze(&input), "mixin_crash_known");
+
+    // NeoForge 1.21.1 with Java 25, after the complaints of the mods that lost their classes.
+    let text = "\
+[04:14:27.111] [main/ERROR] [mixin/]: entity_texture_features-common.mixins.json:entity.misc.MixinPlayerEntity from mod entity_texture_features: Super class 'net.minecraft.world.entity.Entity' of entity.misc.MixinPlayerEntity was not found in the hierarchy of target class 'net/minecraft/world/entity/player/Player' org.spongepowered.asm.mixin.transformer.throwables.InvalidMixinException: Super class was not found
+[04:14:27.683] [main/WARN] [mixin/]: Error loading class: java/util/function/Consumer (java.lang.IllegalArgumentException: Unsupported class file major version 69)
+Exception in thread \"main\" java.lang.RuntimeException: org.spongepowered.asm.mixin.transformer.throwables.MixinTransformerError: An unexpected critical error was encountered
+Caused by: org.spongepowered.asm.mixin.transformer.throwables.MixinTransformerError: An unexpected critical error was encountered
+Caused by: org.spongepowered.asm.mixin.throwables.ClassMetadataNotFoundException: java.util.function.Consumer
+";
+    let mut input = log(text);
+    input.required_java = Some(21);
+    input.mods = vec![m("entity_texture_features_neoforge_1.21.1-6.2.9.jar")];
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["java_version_mismatch"]);
+    assert_eq!(d[0].severity, Severity::Critical);
+    assert_eq!(d[0].fix, Some(FixAction::InstallJava { major: 21 }));
+}
+
+/// NeoForge 1.21.4 with Java 25, which no longer brings that part.
+#[test]
+fn a_part_of_java_that_the_game_needs_and_is_gone() {
+    let mut input = log(
+        "Exception in thread \"main\" java.lang.module.FindException: Module jdk.crypto.ec not found, required by com.nimbusds.jose.jwt\n\tat java.base/java.lang.module.Resolver.findFail(Unknown Source)\n",
+    );
+    input.required_java = Some(21);
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["java_version_mismatch"]);
+    assert_eq!(d[0].fix, Some(FixAction::InstallJava { major: 21 }));
+
+    // With the Java that the game asks for, the problem is of who needs that part.
+    input.required_java = Some(25);
+    assert!(!kinds(&analyze(&input)).contains(&"java_version_mismatch"));
+    input.required_java = Some(21);
+
+    // One that Java left out long ago, or that is not of Java, is a problem of the mod.
+    input.log_tail = (input.log_tail).map(|l| l.replace("jdk.crypto.ec", "jdk.scripting.nashorn"));
+    assert!(!kinds(&analyze(&input)).contains(&"java_version_mismatch"));
+}
+
 #[test]
 fn sin_memoria_de_heap_sugiere_mas() {
     let mut input = crash(

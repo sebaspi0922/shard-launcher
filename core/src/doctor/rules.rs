@@ -37,6 +37,7 @@ fn needles(kind: &str) -> &'static [&'static str] {
             "unsupportedclassversionerror",
             "compiled by a more recent version",
             "class file major version",
+            "appclassloader cannot be cast to",
             "(java)",
             "requires java",
         ],

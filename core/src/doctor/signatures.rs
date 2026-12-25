@@ -317,6 +317,44 @@ re!(
 re!(RECOGNIZES_UP_TO, r"class file versions up to (\d+)\.\d+");
 re!(ASM_MAJOR, r"unsupported class file major version (\d+)");
 
+// LaunchWrapper (Forge up to 1.12.2) only starts with Java 8.
+re!(
+    LAUNCHWRAPPER_NEW_JAVA,
+    r"appclassloader cannot be cast to [^\n]*java\.net\.urlclassloader[^\n]*\n\s*at net\.minecraft\.launchwrapper\.launch\.<init>"
+);
+re!(
+    MIXIN_CANNOT_READ,
+    r"error loading class: java/[^\n]* class file major version (\d+)"
+);
+
+// What the game itself asks for and the newest ones no longer bring.
+re!(
+    JAVA_PART_MISSING,
+    r"findexception: module jdk\.crypto\.ec not found, required by"
+);
+
+/// The Java in use is newer than what this game can start with. Mixin also warns in games that
+/// work, so it only counts if what it could not read is what closed the game.
+fn java_too_new(ctx: &Ctx) -> bool {
+    if LAUNCHWRAPPER_NEW_JAVA.is_match(&ctx.all)
+        // Java 21 still brings it.
+        || (JAVA_PART_MISSING.is_match(&ctx.all)
+            && ctx.input.required_java.is_some_and(|r| r <= 21))
+    {
+        return true;
+    }
+    let in_use = MIXIN_CANNOT_READ
+        .captures(&ctx.all)
+        .and_then(|c| c[1].parse().ok())
+        .and_then(java_of_class_version);
+    // The last error of Mixin, with its causes.
+    let last = ctx.all.rsplit_once("mixintransformererror: ");
+    last.is_some_and(|(_, causes)| causes.contains("classmetadatanotfoundexception: java."))
+        && in_use
+            .zip(ctx.input.required_java)
+            .is_some_and(|(in_use, required)| in_use > required)
+}
+
 fn java_of_class_version(v: u32) -> Option<u32> {
     (v >= 49).then(|| v - 44)
 }
@@ -336,6 +374,28 @@ fn java_version(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             )
             .param("required", major)
             .param("only_for", &c[2])
+            .fix(FixAction::InstallJava { major }),
+        );
+        return;
+    }
+    if java_too_new(ctx) {
+        // Without the version of the game it can only be the one of LaunchWrapper.
+        let major = ctx.input.required_java.unwrap_or(8);
+        let game = match &ctx.input.mc {
+            Some(mc) => format!("Minecraft {mc}"),
+            None => "Minecraft".to_owned(),
+        };
+        out.push(
+            Diagnosis::new(
+                "java_version_mismatch",
+                Category::Java,
+                Severity::Critical,
+                90,
+                "Incompatible Java version",
+                format!("{game} only works with Java {major}."),
+            )
+            .param("required", major)
+            .param("only_for", game)
             .fix(FixAction::InstallJava { major }),
         );
         return;
@@ -674,6 +734,10 @@ fn mixin_crash(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         "mixin transformation of",
     ];
     if !(ctx.has_any(&key) || (ctx.has("mixin") && ctx.has("failed to apply"))) {
+        return;
+    }
+    // Any mod would fail with that Java.
+    if java_too_new(ctx) {
         return;
     }
     let candidates = mixin_candidates(&ctx.all);
