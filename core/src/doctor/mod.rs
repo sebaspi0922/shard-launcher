@@ -561,28 +561,41 @@ async fn list_names(dir: &Path) -> Vec<String> {
     out
 }
 
-/// `shaderPack=` from Iris or OptiFine, without the Java escapes.
+/// The settings where Iris and OptiFine keep the chosen shader (`shaderPack=`).
+pub(crate) const SHADER_SETTINGS: [&str; 2] = ["config/iris.properties", "optionsshaders.txt"];
+
+/// The shader of a `shaderPack=` line, without the Java escapes.
+pub(crate) fn shader_of_line(line: &str) -> Option<String> {
+    let value = line.trim().strip_prefix("shaderPack=")?;
+    let mut out = String::new();
+    let mut chars = value.trim().chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            out.extend(chars.next());
+        } else {
+            out.push(c);
+        }
+    }
+    Some(out)
+}
+
+/// The `shaderPack=` line that chooses `name`.
+pub(crate) fn shader_line(name: &str) -> String {
+    let escaped = name
+        .replace('\\', "\\\\")
+        .replace(':', "\\:")
+        .replace('=', "\\=");
+    format!("shaderPack={escaped}")
+}
+
+/// The shader chosen in Iris or OptiFine.
 pub(crate) async fn selected_shader(game_dir: &Path) -> Option<String> {
-    for file in ["config/iris.properties", "optionsshaders.txt"] {
+    for file in SHADER_SETTINGS {
         let Ok(text) = tokio::fs::read_to_string(game_dir.join(file)).await else {
             continue;
         };
-        if let Some(v) = text
-            .lines()
-            .find_map(|l| l.trim().strip_prefix("shaderPack="))
-        {
-            let mut out = String::new();
-            let mut chars = v.trim().chars();
-            while let Some(c) = chars.next() {
-                if c == '\\' {
-                    if let Some(n) = chars.next() {
-                        out.push(n);
-                    }
-                } else {
-                    out.push(c);
-                }
-            }
-            return Some(out);
+        if let Some(shader) = text.lines().find_map(shader_of_line) {
+            return Some(shader);
         }
     }
     None

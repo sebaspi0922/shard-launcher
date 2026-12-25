@@ -7,7 +7,8 @@ use serde::Serialize;
 
 use super::dependencia_puesta::copia_puesta;
 use super::manage::{
-    InstalledContent, content_path, disabled_paths, disk_path, existing_off, resolve_one,
+    InstalledContent, content_path, disabled_paths, disk_path, existing_off, follow_pack_choice,
+    resolve_one,
 };
 use super::types::{
     ContentKind, ContentVersion, NON_MOD_LOADERS, ProjectHit, ReleaseType, Source, VersionFile,
@@ -1391,9 +1392,10 @@ impl Content {
             Ok(())
         })
         .await?;
-        // Horizon chooses its shader by file name: if the chosen one changes name, the choice
-        // follows it.
+        // The game chooses its shader and its resource packs by file name: if one that is
+        // chosen changes name, the choice follows it.
         if update.file != new_entry_file {
+            follow_pack_choice(&game_dir, update.kind, &update.file, &new_entry_file).await?;
             self.follow_horizon_shader(&inst, update.kind, &update.file, Some(&new_entry_file))
                 .await?;
         }

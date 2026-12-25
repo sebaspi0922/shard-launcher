@@ -4215,4 +4215,5 @@ mod same_modpack_at_once;
 mod tamano_declarado;
 mod two_processes;
 mod unavailable_dependency;
+mod update_followed_choice;
 mod update_new_dependency;
