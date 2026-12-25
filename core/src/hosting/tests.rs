@@ -519,6 +519,16 @@ fn only_the_server_answers_whitelist_add() {
     }
 }
 
+/// Up to 1.12.2 the server says with another text that there is no account with that name.
+#[test]
+fn a_name_without_account_is_understood_up_to_1_12() {
+    let line = "[12:00:00] [Server thread/INFO]: Could not add Anaa to the whitelist";
+    assert_eq!(parse_allow(line, "Anaa"), Some(Reply::NoSuchPlayer));
+    assert_eq!(parse_allow(line, "Beto"), None);
+    let chat = "[12:00:00] [Server thread/INFO]: <Beto> Could not add Anaa to the whitelist";
+    assert_eq!(parse_allow(chat, "Anaa"), None);
+}
+
 #[test]
 fn a_player_name_cannot_carry_another_command() {
     for ok in ["Ana", "beto_99", "x", "ABCDEFGHIJKLMNOP"] {

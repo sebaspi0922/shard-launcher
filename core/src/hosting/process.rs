@@ -1017,6 +1017,15 @@ pub(super) fn parse_allow(line: &str, player: &str) -> Option<Reply> {
             .eq_ignore_ascii_case(player)
             .then_some(Reply::Allowed { added: true });
     }
+    // Up to 1.12.2; since 1.13, `That player does not exist`.
+    if let Some(name) = message
+        .strip_prefix("Could not add ")
+        .and_then(|m| m.strip_suffix(" to the whitelist"))
+    {
+        return name
+            .eq_ignore_ascii_case(player)
+            .then_some(Reply::NoSuchPlayer);
+    }
     match message {
         "Player is already whitelisted" => Some(Reply::Allowed { added: false }),
         "That player does not exist" => Some(Reply::NoSuchPlayer),
