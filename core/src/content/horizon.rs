@@ -1099,6 +1099,7 @@ impl Content {
             if let Some(before) = mods_before {
                 restore_mod_list(&self.core, &game_dir, before).await;
             }
+            self.core.forget_recreated(&inst.id).await;
         }
         task.finish(&outcome);
         outcome?;

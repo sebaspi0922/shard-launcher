@@ -182,6 +182,8 @@ the loader.
 An instance is looked up by exact id, by name (case-insensitive) or by id
 prefix. If the name or the prefix matches several, it is `ambiguous_instance`
 (4): repeat with one of the `candidates`.
+One whose `instance.json` cannot be read counts too: another instance is never
+taken for it.
 
 An instance's id is the name of its folder in `instances/`. Creating or
 importing one whose id differs only in letter case from a folder that already

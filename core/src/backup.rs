@@ -643,6 +643,12 @@ impl Core {
         // All on the thread: closing Shard drops whoever waits for the restore, but it goes on.
         let work = move || {
             let report = job.run();
+            if report.is_err() {
+                let _ = run_to_end(&dir, async {
+                    core.forget_recreated(&instance.id).await;
+                    Ok(())
+                });
+            }
             if report.is_ok() && mode != RestoreMode::WorldsOnly {
                 let _ = run_to_end(&dir, async {
                     core.forget_applied_fixes(&instance.id).await;

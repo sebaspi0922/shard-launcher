@@ -572,28 +572,48 @@ impl Core {
         }
         // On disks that do not distinguish case (Windows, macOS) `Mismo` opens the folder of
         // `mismo`: it only counts as an id if it matches as is.
-        if single_segment(query).is_ok()
-            && let Ok(i) = self.get_instance(query).await
-            && i.id == query
-        {
-            return Ok(i);
+        if single_segment(query).is_ok() {
+            match self.get_instance(query).await {
+                Ok(i) if i.id == query => return Ok(i),
+                Ok(_) | Err(Error::InstanceNotFound(_)) => {}
+                // It exists and cannot be read: another one with a similar name is not it.
+                Err(e) if self.folder_name(query).await.as_deref() == Some(query) => return Err(e),
+                Err(_) => {}
+            }
         }
-        let all = self.list_instances().await?;
-        let by_name: Vec<_> = all
-            .iter()
-            .filter(|i| i.name.eq_ignore_ascii_case(query))
+        let mut all: Vec<(String, Option<String>)> = self
+            .list_instances()
+            .await?
+            .into_iter()
+            .map(|i| (i.id, Some(i.name)))
             .collect();
-        let matches = if by_name.is_empty() {
-            all.iter().filter(|i| i.id.starts_with(query)).collect()
-        } else {
-            by_name
+        // Those that cannot be read count too: another one is not to be taken for them.
+        let dir = self.paths().instances_dir();
+        all.extend(blocking(move || Ok(unreadable_instances(&dir))).await?);
+        let named = |same: &dyn Fn(&str) -> bool| -> Vec<&String> {
+            let is = |name: &Option<String>| name.as_deref().is_some_and(same);
+            all.iter().filter(|i| is(&i.1)).map(|i| &i.0).collect()
         };
+        // Only names that differ in the case of a letter with an accent (`Época`, `época`) can be
+        // told apart: for the rest the case never counted.
+        let mut matches = named(&|n| n.eq_ignore_ascii_case(query));
+        if matches.is_empty() {
+            let name = query.to_lowercase();
+            matches = named(&|n| n.to_lowercase() == name);
+        }
+        let slug = slugify(query);
+        let nameless = all.iter().filter(|i| i.1.is_none()).map(|i| &i.0);
+        matches.extend(nameless.filter(|id| could_be_named(id, &slug)));
+        if matches.is_empty() {
+            let ids = all.iter().map(|(id, _)| id);
+            matches = ids.filter(|id| id.starts_with(query)).collect();
+        }
         match matches.as_slice() {
             [] => Err(Error::InstanceNotFound(query.to_owned())),
-            [one] => Ok((*one).clone()),
+            [one] => self.get_instance(one).await,
             many => Err(Error::AmbiguousInstance {
                 query: query.to_owned(),
-                candidates: many.iter().map(|i| i.id.clone()).collect(),
+                candidates: many.iter().map(|id| (*id).clone()).collect(),
             }),
         }
     }
@@ -1038,7 +1058,10 @@ impl Core {
                 "instance \"{id}\" is a symbolic link and cannot be deleted: remove the link by hand"
             )));
         }
-        let now = now_secs();
+        // With the clock behind, an instance played after "now" would have expired once it is right.
+        let now = now_secs()
+            .max(instance.created_at)
+            .max(instance.last_played.unwrap_or(0));
         let trash = self.paths().trash_dir();
         tokio::fs::create_dir_all(&trash)
             .await
@@ -1076,6 +1099,13 @@ impl Core {
         let con_backups = tokio::fs::try_exists(&backups)
             .await
             .map_err(|e| Error::io(&backups, e))?;
+        // Nor are there none if `backups/` is a link to a disk that is not there.
+        if !con_backups {
+            let all = self.paths().backups_dir();
+            if let (true, Err(e)) = (all.is_symlink(), tokio::fs::metadata(&all).await) {
+                return Err(Error::io(&all, e));
+            }
+        }
         let mut moved = tokio::fs::rename(&from, &to)
             .await
             .map_err(|e| Error::io(&from, e));
@@ -1175,12 +1205,41 @@ impl Core {
         trashed
     }
 
+    /// After something that was writing in the instance failed: if it was deleted meanwhile, the
+    /// folders created again are removed, or they would keep its id. Never a file.
+    pub(crate) async fn forget_recreated(&self, id: &str) {
+        fn remove_empty(dir: &Path) {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                if e.file_type().is_ok_and(|t| t.is_dir()) {
+                    remove_empty(&e.path());
+                }
+            }
+            let _ = std::fs::remove_dir(dir);
+        }
+        let _guard = self.inner.instances_lock.lock().await;
+        let _turn = self.save_turn("instances").await;
+        // A link is an instance on another disk, which may be away; `remove_dir` takes out a link on
+        // Windows.
+        if let Ok(dir) = self.instance_dir(id)
+            && std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir())
+            && !dir.join("instance.json").exists()
+        {
+            let _ = blocking(move || {
+                remove_empty(&dir);
+                Ok(())
+            })
+            .await;
+        }
+    }
+
     pub async fn list_trash(&self) -> Result<Vec<TrashedInstance>> {
         let dir = self.paths().trash_dir();
         let mut out = Vec::new();
         let mut entries = match tokio::fs::read_dir(&dir).await {
             Ok(e) => e,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !dir.is_symlink() => {
+                return Ok(out);
+            }
             Err(e) => return Err(Error::io(&dir, e)),
         };
         while let Some(entry) = entries.next_entry().await.map_err(|e| Error::io(&dir, e))? {
@@ -1341,7 +1400,10 @@ impl Core {
                         match std::fs::rename(&a, &de) {
                             Ok(()) => {
                                 if let Some(antes) = antes {
-                                    let _ = std::fs::write(de.join("instance.json"), antes);
+                                    let path = de.join("instance.json");
+                                    if let Err(e) = write_atomic_std(&path, &antes) {
+                                        tracing::warn!(error = %e, "the instance is in the trash with another id");
+                                    }
                                 }
                             }
                             Err(e) => tracing::warn!(
@@ -1366,9 +1428,16 @@ impl Core {
     /// Permanently deletes an instance from the trash.
     pub async fn purge_instance(&self, trash_id: &str) -> Result<()> {
         let dir = self.paths().trash_dir().join(single_segment(trash_id)?);
-        tokio::fs::remove_dir_all(&dir)
+        let hidden = dir.with_file_name(staging_name());
+        // It leaves the trash in one step, before losing any file: it can no longer be recovered,
+        // here or from another Shard, and if this is cut it is not shown as if it were whole.
+        let guard = self.inner.instances_lock.lock().await;
+        let (from, to) = (dir.clone(), hidden.clone());
+        blocking(move || rename_waiting(&from, &to).map_err(|e| Error::io(&from, e))).await?;
+        drop(guard);
+        tokio::fs::remove_dir_all(&hidden)
             .await
-            .map_err(|e| Error::io(&dir, e))
+            .map_err(|e| Error::io(&hidden, e))
     }
 
     /// Deletes what has been in the trash for more than 30 days. Returns how many.
@@ -1394,8 +1463,11 @@ impl Core {
             if is_dir
                 && trash_deleted_at(&trash_id).is_some_and(|t| now - t >= TRASH_RETENTION_SECS)
             {
-                self.purge_instance(&trash_id).await?;
-                n += 1;
+                // One that cannot be deleted does not keep the others there.
+                match self.purge_instance(&trash_id).await {
+                    Ok(()) => n += 1,
+                    Err(e) => tracing::warn!(error = %e, "expired instance still in the trash"),
+                }
             }
         }
         Ok(n)
@@ -1409,7 +1481,8 @@ fn leer_instancias(dir: &Path) -> Result<Vec<Instance>> {
     let mut out = Vec::new();
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+        // A link whose disk is not there is not an empty folder.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !dir.is_symlink() => return Ok(out),
         Err(e) => return Err(Error::io(dir, e)),
     };
     for entry in entries {
@@ -1448,6 +1521,40 @@ fn leer_instancias(dir: &Path) -> Result<Vec<Instance>> {
         }
     }
     Ok(out)
+}
+
+/// The id of the instances of `dir` whose `instance.json` cannot be read, with their name if it is
+/// still JSON.
+fn unreadable_instances(dir: &Path) -> Vec<(String, Option<String>)> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Ok(id) = entry.file_name().into_string() else {
+            continue;
+        };
+        if id.starts_with(IMPORT_STAGING) || single_segment(&id).is_err() {
+            continue;
+        }
+        let name = match std::fs::read(entry.path().join("instance.json")) {
+            Ok(bytes) if serde_json::from_slice::<Instance>(&bytes).is_ok() => continue,
+            Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
+                .ok()
+                .and_then(|v| Some(v.get("name")?.as_str()?.to_owned())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => None,
+        };
+        out.push((id, name));
+    }
+    out
+}
+
+/// Whether `id` is one that `free_id` gives to a name of slug `slug`: it, or `<slug>-<n>`.
+fn could_be_named(id: &str, slug: &str) -> bool {
+    id.strip_prefix(slug).is_some_and(|rest| {
+        rest.is_empty()
+            || rest
+                .strip_prefix('-')
+                .is_some_and(|n| n.parse::<u32>().is_ok())
+    })
 }
 
 /// `now` with the top-level fields that changed from `before` to `after`.
@@ -2110,6 +2217,78 @@ mod tests {
         assert_eq!(quedan.len(), 1);
         assert_eq!(quedan[0].instance.id, reciente.id);
         assert_eq!(core.purge_expired_trash().await.unwrap(), 0);
+    }
+
+    /// One expired entry with a folder that cannot be emptied does not keep the other ones.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_entry_that_cannot_be_deleted_does_not_stop_the_purge() {
+        use std::os::unix::fs::PermissionsExt;
+        // root skips permissions.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let trash = core.paths().trash_dir();
+        let expired = now_secs() - TRASH_RETENTION_SECS;
+        for name in ["Uno", "Dos", "Tres"] {
+            let i = nueva(&core, name).await;
+            let mods = core.instance_game_dir(&i.id).unwrap().join("mods");
+            std::fs::create_dir_all(&mods).unwrap();
+            std::fs::write(mods.join("a.jar"), "jar").unwrap();
+            let t = core.delete_instance(&i.id).await.unwrap();
+            std::fs::rename(
+                trash.join(t.trash_id),
+                trash.join(format!("{}__{expired}", i.id)),
+            )
+            .unwrap();
+        }
+        // The first one that the disk lists, so that the others come after it.
+        let first = std::fs::read_dir(&trash).unwrap().next().unwrap().unwrap();
+        let mods = first.path().join("game/mods");
+        std::fs::set_permissions(&mods, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        let _ = core.purge_expired_trash().await;
+        let left: Vec<_> = std::fs::read_dir(&trash)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(left.len(), 1, "{left:?}");
+        let mods = left[0].join("game/mods");
+        std::fs::set_permissions(&mods, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Deleted with the clock two years behind (no battery, before it is set): once the clock is
+    /// right, what was deleted a moment ago still has its days in the trash.
+    #[tokio::test]
+    async fn a_delete_with_the_clock_behind_keeps_its_days_in_the_trash() {
+        const BEHIND: i64 = 2 * 365 * 24 * 3600;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let i = nueva(&core, "Survival").await;
+        // Created and played yesterday by the right clock, which today's wrong one has not reached.
+        let yesterday = now_secs() + BEHIND - 24 * 3600;
+        core.update_instance(&i.id, |i| {
+            i.created_at = yesterday;
+            i.last_played = Some(yesterday);
+        })
+        .await
+        .unwrap();
+        let t = core.delete_instance(&i.id).await.unwrap();
+
+        // The clock is set right: the same as moving back every date that was written.
+        let trash = core.paths().trash_dir();
+        let right = trash.join(format!("{}__{}", i.id, t.deleted_at - BEHIND));
+        std::fs::rename(trash.join(&t.trash_id), &right).unwrap();
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(right.join("instance.json")).unwrap()).unwrap();
+        json["created_at"] = (yesterday - BEHIND).into();
+        json["last_played"] = (yesterday - BEHIND).into();
+        std::fs::write(right.join("instance.json"), json.to_string()).unwrap();
+
+        assert_eq!(core.purge_expired_trash().await.unwrap(), 0);
+        assert_eq!(core.list_trash().await.unwrap().len(), 1);
     }
 
     #[tokio::test]

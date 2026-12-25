@@ -659,6 +659,7 @@ impl Content {
                     let _ = tokio::fs::remove_file(&path).await;
                 }
             }
+            self.core.forget_recreated(&inst.id).await;
         }
         task.finish(&recorded);
         recorded?;
@@ -1214,10 +1215,12 @@ impl Content {
         };
         if let Err(e) = downloaded {
             let _ = tokio::fs::remove_file(&tmp).await;
+            self.core.forget_recreated(&inst.id).await;
             return Err(e);
         }
         if let Err(e) = tokio::fs::rename(&tmp, &new_disk).await {
             let _ = tokio::fs::remove_file(&tmp).await;
+            self.core.forget_recreated(&inst.id).await;
             return Err(Error::io(&new_disk, e));
         }
         if renamed {
@@ -1229,7 +1232,7 @@ impl Content {
         let latest = update.latest.clone();
         let entry_file = new_entry_file.clone();
         let enabled = update.enabled;
-        update_index(self, &inst.id, |idx| {
+        let recorded = update_index(self, &inst.id, |idx| {
             let previous = idx.remove(kind, &old_file);
             idx.upsert(ContentFile {
                 kind: kind.into(),
@@ -1246,7 +1249,15 @@ impl Content {
             });
             Ok(())
         })
-        .await?;
+        .await;
+        if let Err(e) = recorded {
+            // Deleted during the download: the file is all there is in its folder.
+            if matches!(e, Error::InstanceNotFound(_)) {
+                let _ = tokio::fs::remove_file(&new_disk).await;
+            }
+            self.core.forget_recreated(&inst.id).await;
+            return Err(e);
+        }
         // Horizon chooses its shader by file name: if the chosen one changes name, the choice
         // follows it.
         if update.file != new_entry_file {
