@@ -5,6 +5,7 @@ use serde_json::json;
 use super::*;
 
 mod connector;
+mod like_the_loader;
 mod nested_and_lenient;
 
 /// An in-memory jar with those files.
@@ -755,11 +756,7 @@ fn read_for(file: &str, entries: &[(&str, &[u8])], t: &Target) -> JarMeta {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(file);
     std::fs::write(&path, jar(entries)).unwrap();
-    if forge_ignores_toml(t) {
-        read_jar_for_old_forge(&path, file, true)
-    } else {
-        read_jar(&path, file, true)
-    }
+    reader_for(t)(&path, file, true)
 }
 
 /// Real cases on 1.12.2, all of them said to be for another version: `entityculling` (its
