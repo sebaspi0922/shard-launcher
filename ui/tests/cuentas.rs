@@ -800,6 +800,52 @@ fn campo_con_etiqueta_se_desplaza_hasta_el_cursor() {
     settle();
 }
 
+/// The note «there's no account to play with» goes away once there is one, on every instance
+/// that shows it. A launch that failed for another reason keeps its note.
+fn an_account_takes_the_no_account_note_away() {
+    let ui = MainWindow::new().unwrap();
+    let ctl = Controller::new(&ui, "en", Box::new(|| fixtures::NOW), Box::new(NoActions));
+    ctl.set_instances(fixtures::sample_instances());
+    let rec = Recorder::default();
+    let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec), Box::new(|| 0));
+    acc.set_accounts(Ok(Vec::new()));
+    let fails = |id: &str, e: lcore::Error| {
+        let failure = shard_ui::launch::Failure::from_error(&e);
+        ctl.model
+            .borrow_mut()
+            .launches
+            .force(id, shard_ui::instances::Phase::Error, Some(failure));
+        ctl.refresh();
+    };
+    let no_account = || lcore::Error::AccountNotFound(String::new());
+    fails("survival-amigos", no_account());
+    fails("vanilla-puro", no_account());
+    fails(
+        "create-aeronautica",
+        lcore::Error::InstanceRunning("create-aeronautica".into()),
+    );
+    let note = |id: &str| ctl.launch_failure(id).present;
+    // Reading the list again, still empty, changes nothing: the note is still true.
+    acc.set_accounts(Ok(Vec::new()));
+    assert!(note("survival-amigos"));
+
+    acc.set_accounts(Ok(fixtures::offline_accounts()));
+    assert!(ui.get_account().present, "the avatar shows the account");
+    for id in ["survival-amigos", "vanilla-puro"] {
+        assert!(
+            !note(id),
+            "{id} still says there is no account: «{}»",
+            ctl.launch_failure(id).title
+        );
+        let phase = ctl.model.borrow().launches.phase(id);
+        assert_eq!(phase, shard_ui::instances::Phase::Idle);
+    }
+    assert!(
+        note("create-aeronautica"),
+        "that one is about something else"
+    );
+}
+
 #[test]
 fn cuentas_y_skins() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -819,5 +865,6 @@ fn cuentas_y_skins() {
     skins_cambiar_modelo_capa_y_restablecer();
     skins_resultados_viejos_y_reintentos();
     skins_sin_cuenta_y_offline();
+    an_account_takes_the_no_account_note_away();
     el_escenario_es_neutro();
 }

@@ -368,6 +368,15 @@ impl Launches {
         }
     }
 
+    /// Dismisses the failures for lack of an account; `true` if there was any.
+    pub fn dismiss_no_account(&mut self) -> bool {
+        let before = self.states.len();
+        self.states.retain(|_, s| {
+            !matches!(&s.failure, Some(Failure::Launch { kind, .. }) if kind == "account_not_found")
+        });
+        self.states.len() != before
+    }
+
     fn starting(&mut self, id: &str, game_id: u64) -> Vec<Timer> {
         self.set(
             id,

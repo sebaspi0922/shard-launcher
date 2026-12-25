@@ -518,6 +518,13 @@ impl Controller {
         self.refresh_notices();
     }
 
+    /// There is an account to play with: the launches that failed for lack of one no longer say so.
+    pub fn account_available(&self) {
+        if self.model.borrow_mut().launches.dismiss_no_account() {
+            self.refresh();
+        }
+    }
+
     /// Closes the unexpected-exit notice and returns its instance.
     fn take_crash(&self) -> Option<String> {
         let id = self

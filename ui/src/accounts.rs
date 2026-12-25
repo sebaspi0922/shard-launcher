@@ -320,9 +320,13 @@ impl Accounts {
                 self.actions.load_face(&url);
             }
         }
+        let playable = active(&list).is_some();
         *self.list.borrow_mut() = list;
         self.loaded.set(true);
         self.refresh();
+        if playable {
+            self.shell.account_available();
+        }
     }
 
     pub fn face_loaded(&self, url: &str, face: Option<Vec<u8>>) {
