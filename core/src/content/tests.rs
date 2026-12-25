@@ -3611,10 +3611,11 @@ async fn a_mod_switched_during_the_backup_is_in_it() {
     }
     let backups = env.dir.path().join("backups").join(&inst.id);
     let switch = async {
-        // With something written, the files to copy are already listed.
+        // With something written, the files to copy are already listed. The size is asked of the
+        // file: on Windows the one of the folder entry stays at 0 until the zip is closed.
         while !std::fs::read_dir(&backups).is_ok_and(|d| {
             d.flatten()
-                .any(|e| e.metadata().is_ok_and(|m| m.is_file() && m.len() > 0))
+                .any(|e| std::fs::metadata(e.path()).is_ok_and(|m| m.is_file() && m.len() > 0))
         }) {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
