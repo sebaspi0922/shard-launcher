@@ -245,7 +245,7 @@ impl Backend {
         });
     }
 
-    /// Saved servers and, afterwards, their status (ping in parallel; the core keeps the
+    /// Saved servers and, afterwards, the status of each one as it answers (the core keeps the
     /// result for 30 s).
     pub fn load_servers(&self) {
         let core = self.core.clone();
@@ -619,13 +619,29 @@ fn resync(live: &[lcore::launch::GameInfo]) {
     post(move |c| c.resync_games(&games));
 }
 
-/// Requests the status of the addresses and delivers it to the UI.
+/// Servers asked for their status at once. A silent one holds its place for 5 s or more, so with
+/// few places a list with old servers would delay the ones that answer.
+const PINGS_AT_ONCE: usize = 32;
+
+/// Requests the status of the addresses and delivers each one to the UI as it arrives.
 async fn ping(core: &lcore::Core, addresses: Vec<String>) {
-    if addresses.is_empty() {
-        return;
+    let gate = Arc::new(tokio::sync::Semaphore::new(PINGS_AT_ONCE));
+    let mut tasks = tokio::task::JoinSet::new();
+    for address in addresses {
+        let (core, gate) = (core.clone(), gate.clone());
+        tasks.spawn(async move {
+            let _place = gate.acquire_owned().await;
+            ping_statuses(&core, &[address]).await
+        });
     }
-    let st = ping_statuses(core, &addresses).await;
-    post(move |c| c.set_statuses(st));
+    while let Some(first) = tasks.join_next().await {
+        // Those that are already here go together: a single repaint.
+        let mut st = first.unwrap_or_default();
+        while let Some(next) = tasks.try_join_next() {
+            st.extend(next.unwrap_or_default());
+        }
+        post(move |c| c.set_statuses(st));
+    }
 }
 
 /// Account it launches with: the requested one, otherwise the active one and otherwise
