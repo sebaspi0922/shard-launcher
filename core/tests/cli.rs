@@ -1608,3 +1608,33 @@ fn importar_prism_sin_ruta_usa_la_carpeta_encontrada() {
     );
     assert_ne!(code, Some(0));
 }
+
+/// The loader is what makes an instance Bedrock and where its engine is saved: a Java one would
+/// break it, and `loader bedrock` cannot bring the engine back.
+#[test]
+fn a_bedrock_instance_cannot_be_given_a_java_loader() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let r = shard(
+        data,
+        &[
+            "instance",
+            "create",
+            "Bed",
+            "--edition",
+            "bedrock",
+            "--engine",
+            "bedrock_on_linux",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let before = shard(data, &["instance", "show", "bed"]).json;
+    for loader in ["fabric", "vanilla"] {
+        let r = shard(data, &["instance", "set", "bed", "loader", loader]);
+        let after = shard(data, &["instance", "show", "bed"]).json;
+        assert_eq!(after["game"], before["game"], "loader {loader}");
+        assert_eq!(after["edition"], "bedrock", "loader {loader}");
+        assert_eq!(r.code, 2, "loader {loader}: {}", r.json);
+        assert_eq!(r.json["error"], "invalid_input");
+    }
+}
