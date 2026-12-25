@@ -87,6 +87,136 @@ async fn lanzar_y_esperar(script: &str) -> Vec<Event> {
     hasta_el_cierre(&mut eventos, info.game_id).await
 }
 
+/// On Windows with Java 17 or older the output of the game is in the system's encoding (cp1252),
+/// not in UTF-8: a line with an accent still reaches the console and `logs/latest.log`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_line_that_is_not_utf8_reaches_the_console_and_the_log() {
+    let dir = tempfile::tempdir().unwrap();
+    // \351 is "é" in cp1252.
+    let (core, id) = instancia_con(
+        dir.path(),
+        "echo before\n\
+         printf '#@!@# Game crashed! Crash report saved to: #@!@# C:/Users/Jos\\351/crash.txt\\n'\n\
+         echo after\nexit 1",
+    )
+    .await;
+    let mut events = core.subscribe();
+    let info = core.launch(&id, LaunchOptions::default()).await.unwrap();
+    let mut console = Vec::new();
+    loop {
+        match tokio::time::timeout(Duration::from_secs(60), events.recv())
+            .await
+            .unwrap()
+        {
+            Ok(Event::GameLog { game_id, line, .. }) if game_id == info.game_id => {
+                console.push(line)
+            }
+            Ok(Event::GameExited { game_id, .. }) if game_id == info.game_id => break,
+            _ => {}
+        }
+    }
+    let log = std::fs::read(core.instance_dir(&id).unwrap().join("logs/latest.log")).unwrap();
+    let log = String::from_utf8_lossy(&log).into_owned();
+    // The lines around it do arrive.
+    assert!(console.iter().any(|l| l == "before") && console.iter().any(|l| l == "after"));
+    assert!(
+        console.iter().any(|l| l.contains("Crash report saved to")),
+        "console: {console:?}"
+    );
+    assert!(log.contains("Crash report saved to"), "log: {log:?}");
+}
+
+/// Shard closes with the game open and the game goes on: `shard logs` reads what
+/// the game wrote after that, not a log cut at the moment Shard closed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_log_of_a_game_that_outlives_shard_reaches_its_end() {
+    use std::process::{Command, Stdio};
+
+    async fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
+        let limit = std::time::Instant::now() + Duration::from_secs(60);
+        while !ready() {
+            assert!(std::time::Instant::now() < limit, "never happened: {what}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let (go_on, done) = (dir.path().join("go-on"), dir.path().join("done"));
+    // Like Minecraft: each line goes to its output and to its own `logs/latest.log`, and a
+    // closed output does not kill it (the JVM ignores SIGPIPE).
+    let (core, id) = instancia_con(
+        dir.path(),
+        &format!(
+            "trap '' PIPE\nmkdir -p logs\n: > logs/latest.log\n\
+             say() {{ echo \"$1\" >> logs/latest.log; echo \"$1\" 2>/dev/null; }}\n\
+             say '[12:00:00] [main/INFO]: start'\n\
+             until [ -e '{}' ]; do sleep 0.05; done\n\
+             say 'java.lang.OutOfMemoryError: Java heap space'\n: > '{}'\nexit 1",
+            go_on.display(),
+            done.display()
+        ),
+    )
+    .await;
+    let shard = || {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_shard"));
+        c.arg("--data-dir")
+            .arg(dir.path())
+            .args(["--offline", "--json"])
+            .env_remove("SHARD_DATA_DIR")
+            .env("RUST_LOG", "off");
+        c
+    };
+    let mut launcher = shard()
+        .args(["launch", &id])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let copy = core.instance_dir(&id).unwrap().join("logs/latest.log");
+    wait_for("the game starts", || {
+        std::fs::read_to_string(&copy).is_ok_and(|t| t.contains("start"))
+    })
+    .await;
+    launcher.kill().unwrap();
+    launcher.wait().unwrap();
+    // Shard closed a minute ago.
+    std::fs::File::options()
+        .write(true)
+        .open(&copy)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
+        .unwrap();
+    write(&go_on, "");
+    wait_for("the game ends", || done.exists()).await;
+
+    let out = shard().args(["logs", &id]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains("OutOfMemoryError"),
+        "`shard logs` says: {text}"
+    );
+}
+
+/// What other players write in the chat is not the game announcing a crash report. The world of
+/// a player who hosts writes it a second time, from the server thread.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_message_about_a_crash_report_is_not_a_crash() {
+    for chat in [
+        "[12:00:00] [Render thread/INFO]: [CHAT] <Bob> my crash report saved to my desktop",
+        "[12:00:00] [Render thread/INFO]: [System] [CHAT] <Bob> Crash report saved to: /tmp/x.txt",
+        "[12:00:00] [Server thread/INFO]: <Bob> Crash report saved to: /tmp/x.txt",
+    ] {
+        let events = lanzar_y_esperar(&format!("echo '{chat}'\nexit 0")).await;
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, Event::GameCrashed { .. })),
+            "{chat}: {events:?}"
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn el_juego_muerto_por_sigsegv_es_un_fallo_con_la_senal() {
     let eventos = lanzar_y_esperar("kill -SEGV $$").await;
@@ -344,134 +474,4 @@ async fn el_doctor_sabe_que_el_juego_se_cerro_mal_sin_informe() {
     }
     let (healthy, kinds) = lo_que_dice_el_doctor("echo adios; exit 0").await;
     assert!(healthy, "un cierre normal: {kinds:?}");
-}
-
-/// On Windows with Java 17 or older the output of the game is in the system's encoding (cp1252),
-/// not in UTF-8: a line with an accent still reaches the console and `logs/latest.log`.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_line_that_is_not_utf8_reaches_the_console_and_the_log() {
-    let dir = tempfile::tempdir().unwrap();
-    // \351 is "é" in cp1252.
-    let (core, id) = instancia_con(
-        dir.path(),
-        "echo before\n\
-         printf '#@!@# Game crashed! Crash report saved to: #@!@# C:/Users/Jos\\351/crash.txt\\n'\n\
-         echo after\nexit 1",
-    )
-    .await;
-    let mut events = core.subscribe();
-    let info = core.launch(&id, LaunchOptions::default()).await.unwrap();
-    let mut console = Vec::new();
-    loop {
-        match tokio::time::timeout(Duration::from_secs(60), events.recv())
-            .await
-            .unwrap()
-        {
-            Ok(Event::GameLog { game_id, line, .. }) if game_id == info.game_id => {
-                console.push(line)
-            }
-            Ok(Event::GameExited { game_id, .. }) if game_id == info.game_id => break,
-            _ => {}
-        }
-    }
-    let log = std::fs::read(core.instance_dir(&id).unwrap().join("logs/latest.log")).unwrap();
-    let log = String::from_utf8_lossy(&log).into_owned();
-    // The lines around it do arrive.
-    assert!(console.iter().any(|l| l == "before") && console.iter().any(|l| l == "after"));
-    assert!(
-        console.iter().any(|l| l.contains("Crash report saved to")),
-        "console: {console:?}"
-    );
-    assert!(log.contains("Crash report saved to"), "log: {log:?}");
-}
-
-/// Shard closes with the game open and the game goes on: `shard logs` reads what
-/// the game wrote after that, not a log cut at the moment Shard closed.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_log_of_a_game_that_outlives_shard_reaches_its_end() {
-    use std::process::{Command, Stdio};
-
-    async fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
-        let limit = std::time::Instant::now() + Duration::from_secs(60);
-        while !ready() {
-            assert!(std::time::Instant::now() < limit, "never happened: {what}");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    }
-
-    let dir = tempfile::tempdir().unwrap();
-    let (go_on, done) = (dir.path().join("go-on"), dir.path().join("done"));
-    // Like Minecraft: each line goes to its output and to its own `logs/latest.log`, and a
-    // closed output does not kill it (the JVM ignores SIGPIPE).
-    let (core, id) = instancia_con(
-        dir.path(),
-        &format!(
-            "trap '' PIPE\nmkdir -p logs\n: > logs/latest.log\n\
-             say() {{ echo \"$1\" >> logs/latest.log; echo \"$1\" 2>/dev/null; }}\n\
-             say '[12:00:00] [main/INFO]: start'\n\
-             until [ -e '{}' ]; do sleep 0.05; done\n\
-             say 'java.lang.OutOfMemoryError: Java heap space'\n: > '{}'\nexit 1",
-            go_on.display(),
-            done.display()
-        ),
-    )
-    .await;
-    let shard = || {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_shard"));
-        c.arg("--data-dir")
-            .arg(dir.path())
-            .args(["--offline", "--json"])
-            .env_remove("SHARD_DATA_DIR")
-            .env("RUST_LOG", "off");
-        c
-    };
-    let mut launcher = shard()
-        .args(["launch", &id])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let copy = core.instance_dir(&id).unwrap().join("logs/latest.log");
-    wait_for("the game starts", || {
-        std::fs::read_to_string(&copy).is_ok_and(|t| t.contains("start"))
-    })
-    .await;
-    launcher.kill().unwrap();
-    launcher.wait().unwrap();
-    // Shard closed a minute ago.
-    std::fs::File::options()
-        .write(true)
-        .open(&copy)
-        .unwrap()
-        .set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
-        .unwrap();
-    write(&go_on, "");
-    wait_for("the game ends", || done.exists()).await;
-
-    let out = shard().args(["logs", &id]).output().unwrap();
-    assert!(out.status.success(), "{out:?}");
-    let text = String::from_utf8(out.stdout).unwrap();
-    assert!(
-        text.contains("OutOfMemoryError"),
-        "`shard logs` says: {text}"
-    );
-}
-
-/// What other players write in the chat is not the game announcing a crash report. The world of
-/// a player who hosts writes it a second time, from the server thread.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_chat_message_about_a_crash_report_is_not_a_crash() {
-    for chat in [
-        "[12:00:00] [Render thread/INFO]: [CHAT] <Bob> my crash report saved to my desktop",
-        "[12:00:00] [Render thread/INFO]: [System] [CHAT] <Bob> Crash report saved to: /tmp/x.txt",
-        "[12:00:00] [Server thread/INFO]: <Bob> Crash report saved to: /tmp/x.txt",
-    ] {
-        let events = lanzar_y_esperar(&format!("echo '{chat}'\nexit 0")).await;
-        assert!(
-            !events
-                .iter()
-                .any(|e| matches!(e, Event::GameCrashed { .. })),
-            "{chat}: {events:?}"
-        );
-    }
 }
