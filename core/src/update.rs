@@ -607,7 +607,7 @@ impl Core {
         // downloading. It goes before reading the recorded version, which the other one changes.
         let _turn = take_turn(self.paths().root(), "update", None).await;
         // `UpdateInfo` has public fields and need not come from `check_update`: it does not
-        // downgrade or reinstall the same version. It is compared with the highest among the
+        // downgrade or download the same version again. It is compared with the highest among the
         // declared one, this program's and the one this process already installed at that
         // path without restarting.
         let Some(current) = Version::parse(&info.current) else {
@@ -619,6 +619,12 @@ impl Core {
         let minima = self.version_minima(&info.package, current, propia).await;
         let new = match Version::parse(&info.version) {
             Some(new) if new > minima => new,
+            // Another window or the CLI left it here first: only the restart is missing.
+            Some(new)
+                if new == minima && self.version_guardada(path).await.as_ref() == Some(&new) =>
+            {
+                return Ok(path.clone());
+            }
             _ => {
                 return Err(Error::UpdateRejected(format!(
                     "version {} is not newer than the installed one ({minima})",
@@ -1821,21 +1827,22 @@ mod tests {
         assert_eq!(std::fs::read(&app).unwrap(), fixture("payload.AppImage"));
 
         // Same run: 0.1.9 goes up over the running 0.1.0, but 0.2.0 is already on disk. The
-        // same 0.2.0 is not reinstalled either.
+        // same 0.2.0 is not reinstalled either: it is already in place.
         let mut baja = appimage_info(app.clone(), url.clone(), "payload-0.1.9.minisig");
         baja.version = "0.1.9".into();
         baja.current = "0.1.0".into();
-        let misma = nueva.clone();
-        for info in [baja, misma] {
-            match core
-                .install_update_with_key(&info, &test_key(), propia())
-                .await
-            {
-                // It names the version it compares with (the remembered one), not `current`.
-                Err(Error::UpdateRejected(m)) => assert!(m.contains("(0.2.0)"), "{m}"),
-                otro => panic!("{}: se esperaba rechazo: {otro:?}", info.version),
-            }
+        match core
+            .install_update_with_key(&baja, &test_key(), propia())
+            .await
+        {
+            // It names the version it compares with (the remembered one), not `current`.
+            Err(Error::UpdateRejected(m)) => assert!(m.contains("(0.2.0)"), "{m}"),
+            otro => panic!("{}: se esperaba rechazo: {otro:?}", baja.version),
         }
+        let misma = core
+            .install_update_with_key(&nueva, &test_key(), propia())
+            .await;
+        assert_eq!(misma.unwrap(), app);
         assert_eq!(peticiones(&server).await, 1, "no debía pedir nada más");
         assert_eq!(std::fs::read(&app).unwrap(), fixture("payload.AppImage"));
         assert_eq!(restos(tmp.path()), Vec::<String>::new());
@@ -2397,6 +2404,35 @@ mod tests {
         assert_eq!(std::fs::read(&app).unwrap(), fixture("payload.AppImage"));
     }
 
+    // Another window or the CLI already left the offered version in this AppImage: a restart is all
+    // that is missing, and that is not a rejected update.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[tokio::test]
+    async fn what_another_process_installed_only_needs_a_restart() {
+        let server = appimage_server().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let (window, cli) = (core(tmp.path()).await, core(tmp.path()).await);
+        let app = tmp.path().join("Shard.AppImage");
+        std::fs::write(&app, "old version").unwrap();
+        let (offered, _) = higher_and_lower(&app, &server);
+        let key = test_key();
+        for shard in [&cli, &window] {
+            let done = shard
+                .install_update_with_key(&offered, &key, propia())
+                .await;
+            assert_eq!(done.unwrap(), app);
+        }
+        assert_eq!(descargas(&server).await, 1, "it must not download it again");
+        assert_eq!(std::fs::read(&app).unwrap(), fixture("payload.AppImage"));
+
+        // With another file put there by hand, it does not say that the version is in place.
+        std::fs::write(&app, "put by hand").unwrap();
+        let f = std::fs::File::options().write(true).open(&app).unwrap();
+        f.set_modified(std::time::UNIX_EPOCH).unwrap();
+        let r = cli.install_update_with_key(&offered, &key, propia()).await;
+        assert!(r.is_err(), "{r:?}");
+    }
+
     fn v(s: &str) -> Version {
         Version::parse(s).unwrap()
     }
@@ -2607,6 +2643,7 @@ mod tests {
                         Caso::VersionIlegible => (0, &app, "x.y".to_owned()),
                     };
                     anota(&core, &app, &texto, mtime_extra, ruta);
+                    let en_su_sitio = matches!(caso, Caso::Mismo) && nueva == anotada;
                     let esperada = match caso {
                         Caso::Mismo => actual.clone().max(propia.clone()).max(anotada),
                         _ => actual.clone().max(propia.clone()),
@@ -2618,7 +2655,8 @@ mod tests {
                     ));
                     prop_assert_eq!(&minima, &esperada);
 
-                    // The install respects it: it rejects without downloading if it does not go up.
+                    // The install respects it: it rejects without downloading if it does not go up,
+                    // unless it is the version already in place, which needs nothing.
                     let mut info = appimage_info(
                         app.clone(),
                         "http://127.0.0.1:9/Shard.AppImage".into(),
@@ -2627,6 +2665,11 @@ mod tests {
                     info.current = actual.to_string();
                     info.version = nueva.to_string();
                     let r = rt.block_on(core.install_update_with_key(&info, &test_key(), propia));
+                    prop_assert_eq!(std::fs::read_to_string(&app).unwrap(), "viejo");
+                    if en_su_sitio && nueva == esperada {
+                        prop_assert_eq!(r.unwrap(), app.clone());
+                        return Ok(());
+                    }
                     let rechazo_por_version = matches!(
                         &r,
                         Err(Error::UpdateRejected(m)) if m.contains("is not newer than the installed one")
@@ -2638,7 +2681,6 @@ mod tests {
                         };
                         prop_assert!(m.contains(&format!("({esperada})")), "{}", m);
                     }
-                    prop_assert_eq!(std::fs::read_to_string(&app).unwrap(), "viejo");
                     Ok(())
                 },
             )
