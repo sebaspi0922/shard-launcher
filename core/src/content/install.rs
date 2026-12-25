@@ -1407,8 +1407,14 @@ impl Content {
             tokio::fs::rename(&tmp, &plan.new_disk)
                 .await
                 .map_err(|e| Error::io(&plan.new_disk, e))?;
-            if plan.renamed {
-                let _ = tokio::fs::remove_file(&plan.old_disk).await;
+            // With the old file held open by another program (Windows), the game would find both
+            // versions and `content.json` would forget one: it is left as it was.
+            if plan.renamed
+                && let Err(e) = tokio::fs::remove_file(&plan.old_disk).await
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                let _ = tokio::fs::remove_file(&plan.new_disk).await;
+                return Err(Error::io(&plan.old_disk, e));
             }
             Ok((turn, plan.new_entry_file, now.enabled))
         }
