@@ -1545,7 +1545,7 @@ impl Content {
 
     /// Installs the required dependencies of the new version that are missing. `new` is its file,
     /// already downloaded: it says which versions of them it accepts. `files` are those that the
-    /// same run updates.
+    /// same run updates. Those of a Horizon mod are not installed, only named.
     async fn install_new_dependencies(
         &self,
         inst: &Instance,
@@ -1553,6 +1553,17 @@ impl Content {
         new: &Path,
         files: &[String],
     ) -> Result<Option<InstallOutcome>> {
+        if update.latest.source == Source::Horizon {
+            let warnings = self.missing_mods_of_update(inst, update).await?;
+            return Ok(Some(InstallOutcome {
+                instance_id: inst.id.clone(),
+                dry_run: false,
+                installed: Vec::new(),
+                skipped: Vec::new(),
+                missing_dependencies: warnings.len(),
+                warnings,
+            }));
+        }
         let deps: VecDeque<Work> = update
             .latest
             .required_dependencies()

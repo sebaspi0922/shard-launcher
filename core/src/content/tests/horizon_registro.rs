@@ -917,6 +917,25 @@ async fn an_instance_deleted_during_the_download_does_not_come_back() {
     assert!(!left.exists(), "its folder is there again");
 }
 
+/// The registry is from now on its index with `change` made to its projects.
+async fn change_index(r: &Registro, change: impl FnOnce(&mut Vec<Value>)) {
+    let server = &r.env.server;
+    let url = format!("{}/index.json", server.uri());
+    let mut index: Value = reqwest::get(&url).await.unwrap().json().await.unwrap();
+    change(index["projects"].as_array_mut().unwrap());
+    Mock::given(method("GET"))
+        .and(path("/changed.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(index))
+        .mount(server)
+        .await;
+    let url = format!("{}/changed.json", server.uri());
+    r.env
+        .core
+        .update_settings(|s| s.horizon_mods_index_url = Some(url))
+        .await
+        .unwrap();
+}
+
 /// Adds to the registry the mod `addon`, which needs `dep ^1` as the real addons do: in the
 /// index (`dependencies`, without a hash) and in the `[dependencies]` of its manifest. The
 /// optional one is only in the manifest.
@@ -932,28 +951,15 @@ async fn registry_with_an_addon_of(dep: &str) -> Registro {
     );
     let mut v = version("1.0.0", "0.2", &addon, server);
     v["dependencies"] = json!([{"id": dep, "version": "^1", "sha256": ""}]);
-    let url = format!("{}/index.json", server.uri());
-    let mut index: Value = reqwest::get(&url).await.unwrap().json().await.unwrap();
-    index["projects"]
-        .as_array_mut()
-        .unwrap()
-        .push(project("addon", "mod", vec![v]));
-    Mock::given(method("GET"))
-        .and(path("/with-addon.json"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(index))
-        .mount(server)
-        .await;
     Mock::given(method("GET"))
         .and(path("/files/addon.hmod"))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(addon.data))
         .mount(server)
         .await;
-    let url = format!("{}/with-addon.json", server.uri());
-    r.env
-        .core
-        .update_settings(|s| s.horizon_mods_index_url = Some(url))
-        .await
-        .unwrap();
+    change_index(&r, |projects| {
+        projects.push(project("addon", "mod", vec![v]));
+    })
+    .await;
     r
 }
 
@@ -1009,4 +1015,53 @@ async fn an_addon_whose_required_mod_is_turned_off_says_so() {
     let said = |w: &String| w.contains("needs lights ^1, which is disabled");
     assert!(out.warnings.iter().any(said), "{:?}", out.warnings);
     assert_eq!(r.mod_list(), "mod.addon:true\n", "it stays off");
+}
+
+/// `lights` 1.0.0 installed, whose 1.1.0 needs `native_thing`, which is not there.
+async fn with_an_update_that_needs_another_mod() -> Registro {
+    let r = registro().await;
+    change_index(&r, |projects| {
+        projects[0]["versions"][0]["dependencies"] =
+            json!([{"id": "native_thing", "version": "^1", "sha256": ""}]);
+    })
+    .await;
+    r.install_con(&["lights"], Some("1.0.0"), None)
+        .await
+        .unwrap();
+    r
+}
+
+#[tokio::test]
+async fn an_update_that_needs_a_missing_mod_says_so() {
+    let r = with_an_update_that_needs_another_mod().await;
+    let done = r.env.content.update(&r.inst.id, "lights.hmod").await;
+    assert_eq!(done.unwrap().unwrap().missing_dependencies, 1);
+
+    let r = with_an_update_that_needs_another_mod().await;
+    let report = r
+        .env
+        .content
+        .apply_updates(&r.inst.id, false, &mut None)
+        .await
+        .unwrap();
+    assert_eq!(report.applied[0].missing_dependencies, 1);
+    let warnings = &report.warnings;
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("lights needs native_thing ^1"),
+        "{warnings:?}"
+    );
+}
+
+/// The game does not load a mod that is turned off: its update needs nothing yet.
+#[tokio::test]
+async fn updating_a_turned_off_mod_warns_of_nothing() {
+    let r = with_an_update_that_needs_another_mod().await;
+    let c = &r.env.content;
+    c.set_enabled(&r.inst.id, "lights.hmod", false)
+        .await
+        .unwrap();
+    let report = c.apply_updates(&r.inst.id, false, &mut None).await.unwrap();
+    assert_eq!(report.applied[0].missing_dependencies, 0);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
 }

@@ -1017,7 +1017,11 @@ impl Content {
             });
         }
 
-        let missing = self.missing_mods(inst, &game_dir, &planned).await?;
+        let mods: Vec<(&str, &Version)> = planned
+            .iter()
+            .map(|p| (p.project.id.as_str(), &p.version))
+            .collect();
+        let missing = self.missing_mods(inst, &game_dir, &mods).await?;
         let missing_dependencies = missing.len();
         warnings.extend(missing);
 
@@ -1122,16 +1126,36 @@ impl Content {
         Ok(result(false, &planned, skipped, warnings))
     }
 
-    /// A warning for each required mod of `planned` that is neither in it nor turned on in
+    /// The [`Content::missing_mods`] of the version that a mod is about to be updated to. None if
+    /// the mod is turned off: the game does not load it, so it needs nothing yet.
+    pub(crate) async fn missing_mods_of_update(
+        &self,
+        inst: &Instance,
+        update: &UpdateAvailable,
+    ) -> Result<Vec<String>> {
+        let game_dir = self.core.instance_game_dir(&inst.id)?;
+        let id = update.project_id.as_str();
+        if !mod_on(&read_mod_list(&game_dir).await?, id) {
+            return Ok(Vec::new());
+        }
+        let index = self.horizon_index().await?;
+        let new = index
+            .project(id)
+            .and_then(|p| p.versions.iter().find(|v| v.version == update.latest.id))
+            .ok_or_else(|| version_not_in_registry(id, &update.latest.id))?;
+        self.missing_mods(inst, &game_dir, &[(id, new)]).await
+    }
+
+    /// A warning for each required mod of `mods` that is neither in it nor turned on in
     /// `horizon-mods/` (also those put there by hand): without it, Horizon leaves out the mod that
     /// needs it.
     async fn missing_mods(
         &self,
         inst: &Instance,
         game_dir: &Path,
-        planned: &[Planned],
+        mods: &[(&str, &Version)],
     ) -> Result<Vec<String>> {
-        if planned.iter().all(|p| p.version.dependencies.is_empty()) {
+        if mods.iter().all(|(_, v)| v.dependencies.is_empty()) {
             return Ok(Vec::new());
         }
         let mut there = Vec::new();
@@ -1142,9 +1166,9 @@ impl Content {
         }
         let list = read_mod_list(game_dir).await?;
         let mut missing = Vec::new();
-        for p in planned {
-            for d in &p.version.dependencies {
-                let why = if planned.iter().any(|p| p.project.id == d.id) {
+        for (id, v) in mods {
+            for d in &v.dependencies {
+                let why = if mods.iter().any(|(id, _)| *id == d.id) {
                     continue;
                 } else if !there.contains(&d.id) {
                     "not installed"
@@ -1154,8 +1178,8 @@ impl Content {
                     continue;
                 };
                 missing.push(format!(
-                    "{0} needs {1} {2}, which is {why}: without it, Horizon leaves {0} out of the game",
-                    p.project.id, d.id, d.version
+                    "{id} needs {} {}, which is {why}: without it, Horizon leaves {id} out of the game",
+                    d.id, d.version
                 ));
             }
         }
