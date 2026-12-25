@@ -693,6 +693,41 @@ fn ficha_con_la_instancia_de_inicio_y_respuesta_en_camino() {
     );
 }
 
+/// A Vanilla instance does not load mods: the sheet of one offers nothing to install in it.
+fn a_mod_is_not_offered_to_a_vanilla_instance() {
+    let a = app("en");
+    a.ui.global::<HomeState>()
+        .invoke_select("vanilla-puro".into());
+    open_content(&a);
+    a.rec.take();
+    click(&by_id(&a.ui, "card")[0]);
+    let st = a.ui.global::<ContentState>();
+    assert_eq!(st.get_sheet_instance(), "vanilla-puro");
+    // If the versions are asked for, the core answers with the ones of that Minecraft.
+    if a.rec
+        .take()
+        .iter()
+        .any(|x| x.starts_with("versions sodium "))
+    {
+        a.content.versions_loaded(
+            a.content.versions_seq(),
+            Ok(fixtures::sample_versions(
+                "sodium",
+                Some("1.21.4"),
+                Some("fabric"),
+            )),
+        );
+        settle();
+    }
+    assert_eq!(by_id(&a.ui, "txt-no-versions").len(), 1);
+    for id in ["version-play", "latest-play"] {
+        if let Some(button) = by_id(&a.ui, id).first() {
+            click(button);
+        }
+        assert_eq!(installs(&a.rec), [""; 0], "{id}");
+    }
+}
+
 fn destino_desde_una_instancia() {
     let a = app("es");
     a.content.open_for("survival-amigos", Some("mod"), None);
@@ -2071,6 +2106,7 @@ fn contenido_y_servidores() {
     mas_resultados_si_la_pagina_no_llena_la_lista();
     ficha_e_instalacion();
     ficha_con_la_instancia_de_inicio_y_respuesta_en_camino();
+    a_mod_is_not_offered_to_a_vanilla_instance();
     destino_desde_una_instancia();
     el_destino_fija_los_filtros_al_llegar_la_lista();
     el_destino_cambia_de_version();

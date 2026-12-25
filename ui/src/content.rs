@@ -1737,9 +1737,10 @@ impl Content {
             Edition::Bedrock => Some(ask(None, None, None)),
             // Horizon offers what the instance's build loads.
             Edition::Horizon => record.map(|r| ask(None, None, Some(r.id))),
-            Edition::Java => {
-                record.map(|r| ask(Some(r.mc), kind_uses_loader(kind).then_some(r.loader), None))
-            }
+            // A mod has no version for an instance that does not load mods.
+            Edition::Java => record
+                .filter(|r| kind != "mod" || loads_mods(r))
+                .map(|r| ask(Some(r.mc), kind_uses_loader(kind).then_some(r.loader), None)),
         }
     }
 
