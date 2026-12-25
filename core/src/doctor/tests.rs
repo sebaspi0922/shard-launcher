@@ -7,6 +7,7 @@ use crate::testutil::core;
 
 mod blame;
 mod forge_api;
+mod healthy;
 mod java_and_memory;
 mod libraries;
 mod loading;
