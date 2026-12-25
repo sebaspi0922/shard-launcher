@@ -139,23 +139,32 @@ public class Probe {
         return null;
     }
 
+    /** A mod can load a second copy of the game that never runs: the one that counts has its instance. */
     static Object game() {
-        if (mcClass == null || levelClass == null || playerClass == null || overlayClass == null || widgetClass == null) {
-            Map<String, Class<?>> all = new HashMap<>();
+        if (mcClass == null || levelClass == null || playerClass == null || overlayClass == null || widgetClass == null
+            || running(mcClass) == null) {
+            Map<ClassLoader, Map<String, Class<?>>> copies = new IdentityHashMap<>();
             for (Class<?> c : inst.getAllLoadedClasses()) {
                 String n = c.getName();
-                if (n.startsWith("net.minecraft.")) all.put(n, c);
+                if (n.startsWith("net.minecraft.")) copies.computeIfAbsent(c.getClassLoader(), l -> new HashMap<>()).put(n, c);
             }
-            mcClass = find(all, MC);
-            screenClass = find(all, SCREEN);
-            widgetClass = find(all, WIDGET);
-            overlayClass = find(all, OVERLAY);
-            levelClass = find(all, LEVEL);
-            playerClass = find(all, PLAYER);
+            for (Map<String, Class<?>> all : copies.values()) {
+                Class<?> found = find(all, MC);
+                if (found == null || mcClass != null && running(found) == null) continue;
+                mcClass = found;
+                screenClass = find(all, SCREEN);
+                widgetClass = find(all, WIDGET);
+                overlayClass = find(all, OVERLAY);
+                levelClass = find(all, LEVEL);
+                playerClass = find(all, PLAYER);
+            }
         }
-        if (mcClass == null) return null;
-        for (Field f : mcClass.getDeclaredFields())
-            if (Modifier.isStatic(f.getModifiers()) && f.getType() == mcClass) {
+        return mcClass == null ? null : running(mcClass);
+    }
+
+    static Object running(Class<?> game) {
+        for (Field f : game.getDeclaredFields())
+            if (Modifier.isStatic(f.getModifiers()) && f.getType() == game) {
                 Object v = get(null, f);
                 if (v != null) return v;
             }
