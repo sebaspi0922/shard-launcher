@@ -727,7 +727,9 @@ impl Core {
                 continue;
             }
             // The `play` of BedrockOnLinux does not carry the game folder: it is known by its start.
-            if is_bol(&inst)
+            // Not when it is opened again: the new record would replace this one without counting it.
+            if only.is_none()
+                && is_bol(&inst)
                 && record
                     .pid
                     .is_some_and(|pid| started_around(pid, record.started_at))
