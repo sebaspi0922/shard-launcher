@@ -370,8 +370,9 @@ fn only_mods_that_run_on_the_server_are_copied() {
 
 /// The disk fills up while the mods are copied: the server keeps the ones it had, whole and
 /// without the new versions next to them. The full disk is a file size limit, which is for the
-/// whole process: it is set in a child one.
-#[cfg(unix)]
+/// whole process: it is set in a child one. Linux only: on macOS the copy is a clone of the file,
+/// which writes no data and never reaches the limit.
+#[cfg(target_os = "linux")]
 #[test]
 fn mods_that_do_not_fit_leave_the_server_as_it_was() {
     const FULL_DISK: &str = "SHARD_TEST_FULL_DISK_SERVER_MODS";
