@@ -2479,6 +2479,7 @@ fn a_file_in_two_folders_is_answered_with_the_ones_that_work() {
 
 /// `--edition horizon` does not answer with Java mods from Modrinth: it needs the Horizon registry
 /// or a Horizon instance. The MCP tool does not take that value either.
+#[cfg(unix)]
 #[test]
 fn content_of_edition_horizon_does_not_search_java_mods() {
     let dir = tempfile::tempdir().unwrap();
