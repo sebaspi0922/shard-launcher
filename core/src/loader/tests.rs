@@ -1516,8 +1516,8 @@ async fn a_minecraft_without_fabric_or_quilt_is_a_version_not_found() {
 }
 
 /// Without the promotions (their server is not the one of the build list) nobody knows which Forge
-/// is the stable one: "Update loader" does not move an instance to the newest build, and a launch
-/// uses it without pinning it.
+/// is the stable one: "Update loader" does not move an instance to the newest build. The first launch
+/// does use it, and pins it: the next ones do not change the build, nor wait for that server.
 #[tokio::test]
 async fn without_promotions_the_newest_forge_is_not_the_stable_one() {
     const PROMOTIONS: &str =
@@ -1566,7 +1566,7 @@ async fn without_promotions_the_newest_forge_is_not_the_stable_one() {
         let expected = if with_promotions {
             ("forge-47.3.0", Some("47.3.0"))
         } else {
-            ("forge-47.4.9", None)
+            ("forge-47.4.9", Some("47.4.9"))
         };
         assert_eq!((launched.as_str(), saved(&i.id).await.as_deref()), expected);
     }

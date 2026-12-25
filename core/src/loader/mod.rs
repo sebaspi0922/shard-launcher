@@ -79,19 +79,19 @@ impl Core {
     /// `loader_version`, also an `instance.json` from before this field), it is pinned to
     /// the one resolved now and saved: a new stable does not reach it by itself, only
     /// through `update_loader`. If it cannot be saved, it launches anyway and warns in
-    /// the log. Without the promotions of Forge, it launches the newest and does not pin it.
+    /// the log. Without the promotions of Forge, it is the newest one: not pinning it would
+    /// change the build by itself once they arrive, and wait for them on each launch.
     pub(crate) async fn prepare_instance_loader(&self, instance: &mut Instance) -> Result<String> {
         let antes = instance.game.clone();
-        let mut unknown = None;
         if antes.loader_version.is_none() && con_lista(antes.loader) {
-            let (version, why) = self.latest_loader(&antes).await?;
+            let (version, unknown) = self.latest_loader(&antes).await?;
+            if let Some(e) = unknown {
+                tracing::warn!(instance = %instance.id, error = %e, "no Forge promotions; using the newest");
+            }
             instance.game.loader_version = Some(version);
-            unknown = why;
         }
         let id = self.prepare_loader(&instance.game).await?;
-        if let Some(e) = unknown {
-            tracing::warn!(instance = %instance.id, error = %e, "no Forge promotions; the loader is not pinned");
-        } else if instance.game != antes {
+        if instance.game != antes {
             let fijada = instance.game.loader_version.clone();
             // Only if nobody changed the game in the meantime.
             let r = self

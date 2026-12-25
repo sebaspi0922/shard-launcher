@@ -438,8 +438,8 @@ create`.
 launch: Fabric, Quilt, Forge and NeoForge store there the version that launch
 resolved and use it from then on (an older `instance.json`, without the field,
 is pinned the same way the next time it is launched). If the Forge file that
-says which build is the stable one does not arrive, that launch uses the newest
-build and `loader_version` stays `null`. A new stable version
+says which build is the stable one does not arrive, that launch uses and stores
+the newest build. A new stable version
 does not arrive on its own: it arrives with `instance update-loader`.
 
 ### `instance update-loader <inst> [--dry-run]`
