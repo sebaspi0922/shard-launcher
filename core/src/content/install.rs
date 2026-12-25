@@ -1235,6 +1235,14 @@ impl Content {
         if group.is_empty() || loaders.is_empty() {
             return Ok(HashMap::new());
         }
+        // Of several copies of a project, only one can take the name of the new version: the one
+        // turned on. The others are kept to go back.
+        let place = |u: &UpdateAvailable| {
+            let file = u.latest.primary_file()?;
+            Some((u.kind, renamed_entry(u, &file.filename)))
+        };
+        let in_use: Vec<_> = updates.iter().filter(|u| u.enabled).map(place).collect();
+        updates.retain(|u| u.enabled || !in_use.contains(&place(u)));
         let hashes: Vec<String> = group.iter().map(|(_, h)| h.clone()).collect();
         self.modrinth.latest_by_hashes(&hashes, loaders, mc).await
     }

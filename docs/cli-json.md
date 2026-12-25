@@ -345,7 +345,8 @@ installed before it, unless the file is disabled; `dependencies` lists them
 (with the shape of `installed` above) and `warnings` says which could not be
 installed, are disabled or do not fit. `--dry-run` does not look for them.
 A file is not in the list if its new version is already next to it and only one
-of the two is enabled: the other one is a copy kept to go back.
+of the two is enabled: the other one is a copy kept to go back. Neither is a
+disabled file if the update of an enabled one is the same file.
 If a shader or resource pack in use changes its file name, the game's settings
 (`config/iris.properties`, `optionsshaders.txt`, `options.txt`) follow it.
 
