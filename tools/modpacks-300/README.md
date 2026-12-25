@@ -91,4 +91,5 @@ A pack that the lab lost or closed is repeated with the corrected lab, and only 
 half is played once, with the lab as it ends here.
 
 - The machine lacked `libopengl0`, a library that desktops have and that a mod opens by itself.
+- Windows that a mod leaves open after its game are closed before the next pack.
 - The probe could not enter two games of 1.12.2. It now says why.

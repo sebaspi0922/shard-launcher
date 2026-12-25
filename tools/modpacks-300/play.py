@@ -422,6 +422,18 @@ class Player(marathon.Marathon):
                     return "world_error"
         return "world_stuck" if asked else "lab_lost"
 
+    def sweep(self):
+        """The windows that a mod leaves open after its game, like the one of an assistant for crashes."""
+        left = []
+        for p in psutil.process_iter(["name", "cmdline"]):
+            try:
+                if "java" in (p.info["name"] or "").lower() and str(self.data) in " ".join(p.info["cmdline"] or []):
+                    p.kill()
+                    left.append(p)
+            except psutil.Error:
+                pass
+        psutil.wait_procs(left, timeout=20)
+
     def close(self, p, out):
         """With the button of Shard, which leaves no clue of its own for the Doctor."""
         by = None
@@ -455,6 +467,7 @@ class Player(marathon.Marathon):
             except psutil.Error:
                 pass
         psutil.wait_procs(left, timeout=20)
+        self.sweep()
         return by
 
     # --- the pack --------------------------------------------------------------------
