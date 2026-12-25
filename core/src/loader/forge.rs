@@ -1088,7 +1088,8 @@ fn lost_connection(output: &str) -> bool {
         .any(|l| connection_exception(l) && (libraries || l.contains("Failed to run processor")))
 }
 
-/// A line of Java's output with the exception of a lost connection.
+/// A line of Java's output with the exception of a lost connection. A download cut halfway may give
+/// none, only a short file, and then it cannot be told from a bad mirror.
 pub(super) fn connection_exception(line: &str) -> bool {
     [
         "java.net.UnknownHostException",
@@ -1096,6 +1097,9 @@ pub(super) fn connection_exception(line: &str) -> bool {
         "java.net.NoRouteToHostException",
         "java.net.SocketException",
         "java.net.SocketTimeoutException",
+        // Closed by the other side, which is not an exception of its own.
+        "Remote host terminated the handshake",
+        "SSL peer shut down incorrectly",
     ]
     .iter()
     .any(|e| line.contains(e))
@@ -1989,6 +1993,27 @@ mod tests {
                 "Failed to run processor: java.net.UnknownHostException:piston-meta.mojang.com"
                     .into(),
                 true,
+            ),
+            // Closed by the other side during the handshake.
+            (
+                format!(
+                    "javax.net.ssl.SSLHandshakeException: Remote host terminated the handshake\n\
+                     Caused by: java.io.EOFException: SSL peer shut down incorrectly\n{libraries}"
+                ),
+                true,
+            ),
+            (
+                "Failed to run processor: javax.net.ssl.SSLHandshakeException:Remote host \
+                 terminated the handshake"
+                    .into(),
+                true,
+            ),
+            // A certificate that is not accepted: trying again gives the same.
+            (
+                format!(
+                    "javax.net.ssl.SSLHandshakeException: PKIX path building failed\n{libraries}"
+                ),
+                false,
             ),
             // A full disk.
             (
