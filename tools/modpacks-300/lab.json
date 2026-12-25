@@ -5,34 +5,9 @@
    "tag": "redo",
    "ref": "cf8fae94789509ffe87dcd1a7dc2ab2c51613e4f",
    "os": [
-    "linux"
-   ],
-   "packs": [
-    "lightcraft",
-    "the-farm",
-    "gensokyo-reimagined-qol",
-    "asguhoclient",
-    "mcf",
-    "low-res-trailer-recreation",
-    "jonklscreatemodpack",
-    "utopia-femboy-edition",
-    "homestead",
-    "essential-sodium",
-    "feather-standalone-boosted",
-    "thumbnailing",
-    "vulkandroid"
-   ],
-   "per_job": 5
-  },
-  {
-   "tag": "redo",
-   "ref": "cf8fae94789509ffe87dcd1a7dc2ab2c51613e4f",
-   "os": [
     "windows"
    ],
    "packs": [
-    "vampirism.co",
-    "the-vanilla-experience",
     "ice-boat-racing",
     "nijahplays-personal-pack",
     "distantly-optimized",
@@ -51,10 +26,8 @@
     "linux"
    ],
    "packs": [
-    "simply-crafted",
     "dunqol",
     "my-biome-is-so-beautiful",
-    "wynncraft",
     "spacecraft",
     "versatile"
    ],
