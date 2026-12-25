@@ -136,4 +136,22 @@ fn retry_after_a_failed_join_enters_the_same_place() {
     settle();
     rec.take();
     assert_eq!(press(&ui, &rec, "friends-action", "Play"), plain);
+
+    // The server was edited because of the failure: Retry enters it as it is now. If it was removed,
+    // it is a plain one.
+    ctl.launch_done(ID, Err(cut_off()));
+    ui.set_route(Route::Home);
+    settle();
+    let mut servers = ctl.servers().unwrap();
+    ctl.join(&servers[0].id);
+    servers[0].address = "new.amigos.example".into();
+    servers[0].account_id = None;
+    ctl.set_servers(servers.clone());
+    assert_eq!(
+        retry(&ui, &ctl, &rec, "hero-play-btn"),
+        [format!("join {ID} new.amigos.example None")]
+    );
+    servers.remove(0);
+    ctl.set_servers(servers);
+    assert_eq!(retry(&ui, &ctl, &rec, "hero-play-btn"), plain);
 }

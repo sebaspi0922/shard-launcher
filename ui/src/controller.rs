@@ -90,6 +90,24 @@ const NO_INSTANCE_ART: &str = "shard-170";
 /// Cap on server favicons (64×64 = 16 KiB each).
 const FAVICON_BYTES: usize = 8 << 20;
 
+/// Where «Entrar» takes an instance.
+struct Join {
+    /// Id of the saved server, if it is one.
+    server: Option<String>,
+    address: String,
+    account: Option<String>,
+}
+
+impl Join {
+    fn to(s: &Server) -> Self {
+        Self {
+            server: Some(s.id.clone()),
+            address: s.address.clone(),
+            account: s.account_id.clone(),
+        }
+    }
+}
+
 pub struct Controller {
     ui: slint::Weak<MainWindow>,
     lang: i18n::Lang,
@@ -124,7 +142,7 @@ pub struct Controller {
     /// Landscapes actually painted (cached ones do not count).
     painted: Cell<usize>,
     /// Address and account of the last «Entrar» of each instance, for its «Reintentar».
-    joins: RefCell<HashMap<String, (String, Option<String>)>>,
+    joins: RefCell<HashMap<String, Join>>,
     /// Temporizadores de «Iniciando» por instancia.
     starting: RefCell<HashMap<String, slint::Timer>>,
     pub update: RefCell<Update>,
@@ -524,15 +542,28 @@ impl Controller {
         self.refresh();
         let join = self.joins.borrow_mut().remove(id);
         match join.filter(|_| matches!(failure, Some(Failure::Launch { .. }))) {
-            Some((address, account)) => self.join_server(id, &address, account.as_deref()),
+            Some(join) => match self.join_again(join) {
+                Some(join) => self.join_server(id, join),
+                None => self.actions.play(id),
+            },
             None => self.actions.play(id),
         }
     }
 
-    fn join_server(&self, id: &str, address: &str, account: Option<&str>) {
-        let join = (address.to_owned(), account.map(str::to_owned));
+    /// The Join to repeat: a saved server, as it is now (it may have been edited because of the
+    /// failure). `None` if it is no longer saved.
+    fn join_again(&self, join: Join) -> Option<Join> {
+        let Some(id) = &join.server else {
+            return Some(join);
+        };
+        let servers = self.servers.borrow();
+        servers.iter().flatten().find(|s| s.id == *id).map(Join::to)
+    }
+
+    fn join_server(&self, id: &str, join: Join) {
+        self.actions
+            .join_server(id, &join.address, join.account.as_deref());
         self.joins.borrow_mut().insert(id.to_owned(), join);
-        self.actions.join_server(id, address, account);
     }
 
     /// Any Stop button: opens the question.
@@ -608,12 +639,21 @@ impl Controller {
         let Some(id) = s.instance_id.clone() else {
             return;
         };
-        self.enter(&id, &s.address, s.account_id.as_deref());
+        self.begin_join(&id, Join::to(&s));
     }
 
     /// Opens the game of an instance in that address. `false`: the instance is not there or
     /// cannot enter a server, or it is already open or opening.
     pub fn enter(&self, instance: &str, address: &str, account: Option<&str>) -> bool {
+        let join = Join {
+            server: None,
+            address: address.to_owned(),
+            account: account.map(str::to_owned),
+        };
+        self.begin_join(instance, join)
+    }
+
+    fn begin_join(&self, instance: &str, join: Join) -> bool {
         let can_enter = self
             .model
             .borrow()
@@ -625,7 +665,7 @@ impl Controller {
         let begun = self.model.borrow_mut().launches.begin(instance);
         if begun {
             self.refresh();
-            self.join_server(instance, address, account);
+            self.join_server(instance, join);
         }
         begun
     }
