@@ -16,7 +16,7 @@ import { TextField, LabeledField } from "../components/inputs.slint";
 import { EmptyState, ErrorNote, FormDialog, DialogActions, CloseButton } from "../components/feedback.slint";
 import { ModalScope } from "../components/modal.slint";
 import { TipArea } from "../components/common.slint";
-import { SelectButton, SelectOption } from "../components/select.slint";
+import { SelectButton, SelectMenu, SelectOption } from "../components/select.slint";
 import { PillTabs, PillItem } from "../components/pills.slint";
 import { CurseforgeKey } from "../components/curseforge_key.slint";
 import { InstanceIcon, InstanceItem, LoadState } from "instances.slint";
@@ -627,8 +627,10 @@ export component ContentPage inherits Rectangle {
         Rectangle { width: ContentState.uses-mc || ContentState.has-target ? 8px : 12px; }
         SelectButton {
             icon: Icons.sort;
+            accessible-label: @tr("sortBy");
             options: ContentState.sort-options;
             value <=> ContentState.sort;
+            value-name: SelectMenu.label-of(self.options, self.value);
             accessible-id: "filter";
             changed(v) => { ContentState.sort-changed(v); }
         }
@@ -909,6 +911,7 @@ component ProjectSheet inherits Rectangle {
                     Txt { text: @tr("installIn"); style: Type.label-large; }
                     Rectangle { height: 8px; }
                     SelectButton {
+                        accessible-label: @tr("installIn");
                         options: ContentState.sheet-instance-options;
                         value <=> ContentState.sheet-instance;
                         menu-min-width: 472px;
@@ -922,6 +925,7 @@ component ProjectSheet inherits Rectangle {
                         if !ContentState.sheet-has-worlds: Txt { text: @tr("worldsNone"); style: Type.body-small; color: Palette.text-secondary; }
                         if ContentState.sheet-has-worlds: SelectButton {
                             icon: Icons.public;
+                            accessible-label: ContentState.sheet-world-label;
                             options: ContentState.sheet-world-options;
                             value <=> ContentState.sheet-world;
                             accessible-id: "world-select";

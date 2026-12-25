@@ -614,6 +614,128 @@ fn a_damaged_level_dat_is_not_a_disk_error() {
     }
 }
 
+/// The viewer on the third screenshot, in a window of 1280 × 800.
+fn viewer() -> App {
+    let a = app();
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 800.0));
+    open(&a, InstanceTab::Screenshots);
+    a.shots
+        .listed(ID, Ok(fixtures::screenshots::sample_screenshots()));
+    settle();
+    click(&by_id(&a.ui, "shot")[2]);
+    assert!(a.ui.global::<ScreenshotsState>().get_viewer_open());
+    a
+}
+
+/// Tab does not take the keyboard away from the viewer: the arrows and Esc still work.
+fn the_viewer_keeps_the_keyboard_after_tab() {
+    let a = viewer();
+    let st = a.ui.global::<ScreenshotsState>();
+    for _ in 0..3 {
+        teclado::tab(&a.ui);
+    }
+    key(&a.ui, Key::RightArrow);
+    settle();
+    assert_eq!(st.get_viewer_index(), 3, "the arrow after Tab");
+    teclado::esc(&a.ui);
+    assert!(!st.get_viewer_open(), "Esc after Tab");
+}
+
+/// Tab goes through the buttons of the viewer and nothing behind it.
+fn tab_stays_in_the_viewer() {
+    let a = viewer();
+    let stops: Vec<String> = teclado::recorrer_con_tab_focos(&a.ui, 40)
+        .into_iter()
+        .map(|f| f.id)
+        .filter(|id| id != "viewer")
+        .collect();
+    assert_eq!(
+        stops,
+        [
+            "viewer-open",
+            "viewer-delete",
+            "viewer-close",
+            "viewer-prev",
+            "viewer-next"
+        ]
+    );
+}
+
+/// The picture fills the space under the header, with the arrows at half its height.
+fn the_viewer_shows_the_picture_large() {
+    let a = viewer();
+    let px = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(1920, 1080);
+    a.shots.image_loaded(
+        std::path::Path::new("/tmp/shard-test/screenshots/shot-2.png"),
+        0,
+        Some(px),
+    );
+    settle();
+    let e = |id: &str| by_id(&a.ui, id).remove(0);
+    let middle = |e: &ElementHandle| e.absolute_position().y + e.size().height / 2.0;
+    let picture = e("viewer-image");
+    let size = picture.size();
+    assert!(
+        size.height > 400.0,
+        "the picture is {} x {} in a window of 1280 x 800",
+        size.width,
+        size.height
+    );
+    assert!((size.width / size.height - 16.0 / 9.0).abs() < 0.01);
+    for id in ["viewer-prev", "viewer-next"] {
+        let away = (middle(&e(id)) - middle(&picture)).abs();
+        assert!(away < 4.0, "{id} is {away} px from the middle");
+    }
+}
+
+/// The switch of a datapack keeps the focus after using it: Tab goes on from there.
+fn a_datapack_switch_keeps_the_focus() {
+    use comun::teclado;
+    let a = app();
+    worlds_loaded(&a);
+    let mut packs = fixtures::worlds::sample_datapacks();
+    let on_first = |f: &teclado::Foco| f.rol == "Switch" && f.etiqueta.contains(&packs[0].name);
+    let before = teclado::tab_hasta(&a.ui, 80, on_first).expect("Tab reaches the switch");
+    a.rec.take();
+    teclado::espacio(&a.ui);
+    let world = "Mundo de verano";
+    let name = packs[0].name.clone();
+    assert_eq!(
+        a.rec.take(),
+        [format!("set-datapack {ID} {world} {name} false")]
+    );
+    a.worlds.datapack_done(ID, world, Ok(()));
+    packs[0].enabled = false;
+    a.worlds.datapacks_listed(ID, world, Ok(packs));
+    settle();
+    let state = a.ui.global::<WorldsState>().get_datapacks();
+    assert!(!state.row_data(0).unwrap().enabled);
+    let after = teclado::focused(&a.ui);
+    assert_eq!(after, Some(before), "the focus is lost");
+}
+
+/// A double click on a thumbnail opens that picture: the second one does not press the arrow of
+/// the viewer that appears under the pointer.
+fn a_double_click_on_a_thumbnail_opens_that_picture() {
+    let a = viewer();
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    settle();
+    let next = edges(&by_id(&a.ui, "viewer-next")[0]);
+    teclado::esc(&a.ui);
+    let (i, point) = by_id(&a.ui, "shot")
+        .iter()
+        .map(edges)
+        .enumerate()
+        .find_map(|(i, s)| shared_point(s, next).map(|p| (i, p)))
+        .expect("a thumbnail under the arrow");
+    double_click_at(&a.ui, point);
+    let st = a.ui.global::<ScreenshotsState>();
+    assert!(st.get_viewer_open());
+    assert_eq!(st.get_viewer_index(), i as i32, "another picture");
+}
+
 #[test]
 fn mundos_y_capturas() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -633,4 +755,9 @@ fn mundos_y_capturas() {
     a_damaged_level_dat_is_not_a_disk_error();
     mundos_con_el_juego_abierto_y_estados();
     capturas_rejilla_y_visor();
+    the_viewer_keeps_the_keyboard_after_tab();
+    tab_stays_in_the_viewer();
+    the_viewer_shows_the_picture_large();
+    a_datapack_switch_keeps_the_focus();
+    a_double_click_on_a_thumbnail_opens_that_picture();
 }

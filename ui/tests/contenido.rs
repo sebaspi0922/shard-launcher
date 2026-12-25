@@ -1163,6 +1163,15 @@ fn los_controles_dicen_lo_que_se_busca() {
         .releases_loaded(vec!["1.21.4".into(), "1.8.9".into()]);
     open_content(&a);
     let value = |id: &str| by_id(&a.ui, id)[0].accessible_value().unwrap().to_string();
+    // To a screen reader too: the name of the control and the text of the option, not its id.
+    assert_eq!(
+        labels(&a.ui, "filter"),
+        ["Versión", "Loader", "Ordenar por"]
+    );
+    assert_eq!(
+        by_id(&a.ui, "filter")[2].accessible_value().unwrap(),
+        "Relevancia"
+    );
     click(&by_id(&a.ui, "filter")[0]);
     elegir(&a, "1.8.9");
     assert_eq!(value("filter"), "1.8.9");
@@ -1188,6 +1197,8 @@ fn los_controles_dicen_lo_que_se_busca() {
             .worlds_loaded(id, vec![("Mundo".into(), "Mundo nuevo".into())]);
     }
     settle();
+    assert_eq!(labels(&a.ui, "sheet-select"), ["Instalar en"]);
+    assert_eq!(labels(&a.ui, "world-select"), ["Mundo"]);
     click(&by_id(&a.ui, "world-select")[0]);
     elegir(&a, "Mundo nuevo");
     assert_eq!(value("world-select"), "Mundo");
@@ -2010,6 +2021,11 @@ fn servidores_dialogo() {
     assert_eq!(a.ui.global::<ServersState>().get_dialog_error(), "");
     a.ui.global::<ServersState>()
         .invoke_dialog_account_changed("a2".into());
+    settle();
+    let account = by_id(&a.ui, "select")[1].accessible_value().unwrap();
+    let accounts = fixtures::sample_accounts();
+    let chosen = accounts.iter().find(|a| a.id == "a2").unwrap();
+    assert_eq!(account, chosen.name.as_str(), "not the id of the account");
     a.ui.window()
         .dispatch_event(WindowEvent::KeyPressed { text: "\n".into() });
     a.ui.window()
@@ -2443,6 +2459,191 @@ fn a_failure_does_not_lose_a_good_notice_that_waits() {
     assert!(half_seconds_shown(&a, "Iris") >= 4);
 }
 
+/// Twelve servers in a window of 1280 × 720, with the list at its end.
+fn many_servers() -> App {
+    let a = app("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    let mut list = Vec::new();
+    for i in 0..12 {
+        let mut s = fixtures::sample_servers()[0].clone();
+        s.id = format!("m{i}");
+        s.name = format!("Servidor {i}");
+        list.push(s);
+    }
+    a.ctl.set_servers(list);
+    a.ui.set_route(Route::Servers);
+    settle();
+    a.rec.take();
+    comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], -5000.0);
+    a
+}
+
+/// The last server is where the list ends: its menu has no room below, and it is still whole.
+fn the_menu_of_the_last_server_is_inside_the_window() {
+    let a = many_servers();
+    let last = by_id(&a.ui, "server-more").pop().unwrap();
+    comun::assert_in_window(&a.ui, &last, "the button of the last server");
+    click(&last);
+    assert_eq!(a.ui.global::<ServersState>().get_menu(), "m11");
+    comun::assert_in_window(
+        &a.ui,
+        &by_id(&a.ui, "server-menu")[0],
+        "the menu of the last server",
+    );
+    click(&by_id(&a.ui, "menu-remove")[0]);
+    assert_eq!(a.ui.global::<ServersState>().get_confirm_id(), "m11");
+}
+
+/// With more instances than fit, the import menu stays in the window and its wheel reaches the
+/// last one.
+fn the_import_menu_with_many_instances_is_inside_the_window() {
+    let a = app("es");
+    let list = (0..30).map(|i| {
+        let mut r = fixtures::sample_instances()[0].clone();
+        r.id = format!("i{i}");
+        r.name = format!("Instancia {i}");
+        r
+    });
+    a.ctl.set_instances(list.collect());
+    open_servers(&a);
+    click(&by_id(&a.ui, "import")[0]);
+    let menu = by_id(&a.ui, "import-menu").remove(0);
+    comun::assert_in_window(&a.ui, &menu, "the import menu");
+    let items = a.ui.global::<ServersState>().get_import_items();
+    let last = items.row_data(items.row_count() - 1).unwrap();
+    comun::wheel(&a.ui, &menu, -5000.0);
+    let row = by_label(&a.ui, &last.label).pop().unwrap();
+    comun::assert_in_window(&a.ui, &row, "the last instance");
+    click(&row);
+    assert_eq!(a.rec.take(), [format!("import-servers {}", last.value)]);
+}
+
+/// With many instances the import menu opens over its button: a double click there does not
+/// choose the instance that appears under the pointer.
+fn a_double_click_on_import_chooses_nothing() {
+    let a = app("es");
+    let list = (0..30).map(|i| {
+        let mut r = fixtures::sample_instances()[0].clone();
+        r.id = format!("i{i}");
+        r
+    });
+    a.ctl.set_instances(list.collect());
+    open_servers(&a);
+    a.rec.take();
+    let e = comun::edges(&by_id(&a.ui, "import")[0]);
+    comun::double_click_at(&a.ui, ((e[0] + e[2]) / 2.0, (e[1] + e[3]) / 2.0));
+    let asked = a.rec.take();
+    assert!(asked.is_empty(), "the second click imports: {asked:?}");
+    assert_eq!(a.ui.global::<ServersState>().get_menu(), "import");
+}
+
+/// Without servers «Importar» is the last button on the right: its menu still fits.
+fn the_import_menu_without_servers_is_inside_the_window() {
+    for (w, h) in [(1280.0, 720.0), (960.0, 600.0)] {
+        let a = app("es");
+        a.ui.window().set_size(slint::LogicalSize::new(w, h));
+        a.ctl.set_servers(vec![]);
+        a.ui.set_route(Route::Servers);
+        settle();
+        click(&by_id(&a.ui, "import")[0]);
+        let menu = by_id(&a.ui, "import-menu").remove(0);
+        comun::assert_in_window(&a.ui, &menu, "the import menu");
+    }
+}
+
+/// A long instance name does not push the import menu out of the window.
+fn the_import_menu_with_a_long_name_is_inside_the_window() {
+    let a = app("es");
+    let mut list = fixtures::sample_instances();
+    list[0].name = "Un nombre de instancia que no cabe entero ".repeat(5);
+    a.ctl.set_instances(list);
+    open_servers(&a);
+    click(&by_id(&a.ui, "import")[0]);
+    let menu = by_id(&a.ui, "import-menu").remove(0);
+    comun::assert_in_window(&a.ui, &menu, "the import menu");
+}
+
+/// With more servers than fit, the handle moves the server at once: the list does not scroll in
+/// its place.
+fn a_quick_drag_moves_a_server_of_a_long_list() {
+    for n in [5, 12] {
+        let a = app("es");
+        a.ui.window()
+            .set_size(slint::LogicalSize::new(1280.0, 720.0));
+        let list = (0..n).map(|i| {
+            let mut s = fixtures::sample_servers()[0].clone();
+            s.id = format!("m{i}");
+            s
+        });
+        a.ctl.set_servers(list.collect());
+        a.ui.set_route(Route::Servers);
+        settle();
+        a.rec.take();
+        let p = by_id(&a.ui, "server")[0].absolute_position();
+        let from = (p.x + 20.0, p.y + 42.0);
+        comun::drag(&a.ui, from, (from.0, from.1 + 2.0 * 96.0));
+        assert_eq!(a.rec.take(), ["move-server m0 2"], "{n} servers");
+        assert_eq!(by_id(&a.ui, "server")[0].absolute_position(), p);
+    }
+}
+
+/// `n` projects of a search with 40 results, from `from` on.
+fn forty(from: usize, n: usize) -> Page {
+    let items = (from..from + n).map(|i| {
+        let mut p = fixtures::sample_projects()[0].clone();
+        p.id = format!("p{i}");
+        p.title = format!("Proyecto {i}");
+        p
+    });
+    Page {
+        items: items.collect(),
+        total: 40,
+    }
+}
+
+/// The card with the keyboard focus keeps it when more results arrive below.
+fn more_results_leave_the_focus_on_its_card() {
+    use comun::teclado;
+    let a = app("es");
+    a.ui.set_route(Route::Content);
+    a.ui.invoke_route_changed(Route::Content);
+    settle();
+    let g = a.content.search_state().generation();
+    a.content.page(g, Ok(forty(0, 20)));
+    settle();
+    a.rec.take();
+    teclado::tab_hasta(&a.ui, 60, |f| f.etiqueta == "Proyecto 3").expect("Tab reaches the card");
+    // The list is near its end: it asks for the next page.
+    a.ui.global::<ContentState>().invoke_scrolled(0.0);
+    let asked = searches(&a.rec);
+    assert_eq!(asked, [format!("search modrinth mod «» 20 g{g}")]);
+    let focus = || teclado::focused(&a.ui).map(|f| f.nombre());
+    assert_eq!(focus().as_deref(), Some("Proyecto 3"));
+    a.content.page(g, Ok(forty(20, 20)));
+    settle();
+    assert_eq!(a.ui.global::<ContentState>().get_items().row_count(), 40);
+    assert_eq!(focus().as_deref(), Some("Proyecto 3"), "the focus is lost");
+}
+
+/// A double click on ⋮ of the last server in view does not choose an entry of the menu that
+/// opens over the button.
+fn a_double_click_on_the_dots_of_the_last_server_chooses_nothing() {
+    let a = many_servers();
+    comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], 5000.0);
+    let e = by_id(&a.ui, "server-more")
+        .iter()
+        .map(comun::edges)
+        .rfind(|e| e[3] <= 720.0)
+        .unwrap();
+    comun::double_click_at(&a.ui, ((e[0] + e[2]) / 2.0, (e[1] + e[3]) / 2.0));
+    let st = a.ui.global::<ServersState>();
+    let removing = st.get_confirm_id();
+    assert_eq!(removing, "", "the second click asks to remove it");
+    assert!(!st.get_dialog_open(), "the second click edits it");
+    assert_eq!(a.ui.get_toast_message(), "", "the second click copies it");
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2502,4 +2703,12 @@ fn contenido_y_servidores() {
     a_new_try_that_ends_well_does_not_lose_a_waiting_notice();
     a_failure_does_not_lose_a_good_notice_that_waits();
     a_new_try_drops_the_waiting_notice_of_the_one_before();
+    the_menu_of_the_last_server_is_inside_the_window();
+    the_import_menu_with_many_instances_is_inside_the_window();
+    a_double_click_on_import_chooses_nothing();
+    the_import_menu_without_servers_is_inside_the_window();
+    the_import_menu_with_a_long_name_is_inside_the_window();
+    a_double_click_on_the_dots_of_the_last_server_chooses_nothing();
+    a_quick_drag_moves_a_server_of_a_long_list();
+    more_results_leave_the_focus_on_its_card();
 }

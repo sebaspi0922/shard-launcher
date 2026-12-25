@@ -1,3 +1,5 @@
+import { Tips } from "common.slint";
+
 // Keyboard scope of a modal layer (dialog, panel, sheet or menu): it takes
 // focus on open, Esc closes it (if dismissible) and Tab wraps around inside
 // without reaching what is behind the veil. It paints nothing.
@@ -38,6 +40,8 @@ export component ModalScope inherits FocusScope {
     key-pressed(e) => {
         if e.text == Key.Escape {
             if root.dismissible {
+                // An element that goes away under the pointer does not take its tooltip with it.
+                Tips.hide();
                 root.dismissed();
             }
             return accept;

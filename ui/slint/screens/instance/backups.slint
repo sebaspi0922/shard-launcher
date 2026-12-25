@@ -10,10 +10,11 @@ import { Palette, Theme, Type, TextStyle } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
 import { Fmt } from "../../fmt.slint";
 import { FocusRing } from "../../components/focus.slint";
+import { GroupItem } from "../../components/group.slint";
 import { ListCell } from "../../components/list.slint";
 import { Txt, Icon, Spinner, InterMetrics } from "../../components/base.slint";
 import { FilledButton, TextButton } from "../../components/buttons.slint";
-import { EmptyState, ErrorNote, FormDialog, DialogActions, ConfirmDialog } from "../../components/feedback.slint";
+import { EmptyState, ErrorNote, FormDialog, DialogActions, ConfirmDialog, DoubleClick } from "../../components/feedback.slint";
 import { Panel } from "../../components/panels.slint";
 import { MetaLine, TipArea } from "../../components/common.slint";
 import { MenuPanel, MenuEntry } from "../../components/menu.slint";
@@ -270,7 +271,7 @@ component BackupRow inherits ListCell {
                 enabled: !BackupsState.locked;
                 tooltip: BackupsState.locked ? @tr("closeGameFirst") : "";
                 accessible-id: "restore";
-                clicked => { BackupsState.open-restore(root.item); }
+                clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); BackupsState.open-restore(root.item); }
             }
             Rectangle { width: 4px; }
             more := RowIconButton {
@@ -279,6 +280,7 @@ component BackupRow inherits ListCell {
                 tooltip: @tr("instanceMore");
                 accessible-id: "dots";
                 clicked => {
+                    DoubleClick.hold(self.absolute-position, self.width, self.height);
                     // MenuAnchor con alignmentOffset (-140, 4).
                     BackupsState.menu-item = root.item;
                     BackupsState.menu-x = self.absolute-position.x - 140px;
@@ -457,6 +459,8 @@ export component BackupsTab inherits Rectangle {
             width: min(330px, max(280px, root.width * 0.34));
             // The page can be shorter than the panel, more so with a notice under it.
             if BackupsState.settings-ready: Flickable {
+                // Dragging moves the sliders, not the page.
+                mouse-drag-pan-enabled: false;
                 content-height: opts.preferred-height;
                 opts := AutoSettings {
                     x: 0;
@@ -552,24 +556,26 @@ component StageProgress inherits VerticalLayout {
 }
 
 // Una forma de restaurar (_ModeOption).
-component ModeOption inherits Rectangle {
-    in property <bool> selected;
+component ModeOption inherits GroupItem {
+    vertical: true;
+    total: 2;
+    available: root.enabled;
+    ring-radius: Theme.radius-card;
     in property <string> icon;
     in property <string> title;
     in property <string> body;
     in property <bool> enabled: true;
-    callback clicked;
     height: lay.preferred-height;
     border-radius: Theme.radius-card;
-    background: selected ? Palette.accent-fill(0.5) : Palette.surface1;
-    border-width: selected ? max(1.5px, Theme.hairline) : Theme.hairline;
-    border-color: !enabled ? Palette.border : selected ? Palette.accent.with-alpha(0.75) : Palette.border-strong;
+    background: root.selected ? Palette.accent-fill(0.5) : Palette.surface1;
+    border-width: root.selected ? max(1.5px, Theme.hairline) : Theme.hairline;
+    border-color: !enabled ? Palette.border : root.selected ? Palette.accent.with-alpha(0.75) : Palette.border-strong;
     accessible-role: radio-button;
     accessible-label: title;
     accessible-checkable: true;
-    accessible-checked: selected;
+    accessible-checked: root.selected;
     accessible-enabled: enabled;
-    accessible-action-default => { if enabled { clicked(); } }
+    accessible-action-default => { if enabled { root.clicked(); } }
     if ta.has-hover && root.enabled: Rectangle { border-radius: root.border-radius; background: Palette.text.with-alpha(0.04); }
     lay := HorizontalLayout {
         padding: 12px;
@@ -589,7 +595,7 @@ component ModeOption inherits Rectangle {
             y: (parent.height - self.height) / 2;
         }
     }
-    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.press(); } }
 }
 
 // «Nueva copia de seguridad» (_CreateBackupDialog).
@@ -652,11 +658,14 @@ component RestoreBackupDialog inherits FormDialog {
     dismissible: false;
     accessible-id: "restore-dialog";
     property <BackupItem> item: BackupsState.restore-item;
+    property <int> mode: -1;
     property <bool> worlds: BackupsState.restore-worlds;
     property <bool> busy: BackupsState.restore-step > 0;
     Lines { text: @tr("backupRestoreFrom", root.item.title, root.item.date); color: Palette.text; accessible-id: "txt-from"; }
     Rectangle { height: 16px; }
     ModeOption {
+        position: 0;
+        target <=> root.mode;
         selected: !root.worlds;
         icon: Icons.select-all;
         title: @tr("backupModeFull");
@@ -667,6 +676,8 @@ component RestoreBackupDialog inherits FormDialog {
     }
     Rectangle { height: 8px; }
     ModeOption {
+        position: 1;
+        target <=> root.mode;
         selected: root.worlds;
         icon: Icons.public;
         title: @tr("backupModeWorlds");
@@ -756,7 +767,7 @@ export component BackupsLayer inherits Rectangle {
         TouchArea { clicked => { BackupsState.menu-open = false; } }
         MenuPanel {
             x: BackupsState.menu-x;
-            y: BackupsState.menu-y;
+            y: min(BackupsState.menu-y, parent.height - self.height - 8px);
             accessible-id: "backup-menu";
             MenuEntry {
                 icon: Icons.label;
@@ -767,7 +778,7 @@ export component BackupsLayer inherits Rectangle {
                 icon: Icons.delete;
                 text: @tr("delete");
                 danger: true;
-                activated => { BackupsState.menu-open = false; BackupsState.delete-open = true; }
+                activated => { DoubleClick.hold(self.absolute-position, self.width, self.height); BackupsState.menu-open = false; BackupsState.delete-open = true; }
             }
         }
     }

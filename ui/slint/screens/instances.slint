@@ -9,7 +9,7 @@ import { Txt, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton, SegmentedIcons, PlayButton, LaunchState, LaunchPhase } from "../components/buttons.slint";
 import { StopState } from "../components/stop.slint";
 import { TextField } from "../components/inputs.slint";
-import { EmptyState, ErrorNote } from "../components/feedback.slint";
+import { EmptyState, ErrorNote, DoubleClick } from "../components/feedback.slint";
 import { TipArea, MetaLine } from "../components/common.slint";
 import { PillTabs, PillItem } from "../components/pills.slint";
 
@@ -138,7 +138,7 @@ component InstanceCard inherits ListCell {
         tip-y: inner.y + name.y;
         tip-height: line.y + line.height - name.y;
         mouse-cursor: pointer;
-        clicked => { root.press(); }
+        clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); root.press(); }
     }
     // The cover stays behind the ring without changing the Tab order.
     cover := Image {
@@ -224,7 +224,7 @@ component InstanceRow inherits ListCell {
         + ", " + @tr("instanceLastPlayed") + ": " + Fmt.relative(root.item.last-ago);
     accessible-action-default => { open(); }
     if root.divider && !root.hovered: Rectangle { x: 12px; y: 0; width: parent.width - 24px; height: Theme.hairline; background: Palette.border; }
-    ta := TipArea { tip: name.elided ? root.item.name : line.elided ? root.item.meta : ""; mouse-cursor: pointer; clicked => { root.press(); } }
+    ta := TipArea { tip: name.elided ? root.item.name : line.elided ? root.item.meta : ""; mouse-cursor: pointer; clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); root.press(); } }
     HorizontalLayout {
         padding-left: 16px;
         padding-right: 12px;
@@ -376,7 +376,7 @@ export component InstancesPage inherits Rectangle {
                 text: @tr("instancesNew");
                 icon: Icons.add;
                 accessible-id: "new";
-                clicked => { InstancesState.new-instance(); }
+                clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); InstancesState.new-instance(); }
             }
         }
     }
@@ -423,7 +423,7 @@ export component InstancesPage inherits Rectangle {
             action: @tr("instancesNew");
             action-icon: Icons.add;
             accessible-id: "empty";
-            act => { InstancesState.new-instance(); }
+            act => { DoubleClick.hold(self.absolute-position, self.width, self.height); InstancesState.new-instance(); }
         }
         if root.state == LoadState.ready && root.total > 0 && root.items.length == 0: EmptyState {
             x: root.pad;

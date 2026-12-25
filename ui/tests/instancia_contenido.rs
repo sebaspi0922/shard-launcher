@@ -411,7 +411,10 @@ fn activar_desactivar_con_vuelta_atras() {
     );
     let sw = &by_id(&a.ui, "content-switch")[0];
     assert_eq!(sw.accessible_checked(), Some(false));
+    // The switch is named like its mod, on or off: «Disable, on» would say the opposite.
+    assert_eq!(sw.accessible_label().unwrap(), row.name);
     click(sw);
+    assert_eq!(sw.accessible_label().unwrap(), row.name);
     let key = "mod/appleskin-fabric-mc1.21.4-3.0.6.jar";
     assert_eq!(a.rec.take(), [format!("content-enable {ID} {key} true")]);
     // Right away, without waiting for the core.

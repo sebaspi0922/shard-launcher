@@ -371,7 +371,7 @@ export component MemorySlider inherits VerticalLayout {
         padding-top: 12px;
         spacing: 8px;
         Icon { glyph: Icons.warning; size: 16px; color: Palette.warning; }
-        Txt { text: @tr("isMemoryWarning", Fmt.memory(root.total-mb)); style: Type.body-small; color: Palette.warning; horizontal-stretch: 1; }
+        Wrapped { text: @tr("isMemoryWarning", Fmt.memory(root.total-mb)); style: Type.body-small; color: Palette.warning; horizontal-stretch: 1; }
     }
 }
 

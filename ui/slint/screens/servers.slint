@@ -10,10 +10,10 @@ import { Icons } from "../icons.slint";
 import { Txt, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton } from "../components/buttons.slint";
 import { FieldLabel, LabeledField } from "../components/inputs.slint";
-import { EmptyState, ErrorNote, FormDialog, DialogActions, ConfirmDialog } from "../components/feedback.slint";
+import { EmptyState, ErrorNote, FormDialog, DialogActions, ConfirmDialog, DoubleClick } from "../components/feedback.slint";
 import { ModalScope } from "../components/modal.slint";
 import { TipArea } from "../components/common.slint";
-import { SelectButton, SelectOption } from "../components/select.slint";
+import { SelectButton, SelectMenu, SelectOption } from "../components/select.slint";
 import { InstanceIcon, InstanceItem } from "instances.slint";
 import { JoinState } from "join.slint";
 
@@ -355,7 +355,7 @@ component ServerCardView inherits ListCell {
                     icon-size: 19px;
                     tooltip: @tr("instanceMore");
                     accessible-id: "server-more";
-                    clicked => { root.more(self.absolute-position.x, self.absolute-position.y + self.height); }
+                    clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); root.more(self.absolute-position.x, self.absolute-position.y + self.height); }
                 }
             }
         }
@@ -417,6 +417,7 @@ export component ServersPage inherits Rectangle {
                 if ServersState.menu == "import" {
                     ServersState.menu = "";
                 } else {
+                    DoubleClick.hold(self.absolute-position, self.width, self.height);
                     ServersState.menu-x = self.absolute-position.x;
                     ServersState.menu-y = self.absolute-position.y + self.height - 2px;
                     ServersState.menu = "import";
@@ -459,6 +460,8 @@ export component ServersPage inherits Rectangle {
         }
         if !ServersState.loaded && ServersState.error == "": Spinner { accessible-id: "loading"; }
         if ServersState.items.length > 0: Flickable {
+            // Dragging moves a server, not the list.
+            mouse-drag-pan-enabled: false;
             content-height: ServersState.items.length * 96px + 32px;
             for it[i] in ServersState.items: card := ServerCardView {
                 total: ServersState.items.length;
@@ -488,15 +491,17 @@ export component ServersPage inherits Rectangle {
 }
 
 // A menu entry (MenuItemButton).
-component MenuRow inherits Rectangle {
+component MenuRow inherits ListCell {
     in property <string> icon;
     in property <string> text;
     in property <bool> danger;
     in property <InstanceItem> instance;
     in property <bool> has-instance;
     callback activated;
+    activate => { root.activated(); }
     height: 40px;
-    width: max(180px, lay.preferred-width);
+    min-width: 180px;
+    preferred-width: lay.preferred-width;
     background: ta.has-hover ? Palette.hover : transparent;
     accessible-role: AccessibleRole.button;
     accessible-label: text;
@@ -512,7 +517,7 @@ component MenuRow inherits Rectangle {
         if !root.has-instance: Icon { glyph: root.icon; size: 18px; color: root.danger ? Palette.danger : Palette.text-secondary; y: (parent.height - self.height) / 2; }
         Txt { text: root.text; style: Type.body-medium; color: root.danger ? Palette.danger : Palette.text; y: (parent.height - self.height) / 2; }
     }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.activated(); } }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
 }
 
 // Panel of an open menu.
@@ -526,14 +531,21 @@ component MenuPanel inherits Rectangle {
     drop-shadow-offset-y: 6px;
     clip: true;
     accessible-role: list;
-    width: col.preferred-width + 2 * Theme.hairline;
-    height: col.preferred-height + 2 * Theme.hairline;
-    col := VerticalLayout {
+    // The tallest it can be: with more entries than fit, they scroll.
+    in property <length> limit: 100000px;
+    width: min(480px, col.preferred-width + 2 * Theme.hairline);
+    height: min(root.limit, col.preferred-height + 2 * Theme.hairline);
+    Flickable {
         x: Theme.hairline;
         y: Theme.hairline;
-        padding-top: 4px;
-        padding-bottom: 4px;
-        @children
+        width: parent.width - 2 * Theme.hairline;
+        height: parent.height - 2 * Theme.hairline;
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            padding-top: 4px;
+            padding-bottom: 4px;
+            @children
+        }
     }
 }
 
@@ -576,6 +588,7 @@ component ServerDialog inherits Rectangle {
         SelectButton {
             options: ServersState.dialog-instance-options;
             value: ServersState.dialog-instance;
+            value-name: SelectMenu.label-of(self.options, self.value);
             enabled: !ServersState.dialog-busy;
             menu-min-width: 432px;
             accessible-label: @tr("serverInstance");
@@ -588,6 +601,7 @@ component ServerDialog inherits Rectangle {
         SelectButton {
             options: ServersState.dialog-account-options;
             value: ServersState.dialog-account;
+            value-name: SelectMenu.label-of(self.options, self.value);
             enabled: !ServersState.dialog-busy;
             menu-min-width: 432px;
             accessible-label: @tr("serverAccount");
@@ -618,14 +632,19 @@ component ServerDialog inherits Rectangle {
 
 // What goes above the whole window: menus, confirmation and dialog.
 export component ServersLayer inherits Rectangle {
+    property <int> destination: -1;
     if ServersState.menu != "": ModalScope {
         dismissed => { ServersState.menu = ""; }
         TouchArea { clicked => { ServersState.menu = ""; } }
         if ServersState.menu == "import": MenuPanel {
-            x: ServersState.menu-x;
-            y: ServersState.menu-y + 6px;
+            x: max(8px, min(ServersState.menu-x, parent.width - self.width - 8px));
+            y: max(8px, min(ServersState.menu-y + 6px, parent.height - self.height - 8px));
+            limit: parent.height - 16px;
             accessible-id: "import-menu";
-            for m in ServersState.import-items: MenuRow {
+            for m[i] in ServersState.import-items: MenuRow {
+                index: i;
+                total: ServersState.import-items.length;
+                destination <=> root.destination;
                 text: m.label;
                 instance: m.instance;
                 has-instance: true;
@@ -637,9 +656,12 @@ export component ServersLayer inherits Rectangle {
         }
         if ServersState.menu != "import": MenuPanel {
             x: ServersState.menu-x;
-            y: ServersState.menu-y;
+            y: min(ServersState.menu-y, parent.height - self.height - 8px);
             accessible-id: "server-menu";
             MenuRow {
+                index: 0;
+                total: 3;
+                destination <=> root.destination;
                 icon: Icons.edit;
                 text: @tr("serverEdit");
                 accessible-id: "menu-edit";
@@ -649,6 +671,9 @@ export component ServersLayer inherits Rectangle {
                 }
             }
             MenuRow {
+                index: 1;
+                total: 3;
+                destination <=> root.destination;
                 icon: Icons.content-copy;
                 text: @tr("serverCopyAddress");
                 accessible-id: "menu-copy";
@@ -658,11 +683,15 @@ export component ServersLayer inherits Rectangle {
                 }
             }
             MenuRow {
+                index: 2;
+                total: 3;
+                destination <=> root.destination;
                 icon: Icons.delete;
                 text: @tr("remove");
                 danger: true;
                 accessible-id: "menu-remove";
                 activated => {
+                    DoubleClick.hold(self.absolute-position, self.width, self.height);
                     ServersState.confirm-id = ServersState.menu;
                     ServersState.confirm-name = ServersState.menu-name;
                     ServersState.menu = "";

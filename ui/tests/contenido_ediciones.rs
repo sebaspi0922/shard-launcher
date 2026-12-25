@@ -991,6 +991,82 @@ fn contenido_horizon(a: &App, out: &Path, lang: &str) {
     a.rec.take();
 }
 
+/// With more worlds than fit, the worlds menu of a pack stays in the window and reaches all: the
+/// first one as it opens and the last one with the wheel. It opens over its button, and a double
+/// click there does not choose a world.
+fn the_worlds_menu_with_many_worlds_is_inside_the_window() {
+    let a = montar("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    a.detail.open(BEDROCK, Some(InstanceTab::Content));
+    settle();
+    let mut items = fixtures::sample_bedrock_content();
+    let world = items.iter().find(|i| i.kind == "world").unwrap().clone();
+    items.retain(|i| i.kind != "world");
+    for i in 0..20 {
+        let mut w = world.clone();
+        w.file = format!("minecraftWorlds/w{i:02}");
+        w.name = format!("Mundo {i:02}");
+        items.push(w);
+    }
+    a.bedrock.listed_now(BEDROCK, Ok(Listing::Items(items)));
+    settle();
+    let st = a.ui.global::<BedrockContentState>();
+    let worlds: Vec<_> = st.get_menu_worlds().iter().collect();
+    assert!(worlds.is_empty());
+    for first in [true, false] {
+        a.rec.take();
+        click(&by_id(&a.ui, "bedrock-worlds-menu")[0]);
+        let menu = by_id(&a.ui, "bedrock-menu").remove(0);
+        comun::assert_in_window(&a.ui, &menu, "the worlds menu");
+        let worlds: Vec<_> = st.get_menu_worlds().iter().collect();
+        assert_eq!(worlds.len(), 20);
+        let world = if first {
+            &worlds[0]
+        } else {
+            comun::wheel(&a.ui, &menu, -5000.0);
+            &worlds[19]
+        };
+        let row = menu
+            .query_descendants()
+            .match_accessible_label(&world.name)
+            .find_first()
+            .unwrap_or_else(|| panic!("«{}» is not in view", world.name));
+        comun::assert_in_window(&a.ui, &row, &world.name);
+        click(&row);
+        let asked = a.rec.take();
+        assert!(
+            asked.len() == 1 && asked[0].contains(world.id.as_str()),
+            "{asked:?}"
+        );
+    }
+    let e = comun::edges(&by_id(&a.ui, "bedrock-worlds-menu")[0]);
+    comun::double_click_at(&a.ui, ((e[0] + e[2]) / 2.0, (e[1] + e[3]) / 2.0));
+    let asked = a.rec.take();
+    assert!(asked.is_empty(), "the second click chooses: {asked:?}");
+    assert_ne!(st.get_menu_file(), "", "the menu stays open");
+    teclado::esc(&a.ui);
+    settle();
+    // With the arrows, the entry that takes the focus comes into view.
+    click(&by_id(&a.ui, "bedrock-worlds-menu")[0]);
+    teclado::tab(&a.ui);
+    for _ in 0..19 {
+        teclado::abajo(&a.ui, &[]);
+    }
+    settle();
+    let last = teclado::focused(&a.ui).unwrap();
+    assert_eq!(last.etiqueta, "Mundo 19");
+    let menu = by_id(&a.ui, "bedrock-menu").remove(0);
+    let bottom = menu.absolute_position().y + menu.size().height;
+    let row = menu
+        .query_descendants()
+        .match_accessible_label("Mundo 19")
+        .find_first()
+        .expect("the focused world is in view");
+    assert!(row.absolute_position().y + row.size().height <= bottom);
+    a.ui.hide().unwrap();
+}
+
 #[test]
 fn contenido_por_edicion() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -1029,4 +1105,5 @@ fn contenido_por_edicion() {
         "{b:?}"
     );
     a.ui.hide().unwrap();
+    the_worlds_menu_with_many_worlds_is_inside_the_window();
 }

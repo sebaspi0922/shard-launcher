@@ -295,7 +295,7 @@ fn ajustes_cargados() {
             "Elegir imagen…",
             "Modo rendimiento",
             "Memoria por defecto",
-            "-XX:+UseG1GC",
+            "Argumentos de JVM por defecto",
             "Volver a buscar",
             "Java 8",
             "Java 17",
@@ -385,7 +385,7 @@ fn indice_de_ajustes() {
     assert_eq!(nombre_foco(&b.ui), "Volver a buscar");
     assert_eq!(anillos(&b.ui), 1);
     teclado::shift_tab(&b.ui);
-    assert_eq!(nombre_foco(&b.ui), "-XX:+UseG1GC");
+    assert_eq!(nombre_foco(&b.ui), "Argumentos de JVM por defecto");
 
     let c = nuevo();
     bajar_a(&c, "Descargas");
@@ -1053,12 +1053,13 @@ fn ajustes_interruptor() {
         assert_eq!(anillos(&a.ui), 1, "anillo tras Tab en {esperado}");
     }
     // A click does not take the focus away from a text field.
-    tab_hasta(&a.ui, 10, |f| f.nombre() == "-XX:+UseG1GC").expect("Tab llega al campo");
+    tab_hasta(&a.ui, 10, |f| f.nombre() == "Argumentos de JVM por defecto")
+        .expect("Tab llega al campo");
     switches[1].mock_single_click(PointerEventButton::Left);
     settle();
     assert_eq!(
         nombre_foco(&a.ui),
-        "-XX:+UseG1GC",
+        "Argumentos de JVM por defecto",
         "el campo conserva el foco"
     );
 }
@@ -1124,6 +1125,94 @@ fn desplegable_con_teclado() {
         opciones[0],
         "Inicio va a la primera"
     );
+}
+
+/// What a screen reader says has the focus, as `focus_node` of Slint's AccessKit adapter finds it.
+fn said(ui: &MainWindow) -> String {
+    use i_slint_core::accessibility::{
+        AccessibleStringProperty, accessible_descendents, accessible_focus_delegate_position,
+        nearest_accessible_item,
+    };
+    let item = WindowInner::from_pub(ui.window()).focus_item.borrow();
+    let parent = nearest_accessible_item(item.upgrade().expect("something has the focus"));
+    let item = accessible_focus_delegate_position(&parent)
+        .and_then(|i| accessible_descendents(&parent).nth(i))
+        .unwrap_or(parent);
+    item.accessible_string_property(AccessibleStringProperty::Label)
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// A screen reader says each option of a dropdown list while the arrows go through them.
+fn the_highlighted_option_is_said() {
+    let a = app(Route::Servers);
+    a.servers.open_dialog(None);
+    settle();
+    let button = tab_hasta(&a.ui, 20, |f| f.id == "select").expect("Tab reaches the instance");
+    assert_eq!(button.etiqueta, "Instancia con la que entrar");
+    let instance = || by_id(&a.ui, "select")[0].accessible_value().unwrap();
+    teclado::enter(&a.ui);
+    let options: Vec<String> = by_id(&a.ui, "select-option")
+        .iter()
+        .map(|o| o.accessible_label().unwrap().to_string())
+        .collect();
+    let first = said(&a.ui);
+    assert_eq!(first, instance().as_str(), "it starts at the chosen one");
+    let at = options.iter().position(|o| *o == first).unwrap();
+    teclado::abajo(&a.ui, &[]);
+    assert_eq!(said(&a.ui), options[at + 1]);
+    teclado::pulsar(&a.ui, &[], slint::platform::Key::End);
+    assert_eq!(said(&a.ui), *options.last().unwrap());
+    teclado::enter(&a.ui);
+    assert_eq!(
+        instance().as_str(),
+        options.last().unwrap(),
+        "Enter picks it"
+    );
+}
+
+/// Slint only gives the state of an element to a screen reader if the element also says that it
+/// can have it.
+fn the_state_of_each_control_is_said() {
+    let check = |a: &App, place: &str, id: &str| {
+        settle();
+        let states: Vec<_> = by_id(&a.ui, id)
+            .iter()
+            .map(|e| {
+                let selected = e
+                    .accessible_item_selected()
+                    .filter(|_| e.accessible_item_selectable() == Some(true));
+                let checked = e
+                    .accessible_checked()
+                    .filter(|_| e.accessible_checkable() == Some(true));
+                selected.or(checked)
+            })
+            .collect();
+        let on = states.iter().filter(|s| **s == Some(true)).count();
+        assert_eq!(on, 1, "{place}: {states:?}");
+        states
+    };
+    let a = app(Route::Instances);
+    let id = "survival-amigos";
+    let worlds = shard_ui::worlds::Worlds::new(
+        &a.ui,
+        &a.detail,
+        Box::new(a.rec.clone()),
+        Box::new(|| fixtures::NOW),
+    );
+    a.detail.open(id, Some(InstanceTab::Worlds));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    worlds.listed(id, Ok(fixtures::worlds::sample_worlds()));
+    assert!(!check(&a, "tabs", "tab").contains(&None));
+    let states = check(&a, "worlds", "world");
+    assert!(states.len() > 1 && !states.contains(&None), "{states:?}");
+    // «Seguir al final» goes on and off; copying and clearing do not.
+    a.detail.select_tab(InstanceTab::Logs);
+    assert_eq!(check(&a, "logs", "tool"), [Some(true), None, None]);
+    a.ui.global::<AccountsState>().set_panel_open(true);
+    let states = check(&a, "accounts", "account");
+    assert!(states.len() > 1 && !states.contains(&None), "{states:?}");
 }
 
 /// Detail ⋮ menu: Tab enters the first entry, ↓/↑ go through the entries with a ring (not
@@ -1817,6 +1906,19 @@ fn contenido_bedrock_con_teclado() {
     teclado::enter(&a.ui);
     settle();
     assert_ne!(st.get_menu_file(), "", "Intro abre el menú de mundos");
+    // Each world says whether the pack is active in it: pressing one changes that.
+    let worlds = st.get_menu_worlds();
+    assert!(worlds.iter().any(|w| w.active) && worlds.iter().any(|w| !w.active));
+    for w in worlds.iter() {
+        let entry = by_id(&a.ui, "bedrock-menu")[0]
+            .query_descendants()
+            .match_accessible_role(AccessibleRole::Button)
+            .match_accessible_label(&w.name)
+            .find_first()
+            .expect("entry of the world");
+        assert_eq!(entry.accessible_checkable(), Some(true), "{}", w.name);
+        assert_eq!(entry.accessible_checked(), Some(w.active), "{}", w.name);
+    }
     teclado::tab(&a.ui);
     assert_eq!(nombre_foco(&a.ui), "Isla con amigos");
     teclado::abajo(&a.ui, &[]);
@@ -2133,6 +2235,295 @@ fn cuentas_con_teclado() {
     );
 }
 
+/// «Nueva instancia» with a menu of loader versions that was opened with the mouse and closed
+/// with a click on an option, or outside it.
+fn create_dialog_after_a_menu_with_the_mouse(pick: bool) -> App {
+    use shard_ui::fixtures::versions::{sample_loader_versions, sample_versions};
+
+    let a = app(Route::Instances);
+    a.create.open();
+    a.create.versions_loaded(false, Ok(sample_versions(false)));
+    settle();
+    a.ui.global::<CreateInstanceState>()
+        .invoke_select_loader("fabric".into());
+    a.create
+        .loader_versions_loaded("fabric", "1.21.5", Ok(sample_loader_versions()));
+    settle();
+    click(&by_id(&a.ui, "loader-version")[0]);
+    let menu = a.ui.global::<SelectMenu>();
+    assert!(menu.get_open());
+    if pick {
+        click(&by_id(&a.ui, "select-option")[1]);
+        assert_eq!(
+            a.ui.global::<CreateInstanceState>().get_picker().lv_value,
+            menu.get_options().row_data(1).unwrap().value
+        );
+    } else {
+        let position = slint::LogicalPosition::new(4.0, 400.0);
+        let button = PointerEventButton::Left;
+        for event in [
+            slint::platform::WindowEvent::PointerPressed { position, button },
+            slint::platform::WindowEvent::PointerReleased { position, button },
+        ] {
+            a.ui.window().dispatch_event(event);
+        }
+        settle();
+    }
+    assert!(!menu.get_open());
+    assert!(a.ui.global::<CreateInstanceState>().get_open());
+    a
+}
+
+/// A menu used with the mouse gives the keyboard back to its dialog: Esc closes it.
+fn esc_closes_the_dialog_after_a_menu_with_the_mouse() {
+    for pick in [true, false] {
+        let a = create_dialog_after_a_menu_with_the_mouse(pick);
+        teclado::esc(&a.ui);
+        assert!(
+            !a.ui.global::<CreateInstanceState>().get_open(),
+            "Esc does not close the dialog after a menu closed with the mouse (pick: {pick})"
+        );
+    }
+}
+
+/// And Tab stays in the dialog.
+fn tab_stays_in_the_dialog_after_a_menu_with_the_mouse() {
+    for pick in [true, false] {
+        let a = create_dialog_after_a_menu_with_the_mouse(pick);
+        let stops = teclado::recorrer_con_tab(&a.ui, 30);
+        assert!(
+            !stops.iter().any(|p| p == BUSCADOR || p == "Minimizar"),
+            "Tab leaves the dialog after a menu closed with the mouse (pick: {pick}): {stops:?}"
+        );
+    }
+}
+
+/// The menu of the detail fits also with the long version of a loader.
+fn the_menu_with_a_long_loader_version_is_inside_the_window() {
+    let a = app(Route::Instances);
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(960.0, 600.0));
+    let id = "survival-amigos";
+    a.detail.open(id, Some(InstanceTab::Settings));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    a.detail.loader_checked(id, "26.1.0.0-alpha.15+snapshot-11");
+    settle();
+    click(&by_id(&a.ui, "more")[0]);
+    let menu = by_id(&a.ui, "menu").remove(0);
+    comun::assert_in_window(&a.ui, &menu, "the menu of the detail");
+}
+
+/// The arrows follow the order on screen also with «Actualizar loader» in the menu.
+fn menu_arrows_with_a_newer_loader() {
+    let a = app(Route::Instances);
+    let id = "survival-amigos";
+    a.detail.open(id, Some(InstanceTab::Settings));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    a.detail.loader_checked(id, "0.17.0");
+    settle();
+    a.ui.global::<InstanceState>().set_menu_open(true);
+    settle();
+    let entries: Vec<(f32, String)> = by_id(&a.ui, "menu")[0]
+        .query_descendants()
+        .match_accessible_role(AccessibleRole::Button)
+        .find_all()
+        .iter()
+        .map(|e| {
+            (
+                e.absolute_position().y,
+                e.accessible_label().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(entries.len(), 5, "{entries:?}");
+    assert!(entries.is_sorted_by(|a, b| a.0 < b.0), "{entries:?}");
+    teclado::tab(&a.ui);
+    let mut seen = vec![nombre_foco(&a.ui)];
+    for _ in 1..entries.len() {
+        teclado::abajo(&a.ui, &[]);
+        seen.push(nombre_foco(&a.ui));
+    }
+    let on_screen: Vec<String> = entries.into_iter().map(|e| e.1).collect();
+    assert_eq!(seen, on_screen, "the arrows against the order on screen");
+}
+
+/// «¿Cerrar Shard?» goes above the dialog of the CurseForge key too: its button takes the click,
+/// and when it is cancelled the keyboard goes back to the key.
+fn the_close_question_is_above_the_curseforge_key() {
+    let a = app(Route::Settings);
+    let chosen = Rc::new(std::cell::Cell::new(false));
+    let c = chosen.clone();
+    a.ui.on_close_chosen(move |quit, _| c.set(quit));
+    let key_open = || a.ui.global::<CurseforgeKey>().get_dialog_open();
+    a.keys.open_dialog();
+    settle();
+    a.ui.set_close_dialog_open(true);
+    settle();
+    let quit = comun::by_label(&a.ui, "Salir");
+    click(&quit);
+    assert!(chosen.get(), "the click on «Salir» does not reach it");
+    assert!(key_open());
+
+    a.ui.set_close_dialog_open(true);
+    settle();
+    teclado::esc(&a.ui);
+    assert!(!a.ui.get_close_dialog_open() && key_open());
+    teclado::esc(&a.ui);
+    assert!(!key_open(), "the keyboard does not go back to the key");
+}
+
+/// «Nueva instancia» with the versions loaded.
+fn new_instance_form() -> App {
+    let a = app(Route::Instances);
+    a.create.open();
+    a.create
+        .versions_loaded(false, Ok(fixtures::versions::sample_versions(false)));
+    settle();
+    a
+}
+
+/// The Minecraft version is chosen with Tab, the arrows and Enter.
+fn version_list_with_keyboard() {
+    let a = new_instance_form();
+    let picker = || a.ui.global::<CreateInstanceState>().get_picker();
+    assert_eq!(picker().selected, "1.21.5");
+    tab_hasta(&a.ui, 20, |f| f.id == "version").expect("Tab reaches the versions");
+    assert_eq!(anillos(&a.ui), 1);
+    // Each arrow chooses, like the loaders, and the row keeps the focus for the next one.
+    for i in [1, 2] {
+        teclado::abajo(&a.ui, &[]);
+        assert_eq!(picker().selected, picker().rows.row_data(i).unwrap().id);
+        let focus = teclado::focused(&a.ui).map(|f| f.etiqueta);
+        assert_eq!(focus.as_deref(), Some(picker().selected.as_str()));
+        assert_eq!(anillos(&a.ui), 1);
+    }
+}
+
+/// The version found with the search can be chosen although the chosen one is not in the list.
+fn searched_version_with_keyboard() {
+    let a = new_instance_form();
+    let st = a.ui.global::<CreateInstanceState>();
+    tab_hasta(&a.ui, 10, |f| f.id == "field-2").expect("Tab reaches the search");
+    for c in "1.20.1".chars() {
+        teclado::pulsar_texto(&a.ui, &[], &c.to_string());
+    }
+    assert_eq!(st.get_picker().rows.row_count(), 1);
+    tab_hasta(&a.ui, 20, |f| f.id == "version").expect("Tab reaches the version found");
+    teclado::enter(&a.ui);
+    assert_eq!(st.get_picker().selected, "1.20.1");
+}
+
+/// «Snapshots» is a Tab stop and Space changes it.
+fn snapshots_switch_with_keyboard() {
+    let a = new_instance_form();
+    tab_hasta(&a.ui, 20, |f| f.etiqueta == "Snapshots").expect("Tab reaches «Snapshots»");
+    teclado::espacio(&a.ui);
+    let picker = a.ui.global::<CreateInstanceState>().get_picker();
+    assert!(picker.snapshots, "Space turns it on");
+}
+
+/// «Cambiar versión»: Tab reaches «Hacer una copia antes» and Space clears it.
+fn backup_before_change_with_keyboard() {
+    let a = app(Route::Instances);
+    let id = "survival-amigos";
+    a.detail.open(id, Some(InstanceTab::Settings));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    a.change
+        .open(Current::from_detail(&a.detail.detail().unwrap()));
+    settle();
+    let st = a.ui.global::<ChangeVersionState>();
+    assert!(st.get_backup());
+    tab_hasta(&a.ui, 20, |f| f.etiqueta == "Hacer una copia antes")
+        .expect("Tab reaches the backup checkbox");
+    teclado::espacio(&a.ui);
+    assert!(!st.get_backup());
+}
+
+/// The menu of a server opens with Enter, and its entries work like the ones of an instance.
+fn server_menu_with_keyboard() {
+    let a = app(Route::Servers);
+    a.ctl.set_servers(fixtures::sample_servers());
+    settle();
+    let st = a.ui.global::<ServersState>();
+    tab_hasta(&a.ui, 40, |f| f.id == "server").expect("Tab reaches a server");
+    teclado::enter(&a.ui);
+    let server = st.get_menu();
+    assert_ne!(server, "", "Enter opens the menu");
+    tab_hasta(&a.ui, 6, |f| f.id == "menu-edit").expect("Tab reaches the first entry");
+    for id in ["menu-copy", "menu-remove"] {
+        teclado::abajo(&a.ui, &[]);
+        assert_eq!(teclado::focused(&a.ui).unwrap().id, id);
+        assert_eq!(anillos(&a.ui), 1);
+    }
+    teclado::enter(&a.ui);
+    assert_eq!(st.get_menu(), "");
+    assert_eq!(st.get_confirm_id(), server);
+}
+
+/// The menu of «Importar» in Servidores: the keyboard reaches its instances.
+fn server_import_menu_with_keyboard() {
+    let a = app(Route::Servers);
+    a.ctl.set_servers(fixtures::sample_servers());
+    settle();
+    let st = a.ui.global::<ServersState>();
+    tab_hasta(&a.ui, 40, |f| f.id == "import").expect("Tab reaches «Importar»");
+    teclado::enter(&a.ui);
+    assert_eq!(st.get_menu(), "import");
+    let name = st.get_import_items().row_data(0).unwrap().label;
+    tab_hasta(&a.ui, 6, |f| f.etiqueta == name.as_str()).expect("Tab reaches the first instance");
+    a.rec.take();
+    teclado::enter(&a.ui);
+    assert_eq!(st.get_menu(), "");
+    assert_eq!(a.rec.take().len(), 1, "it asks for that import");
+}
+
+/// Capturas: Tab enters the grid and Enter opens the viewer.
+fn screenshots_with_keyboard() {
+    use shard_ui::ScreenshotsState;
+    use shard_ui::screenshots::Screenshots;
+
+    let a = app(Route::Instances);
+    let id = "survival-amigos";
+    let shots = Screenshots::new(
+        &a.ui,
+        &a.detail,
+        Box::new(a.rec.clone()),
+        Box::new(|_| fixtures::screenshots::UTC_OFFSET),
+    );
+    a.detail.open(id, Some(InstanceTab::Screenshots));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    shots.listed(id, Ok(fixtures::screenshots::sample_screenshots()));
+    settle();
+    assert!(!by_id(&a.ui, "shot").is_empty());
+    tab_hasta(&a.ui, 40, |f| f.id == "shot").expect("Tab reaches a screenshot");
+    teclado::derecha(&a.ui, &[]);
+    let second = a.ui.global::<ScreenshotsState>().get_items().row_data(1);
+    assert_eq!(
+        teclado::focused(&a.ui).unwrap().etiqueta,
+        second.unwrap().file.as_str()
+    );
+    teclado::enter(&a.ui);
+    let st = a.ui.global::<ScreenshotsState>();
+    assert!(st.get_viewer_open());
+    assert_eq!(st.get_viewer_index(), 1);
+}
+
+/// The name that «Nueva instancia» suggests is replaced by what is typed.
+fn typed_name_replaces_the_suggested_one() {
+    let a = new_instance_form();
+    let st = a.ui.global::<CreateInstanceState>();
+    assert_eq!(st.get_name(), "Minecraft 1.21.5");
+    assert_eq!(nombre_foco(&a.ui), "Nombre");
+    for c in "Bosque".chars() {
+        teclado::pulsar_texto(&a.ui, &[], &c.to_string());
+    }
+    assert_eq!(st.get_name(), "Bosque");
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2163,17 +2554,32 @@ fn recorridos_con_tab() {
     ajustes_interruptor();
     deshabilitado_con_foco();
     desplegable_con_teclado();
+    the_highlighted_option_is_said();
+    the_state_of_each_control_is_said();
     menu_con_flechas();
     foco_tras_cerrar_dialogo();
     esc_cierra_dialogos_y_menus();
     confirmaciones_encima_de_otra_capa();
     crear_instancia_foco_dentro();
     crear_instancia_con_teclado();
+    version_list_with_keyboard();
+    searched_version_with_keyboard();
+    snapshots_switch_with_keyboard();
+    backup_before_change_with_keyboard();
+    server_menu_with_keyboard();
+    server_import_menu_with_keyboard();
+    screenshots_with_keyboard();
+    typed_name_replaces_the_suggested_one();
     ajustes_de_instancia_con_teclado();
     intro_confirma();
     tarjetas_y_filas();
     papelera_conserva_el_foco();
     cuentas_con_teclado();
     contenido_bedrock_con_teclado();
+    esc_closes_the_dialog_after_a_menu_with_the_mouse();
+    tab_stays_in_the_dialog_after_a_menu_with_the_mouse();
+    the_menu_with_a_long_loader_version_is_inside_the_window();
+    menu_arrows_with_a_newer_loader();
+    the_close_question_is_above_the_curseforge_key();
     propiedades::todas();
 }

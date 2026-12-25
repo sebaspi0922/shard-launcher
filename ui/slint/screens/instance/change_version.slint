@@ -7,6 +7,7 @@ import { Icons } from "../../icons.slint";
 import { Txt, Icon, Wrapped } from "../../components/base.slint";
 import { FilledButton, TextButton } from "../../components/buttons.slint";
 import { FormDialog, DialogActions, ErrorNote } from "../../components/feedback.slint";
+import { FocusRing } from "../../components/focus.slint";
 import { PickerData, VersionPicker, LoaderColumn } from "create_instance.slint";
 
 export global ChangeVersionState {
@@ -84,7 +85,17 @@ component BackupCheck inherits Rectangle {
         Txt { text: @tr("changeVersionBackup"); style: Type.label-large; color: root.enabled ? Palette.text : Palette.text-disabled; y: (parent.height - self.height) / 2; }
         Rectangle { width: 8px; }
     }
-    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.toggled(!root.checked); } }
+    // Around the 18 px box, like the other checkboxes.
+    fr := FocusRing {
+        enabled: root.enabled;
+        ring-x: 15px;
+        ring-y: 15px;
+        ring-width: 18px;
+        ring-height: 18px;
+        ring-radius: 4px;
+        activated => { root.toggled(!root.checked); }
+    }
+    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { fr.clicked(); root.toggled(!root.checked); } }
 }
 
 component ChangeVersionDialog inherits FormDialog {
@@ -129,6 +140,10 @@ component ChangeVersionDialog inherits FormDialog {
             select(l) => { ChangeVersionState.select-loader(l); }
             select-version(v) => { ChangeVersionState.select-loader-version(v); }
         }
+    }
+    if ChangeVersionState.picker.lv-state == 4: VerticalLayout {
+        Rectangle { height: 16px; }
+        ErrorNote { message: ChangeVersionState.picker.lv-error; detail: ChangeVersionState.picker.lv-error-detail; details-label: @tr("details"); }
     }
     Rectangle { height: 16px; }
     HorizontalLayout {

@@ -10,7 +10,7 @@ import { FocusRing } from "../../components/focus.slint";
 import { ListCell } from "../../components/list.slint";
 import { Txt, Icon, Spinner } from "../../components/base.slint";
 import { OutlinedButton, TextButton } from "../../components/buttons.slint";
-import { EmptyState, ErrorNote, ConfirmDialog } from "../../components/feedback.slint";
+import { EmptyState, ErrorNote, ConfirmDialog, DoubleClick } from "../../components/feedback.slint";
 import { TipArea } from "../../components/common.slint";
 import { TextField } from "../../components/inputs.slint";
 import { Switch } from "../../components/controls.slint";
@@ -324,7 +324,7 @@ component RowView inherits ListCell {
             checked <=> root.enabled;
             enabled: !root.replacing;
             quiet: true;
-            label: root.item.enabled ? @tr("contentDisable") : @tr("contentEnable");
+            label: root.item.name;
             accessible-id: "content-switch";
             y: (parent.height - self.height) / 2;
             toggled(v) => { InstContentState.set-enabled(root.item.key, v); }
@@ -338,6 +338,7 @@ component RowView inherits ListCell {
             accessible-id: "content-remove";
             y: (parent.height - self.height) / 2;
             clicked => {
+                DoubleClick.hold(self.absolute-position, self.width, self.height);
                 InstContentState.remove-name = root.item.name;
                 InstContentState.remove-key = root.item.key;
             }

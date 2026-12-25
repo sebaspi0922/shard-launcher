@@ -15,8 +15,8 @@ use slint::ComponentHandle;
 use crate::accounts::fill;
 use crate::backend::Backend;
 use crate::create_instance::{
-    LOADERS, Picker, Request, Version, core_loader_versions, core_versions, reload_instances,
-    version_line,
+    LOADERS, Picker, Request, Version, core_loader_versions, core_versions, keep_rows,
+    reload_instances, version_line,
 };
 use crate::errors::Failure;
 use crate::instance::{Detail, DetailEvent, InstanceDetail};
@@ -309,7 +309,7 @@ impl ChangeVersion {
                 .is_some_and(|mc| downgrade(&s.current.mc, mc, &s.picker)),
         );
         st.set_mods_at_risk(mods_at_risk(&s.current.loader, &s.picker.loader));
-        st.set_picker(s.picker.view(&lang));
+        st.set_picker(keep_rows(st.get_picker(), s.picker.view(&lang)));
         st.set_backup(s.backup);
         st.set_busy(s.busy);
         st.set_can_apply(!s.busy && s.picker.mc.is_some() && is_changed);

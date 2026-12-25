@@ -552,7 +552,8 @@ impl Worlds {
                         size: i18n::format_bytes(&lang, p.size_bytes).into(),
                     })
                     .collect();
-                self.packs.set_vec(items);
+                // Not all of them again: the switch in use would lose the focus.
+                sync(&self.packs, items);
                 self.bump();
             }
             Err(f) => {

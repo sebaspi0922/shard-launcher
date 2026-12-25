@@ -12,7 +12,7 @@ import { FocusRing } from "../components/focus.slint";
 import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
 import { PlayButton, OutlinedButton, TextButton, LaunchPhase } from "../components/buttons.slint";
 import { StopState } from "../components/stop.slint";
-import { EmptyState, LaunchFailureNote, LaunchFailure, ConfirmDialog } from "../components/feedback.slint";
+import { EmptyState, LaunchFailureNote, LaunchFailure, ConfirmDialog, DoubleClick } from "../components/feedback.slint";
 import { MetaLine, TipArea } from "../components/common.slint";
 import { MenuPanel, MenuEntry, MenuDivider } from "../components/menu.slint";
 import { ModalScope } from "../components/modal.slint";
@@ -242,6 +242,7 @@ component TabItem inherits GroupItem {
     border-radius: Theme.radius-control;
     accessible-role: tab;
     accessible-label: text;
+    accessible-item-selectable: true;
     accessible-item-selected: root.selected;
     accessible-id: "tab";
     accessible-action-default => { root.clicked(); }
@@ -455,35 +456,41 @@ export component InstanceLayer inherits Rectangle {
         dismissed => { InstanceState.menu-open = false; }
         TouchArea { clicked => { InstanceState.menu-open = false; } }
         if InstanceState.item.loader != "bedrock": MenuPanel {
-            x: InstanceState.menu-x;
+            // The entry of a loader with a long version widens it.
+            x: min(InstanceState.menu-x, parent.width - self.width - 8px);
             y: InstanceState.menu-y + 6px;
             accessible-id: "menu";
             MenuEntry {
+                place: 1;
                 icon: Icons.swap-vert;
                 text: @tr("instanceChangeVersion");
                 activated => { InstanceState.menu-open = false; InstanceState.change-version(); }
             }
             if InstanceState.loader-update != "": MenuEntry {
+                place: 2;
                 icon: Icons.upgrade;
                 text: @tr("instanceUpdateLoader", InstanceState.loader-update);
                 activated => { InstanceState.menu-open = false; InstanceState.update-loader(); }
             }
             MenuEntry {
+                place: InstanceState.loader-update != "" ? 3 : 2;
                 icon: Icons.stethoscope;
                 text: @tr("doctorDiagnose");
                 activated => { InstanceState.menu-open = false; InstanceState.diagnose(); }
             }
             MenuEntry {
+                place: InstanceState.loader-update != "" ? 4 : 3;
                 icon: Icons.folder-open;
                 text: @tr("instanceOpenFolder");
                 activated => { InstanceState.menu-open = false; InstanceState.open-folder(); }
             }
             MenuDivider { }
             MenuEntry {
+                place: InstanceState.loader-update != "" ? 5 : 4;
                 icon: Icons.delete;
                 text: @tr("instanceDelete");
                 danger: true;
-                activated => { InstanceState.menu-open = false; InstanceState.confirm-delete = true; }
+                activated => { DoubleClick.hold(self.absolute-position, self.width, self.height); InstanceState.menu-open = false; InstanceState.confirm-delete = true; }
             }
         }
         // Bedrock: without change version or Doctor (separate entries: the ↑/↓ order comes
@@ -502,7 +509,7 @@ export component InstanceLayer inherits Rectangle {
                 icon: Icons.delete;
                 text: @tr("instanceDelete");
                 danger: true;
-                activated => { InstanceState.menu-open = false; InstanceState.confirm-delete = true; }
+                activated => { DoubleClick.hold(self.absolute-position, self.width, self.height); InstanceState.menu-open = false; InstanceState.confirm-delete = true; }
             }
         }
     }

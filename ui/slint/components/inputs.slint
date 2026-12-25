@@ -198,6 +198,8 @@ export component LabeledField inherits VerticalLayout {
                 accessible-role: none;
                 cursor-position-changed(p) => { self.computed-x = TextScroll.follow(self.computed-x, p.x, self.text-cursor-width, parent.width); }
                 edited => { root.edited(self.text); }
+                // Without repeat: an Enter that was left pressed on open does not accept.
+                key-pressed(e) => { e.text == Key.Return && e.repeat ? accept : reject }
                 accepted => { root.accepted(self.text); }
                 changed has-focus => { if self.has-focus { FocusRings.focused = false; } }
             }
