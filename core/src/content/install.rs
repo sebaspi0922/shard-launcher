@@ -936,6 +936,11 @@ impl Content {
     ) -> Result<()> {
         let root = work.depth == 0;
         let found = match (&work.project, &work.version) {
+            // Its slug may be a mod's too.
+            (Some(p), _) if source == Source::CurseForge && work.datapack => {
+                let found = self.curseforge.project_info(p, ContentKind::Datapack);
+                found.await.map(|p| (p.hit, None))
+            }
             (Some(p), _) => self.project(source, p).await.map(|p| (p, None)),
             (None, Some(v)) => match self.version(source, "", v).await {
                 Ok(ver) => self

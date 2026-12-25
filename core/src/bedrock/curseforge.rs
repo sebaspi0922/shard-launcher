@@ -14,7 +14,8 @@ use super::content::{ImportReport, Staging, is_archive};
 use super::host::Host;
 use crate::content::curseforge::{BEDROCK_GAME_ID, CfProject, CurseForge};
 use crate::content::{
-    Content, ContentVersion, Page, ProjectHit, SortOrder, Source, VersionFile, pick_best,
+    Content, ContentKind, ContentVersion, Page, ProjectHit, SortOrder, Source, VersionFile,
+    pick_best,
 };
 use crate::download::{DownloadTask, download_one};
 use crate::fsutil::blocking;
@@ -132,7 +133,7 @@ struct Planned {
 
 /// The project, if it is a Bedrock one; if it is from another game, `invalid_input`.
 async fn bedrock_project(cf: &CurseForge, project: &str) -> Result<CfProject> {
-    let p = cf.project_info(project).await?;
+    let p = cf.project_info(project, ContentKind::Mod).await?;
     if p.game_id != Some(BEDROCK_GAME_ID) {
         return Err(Error::InvalidInput(format!(
             "{} (CurseForge project {}) is not Minecraft Bedrock content. Search with \

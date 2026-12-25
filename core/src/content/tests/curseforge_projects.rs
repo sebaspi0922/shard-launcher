@@ -121,3 +121,44 @@ async fn a_slug_shared_with_a_plugin_installs_the_mod() {
     assert!(out.is_ok(), "{}", out.unwrap_err());
     assert!(game_dir(&env, &inst).join("mods/worldedit.jar").is_file());
 }
+
+/// With a world, the slug shared by a mod and a data pack is the data pack; without one, the mod.
+#[tokio::test]
+async fn a_slug_shared_with_a_datapack_is_the_datapack_in_a_world() {
+    let env = env().await;
+    env.core.set_curseforge_key("k").await.unwrap();
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let project = |id: u64, class: u64| json!({"id": id, "slug": "both", "name": "Both", "summary": "", "classId": class});
+    let page = json!({"index": 0, "pageSize": 50, "resultCount": 2, "totalCount": 2});
+    Mock::given(method("GET"))
+        .and(path("/cf/v1/mods/search"))
+        .and(query_param("slug", "both"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": [project(1, 6), project(2, 6945)], "pagination": page
+        })))
+        .mount(&env.server)
+        .await;
+    for (id, name) in [(1, "both.jar"), (2, "both.zip")] {
+        let url = format!("{}/files/{name}", env.server.uri());
+        let mut file = cf_file(id, id, name, Some(url), name.as_bytes());
+        file["dependencies"] = json!([]);
+        Mock::given(method("GET"))
+            .and(path(format!("/cf/v1/mods/{id}/files")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": [file],
+                "pagination": {"index": 0, "pageSize": 50, "resultCount": 1, "totalCount": 1}
+            })))
+            .mount(&env.server)
+            .await;
+        mount_file(&env.server, name, name.as_bytes()).await;
+    }
+    std::fs::create_dir_all(game_dir(&env, &inst).join("saves/World")).unwrap();
+    for (world, file) in [(Some("World"), "World/both.zip"), (None, "both.jar")] {
+        let out = env
+            .content
+            .install(&inst.id, Source::CurseForge, "both", None, world)
+            .await
+            .unwrap();
+        assert_eq!(out.installed[0].file, file);
+    }
+}

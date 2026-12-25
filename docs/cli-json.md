@@ -312,7 +312,9 @@ stays too, and `warnings` says it. `--dry-run` does not look at this last one.
 A datapack needs `--world`. A Modrinth project can be both a mod and a datapack:
 with `--world` its datapack is installed (skipped if the mod is there), and
 without it, the mod. With `--version`, what that version is. A datapack that is
-only in another world is not skipped: it is installed in the one asked for.
+only in another world is not skipped: it is installed in the one asked for. On
+CurseForge the mod and the datapack are two projects that can share a slug, and
+`--world` chooses the datapack too.
 
 ```json
 {

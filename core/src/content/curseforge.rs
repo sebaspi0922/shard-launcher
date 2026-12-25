@@ -237,11 +237,16 @@ impl CurseForge {
 
     /// `GET /mods/{id}`; if `project` is not numeric it is looked up by slug.
     pub async fn project(&self, project: &str) -> Result<ProjectHit> {
-        Ok(self.project_info(project).await?.hit)
+        Ok(self.project_info(project, ContentKind::Mod).await?.hit)
     }
 
-    /// Like [`CurseForge::project`], with the game, the class and the project's page.
-    pub(crate) async fn project_info(&self, project: &str) -> Result<CfProject> {
+    /// Like [`CurseForge::project`], with the game, the class and the project's page. Of the ones
+    /// that share a slug, the one of type `wanted` first.
+    pub(crate) async fn project_info(
+        &self,
+        project: &str,
+        wanted: ContentKind,
+    ) -> Result<CfProject> {
         if project.bytes().all(|b| b.is_ascii_digit()) && !project.is_empty() {
             let raw: RawOne<RawMod> = self.get(&["mods", project], &[]).await?;
             return Ok(raw.data.into_project());
@@ -251,15 +256,16 @@ impl CurseForge {
             ("slug", project.to_owned()),
         ];
         let raw: RawList<RawMod> = self.get(&["mods", "search"], &params).await?;
-        // Projects of different classes can share a slug (a mod and a Bukkit plugin): the mod
-        // first, then any other type that is managed.
+        // Projects of different classes can share a slug (a mod and a Bukkit plugin): after
+        // `wanted`, the mod and then any other type that is managed.
         raw.data
             .into_iter()
             .map(RawMod::into_project)
             .min_by_key(|p| match p.hit.kind {
-                Some(ContentKind::Mod) => 0,
-                Some(_) => 1,
-                None => 2,
+                Some(k) if k == wanted => 0,
+                Some(ContentKind::Mod) => 1,
+                Some(_) => 2,
+                None => 3,
             })
             .ok_or_else(|| Error::InvalidInput(format!("project {project:?} does not exist")))
     }
