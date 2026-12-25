@@ -934,7 +934,7 @@ pub struct Content {
     icons_tick: Cell<u64>,
     /// Times the whole state has been copied to the UI (only for measuring).
     refreshes: Cell<u64>,
-    /// (instance, project) being installed from its card.
+    /// (instance, project) being installed.
     busy: RefCell<HashSet<(String, String)>>,
     sheet: RefCell<Option<Sheet>>,
     sheet_seq: Cell<u64>,
@@ -1815,6 +1815,16 @@ impl Content {
             .map(|(x, here)| (x.clone(), here))
     }
 
+    /// Something of this project page is being installed: from it, or in its instance from the
+    /// card or before the page was closed.
+    fn sheet_busy(&self, s: &Sheet) -> bool {
+        s.installing.is_some()
+            || s.instance.as_ref().is_some_and(|i| {
+                let key = (i.clone(), s.project.id.clone());
+                self.busy.borrow().contains(&key)
+            })
+    }
+
     /// «Instalar» ("Install") of a version (`""` = the latest) or, for a modpack, the modpack
     /// dialog with that version's file.
     fn sheet_install(&self, version: &str) {
@@ -1838,7 +1848,7 @@ impl Content {
         let Some(instance) = s.instance.clone() else {
             return;
         };
-        if s.installing.is_some() || (needs_world(s.edition, &kind) && s.world.is_none()) {
+        if self.sheet_busy(&s) || (needs_world(s.edition, &kind) && s.world.is_none()) {
             return;
         }
         // Over something installed, the main button installs the version it names: without one,
@@ -1859,6 +1869,9 @@ impl Content {
             x.installing_in = Some(instance.clone());
             x.blocked = false;
         }
+        self.busy
+            .borrow_mut()
+            .insert((instance.clone(), s.project.id.clone()));
         self.actions.install(&InstallRequest {
             edition: s.edition,
             instance_id: instance,
@@ -2650,9 +2663,8 @@ impl Content {
                 .into(),
         );
         let world_ok = !needs_world(s.edition, kind) || s.world.is_some();
-        let can = |installing: &Option<String>| {
-            installing.is_none() && (pack || (has_instance && world_ok && !elsewhere))
-        };
+        let busy = self.sheet_busy(s);
+        let can = !busy && (pack || (has_instance && world_ok && !elsewhere));
         st.set_sheet_state(state);
         st.set_sheet_count(if matches!(s.versions, Load::Ready(_)) {
             versions.len() as i32
@@ -2672,12 +2684,7 @@ impl Content {
         // appears if an installation was denied or if none is left that can be downloaded.
         let all_blocked = !versions.is_empty() && versions.iter().all(Version::blocked);
         st.set_sheet_can_latest(
-            !pack
-                && s.installing.is_none()
-                && has_instance
-                && world_ok
-                && !versions.is_empty()
-                && !all_blocked,
+            !pack && !busy && has_instance && world_ok && !versions.is_empty() && !all_blocked,
         );
         let blocked = s.edition == Edition::Bedrock && (s.blocked || all_blocked);
         st.set_sheet_blocked(
@@ -2689,7 +2696,8 @@ impl Content {
             .into(),
         );
         st.set_sheet_has_page(p.page_url.is_some());
-        st.set_sheet_latest_busy(s.installing.as_deref() == Some(""));
+        // An install that did not start in this page: which version it is is not known here.
+        st.set_sheet_latest_busy(busy && s.installing.as_deref().unwrap_or_default().is_empty());
         let shown = meta_shown(
             versions,
             used.as_ref()
@@ -2704,7 +2712,7 @@ impl Content {
                 release: v.release.as_str().into(),
                 meta: version_meta(lang, v, shown).into(),
                 busy: s.installing.as_deref() == Some(v.id.as_str()),
-                enabled: can(&s.installing),
+                enabled: can,
                 blocked: s.edition == Edition::Bedrock && v.blocked(),
                 installed: current.is_some_and(|c| c.id == v.id),
             })

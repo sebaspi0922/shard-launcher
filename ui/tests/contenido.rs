@@ -2036,6 +2036,72 @@ fn modpack_avisos_en_el_idioma_de_la_interfaz() {
     }
 }
 
+/// The answer to the versions of the sheet, all of them installable.
+fn sodium_versions(a: &App) {
+    a.content.versions_loaded(
+        a.content.versions_seq(),
+        Ok(fixtures::sample_versions(
+            "sodium",
+            Some("1.21.4"),
+            Some("fabric"),
+        )),
+    );
+    settle();
+}
+
+/// Presses every «Instalar» of the open sheet, and says what was asked for.
+fn press_the_sheet(a: &App) -> Vec<String> {
+    for id in ["latest-play", "version-play"] {
+        for b in by_id(&a.ui, id) {
+            click(&b);
+        }
+    }
+    installs(&a.rec)
+}
+
+/// Closing the page of a project does not stop its install: the card and the page opened again
+/// still wait for it, and do not start another (it would leave two versions of the mod).
+fn closing_a_page_does_not_forget_its_install() {
+    let a = anadir_a_survival();
+    a.content.open_sheet("sodium");
+    sodium_versions(&a);
+    click(&by_id(&a.ui, "version-play")[1]);
+    assert_eq!(installs(&a.rec).len(), 1);
+    click(&by_id(&a.ui, "sheet-close")[0]);
+    let busy = || {
+        let items = a.ui.global::<ContentState>().get_items();
+        items.iter().find(|p| p.id == "sodium").unwrap().busy
+    };
+    assert!(busy(), "the card forgot the install");
+    a.content.open_sheet("sodium");
+    sodium_versions(&a);
+    let again = press_the_sheet(&a);
+    assert!(again.is_empty(), "a second install started: {again:?}");
+    a.content.install_done(
+        &InstallRequest {
+            version: Some("sodium-v1".into()),
+            ..pedido("survival-amigos", "sodium", "Sodium")
+        },
+        Err(fail()),
+    );
+    settle();
+    assert!(!busy());
+}
+
+/// The same when the install started from the card and the page is opened afterwards.
+fn a_page_knows_the_install_started_from_its_card() {
+    let a = anadir_a_survival();
+    click(&by_id(&a.ui, "card-play")[0]);
+    assert_eq!(
+        installs(&a.rec),
+        ["install survival-amigos sodium None None"]
+    );
+    a.content.open_sheet("sodium");
+    sodium_versions(&a);
+    let again = press_the_sheet(&a);
+    assert!(again.is_empty(), "a second install started: {again:?}");
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2079,4 +2145,6 @@ fn contenido_y_servidores() {
     servidores_estrecho_con_nombres_largos();
     servidores_dialogo();
     servidores_menu_importar_y_orden();
+    closing_a_page_does_not_forget_its_install();
+    a_page_knows_the_install_started_from_its_card();
 }
