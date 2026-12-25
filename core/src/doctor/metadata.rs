@@ -1618,6 +1618,10 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
 
     // 4. depends: plataforma, faltantes y versiones.
     for m in &loaded {
+        // Fabric takes any copy of a mod whose dependencies are there, also one inside another jar.
+        let another_copy = t.loader == LoaderKind::Fabric
+            && (present.get(m.id.as_str()))
+                .is_some_and(|c| c.iter().any(|(_, o)| o.file != m.file));
         for dep in &m.depends {
             if let Some(platform) = platform_version(&dep.id, t) {
                 let Some(have) = platform else { continue };
@@ -1661,7 +1665,7 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
                 }
                 continue;
             }
-            if off_platform.contains(&m.file.as_str()) {
+            if off_platform.contains(&m.file.as_str()) || another_copy {
                 continue;
             }
             let mut providers = present.get(dep.id.as_str());

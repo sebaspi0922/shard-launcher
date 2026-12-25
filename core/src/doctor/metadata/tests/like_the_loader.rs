@@ -386,3 +386,32 @@ fn a_mod_that_only_needs_a_newer_loader_is_there_for_the_others() {
     let ds = check(&jars, &t, &[]);
     assert!(kinds(&ds).contains(&"missing_dependency"), "{ds:?}");
 }
+
+/// Distantly Optimized: Sodium 0.6 carries an Indium that is only its name, and Fabric takes that
+/// one instead of the one in `mods/`, which asks for an old Sodium.
+#[test]
+fn fabric_takes_the_nested_copy_when_the_other_does_not_fit() {
+    let t = target(LoaderKind::Fabric, "1.21.1", "0.16.10");
+    let indium = || {
+        fabric(
+            "indium.jar",
+            json!({"id": "indium", "version": "1.0.35", "depends": {"sodium": "0.5.11"}}),
+        )
+    };
+    let sodium = |id: &str| {
+        let inner = fabric_jar(json!({"id": id, "version": "1.0.36"}));
+        let outer = json!({"id": "sodium", "version": "0.6.9", "jars": [{"file": "inner.jar"}]});
+        let outer = outer.to_string();
+        read(
+            "sodium.jar",
+            jar(&[("fabric.mod.json", outer.as_bytes()), ("inner.jar", &inner)]),
+        )
+    };
+    let ds = check(&[indium(), sodium("indium")], &t, &[]);
+    assert_eq!(kinds(&ds), [""; 0]);
+    // Without that copy, the one in `mods/` is the only one.
+    let ds = check(&[indium(), sodium("other")], &t, &[]);
+    assert_eq!(kinds(&ds), ["dependency_version_mismatch"]);
+    let ds = check(&[indium()], &t, &[]);
+    assert_eq!(kinds(&ds), ["missing_dependency"]);
+}
