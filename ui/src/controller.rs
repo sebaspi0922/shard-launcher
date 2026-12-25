@@ -1154,7 +1154,7 @@ impl Controller {
         let lang = self.lang();
         let statuses = self.statuses.borrow();
         let st = statuses.get(&s.address);
-        let instance = s.instance_id.as_deref().and_then(|id| m.by_id(id));
+        let instance = crate::servers::joins_with(m, s);
         let ls = instance
             .map(|r| m.launches.state(&r.id))
             .unwrap_or_default();

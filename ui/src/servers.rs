@@ -9,6 +9,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use lcore::instance::Edition;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::accounts::{Accounts, active};
@@ -16,6 +17,7 @@ use crate::content::{instance_badge, instance_option, plain_option};
 use crate::controller::{Controller, fill, sync};
 use crate::errors::Failure;
 use crate::home::{self, Server, Status};
+use crate::instances::{Model, Record};
 use crate::{MainWindow, ServerCard, ServerMenu, ServersState, i18n};
 
 /// `host`, `host:puerto` or a name with dots and hyphens (`_addressRe`).
@@ -60,6 +62,19 @@ thread_local! {
 /// Runs `f` on the UI thread with the Servers controller.
 pub fn post(f: impl FnOnce(&Servers) + Send + 'static) {
     crate::slot::post_to(&SERVERS, move |x| f(x));
+}
+
+/// No Bedrock engine opens the game on a server, and these are Java ones.
+fn takes_servers(r: &Record) -> bool {
+    r.edition != Edition::Bedrock.as_str()
+}
+
+/// The instance that joins `s`, if it is still there.
+pub fn joins_with<'a>(m: &'a Model, s: &Server) -> Option<&'a Record> {
+    s.instance_id
+        .as_deref()
+        .and_then(|id| m.by_id(id))
+        .filter(|r| takes_servers(r))
 }
 
 /// Open dialog.
@@ -280,6 +295,10 @@ impl Servers {
             Some(s) => (s.instance_id.clone(), s.account_id.clone()),
             None => (self.shell.home_instance_id(), None),
         };
+        let instance = instance.filter(|id| {
+            let m = self.shell.model.borrow();
+            m.by_id(id).is_none_or(takes_servers)
+        });
         *self.dialog.borrow_mut() = Dialog {
             open: true,
             editing: server.as_ref().map(|s| s.id.clone()),
@@ -375,7 +394,7 @@ impl Servers {
     fn card(&self, lang: &str, s: &Server, st: Option<&Status>) -> ServerCard {
         let t = |k: &str| i18n::text(lang, k);
         let m = self.shell.model.borrow();
-        let instance = s.instance_id.as_deref().and_then(|id| m.by_id(id));
+        let instance = joins_with(&m, s);
         let ls = instance
             .map(|r| m.launches.state(&r.id))
             .unwrap_or_default();
@@ -465,6 +484,7 @@ impl Servers {
         let imports: Vec<ServerMenu> = m
             .all
             .iter()
+            .filter(|r| takes_servers(r))
             .map(|r| ServerMenu {
                 value: r.id.as_str().into(),
                 label: r.name.as_str().into(),
@@ -492,10 +512,15 @@ impl Servers {
             .into(),
         );
         let mut iopts = vec![plain_option("", &t("serverInstanceNone"))];
-        iopts.extend(m.all.iter().map(|r| crate::SelectOption {
-            lead_image: self.shell.instance_icon(&r.id, 20.0),
-            ..instance_option(&lang, r)
-        }));
+        iopts.extend(
+            m.all
+                .iter()
+                .filter(|r| takes_servers(r))
+                .map(|r| crate::SelectOption {
+                    lead_image: self.shell.instance_icon(&r.id, 20.0),
+                    ..instance_option(&lang, r)
+                }),
+        );
         st.set_dialog_instance_options(ModelRc::from(Rc::new(VecModel::from(iopts))));
         st.set_dialog_instance(d.instance.clone().unwrap_or_default().into());
         let accounts = self.accounts.accounts();
