@@ -2603,7 +2603,27 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
             if other_mc && i.game.loader.edition() == Edition::Java {
                 check_mc_version(core, out, mc).await?;
             }
-            let i = core.update_instance(&i.id, apply).await?;
+            let i = if matches!(key, InstanceKey::LoaderVersion)
+                && i.game.loader == LoaderKind::Horizon
+            {
+                // The build brings its Minecraft, as in `horizon update`. If it is another one, a
+                // backup goes first.
+                let mut changed = i.clone();
+                apply(&mut changed);
+                let mut game = changed.game;
+                if let Some(tag) = &game.loader_version {
+                    game.mc = core.horizon_build(tag).await?.info.minecraft;
+                }
+                let label = (game.mc != i.game.mc).then(|| {
+                    format!(
+                        "antes de cambiar Horizon desde {}",
+                        i.game.loader_version.as_deref().unwrap_or("?")
+                    )
+                });
+                core.change_instance_version(&i.id, game, label).await?.0
+            } else {
+                core.update_instance(&i.id, apply).await?
+            };
             out.value(&i, || println!("Saved."));
         }
         InstanceCmd::UpdateLoader { instance, dry_run } => {

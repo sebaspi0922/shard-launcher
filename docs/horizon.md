@@ -34,7 +34,10 @@ instances/<id>/game/         saves, options.txt, resourcepacks/, shaderpacks/, h
 ```
 
 `horizon update` does not delete the previous build: GitHub only has today's
-nightly and it is useful to be able to go back.
+nightly and it is useful to be able to go back, with `shard instance set <inst>
+loader-version <tag>`. The instance takes the Minecraft version of that build. The
+worlds that a newer Minecraft opened are not converted back: the backup that `horizon
+update` makes has them as they were.
 
 ## Origin of the builds
 

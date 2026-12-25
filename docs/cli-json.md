@@ -436,7 +436,10 @@ loader-version`. Like `instance create`, it checks that the version exists
 (`version_not_found`). A relative path in `instance set java-path` is taken from
 the current folder. `instance set
 loader horizon` is rejected (the build fixes the version): use `horizon
-create`.
+create`. On a Horizon instance, `instance set loader-version <tag>` puts it on
+another installed build and on the Minecraft of that build; if that Minecraft is
+another one, it makes a backup first, and with the game open it fails with
+`instance_running` (7).
 
 `game.loader_version` as `null` means "the latest" only until the first
 launch: Fabric, Quilt, Forge and NeoForge store there the version that launch
