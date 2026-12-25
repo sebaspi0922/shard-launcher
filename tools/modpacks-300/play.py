@@ -28,7 +28,7 @@ from run import LEGACY, LOAD_ERROR, PLAYER, SOUND, WINDOWS, clean, screenshot, s
 
 import damage  # noqa: E402
 
-MENU_LIMIT, WORLD_LIMIT, STAY = 900, 900, 60
+MENU_LIMIT, WORLD_LIMIT, STAY = 900, 720, 60
 CREATE, SINGLE = "selectWorld.create", "menu.singleplayer"
 # Buttons that get a player out of a notice. Nothing here accepts terms of anybody.
 OUT = r"skip.*|no,? thanks.*|not now|(?:maybe |remind me )?later|close.*|dismiss.*|don'?t (?:show|remind).*|never.*"
@@ -529,6 +529,8 @@ class Player(marathon.Marathon):
             result["rounds"], state = self.repair("doctor", MENU_LIMIT, "failed")
             result["opens_after_fix"] = state == "menu"
             save()
+            if time.time() > self.deadline + 1800:
+                return
             sync(self.work / "clean", self.inst)
             self.forget_games()
             self.shard("instance", "set", self.id, "memory-mb", "8192")

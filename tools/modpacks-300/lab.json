@@ -2,37 +2,14 @@
  "parallel": 8,
  "runs": [
   {
-   "tag": "trial4",
-   "ref": "2836329110338f9531ba07e9877632eb3bd972de",
-   "doctors": {
-    "d1000": "b60a96461a2ce69718340c359dd7f31df00a35e5"
-   },
+   "tag": "work",
+   "ref": "7cbb9e49721f36a5441f42591098a7f4f89838f6",
+   "half": "work",
    "os": [
-    "linux"
-   ],
-   "per_job": 1,
-   "packs": [
-    "rapid_optimization",
-    "legacy-minecraft",
-    "modpack-better-pvp",
-    "ba-plus",
-    "the-pixelmon-modpack",
-    "adrenaline"
-   ]
-  },
-  {
-   "tag": "trial4",
-   "ref": "2836329110338f9531ba07e9877632eb3bd972de",
-   "os": [
+    "linux",
     "windows"
    ],
-   "per_job": 2,
-   "packs": [
-    "fabulously-optimized",
-    "fresh-smooth",
-    "rapid_optimization",
-    "create_plus"
-   ]
+   "per_job": 5
   }
  ]
 }

@@ -75,3 +75,12 @@ python3 -I tools/modpacks-300/summary.py <folder>/<tag>-linux --half work --pack
 
 The logs, without names or personal paths, travel as text in the log of each job. Nothing of Mojang, of the
 mods or of the packs is uploaded anywhere.
+
+## Decided while trying the lab, before the first pack of the sample
+
+- Six known packs of the first marathon served to try the lab, never one of the 300.
+- If the mouse of the virtual screen does not reach a button twice, the same click is given to the screen from
+  inside, and `pressed_inside` says so.
+- A world is waited for 12 minutes, the menu for 15.
+- The version measured in the work half is `7cbb9e49` of `main`, which already has the 13 corrections of the
+  first marathon, the second source of Java (#690) and the six pull requests #692 to #697 of the Doctor.

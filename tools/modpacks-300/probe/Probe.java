@@ -113,7 +113,7 @@ public class Probe {
 
     static Object ofType(Object owner, Class<?> owns, Class<?> type) {
         if (type == null) return null;
-        for (Field f : fields(owns, owns)) if (f.getType() == type) {
+        for (Field f : fields(owns, owns)) if (type.isAssignableFrom(f.getType())) {
             Object v = get(owner, f);
             if (v != null) return v;
         }
