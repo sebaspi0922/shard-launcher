@@ -197,9 +197,64 @@ pub fn autostart_for(exe: &str, data_dir: Option<&str>) -> Result<auto_launch::A
         .map_err(|e| e.to_string())
 }
 
+/// Program of a value that [`autostart_for`] left in the Windows registry.
+pub fn registry_program(value: &str) -> &str {
+    match value.strip_prefix('"') {
+        Some(quoted) => quoted.split('"').next(),
+        None => value.split(" --").next(),
+    }
+    .unwrap_or_default()
+}
+
+/// Programs that open at login, for the system and for the person.
+#[cfg(windows)]
+fn autostart_programs() -> Vec<PathBuf> {
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW,
+    };
+    use windows_sys::w;
+    [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER]
+        .into_iter()
+        .filter_map(|root| {
+            let mut value = vec![0u16; 4096];
+            let mut bytes = (value.len() * 2) as u32;
+            // SAFETY: the names end in zero and `bytes` is the size of `value`.
+            let code = unsafe {
+                RegGetValueW(
+                    root,
+                    w!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run"),
+                    w!("Shard"),
+                    RRF_RT_REG_SZ,
+                    std::ptr::null_mut(),
+                    value.as_mut_ptr().cast(),
+                    &mut bytes,
+                )
+            };
+            let end = value.iter().position(|c| *c == 0)?;
+            (code == 0).then(|| registry_program(&String::from_utf16_lossy(&value[..end])).into())
+        })
+        .collect()
+}
+
+/// Program of the LaunchAgent that `auto-launch` writes.
+#[cfg(target_os = "macos")]
+fn autostart_programs() -> Vec<PathBuf> {
+    let program = || {
+        let file = std::env::home_dir()?.join("Library/LaunchAgents/Shard.plist");
+        let text = fs::read_to_string(file).ok()?;
+        let (_, args) = text.split_once("<key>ProgramArguments</key>")?;
+        let (_, first) = args.split_once("<string>")?;
+        Some(first.split_once("</string>")?.0.into())
+    };
+    program().into_iter().collect()
+}
+
+/// Is autostart enabled? Not if the Shard it would open is gone (one that was in another folder).
 #[cfg(not(target_os = "linux"))]
 fn autostart_is_enabled() -> Result<bool, String> {
-    autostart(None)?.is_enabled().map_err(|e| e.to_string())
+    let on = autostart(None)?.is_enabled().map_err(|e| e.to_string())?;
+    let programs = autostart_programs();
+    Ok(on && (programs.is_empty() || programs.iter().any(|p| p.exists())))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -368,6 +423,20 @@ fn check_update_now(b: crate::backend::Backend) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_program_of_the_windows_registry_is_the_one_that_was_written() {
+        for exe in [
+            r"C:\Shard\shard-ui.exe",
+            r"C:\Program Files\Shard\shard-ui.exe",
+        ] {
+            let value = format!("{} --background", registry_exe(exe));
+            assert_eq!(registry_program(&value), exe);
+        }
+        // Earlier versions wrote it without quotes.
+        let old = r"C:\Program Files\Shard\shard-ui.exe";
+        assert_eq!(registry_program(&format!("{old} --background")), old);
+    }
 
     #[test]
     fn copia_el_fondo_y_borra_el_anterior() {

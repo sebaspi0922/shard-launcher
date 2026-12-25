@@ -148,9 +148,66 @@ pub fn disable_in(dir: &Path, legacy: Option<&Path>) -> io::Result<()> {
     legacy.map_or(Ok(()), remove_if_ours)
 }
 
-/// Enabled if the current or the old file exists and is ours.
+/// Did the desktop turn it off? Its list of startup apps notes it in the file, without deleting it.
+fn is_hidden(content: &str) -> bool {
+    content
+        .lines()
+        .filter_map(|l| l.split_once('='))
+        .any(|(k, v)| {
+            matches!(
+                (k.trim(), v.trim()),
+                ("Hidden", "true") | ("X-GNOME-Autostart-enabled", "false")
+            )
+        })
+}
+
+/// The file that opens Shard at login: the current one or the old one, if it is ours and the
+/// desktop has not turned it off.
+fn enabled_entry(dir: &Path, legacy: Option<&Path>) -> Option<String> {
+    [Some(dir.join(FILE).as_path()), legacy]
+        .into_iter()
+        .flatten()
+        .filter_map(|path| std::fs::read_to_string(path).ok())
+        .find(|c| is_ours(c) && !is_hidden(c))
+}
+
+/// Enabled if the current or the old file exists, is ours and the desktop has not turned it off.
 pub fn is_enabled_in(dir: &Path, legacy: Option<&Path>) -> bool {
-    file_is_ours(&dir.join(FILE)) || legacy.is_some_and(file_is_ours)
+    enabled_entry(dir, legacy).is_some()
+}
+
+/// The program of an `Exec` line, the opposite of [`exec_line`].
+fn program(exec: &str) -> PathBuf {
+    let mut line = String::new();
+    let mut chars = exec.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            line.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => line.push('\n'),
+            Some('t') => line.push('\t'),
+            Some('r') => line.push('\r'),
+            Some('s') => line.push(' '),
+            other => line.extend(other),
+        }
+    }
+    let (quoted, line) = match line.strip_prefix('"') {
+        Some(rest) => (true, rest),
+        None => (false, line.as_str()),
+    };
+    let mut out = String::new();
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if quoted => break,
+            ' ' if !quoted => break,
+            '\\' if quoted => out.extend(chars.next()),
+            c => out.push(c),
+        }
+    }
+    out.replace("%%", "%").into()
 }
 
 /// Directory and old file according to the process environment.
@@ -219,10 +276,15 @@ pub fn set(on: bool, data_dir: Option<&Path>) -> lcore::Result<bool> {
     Ok(is_enabled_in(&dir, legacy.as_deref()))
 }
 
-/// Is autostart enabled?
+/// Is autostart enabled? Not if the Shard it would open is gone (one that was in another folder).
 pub fn is_enabled() -> Result<bool, String> {
     let (dir, legacy) = system_paths()?;
-    Ok(is_enabled_in(&dir, legacy.as_deref()))
+    Ok(enabled_entry(&dir, legacy.as_deref()).is_some_and(|c| {
+        let exec = c.lines().find_map(|l| l.strip_prefix("Exec="));
+        let program = program(exec.unwrap_or_default());
+        // `flatpak` is looked for in the PATH, and from inside its sandbox the rest is not seen.
+        !program.is_absolute() || program.exists() || lcore::paths::in_flatpak()
+    }))
 }
 
 #[cfg(test)]
@@ -409,6 +471,7 @@ mod tests {
                 argv.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
                 "Exec={line}"
             );
+            assert_eq!(program(&line), Path::new(argv[0]), "Exec={line}");
             assert!(!line.contains('\n'), "una sola línea: {line:?}");
         }
     }
@@ -442,6 +505,27 @@ mod tests {
         assert!(!is_ours(
             "[Desktop Entry]\nName=Otro\nExec=/x/shard-ui --background\n"
         ));
+    }
+
+    /// The desktop's own list of startup apps turns one off in its file, without deleting it.
+    #[test]
+    fn what_the_desktop_turned_off_is_off() {
+        let t = tempfile::tempdir().unwrap();
+        let entry = desktop_entry("/opt/shard/shard-ui --background");
+        let seen = ["Hidden=true", "X-GNOME-Autostart-enabled = false"].map(|off| {
+            fs::write(t.path().join(FILE), format!("{entry}{off}\n")).unwrap();
+            (off, is_enabled_in(t.path(), None))
+        });
+        assert_eq!(
+            seen,
+            [
+                ("Hidden=true", false),
+                ("X-GNOME-Autostart-enabled = false", false)
+            ]
+        );
+        // The file is still Shard's to delete.
+        disable_in(t.path(), None).unwrap();
+        assert!(!t.path().join(FILE).exists());
     }
 
     #[test]

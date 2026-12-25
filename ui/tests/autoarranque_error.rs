@@ -1,6 +1,7 @@
 //! Linux autostart: if the disk fails, `set` gives `Error::Io` with the folder and not an
 //! `InvalidInput` (the UI says whether it is permission, full disk...). And it opens Shard with
-//! the data folder it was turned on in.
+//! the data folder it was turned on in. After updating by hand into another folder, it does not say
+//! that Shard opens at login when the program it would open is gone.
 //!
 //! It is the only `#[test]` in the file (it touches process environment variables and does
 //! not run in parallel with anything that reads them).
@@ -39,7 +40,25 @@ fn si_falla_el_disco_el_autoarranque_dice_io() {
         std::env::set_var("XDG_CONFIG_HOME", &config);
         std::env::set_var("HOST_XDG_CONFIG_HOME", &config);
     }
-    autostart_keeps_the_data_folder(t.path(), &config.join("autostart/Shard.desktop"));
+    let entry = config.join("autostart/Shard.desktop");
+    autostart_keeps_the_data_folder(t.path(), &entry);
+    autostart_is_not_on_for_a_program_that_is_gone(t.path(), &entry);
+}
+
+/// The earlier version left its entry, and its folder was deleted after extracting the new one.
+fn autostart_is_not_on_for_a_program_that_is_gone(dir: &Path, entry: &Path) {
+    let old = dir.join("Shard 0.2.0 (100%)/shard-ui");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::write(&old, "").unwrap();
+    let argv = [old.to_str().unwrap(), autostart_linux::BACKGROUND_ARG];
+    let exec = autostart_linux::exec_line(&argv);
+    std::fs::write(entry, autostart_linux::desktop_entry(&exec)).unwrap();
+    assert!(autostart_linux::is_enabled().unwrap(), "{exec}");
+    std::fs::remove_file(&old).unwrap();
+    assert!(!autostart_linux::is_enabled().unwrap(), "{exec}");
+    // Turned on again, it is the program that is running.
+    assert!(autostart_linux::set(true, None).unwrap());
+    assert!(autostart_linux::is_enabled().unwrap());
 }
 
 /// Shard opened with `--data-dir` and turned on to start with the session opens that library.
