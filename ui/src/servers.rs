@@ -160,17 +160,19 @@ impl Servers {
 
     // --- Acciones ---
 
-    /// The page was opened: if the list or any status is missing, it is queried (the core
-    /// keeps each ping for 30 s).
+    /// The page was opened: the list is read again, since another Shard process may have changed
+    /// it (the core keeps each ping for 30 s).
     pub fn shown(&self) {
+        if self.pinging.get() {
+            return;
+        }
         let missing = match self.shell.servers() {
             None => true,
             Some(l) => l.iter().any(|s| self.shell.status(&s.address).is_none()),
         };
-        if missing && !self.pinging.replace(true) {
-            self.actions.reload();
-            self.refresh();
-        }
+        self.pinging.set(missing);
+        self.actions.reload();
+        self.refresh();
     }
 
     /// «Actualizar estado»: forgets the statuses and queries again.
@@ -198,10 +200,11 @@ impl Servers {
     }
 
     pub fn removed(&self, result: Result<(), Failure>) {
-        match result {
-            Ok(()) => self.actions.reload(),
-            Err(f) => self.shell.toast(&f.message, true),
+        if let Err(f) = result {
+            self.shell.toast(&f.message, true);
         }
+        // Also if it failed: another process may have removed it before.
+        self.actions.reload();
     }
 
     fn import(&self, instance_id: &str) {

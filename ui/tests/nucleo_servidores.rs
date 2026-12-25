@@ -9,6 +9,8 @@
 mod comun;
 use comun::*;
 
+use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use i_slint_backend_testing::ElementHandle;
@@ -23,6 +25,7 @@ use shard_ui::servers::{CoreServers, Servers};
 use shard_ui::{ContentState, MainWindow, Route, ServersState};
 use slint::platform::PointerEventButton;
 use slint::{ComponentHandle, Model};
+use tokio::runtime::Runtime;
 
 fn click_id(ui: &MainWindow, id: &str, i: usize) {
     let list = by_id(ui, id);
@@ -229,4 +232,124 @@ fn servidores_con_el_nucleo_real() {
     let st = ui.global::<ContentState>();
     assert!(st.get_items().row_count() > 0 || !st.get_error_message().is_empty());
     drop(content);
+    ui.hide().unwrap();
+    opening_servers_reads_the_list_again(&rt);
+    removing_a_server_that_is_gone_takes_its_row(&rt);
+}
+
+/// Servers alone, with a real core on `dir`.
+struct Page {
+    ui: MainWindow,
+    servers: Rc<Servers>,
+    core: Core,
+    // They keep the page alive.
+    _ctl: Rc<Controller>,
+}
+
+fn open_core(rt: &Runtime, dir: &Path, offline: bool) -> Core {
+    rt.block_on(Core::open(Options {
+        data_dir: Some(dir.to_path_buf()),
+        offline,
+        secrets: Some(Arc::new(lcore::secrets::MemoryStore::default())),
+        ..Default::default()
+    }))
+    .unwrap()
+}
+
+fn page(rt: &Runtime, dir: &Path, offline: bool, addresses: &[&str]) -> Page {
+    let core = open_core(rt, dir, offline);
+    for address in addresses {
+        rt.block_on(core.add_server(lcore::servers::NewServer {
+            name: (*address).into(),
+            address: (*address).into(),
+            instance_id: None,
+            account_id: None,
+        }))
+        .unwrap();
+    }
+    let backend = Backend::new(core.clone(), rt.handle().clone());
+    let ui = MainWindow::new().unwrap();
+    ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    ui.set_animate_background(false);
+    let ctl = Controller::new(&ui, "es", Box::new(|| 0), Box::new(NoActions));
+    backend::install(ctl.clone());
+    let acc = Accounts::new(
+        &ui,
+        ctl.clone(),
+        Box::new(CoreAccounts::new(backend.clone(), "es")),
+        Box::new(|| 0),
+    );
+    let servers = Servers::new(
+        &ui,
+        ctl.clone(),
+        acc,
+        Box::new(CoreServers {
+            backend,
+            lang: "es".into(),
+        }),
+    );
+    let s = servers.clone();
+    ctl.on_refresh(move |_| s.refresh());
+    ui.show().unwrap();
+    servers.shown();
+    let p = Page {
+        ui,
+        servers,
+        core,
+        _ctl: ctl,
+    };
+    wait_checked(&p.ui, addresses.len());
+    p
+}
+
+/// Waits until the page has `n` servers and all of them have been checked.
+fn wait_checked(ui: &MainWindow, n: usize) {
+    let w = ui.as_weak();
+    wait("servers checked", move || {
+        let ui = w.unwrap();
+        let st = ui.global::<ServersState>();
+        !st.get_pinging()
+            && st.get_items().row_count() == n
+            && st.get_items().iter().all(|s| s.known)
+    });
+}
+
+/// Removes a server from another process, as `shard servers remove` does.
+fn remove_outside(rt: &Runtime, dir: &Path, address: &str) {
+    let other = open_core(rt, dir, true);
+    let id = rt
+        .block_on(other.list_servers())
+        .unwrap()
+        .into_iter()
+        .find(|s| s.address == address)
+        .unwrap()
+        .id;
+    rt.block_on(other.remove_server(&id)).unwrap();
+}
+
+/// Opening Servers shows the saved list, also when every status was already known.
+fn opening_servers_reads_the_list_again(rt: &Runtime) {
+    let dir = tempfile::tempdir().unwrap();
+    let p = page(rt, dir.path(), true, &["127.0.0.1:1", "127.0.0.1:2"]);
+    remove_outside(rt, dir.path(), "127.0.0.1:1");
+    p.servers.shown();
+    let w = p.ui.as_weak();
+    wait("only the server that is left", move || {
+        names(&w.unwrap()) == ["127.0.0.1:2"]
+    });
+    p.ui.hide().unwrap();
+}
+
+/// Removing a server that another process already removed does not leave its row there.
+fn removing_a_server_that_is_gone_takes_its_row(rt: &Runtime) {
+    let dir = tempfile::tempdir().unwrap();
+    let p = page(rt, dir.path(), true, &["127.0.0.1:1", "127.0.0.1:2"]);
+    let gone = rt.block_on(p.core.list_servers()).unwrap()[0].id.clone();
+    remove_outside(rt, dir.path(), "127.0.0.1:1");
+    p.ui.global::<ServersState>().invoke_remove(gone.into());
+    let w = p.ui.as_weak();
+    wait("the row goes away", move || {
+        names(&w.unwrap()) == ["127.0.0.1:2"]
+    });
+    p.ui.hide().unwrap();
 }
