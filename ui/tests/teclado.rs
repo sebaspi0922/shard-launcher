@@ -1170,6 +1170,50 @@ fn the_highlighted_option_is_said() {
     );
 }
 
+/// Slint only gives the state of an element to a screen reader if the element also says that it
+/// can have it.
+fn the_state_of_each_control_is_said() {
+    let check = |a: &App, place: &str, id: &str| {
+        settle();
+        let states: Vec<_> = by_id(&a.ui, id)
+            .iter()
+            .map(|e| {
+                let selected = e
+                    .accessible_item_selected()
+                    .filter(|_| e.accessible_item_selectable() == Some(true));
+                let checked = e
+                    .accessible_checked()
+                    .filter(|_| e.accessible_checkable() == Some(true));
+                selected.or(checked)
+            })
+            .collect();
+        let on = states.iter().filter(|s| **s == Some(true)).count();
+        assert_eq!(on, 1, "{place}: {states:?}");
+        states
+    };
+    let a = app(Route::Instances);
+    let id = "survival-amigos";
+    let worlds = shard_ui::worlds::Worlds::new(
+        &a.ui,
+        &a.detail,
+        Box::new(a.rec.clone()),
+        Box::new(|| fixtures::NOW),
+    );
+    a.detail.open(id, Some(InstanceTab::Worlds));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    worlds.listed(id, Ok(fixtures::worlds::sample_worlds()));
+    assert!(!check(&a, "tabs", "tab").contains(&None));
+    let states = check(&a, "worlds", "world");
+    assert!(states.len() > 1 && !states.contains(&None), "{states:?}");
+    // «Seguir al final» goes on and off; copying and clearing do not.
+    a.detail.select_tab(InstanceTab::Logs);
+    assert_eq!(check(&a, "logs", "tool"), [Some(true), None, None]);
+    a.ui.global::<AccountsState>().set_panel_open(true);
+    let states = check(&a, "accounts", "account");
+    assert!(states.len() > 1 && !states.contains(&None), "{states:?}");
+}
+
 /// Detail ⋮ menu: Tab enters the first entry, ↓/↑ go through the entries with a ring (not
 /// leaving at the top) and Enter activates the focused one.
 fn menu_con_flechas() {
@@ -1861,6 +1905,19 @@ fn contenido_bedrock_con_teclado() {
     teclado::enter(&a.ui);
     settle();
     assert_ne!(st.get_menu_file(), "", "Intro abre el menú de mundos");
+    // Each world says whether the pack is active in it: pressing one changes that.
+    let worlds = st.get_menu_worlds();
+    assert!(worlds.iter().any(|w| w.active) && worlds.iter().any(|w| !w.active));
+    for w in worlds.iter() {
+        let entry = by_id(&a.ui, "bedrock-menu")[0]
+            .query_descendants()
+            .match_accessible_role(AccessibleRole::Button)
+            .match_accessible_label(&w.name)
+            .find_first()
+            .expect("entry of the world");
+        assert_eq!(entry.accessible_checkable(), Some(true), "{}", w.name);
+        assert_eq!(entry.accessible_checked(), Some(w.active), "{}", w.name);
+    }
     teclado::tab(&a.ui);
     assert_eq!(nombre_foco(&a.ui), "Isla con amigos");
     teclado::abajo(&a.ui, &[]);
@@ -2497,6 +2554,7 @@ fn recorridos_con_tab() {
     deshabilitado_con_foco();
     desplegable_con_teclado();
     the_highlighted_option_is_said();
+    the_state_of_each_control_is_said();
     menu_con_flechas();
     foco_tras_cerrar_dialogo();
     esc_cierra_dialogos_y_menus();

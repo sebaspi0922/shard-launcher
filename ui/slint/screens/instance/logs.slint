@@ -298,6 +298,7 @@ export component LogsTab inherits Rectangle {
                 icon: Icons.vertical-align-bottom;
                 tooltip: @tr("consoleFollow");
                 active: ConsoleState.follow;
+                accessible-checkable: true;
                 clicked => {
                     ConsoleState.follow = !ConsoleState.follow;
                     if ConsoleState.follow { root.to-end(); }

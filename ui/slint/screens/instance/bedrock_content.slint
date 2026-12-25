@@ -266,6 +266,8 @@ export component BedrockContentLayer inherits Rectangle {
             for w in BedrockContentState.menu-worlds: MenuEntry {
                 icon: w.active ? Icons.check-circle : Icons.radio-unchecked;
                 text: w.name;
+                accessible-checkable: true;
+                accessible-checked: w.active;
                 activated => {
                     BedrockContentState.set-active(BedrockContentState.menu-file, w.id, !w.active);
                     BedrockContentState.menu-file = "";

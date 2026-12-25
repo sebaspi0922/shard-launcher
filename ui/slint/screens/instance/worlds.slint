@@ -158,6 +158,7 @@ component WorldCard inherits ListCell {
     hovered: ta.has-hover || root.chosen;
     accessible-role: button;
     accessible-label: world.name;
+    accessible-item-selectable: true;
     accessible-item-selected: root.chosen;
     accessible-id: "world";
     accessible-action-default => { clicked(); }

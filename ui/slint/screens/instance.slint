@@ -240,6 +240,7 @@ component TabItem inherits GroupItem {
     border-radius: Theme.radius-control;
     accessible-role: tab;
     accessible-label: text;
+    accessible-item-selectable: true;
     accessible-item-selected: root.selected;
     accessible-id: "tab";
     accessible-action-default => { root.clicked(); }
