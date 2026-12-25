@@ -1,0 +1,22 @@
+name: Lab linux repo
+on:
+  push:
+    branches: ["lab/linux-repo-*"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  sheet:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: s, pattern: "shots-*", run-id: "51731481854", github-token: "${{ github.token }}" }
+      - run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq --no-install-recommends imagemagick fonts-dejavu-core > /dev/null
+          find s -name '*.png' | sort > list; wc -l list; cat list
+          for g in package plain adds rotate; do
+            f=$(grep "shots-$g" list || true); [ -n "$f" ] || continue
+            montage -font DejaVu-Sans -pointsize 13 -label '%d %f' $f -crop 1120x640+0+0 +repage -resize 560x -tile 3x -geometry +6+6 -background white $g.jpg
+            mogrify -quality 70 $g*.jpg; ls -la $g*.jpg
+            for x in $g*.jpg; do echo "BEGIN $x"; base64 -w 4000 $x; echo "END $x"; done
+          done
