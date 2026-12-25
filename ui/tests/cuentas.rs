@@ -800,6 +800,37 @@ fn campo_con_etiqueta_se_desplaza_hasta_el_cursor() {
     settle();
 }
 
+/// Minecraft Services answered and did not accept the link: it is not a lost connection.
+fn a_rejected_skin_link_is_not_a_lost_connection() {
+    let a = app("en");
+    a.ui.set_route(Route::Skins);
+    settle();
+    let st = a.ui.global::<SkinsState>();
+    a.skins
+        .set_profile("a1", a.skins.profile_seq(), Ok(fixtures::sample_profile()));
+    settle();
+    click(&by_label(&a.ui, "URL")[0]);
+    click(&by_id(&a.ui, "url")[0]);
+    type_text(&a.ui, "https://x.y/page.html");
+    click(&by_id(&a.ui, "apply")[0]);
+    assert!(st.get_busy());
+    a.skins.changed(
+        "a1",
+        a.skins.apply_turn(),
+        false,
+        Err(Failure::new(
+            "en",
+            &lcore::Error::HttpStatus {
+                status: 400,
+                url: "https://api.minecraftservices.com/minecraft/profile/skins".into(),
+            },
+        )),
+    );
+    settle();
+    assert!(a.ui.get_toast_error() && !st.get_busy());
+    assert_ne!(toast(&a.ui), shard_ui::i18n::text("en", "errNetwork"));
+}
+
 #[test]
 fn cuentas_y_skins() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -818,6 +849,7 @@ fn cuentas_y_skins() {
     login_de_microsoft_con_codigo_y_caducidad();
     skins_cambiar_modelo_capa_y_restablecer();
     skins_resultados_viejos_y_reintentos();
+    a_rejected_skin_link_is_not_a_lost_connection();
     skins_sin_cuenta_y_offline();
     el_escenario_es_neutro();
 }

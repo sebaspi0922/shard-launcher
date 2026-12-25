@@ -660,7 +660,13 @@ impl Skins {
                 self.accounts.reload();
             }
             Err(f) => {
-                self.shell.toast(&f.message, true);
+                // The service answered and did not take the skin: it is not the connection.
+                if !reset && f.kind == "http_status" && f.cause.is_none() {
+                    self.shell
+                        .toast(&i18n::text(&self.lang(), "skinsInvalidPng"), true);
+                } else {
+                    self.shell.toast(&f.message, true);
+                }
                 self.refresh();
             }
         }
