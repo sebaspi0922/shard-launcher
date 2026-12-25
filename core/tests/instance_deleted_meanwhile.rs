@@ -93,6 +93,96 @@ async fn a_content_install_fails_and_leaves_nothing() {
     assert!(!core.instance_game_dir(&id).unwrap().join("mods").exists());
 }
 
+/// A new version of a mod is being downloaded, and the download starts again after an error.
+#[tokio::test]
+async fn an_update_leaves_nothing() {
+    let server = MockServer::start().await;
+    let ok = || ResponseTemplate::new(200);
+    let serve = async |url: &str, answer: ResponseTemplate| {
+        Mock::given(method("GET"))
+            .and(path(url))
+            .respond_with(answer)
+            .mount(&server)
+            .await;
+    };
+    let version = |n: u32| {
+        json!({
+            "id": format!("v{n}"), "project_id": "X", "name": "x", "version_number": n.to_string(),
+            "version_type": "release", "game_versions": ["1.21.1"], "loaders": ["fabric"],
+            "date_published": "2026-01-01T00:00:00Z", "dependencies": [],
+            "files": [{
+                "hashes": { "sha1": sha1_hex(b"jar"), "sha512": "" },
+                "url": format!("{}/files/x{n}.jar", server.uri()),
+                "filename": format!("x{n}.jar"), "primary": true, "size": 3
+            }]
+        })
+    };
+    let project = json!({
+        "id": "X", "slug": "x", "title": "X", "project_type": "mod", "description": "d",
+        "client_side": "required", "server_side": "optional", "downloads": 1
+    });
+    serve("/v2/project/X", ok().set_body_json(project)).await;
+    serve(
+        "/v2/project/X/version",
+        ok().set_body_json(json!([version(1)])),
+    )
+    .await;
+    serve("/v2/version/v2", ok().set_body_json(version(2))).await;
+    serve("/files/x1.jar", ok().set_body_bytes(b"jar")).await;
+    Mock::given(path("/files/x2.jar"))
+        .respond_with(ResponseTemplate::new(500).set_delay(Duration::from_millis(100)))
+        .up_to_n_times(4)
+        .mount(&server)
+        .await;
+    serve("/files/x2.jar", ok().set_body_bytes(b"jar")).await;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let core = abrir(tmp.path()).await;
+    let id = core
+        .create_instance(NewInstance {
+            name: "Survival".into(),
+            game: GameVersion {
+                mc: "1.21.1".into(),
+                loader: LoaderKind::Fabric,
+                loader_version: Some("0.16.0".into()),
+                extra: Default::default(),
+            },
+        })
+        .await
+        .unwrap()
+        .id;
+    let content = core
+        .content()
+        .with_endpoints(ContentEndpoints {
+            modrinth: format!("{}/v2", server.uri()),
+            curseforge: format!("{}/cf/v1", server.uri()),
+        })
+        .with_extra_download_hosts(vec!["127.0.0.1".into()]);
+    content
+        .install(&id, Source::Modrinth, "X", None, None)
+        .await
+        .unwrap();
+
+    let delete = async {
+        loop {
+            let asked = server.received_requests().await.unwrap();
+            if asked.iter().any(|r| r.url.path().ends_with("/x2.jar")) {
+                break core.delete_instance(&id).await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let update = content.change_version(&id, "x1.jar", "v2");
+    let (trashed, updated) = tokio::join!(delete, update);
+    assert!(updated.is_err());
+    let left = core.paths().instances_dir().join(&id);
+    assert!(!left.exists(), "its folder is there again");
+    let back = core.restore_instance(&trashed.trash_id).await.unwrap();
+    assert_eq!(back.id, id);
+    let mods = core.instance_game_dir(&id).unwrap().join("mods");
+    assert!(mods.join("x1.jar").exists() && !mods.join("x2.jar").exists());
+}
+
 /// One of its backups is being restored.
 #[tokio::test]
 async fn a_restore_leaves_nothing() {
