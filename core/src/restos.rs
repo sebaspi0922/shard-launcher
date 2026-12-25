@@ -160,7 +160,9 @@ enum Owner {
 
 impl Owner {
     fn of(instance_dir: &Path, epoch: i64) -> Self {
-        let Ok(file) = fs::File::open(marker_path(instance_dir, epoch)) else {
+        // For writing: NFS does not lock a file that is only open for reading.
+        let marker = marker_path(instance_dir, epoch);
+        let Ok(file) = fs::File::options().write(true).open(marker) else {
             return Owner::Unknown;
         };
         match file.try_lock() {
