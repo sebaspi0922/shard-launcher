@@ -838,6 +838,54 @@ fn the_memory_box_says_what_is_saved() {
     }
 }
 
+/// A selector that was used on the screen still follows its setting: what the close dialog
+/// remembers, or what the CLI changes, moves it, and the option of before can be chosen again.
+fn the_selectors_follow_their_setting_after_a_click() {
+    let a = app();
+    for (i, (field, before, own, other, own_label, other_label)) in [
+        (Campo::Cierre, 1, 0, 1, "Preguntar", "Segundo plano"),
+        (Campo::Canal, 0, 1, 0, "Beta", "Estable"),
+        (Campo::Idioma, 0, 1, 2, "Español", "English"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        a.externo(field, before);
+        a.abrir();
+        a.entregar();
+        a._ctl.set_language("es");
+        a.ui.window().set_size(LogicalSize::new(1280.0, 2600.0));
+        a.ui.set_route(Route::Settings);
+        a.mostrar();
+        let segment = |label: &str| {
+            comun::all_by_label(&a.ui, label)
+                .into_iter()
+                .find(|e| e.accessible_checkable() == Some(true))
+                .unwrap_or_else(|| panic!("no segment {label}"))
+        };
+        click(&segment(own_label));
+        a.entregar();
+        assert!(a.ya_se_ve(field, own), "{field:?}: the click is not saved");
+        assert_eq!(segment(own_label).accessible_checked(), Some(true));
+
+        // Another place changes it with Settings open; the page reads it with its next save.
+        a.externo(field, other);
+        a.edita(Campo::Varias, 1 - i as u8 % 2);
+        a.entregar();
+        a._ctl.set_language("es");
+        settle();
+        assert!(a.ya_se_ve(field, other), "{field:?}: the state is old");
+        assert_eq!(
+            segment(other_label).accessible_checked(),
+            Some(true),
+            "{field:?}: the selector still marks «{own_label}»"
+        );
+        click(&segment(own_label));
+        a.entregar();
+        assert!(a.ya_se_ve(field, own), "{field:?}: the click does nothing");
+    }
+}
+
 #[test]
 fn ajustes_externos() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -874,4 +922,5 @@ fn ajustes_externos() {
     los_deslizadores_arrastrados_siguen_al_valor();
     guardados_juntados();
     the_memory_box_says_what_is_saved();
+    the_selectors_follow_their_setting_after_a_click();
 }
