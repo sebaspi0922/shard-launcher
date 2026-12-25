@@ -819,7 +819,7 @@ fn push_chat(v: &Value, out: &mut String, depth: u32) {
 // ---------------------------------------------------------------------------
 
 /// Without a port: SRV `_minecraft._tcp.<host>`; if there is none, `host:25565`.
-async fn resolve_endpoint(host: &str, port: Option<u16>) -> (String, u16) {
+pub(crate) async fn resolve_endpoint(host: &str, port: Option<u16>) -> (String, u16) {
     if let Some(port) = port {
         return (host.to_owned(), port);
     }
@@ -832,6 +832,10 @@ async fn resolve_endpoint(host: &str, port: Option<u16>) -> (String, u16) {
 }
 
 async fn lookup_srv(host: &str) -> Option<(String, u16)> {
+    #[cfg(test)]
+    if let Ok(resolver) = tests::RESOLVER.try_with(Clone::clone) {
+        return srv_with(&resolver, host).await;
+    }
     let resolver = TokioResolver::builder_tokio().ok()?.build().ok()?;
     srv_with(&resolver, host).await
 }
@@ -919,6 +923,11 @@ mod tests {
     use crate::instance::{GameVersion, LoaderKind, NewInstance};
     use crate::secrets::MemoryStore;
     use crate::testutil::core;
+
+    tokio::task_local! {
+        /// Asked instead of the system's one by what runs in its scope.
+        pub(super) static RESOLVER: TokioResolver;
+    }
 
     // -- VarInt -------------------------------------------------------------
 
@@ -1096,25 +1105,116 @@ mod tests {
         addr
     }
 
-    #[tokio::test]
-    async fn srv_con_dns_falso() {
+    /// A resolver that asks [`fake_dns`].
+    async fn fake_resolver() -> TokioResolver {
         use hickory_resolver::config::{NameServerConfig, ResolverConfig};
         use hickory_resolver::net::runtime::TokioRuntimeProvider;
 
         let addr = fake_dns().await;
         let mut ns = NameServerConfig::udp(addr.ip());
         ns.connections[0].port = addr.port();
-        let resolver = TokioResolver::builder_with_config(
+        TokioResolver::builder_with_config(
             ResolverConfig::from_name_servers(vec![ns]),
             TokioRuntimeProvider::default(),
         )
         .build()
-        .unwrap();
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn srv_con_dns_falso() {
+        let resolver = fake_resolver().await;
         assert_eq!(
             srv_with(&resolver, "play.example.com").await,
             Some(("mc-eu.example.com".to_owned(), 25570))
         );
         assert_eq!(srv_with(&resolver, "missing.example.com").await, None);
+    }
+
+    /// Up to 1.16.5 the game connects to `--server` and `--port` as they are: Join has to give it
+    /// the place that the ping reached. With quick play the game looks up the record itself.
+    #[tokio::test]
+    async fn join_without_quick_play_goes_where_the_ping_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let online = crate::testutil::core_un_intento(dir.path(), false).await;
+        let offline = crate::testutil::core_un_intento(dir.path(), true).await;
+        online.add_offline_account("Alex").await.unwrap();
+        // Two installed versions: nothing to download.
+        let paths = online.paths();
+        let write = |path: std::path::PathBuf, bytes: &[u8]| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        let index = br#"{"objects": {}}"#;
+        write(paths.assets_dir().join("indexes/i.json"), index);
+        let file = |bytes: &[u8]| {
+            json!({"id": "i", "url": "http://127.0.0.1:9/x", "size": bytes.len(),
+                   "sha1": crate::testutil::sha1_hex(bytes)})
+        };
+        let quick_play = json!({"game": [{
+            "rules": [{"action": "allow", "features": {"is_quick_play_multiplayer": true}}],
+            "value": ["--quickPlayMultiplayer", "${quickPlayMultiplayer}"],
+        }]});
+        let mut ids = Vec::new();
+        let mut manifest = json!({"latest": {"release": "new", "snapshot": "new"}, "versions": []});
+        for (mc, key, args) in [
+            ("old", "minecraftArguments", json!("--version old")),
+            ("new", "arguments", quick_play),
+        ] {
+            let version = json!({"id": mc, "assetIndex": file(index), "libraries": [],
+                                 "downloads": {"client": file(b"client")}, key: args})
+            .to_string();
+            let mut listed = file(version.as_bytes());
+            listed["id"] = mc.into();
+            manifest["versions"].as_array_mut().unwrap().push(listed);
+            let version_dir = paths.versions_dir().join(mc);
+            write(version_dir.join(format!("{mc}.json")), version.as_bytes());
+            write(version_dir.join(format!("{mc}.jar")), b"client");
+            let new = NewInstance {
+                name: mc.into(),
+                game: GameVersion {
+                    mc: mc.into(),
+                    loader: LoaderKind::Vanilla,
+                    loader_version: None,
+                    extra: Default::default(),
+                },
+            };
+            let id = online.create_instance(new).await.unwrap().id;
+            let java = std::env::current_exe().unwrap();
+            online
+                .update_instance(&id, |i| i.java.path = Some(java))
+                .await
+                .unwrap();
+            ids.push(id);
+        }
+        online
+            .http()
+            .seed_cache(crate::meta::MANIFEST_URL, &manifest.to_string())
+            .await;
+
+        let resolver = fake_resolver().await;
+        let (old, new) = (&ids[0], &ids[1]);
+        let mapped = "--server mc-eu.example.com --port 25570";
+        let named = "--server play.example.com --port 25565";
+        let missing = "--server missing.example.com --port 25565";
+        let quick = "--quickPlayMultiplayer play.example.com:25565";
+        for (core, id, address, expected) in [
+            (&online, old, "play.example.com", mapped),
+            // Without a record, or with a port written, the address stays.
+            (&online, old, "missing.example.com", missing),
+            (&online, old, "play.example.com:25565", named),
+            // `--offline` asks nobody.
+            (&offline, old, "play.example.com", named),
+            (&online, new, "play.example.com", quick),
+        ] {
+            let opts = crate::launch::LaunchOptions {
+                server: Some(address.into()),
+                ..Default::default()
+            };
+            let launch = RESOLVER.scope(resolver.clone(), core.prepare_launch(id, &opts));
+            let args = launch.await.unwrap().1.args.join(" ");
+            assert!(args.ends_with(expected), "{address}: {args}");
+        }
     }
 
     // -- Servidor SLP falso ---------------------------------------------------

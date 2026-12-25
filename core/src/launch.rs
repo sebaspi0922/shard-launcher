@@ -15,8 +15,10 @@ use crate::events::{Event, LogStream};
 use crate::install::{Installed, next_task_id};
 use crate::instance::Instance;
 use crate::launcher::Core;
+use crate::meta::VersionInfo;
 use crate::meta::rules::{Features, Platform};
 use crate::meta::version::ArgEntry;
+use crate::servers::{display_endpoint, resolve_endpoint, split_address};
 use crate::{Error, Result};
 
 pub const LAUNCHER_NAME: &str = "shard";
@@ -156,6 +158,14 @@ pub struct ArgsInput<'a> {
     pub platform: &'a Platform,
 }
 
+/// Whether the version takes the server in `--quickPlayMultiplayer`.
+fn has_quick_play(v: &VersionInfo) -> bool {
+    v.arguments.as_ref().is_some_and(|a| {
+        a.game.iter().any(|e| matches!(e, ArgEntry::Conditional { rules, .. }
+            if rules.iter().any(|r| r.features.as_ref().is_some_and(|f| f.contains_key("is_quick_play_multiplayer")))))
+    })
+}
+
 /// Builds the argument list (without the Java executable).
 pub fn build_args(input: &ArgsInput) -> Vec<String> {
     let v = &input.installed.version;
@@ -165,13 +175,7 @@ pub fn build_args(input: &ArgsInput) -> Vec<String> {
     let has_resolution = window.width.is_some() && window.height.is_some();
     features.insert("has_custom_resolution".into(), has_resolution);
 
-    let modern = v.arguments.is_some();
-    let quick_play = modern
-        && input.server.is_some()
-        && v.arguments.as_ref().is_some_and(|a| {
-            a.game.iter().any(|e| matches!(e, ArgEntry::Conditional { rules, .. }
-                if rules.iter().any(|r| r.features.as_ref().is_some_and(|f| f.contains_key("is_quick_play_multiplayer")))))
-        });
+    let quick_play = input.server.is_some() && has_quick_play(v);
     if quick_play {
         features.insert("is_quick_play_multiplayer".into(), true);
     }
@@ -233,10 +237,7 @@ pub fn build_args(input: &ArgsInput) -> Vec<String> {
         vars.insert("resolution_height", h.to_string());
     }
     if let Some((host, port)) = &input.server {
-        vars.insert(
-            "quickPlayMultiplayer",
-            crate::servers::display_endpoint(host, *port),
-        );
+        vars.insert("quickPlayMultiplayer", display_endpoint(host, *port));
     }
     let subst = |arg: &str| substitute(arg, &vars);
 
@@ -415,7 +416,16 @@ impl Core {
             }
         };
 
-        let server = opts.server.as_deref().map(parse_server).transpose()?;
+        let mut server = opts.server.as_deref().map(parse_server).transpose()?;
+        // Up to 1.16.5 the game connects to `--server` and `--port` without looking up the SRV
+        // record: it gets the place where the ping goes.
+        if let Some(address) = &opts.server
+            && !has_quick_play(&installed.version)
+            && !self.http().is_offline()
+            && let Ok((host, None)) = split_address(address)
+        {
+            server = Some(resolve_endpoint(&host, None).await);
+        }
         let mut jvm_args = instance
             .java
             .jvm_args
