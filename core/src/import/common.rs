@@ -10,7 +10,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::download::part_path;
 use crate::events::{Event, EventBus, ProgressUnit};
-use crate::fsutil::make_link;
 use crate::instance::{otra_con_mayusculas, slugify};
 use crate::launcher::Core;
 use crate::notice::{self, Warnings};
@@ -169,7 +168,7 @@ pub(crate) fn copy_folder(src: &Path, dst: &Path, except: Option<&str>) -> Resul
         } else if kind.is_symlink() {
             let to_dir = fs::metadata(&from).is_ok_and(|m| m.is_dir());
             fs::read_link(&from)
-                .and_then(|target| make_link(&target, &to, to_dir))
+                .and_then(|target| crate::fsutil::make_link(&target, &to, to_dir))
                 .map_err(|e| Error::io(&from, e))?;
         } else if kind.is_file() {
             copy_file_new(&from, &to).map_err(|e| Error::io(&from, e))?;
