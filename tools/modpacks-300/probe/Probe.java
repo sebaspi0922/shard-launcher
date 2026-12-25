@@ -52,6 +52,22 @@ public class Probe {
         }
     }
 
+    /** For a game that does not let it in once it is open: it comes with the game and waits until the lab says. */
+    public static void premain(final String args, final Instrumentation i) {
+        Thread t = new Thread("lab-probe-waits") {
+            public void run() {
+                try {
+                    while (!Files.exists(Paths.get(args, "go"))) Thread.sleep(1000);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                agentmain(args, i);
+            }
+        };
+        t.setDaemon(true);
+        t.start();
+    }
+
     static void start(String args, Instrumentation i) {
         boolean running = dir != null;
         dir = args;

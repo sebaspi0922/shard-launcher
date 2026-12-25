@@ -172,6 +172,12 @@ class Player(marathon.Marathon):
         """Which process has Minecraft inside: with a wrapper there can be two."""
         if self.attached and any(p.pid == self.attached and p.is_running() for p in game):
             return True
+        if "-javaagent" in self.env.get("JAVA_TOOL_OPTIONS", ""):
+            (self.eyes / "go").write_text("")
+            time.sleep(3)
+            if game and (self.eyes / "state.json").exists():
+                self.attached = max(game, key=self.rss).pid
+            return bool(self.attached)
         for p in sorted(game, key=lambda p: -self.rss(p)):
             r = self.tool("java", "-cp", self.probe / "attach", "Attach", p.pid, self.probe / "probe.jar", self.eyes)
             failed = Path(self.eyes) / "failed.txt"
@@ -595,6 +601,10 @@ class Player(marathon.Marathon):
                     # The Mesa of the machine says 4.5; any graphics card of today says 4.6. That try is not counted.
                     self.env.update(MESA_GL_VERSION_OVERRIDE="4.6", MESA_GLSL_VERSION_OVERRIDE="460")
                     result["opengl_46"] = result["tries"].pop()
+                if n == 2 and "Failed to load agent library" in (result["tries"][0]["game"].get("attach_error") or ""):
+                    # This game does not let the probe in once it is open: it comes in with it. Not counted either.
+                    self.env["JAVA_TOOL_OPTIONS"] = f"-javaagent:{self.probe / 'probe.jar'}={self.eyes}"
+                    result["probe_from_the_start"] = result["tries"].pop()
                 if n > 1:
                     sync(self.work / "clean", self.inst)
                 t = self.look(f"try{n}")
