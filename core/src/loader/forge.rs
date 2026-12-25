@@ -32,8 +32,6 @@ const LIST_TTL: Duration = Duration::from_secs(30 * 60);
 /// Only for an installer that hangs: it downloads its libraries on its own, and with a slow connection
 /// they take long.
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(60 * 60);
-/// What an installer that a killed Shard left running has to end. Nobody stops one that hangs.
-const LEFT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 const FORGE_MAVEN: &str = "https://maven.minecraftforge.net";
 const FORGE_PROMOTIONS: &str =
@@ -590,8 +588,8 @@ async fn install_from_jar(
     let root = core.paths().root();
     let _shard = take_turn(root, "loader-shard", None).await;
     // The installer keeps this one too. With the turn above, only one whose Shard was killed can
-    // have it.
-    let turn = take_turn(root, "loader", Some(LEFT_TIMEOUT)).await;
+    // have it, and nobody stops it if it hangs.
+    let turn = take_turn(root, "loader", Some(INSTALL_TIMEOUT)).await;
     if turn.is_err() {
         tracing::warn!("the installer of a killed Shard does not end; going on without it");
     }
@@ -2315,9 +2313,9 @@ mod tests {
         assert_eq!(again.as_deref().ok(), Some(id), "{again:?}");
     }
 
-    /// The installer of a killed Shard is stuck and never ends. The next installs wait for a while
-    /// and go on without it. For a Shard that is still open they wait as long as it takes: it stops
-    /// its installer itself. The clock is simulated.
+    /// The installer of a killed Shard is stuck and never ends. The next installs wait for it as
+    /// long as a slow one may take (11 minutes here) and go on without it. For a Shard that is still
+    /// open they wait as long as it takes: it stops its installer itself. The clock is simulated.
     #[tokio::test(start_paused = true)]
     async fn an_installer_left_stuck_does_not_block_the_next_installs() {
         let dir = tempfile::tempdir().unwrap();
@@ -2333,14 +2331,15 @@ mod tests {
         let _stuck = take_turn(core.paths().root(), "loader", None)
             .await
             .unwrap();
-        let install = async || {
+        let install = async |minutes: u64| {
             let install = install_from_jar(&core, &src, full, &jar, Path::new("/no/java"));
-            tokio::time::timeout(Duration::from_secs(10 * 60), install).await
+            tokio::time::timeout(Duration::from_secs(minutes * 60), install).await
         };
+        assert!(install(11).await.is_err(), "it may only be slow");
         let open = take_turn(core.paths().root(), "loader-shard", None).await;
-        assert!(install().await.is_err(), "it did not wait for the other");
+        assert!(install(61).await.is_err(), "it did not wait for the other");
         drop(open);
-        let installed = install().await.expect("it waits for ever");
+        let installed = install(61).await.expect("it waits for ever");
         assert_eq!(installed.unwrap(), OLD_ID);
     }
 
