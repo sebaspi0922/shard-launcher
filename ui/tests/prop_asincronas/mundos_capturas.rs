@@ -6,6 +6,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use lcore::world::WorldPatch;
+use shard_ui::controller::Controller;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::screenshots::{ScreenshotActions, Screenshots};
@@ -107,11 +108,17 @@ pub fn capturas_respuesta_vieja() {
     assert_eq!(shown, expected, "la respuesta vieja pisó la lista");
 }
 
+/// A game that opens and closes: the lists are read again.
+fn play(ctl: &Controller) {
+    ctl.sync_external_games(&[ID.into()]);
+    ctl.sync_external_games(&[]);
+}
+
 /// A read of Mundos is in progress while a world is deleted and another one edited: its answer,
 /// from before both, does not bring back the deleted world or the old value.
 pub fn mundos_lectura_anterior_al_cambio() {
     let (ui, ctl) = comun::shell();
-    let detail = InstanceDetail::new(&ui, ctl, Box::new(Recorder::default()));
+    let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(Recorder::default()));
     let rec = Rec::default();
     let worlds = Worlds::new(
         &ui,
@@ -125,7 +132,7 @@ pub fn mundos_lectura_anterior_al_cambio() {
     detail.open(ID, Some(InstanceTab::Worlds));
     worlds.listed_seq(ID, rec.take()[0], Ok(all.clone()));
 
-    worlds.load();
+    play(&ctl);
     let reading = rec.take()[0];
     worlds.deleted(ID, &all[0].folder, &all[0].name, Ok(()));
     worlds.listed_seq(ID, reading, Ok(all.clone()));
@@ -152,7 +159,7 @@ pub fn mundos_lectura_anterior_al_cambio() {
 /// The same in Capturas with a deleted screenshot.
 pub fn capturas_lectura_anterior_al_borrado() {
     let (ui, ctl) = comun::shell();
-    let detail = InstanceDetail::new(&ui, ctl, Box::new(Recorder::default()));
+    let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(Recorder::default()));
     let rec = Rec::default();
     let shots = Screenshots::new(
         &ui,
@@ -164,13 +171,22 @@ pub fn capturas_lectura_anterior_al_borrado() {
     let all = fixtures::screenshots::sample_screenshots();
     detail.open(ID, Some(InstanceTab::Screenshots));
     shots.listed_seq(ID, rec.take()[0], Ok(all.clone()));
-    shots.load();
-    let reading = rec.take()[0];
-    shots.deleted(ID, &all[0].file, Ok(()));
-    shots.listed_seq(ID, reading, Ok(all.clone()));
     let st = ui.global::<ScreenshotsState>();
-    assert!(
-        st.get_items().iter().all(|s| s.file != all[0].file),
-        "the deleted screenshot is back"
-    );
+    // The read of the tab, and the one of a game that closes.
+    for (shot, by_game) in [(0, false), (1, true)] {
+        if by_game {
+            play(&ctl);
+        } else {
+            shots.load();
+        }
+        let reading = rec.take()[0];
+        shots.deleted(ID, &all[shot].file, Ok(()));
+        shots.listed_seq(ID, reading, Ok(all[shot..].to_vec()));
+        assert!(
+            st.get_items().iter().all(|s| s.file != all[shot].file),
+            "the deleted screenshot is back"
+        );
+        let after = rec.take()[0];
+        shots.listed_seq(ID, after, Ok(all[shot + 1..].to_vec()));
+    }
 }

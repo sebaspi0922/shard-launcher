@@ -503,13 +503,14 @@ impl Core {
         blocking(move || {
             let _turn = turn;
             let path = dir.join(LEVEL_DAT);
-            if !path.is_file() {
+            let source = level_to_read(&dir);
+            if !source.is_file() {
                 return Err(Error::InvalidInput(format!(
                     "{folder} is not a world (level.dat is missing)"
                 )));
             }
-            let mut root = read_level(&path)?;
-            f(data_mut(&mut root, &path)?)?;
+            let mut root = read_level(&source)?;
+            f(data_mut(&mut root, &source)?)?;
             write_level(&path, &root)?;
             Ok(world_info(&folder, &dir, true))
         })
@@ -1927,6 +1928,8 @@ mod tests {
         let list = core.list_worlds(&id).await.unwrap();
         let names: Vec<_> = list.iter().map(|w| (&*w.folder, &*w.name)).collect();
         assert_eq!(names, [("m", "M")]);
+        // And what the panel offers for it works.
+        assert_eq!(core.rename_world(&id, "m", "N").await.unwrap().name, "N");
     }
 
     /// On a disk that ignores case (macOS, Windows) `Pack.zip` active and `pack.zip` disabled are

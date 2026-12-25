@@ -116,6 +116,8 @@ pub struct Worlds {
     running: Cell<bool>,
     /// Number of the last read requested: only its answer is applied.
     list_seq: Cell<u64>,
+    /// The last one answered.
+    list_seen: Cell<u64>,
     revision: Cell<i32>,
     items: Rc<VecModel<WorldItem>>,
     packs: Rc<VecModel<DatapackItem>>,
@@ -141,6 +143,7 @@ impl Worlds {
             selected: RefCell::default(),
             running: Cell::new(false),
             list_seq: Cell::new(0),
+            list_seen: Cell::new(0),
             revision: Cell::new(0),
             items: Rc::new(VecModel::default()),
             packs: Rc::new(VecModel::default()),
@@ -228,6 +231,7 @@ impl Worlds {
     /// Forgets the list (another instance or back to Instances).
     fn reset(&self, id: Option<&str>) {
         *self.instance.borrow_mut() = id.map(str::to_owned);
+        self.list_seen.set(self.list_seq.get());
         self.list.borrow_mut().clear();
         self.icons.borrow_mut().clear();
         *self.selected.borrow_mut() = None;
@@ -280,8 +284,7 @@ impl Worlds {
     /// After a change: a read already under way may bring what there was before it, so its answer
     /// does not count and the list is requested again.
     fn discard_read_under_way(&self, id: &str) {
-        let loading = |ui: MainWindow| ui.global::<WorldsState>().get_loading();
-        if self.ui.upgrade().is_some_and(loading) {
+        if self.list_seen != self.list_seq {
             self.request_list(id);
         }
     }
@@ -292,6 +295,7 @@ impl Worlds {
         if seq != self.list_seq.get() || self.instance.borrow().as_deref() != Some(instance) {
             return;
         }
+        self.list_seen.set(seq);
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<WorldsState>();
         st.set_loading(false);
