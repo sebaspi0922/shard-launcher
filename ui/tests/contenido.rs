@@ -25,7 +25,7 @@ use shard_ui::servers::Servers;
 use shard_ui::window::{Shell, quit_from_tray};
 use shard_ui::{
     ContentState, CurseforgeKey, HomeState, MainWindow, ModpackNotice, ModpackPhase, Notices,
-    Route, ServersState, Tips,
+    Route, SelectMenu, ServersState, Tips,
 };
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model};
@@ -2337,6 +2337,84 @@ fn a_failure_does_not_lose_a_good_notice_that_waits() {
     assert!(shown >= 4, "on screen {shown} half seconds");
 }
 
+/// The project page moved to another instance while it installs in the first one: it offers to
+/// install there too, and the end of the first install does not close it.
+fn the_page_on_another_instance_does_not_wait_for_the_first_one() {
+    let a = anadir_a_survival();
+    a.content.open_sheet("lithium");
+    let versions = |mc: &str, loader: &str| {
+        a.content.versions_loaded(
+            a.content.versions_seq(),
+            Ok(fixtures::sample_versions("lithium", Some(mc), Some(loader))),
+        );
+        settle();
+    };
+    versions("1.21.4", "fabric");
+    click(&by_id(&a.ui, "latest-play")[0]);
+    assert_eq!(
+        installs(&a.rec),
+        ["install survival-amigos lithium None None"]
+    );
+    let st = a.ui.global::<ContentState>();
+    assert!(st.get_sheet_latest_busy());
+
+    let pick = |id: &str| {
+        a.ui.global::<ContentState>()
+            .invoke_sheet_pick_instance(id.into());
+        settle();
+    };
+    pick("quilt-pruebas");
+    versions("1.21.5", "quilt");
+    let wrong_wait = st.get_sheet_latest_busy();
+    // Back on the first one, its install is still on its way.
+    pick("survival-amigos");
+    versions("1.21.4", "fabric");
+    assert!(st.get_sheet_latest_busy(), "it goes on in Survival");
+    pick("quilt-pruebas");
+    versions("1.21.5", "quilt");
+
+    instalado(&a, "survival-amigos", "lithium", "Lithium");
+    assert_eq!(toast(&a.ui), "Lithium instalado en Survival con amigos");
+    let open = a.content.sheet_open();
+    assert!(
+        !wrong_wait && open,
+        "on the page of another instance: spinner = {wrong_wait}, still open at the end = {open}"
+    );
+    assert_eq!(st.get_sheet_instance(), "quilt-pruebas");
+    a.rec.take();
+    click(&by_id(&a.ui, "latest-play")[0]);
+    assert_eq!(
+        installs(&a.rec),
+        ["install quilt-pruebas lithium None None"]
+    );
+    instalado(&a, "quilt-pruebas", "lithium", "Lithium");
+    assert!(!a.content.sheet_open(), "its own install closes it");
+}
+
+/// The page closes by itself when its install ends, and takes its open menu with it.
+fn the_menu_of_the_page_closes_with_it() {
+    let a = anadir_a_survival();
+    a.content.open_sheet("lithium");
+    a.content.versions_loaded(
+        a.content.versions_seq(),
+        Ok(fixtures::sample_versions(
+            "lithium",
+            Some("1.21.4"),
+            Some("fabric"),
+        )),
+    );
+    settle();
+    click(&by_id(&a.ui, "latest-play")[0]);
+    click(&by_id(&a.ui, "sheet-select")[0]);
+    assert!(a.ui.global::<SelectMenu>().get_open());
+    instalado(&a, "survival-amigos", "lithium", "Lithium");
+    assert!(!a.content.sheet_open());
+    assert!(
+        !a.ui.global::<SelectMenu>().get_open(),
+        "the menu stays over Explore, without its page"
+    );
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2360,6 +2438,8 @@ fn contenido_y_servidores() {
     la_instancia_de_la_ficha_desaparece();
     la_ficha_sigue_a_su_instancia();
     cambiar_de_destino();
+    the_page_on_another_instance_does_not_wait_for_the_first_one();
+    the_menu_of_the_page_closes_with_it();
     el_menu_del_destino_con_un_nombre_largo();
     el_nombre_del_destino_antes_que_su_version();
     sin_instancia_deja_el_foco_en_buscar();

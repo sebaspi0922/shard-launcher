@@ -32,7 +32,7 @@ use crate::inst_content::plural;
 use crate::instances::Record;
 use crate::{
     ContentState, InstanceItem, InstanceTab, LaunchState, MainWindow, ModpackNotice, ModpackPhase,
-    Notices, PillItem, ProjectItem, Route, SelectOption, SheetVersion, art, i18n,
+    Notices, PillItem, ProjectItem, Route, SelectMenu, SelectOption, SheetVersion, art, i18n,
 };
 
 // --- Pure logic ---------------------------------------------------------
@@ -1894,6 +1894,12 @@ impl Content {
 
     fn sheet_instance(&self, id: &str) {
         if let Some(s) = self.sheet.borrow_mut().as_mut() {
+            // The install that was started goes on, but the page no longer waits for it: `busy`
+            // says it if its instance is chosen again.
+            if s.instance.as_deref() != Some(id) {
+                s.installing = None;
+                s.installing_in = None;
+            }
             s.instance = Some(id.into());
             s.world = None;
         }
@@ -2641,6 +2647,10 @@ impl Content {
     fn refresh_sheet(&self, ui: &MainWindow, lang: &str) {
         let st = ui.global::<ContentState>();
         let sheet = self.sheet.borrow();
+        // The page can close by itself with one of its menus open.
+        if st.get_sheet_open() && sheet.is_none() {
+            ui.global::<SelectMenu>().invoke_close();
+        }
         st.set_sheet_open(sheet.is_some());
         let Some(s) = sheet.as_ref() else {
             sync(&self.versions, vec![]);
