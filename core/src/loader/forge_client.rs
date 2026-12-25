@@ -13,6 +13,7 @@ use serde::Deserialize;
 
 use crate::download::{DownloadTask, Verify, download_all, sha1_file};
 use crate::fsutil::blocking;
+use crate::launch::hide_console;
 use crate::launcher::Core;
 use crate::meta::library::{Coordinate, Library};
 use crate::meta::rules::{Features, Platform};
@@ -250,7 +251,7 @@ impl ClientInstall<'_> {
             .map_err(|e| Error::io(self.log, e))?;
         let err = out.try_clone().map_err(|e| Error::io(self.log, e))?;
         tracing::info!(processor = %processor.jar, "running an installer processor");
-        let mut child = tokio::process::Command::new(self.java)
+        let mut child = hide_console(&mut tokio::process::Command::new(self.java))
             .arg("-cp")
             .arg(&classpath)
             .arg(&main)

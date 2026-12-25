@@ -68,7 +68,8 @@ libc = "0.2.190"
 # File identifier on Windows (the stamp of the SHA-1 cache) and
 [target.'cfg(windows)'.dependencies]
 # `ShellExecuteW`: abrir Minecraft Bedrock de la Store (`minecraft:`).
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# `Win32_System_Console`: whether this process has a console (`launch::hide_console`).
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 # Pure CPU benches (`cargo bench -p lcore`); no graphics and no rayon.

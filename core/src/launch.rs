@@ -1260,6 +1260,17 @@ pub(crate) fn detach(command: &mut Command) {
     }
 }
 
+/// For a helper program Shard waits for: on Windows it opens no window over the app. Only
+/// without a console of our own: from the CLI, it shares that one and Ctrl+C reaches both.
+pub(crate) fn hide_console(command: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    // SAFETY: it takes no arguments; 0 means that this process has no console.
+    if unsafe { windows_sys::Win32::System::Console::GetConsoleCP() } == 0 {
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 /// `(segundo, sufijo)` of a `launch-<dígitos>[-<dígitos>].log`; `None` if the name does not
 /// fit.
 fn launch_log_key(name: &str) -> Option<(u64, u64)> {
