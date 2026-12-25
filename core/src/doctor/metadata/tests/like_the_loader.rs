@@ -339,6 +339,51 @@ fn what_a_jar_that_is_only_a_service_asks_for_does_not_count() {
     }
 }
 
+/// Hope and Despair, Dominated by Fear: I18nUpdateMod and CustomSkinLoader only declare a mod of
+/// Fabric, and their service starts them in Forge. They were said to be for another loader, with
+/// a game that starts without them.
+#[test]
+fn a_service_with_only_the_metadata_of_fabric_is_not_for_another_loader() {
+    let fabric = json!({"id": "a", "version": "1", "depends": {"fabricloader": "*"}}).to_string();
+    let quilt =
+        json!({"schema_version": 1, "quilt_loader": {"id": "a", "version": "1"}}).to_string();
+    let metadata = [
+        ("fabric.mod.json", fabric.as_bytes()),
+        ("quilt.mod.json", quilt.as_bytes()),
+    ];
+    let service = [
+        metadata[0],
+        metadata[1],
+        (SERVICE, &b"some.mod.Service\n"[..]),
+    ];
+    for (loader, mc, version, starts) in [
+        (LoaderKind::Forge, "1.16.5", "36.2.42", true),
+        (LoaderKind::Forge, "1.19.2", "43.3.9", true),
+        (LoaderKind::Forge, "1.20.1", "47.4.13", true),
+        (LoaderKind::NeoForge, "1.20.1", "47.1.106", true),
+        (LoaderKind::NeoForge, "1.21.1", "21.1.200", true),
+        (LoaderKind::Forge, "1.14.4", "28.2.26", false),
+        // Since 1.21.9 NeoForge does not look at it.
+        (LoaderKind::NeoForge, "1.21.9", "21.9.16", false),
+    ] {
+        let t = target(loader, mc, version);
+        let name = format!("{} {mc}", loader.as_str());
+        // Another mod can need it.
+        let user = mod_toml("user", "1.0", &dep("user", "a", "[1,)"));
+        let found = |entries: &[(&str, &[u8])]| {
+            let jars = [
+                read_for("a.jar", entries, &t),
+                mod_for(&t, "user.jar", &user, &[]),
+            ];
+            check(&jars, &t, &[])
+        };
+        let foreign = found(&metadata);
+        assert!(kinds(&foreign).contains(&"wrong_loader_mod"), "{name}");
+        let expected = if starts { vec![] } else { foreign };
+        assert_eq!(kinds(&found(&service)), kinds(&expected), "{name}");
+    }
+}
+
 /// Only the loader starts it, and only from `mods/`.
 #[test]
 fn a_service_of_another_loader_or_nested_does_not_count() {
