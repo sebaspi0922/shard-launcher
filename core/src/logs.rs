@@ -126,7 +126,7 @@ async fn latest_log(instance_dir: &Path, game_dir: &Path) -> Option<PathBuf> {
 }
 
 /// The most that `Core::read_log` reads from the end of a file.
-const READ_LOG_MAX_BYTES: u64 = 4 * 1024 * 1024;
+pub(crate) const READ_LOG_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Which file `Core::read_log` reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

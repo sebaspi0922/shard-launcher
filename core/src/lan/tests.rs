@@ -807,6 +807,44 @@ async fn con_el_juego_cerrado_no_hay_link_aunque_el_log_lo_tenga() {
     );
 }
 
+/// Shard's copy of the log stops when Shard closes, and at midnight the game starts its own
+/// again: the domain can be only in the copy, and what the game wrote later only in its own.
+#[tokio::test]
+async fn the_link_from_before_midnight_is_still_there_with_shard_opened_again() {
+    let env = env_con(true).await;
+    let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+    env.core.inner.games.lock().await.insert(
+        1,
+        crate::launch::GameInfo {
+            game_id: 1,
+            instance_id: inst.id.clone(),
+            pid: None,
+            started_at: 0,
+        },
+    );
+    let write = |folder: std::path::PathBuf, text: &str, age: u64| {
+        std::fs::create_dir_all(folder.join("logs")).unwrap();
+        let path = folder.join("logs/latest.log");
+        std::fs::write(&path, format!("{text}\n")).unwrap();
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - Duration::from_secs(age))
+            .unwrap();
+    };
+    write(env.core.instance_dir(&inst.id).unwrap(), FABRIC_OK, 3600);
+    for (own, domain) in [
+        (
+            "[00:00:05] [Render thread/INFO]: Saving worlds",
+            Some("neurotic-slug.cl.e4mc.link"),
+        ),
+        (QUILT_OK, Some("partridge-chive.cl.e4mc.link")),
+        ("[00:00:05] [Server thread/INFO]: Stopping server", None),
+    ] {
+        write(env.core.instance_game_dir(&inst.id).unwrap(), own, 0);
+        let found = env.core.lan_domain(&inst.id).await.unwrap();
+        assert_eq!(found.as_deref(), domain, "{own}");
+    }
+}
+
 // ---- Reading the log ----
 
 // Real lines, from games opened by Shard with e4mc 6.2.3 and the game in Spanish. Fabric and
