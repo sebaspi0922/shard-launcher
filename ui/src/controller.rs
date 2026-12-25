@@ -41,8 +41,10 @@ pub trait Actions {
     fn new_instance(&self) {}
     /// Trash (if there are no dialog hooks).
     fn show_trash(&self) {}
-    /// Reads the instances again («Reintentar», "Retry").
-    fn load_instances(&self) {}
+    /// Reads the instances again («Reintentar», "Retry"). `false`: nobody will.
+    fn load_instances(&self) -> bool {
+        false
+    }
     /// Launch going straight into a server, with its account if it has one.
     fn join_server(&self, instance_id: &str, _address: &str, _account: Option<&str>) {
         self.play(instance_id)
@@ -791,9 +793,10 @@ impl Controller {
 
     /// «Reintentar» ("Retry") after a failed read of the list.
     pub fn retry_instances(&self) {
-        self.model.borrow_mut().load = Load::Loading;
-        self.refresh();
-        self.actions.load_instances();
+        if self.actions.load_instances() {
+            self.model.borrow_mut().load = Load::Loading;
+            self.refresh();
+        }
     }
 
     /// Like `set_failed`, for the failure of read number `seq`.

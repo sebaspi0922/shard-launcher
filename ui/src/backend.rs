@@ -690,8 +690,9 @@ impl Actions for CoreActions {
         );
     }
 
-    fn load_instances(&self) {
+    fn load_instances(&self) -> bool {
         self.0.load();
+        true
     }
 
     fn add_server(&self) {

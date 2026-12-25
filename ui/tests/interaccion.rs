@@ -46,8 +46,9 @@ impl Actions for Log {
     fn show_trash(&self) {
         self.0.borrow_mut().push("trash".into());
     }
-    fn load_instances(&self) {
+    fn load_instances(&self) -> bool {
         self.0.borrow_mut().push("load".into());
+        true
     }
     fn join_server(&self, id: &str, address: &str, account: Option<&str>) {
         self.0
@@ -202,6 +203,26 @@ fn biblioteca_vacia_y_con_error() {
     settle();
     assert_eq!(by_id(&a.ui, "card").len(), 5);
     assert_eq!(by_id(&a.ui, "search").len(), 1);
+}
+
+/// Without a core (`NoCore` in `main.rs`) nobody reads the list again: the error that explains why
+/// must not give way to a wait without end.
+fn retrying_without_a_core_keeps_the_error() {
+    let ui = MainWindow::new().unwrap();
+    ui.set_animate_background(false);
+    let now = Box::new(|| fixtures::NOW);
+    let ctl = Controller::new(&ui, "en", now, Box::new(comun::NoActions));
+    ctl.set_failed("Disk error".into(), "io: denied".into());
+    ui.set_route(Route::Instances);
+    ui.show().unwrap();
+    settle();
+    assert_eq!(by_id(&ui, "error").len(), 1);
+    // If it cannot be tried again, the button may not be there at all.
+    for retry in by_id(&ui, "retry") {
+        click(&retry);
+    }
+    assert!(by_id(&ui, "loading").is_empty(), "it waits for nobody");
+    assert_eq!(by_id(&ui, "error").len(), 1);
 }
 
 /// The key `k` pressed `n` times in a row. Arrow keys are used to go to the start or the
@@ -2135,6 +2156,7 @@ fn interacciones() {
     buscar_filtra_y_borrar_restaura();
     la_biblioteca_dice_cuantas_y_como_salir();
     biblioteca_vacia_y_con_error();
+    retrying_without_a_core_keeps_the_error();
     buscador_se_desplaza_hasta_el_cursor();
     cambiar_a_lista_y_jugar();
     botones_de_la_cabecera();
