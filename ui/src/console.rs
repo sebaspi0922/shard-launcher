@@ -519,6 +519,11 @@ pub fn post(f: impl FnOnce(&Console) + Send + 'static) {
     crate::slot::post_to(&CONSOLE, move |x| f(x));
 }
 
+/// Runs `f` with the console, already on the UI thread.
+pub fn with(f: impl FnOnce(&Console)) {
+    crate::slot::with_slot(&CONSOLE, |x| f(x));
+}
+
 /// Controller of the Logs tab (UI thread). It requests nothing from the core: the lines
 /// reach it from `backend`'s event loop.
 pub struct Console {
@@ -604,6 +609,17 @@ impl Console {
     /// A batch of lines from `game_id`.
     pub fn lines(&self, game_id: u64, lines: Vec<RawLine>) {
         let c = self.hub.borrow_mut().lines(game_id, lines);
+        self.apply(c);
+    }
+
+    /// A game of `instance_id` opened outside this Shard: its lines do not arrive here, and those
+    /// of the previous game are not its own.
+    pub fn outside(&self, instance_id: &str) {
+        let c = {
+            let mut h = self.hub.borrow_mut();
+            h.buffers.remove(instance_id);
+            h.refilter_if_shown(instance_id)
+        };
         self.apply(c);
     }
 

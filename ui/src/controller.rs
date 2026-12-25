@@ -844,7 +844,12 @@ impl Controller {
     /// Instances with a live game from another process (see `Launches::sync_external`). It
     /// only repaints if something changed: it is called every few seconds forever.
     pub fn sync_external_games(&self, running: &[String]) {
+        let outside = |id: &&String| self.model.borrow().launches.outside(id);
+        let others: Vec<&String> = running.iter().filter(|id| !outside(id)).collect();
         if self.model.borrow_mut().launches.sync_external(running) {
+            for id in others.into_iter().filter(outside) {
+                crate::console::with(|k| k.outside(id));
+            }
             self.refresh();
         }
     }

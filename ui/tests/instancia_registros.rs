@@ -314,6 +314,22 @@ fn full_console_does_not_move_what_is_read() {
     assert!(shown_lines(&a.ui).iter().any(|l| l.contains(&last)));
 }
 
+/// A game opened outside Shard does not show the lines of the previous one as its own.
+fn outside_game_after_one_of_shard() {
+    let a = app();
+    open_logs(&a);
+    a.console.started(1, "survival-amigos");
+    a.console.lines(1, fixtures::logs::sample_log());
+    settle();
+    assert_eq!(a.ui.global::<ConsoleState>().get_total(), 21);
+    a.ctl.sync_external_games(&["survival-amigos".into()]);
+    settle();
+    assert!(
+        has_label(&a.ui, "Sin registros de esta partida"),
+        "the lines of the previous game pass for those of this one"
+    );
+}
+
 #[test]
 fn registros() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -337,6 +353,7 @@ fn registros() {
     clicks_on_the_bar_stop_and_resume_following();
     new_lines_do_not_undo_the_wheel();
     full_console_does_not_move_what_is_read();
+    outside_game_after_one_of_shard();
 }
 
 fn open_logs(a: &App) {
