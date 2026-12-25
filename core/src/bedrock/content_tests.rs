@@ -1222,3 +1222,57 @@ async fn bedrock_on_linux_open_from_another_instance_blocks_changes() {
     let kinds = results.map(|r| r.map_err(|e| e.kind()));
     assert_eq!(kinds, [Err("instance_running"); 3]);
 }
+
+/// Like an agent that enables several packs of a world with parallel MCP calls.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn enabling_several_packs_at_once_loses_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = host(Os::Linux, tmp.path());
+    let core = core(&tmp.path().join("datos")).await;
+    let inst = instance(&core, EngineId::BedrockOnLinux, "latest").await;
+    let root = tmp.path().join(
+        "home/.local/share/bedrock-on-linux/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock",
+    );
+    touch_options(&root.join("Users/777"), 1);
+    let world = root.join("Users/777/games/com.mojang/minecraftWorlds/one");
+    std::fs::create_dir_all(world.join("db")).unwrap();
+    std::fs::write(world.join("level.dat"), "nbt").unwrap();
+    let mut files = Vec::new();
+    for i in 0..4 {
+        let uuid = format!("{i}2222222-2222-4222-8222-222222222222");
+        let pack = save(
+            tmp.path(),
+            "p.mcpack",
+            &mcpack(&uuid, &format!("Pack{i}"), [1, 0, 0], "resources"),
+        );
+        let r = core
+            .bedrock_import_content_with(&h, &inst, &pack, None)
+            .await
+            .unwrap();
+        files.push(r.installed[0].file.clone());
+    }
+    let json = world.join("world_resource_packs.json");
+    for round in 0..5 {
+        let _ = std::fs::remove_file(&json);
+        let calls: Vec<_> = files
+            .iter()
+            .map(|f| {
+                let (core, h, inst, f) = (core.clone(), h.clone(), inst.clone(), f.clone());
+                tokio::spawn(async move {
+                    core.bedrock_set_content_enabled_with(&h, &inst, &f, "one", true)
+                        .await
+                })
+            })
+            .collect();
+        let mut ok = 0;
+        for c in calls {
+            ok += usize::from(c.await.unwrap().is_ok());
+        }
+        let active = json_of(&json).as_array().unwrap().len();
+        assert_eq!(
+            (ok, active),
+            (4, 4),
+            "round {round}: (successful calls, active packs)"
+        );
+    }
+}

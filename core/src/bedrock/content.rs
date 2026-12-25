@@ -12,6 +12,7 @@
 //!   `world_resource_packs.json`.
 //! - Deleting worlds is not here: it is destructive and the game already has its button.
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -19,6 +20,7 @@ use serde_json::{Value, json};
 
 use super::host::{self, Host};
 use super::{EngineId, engine_of};
+use crate::file_lock::take_turn;
 use crate::fsutil::{blocking, write_json_std};
 use crate::install::{ZipBudget, extract_zip_capped};
 use crate::instance::Instance;
@@ -1254,6 +1256,15 @@ impl Core {
         Ok(())
     }
 
+    /// The turn to change the engines' packs and worlds, in this process and between processes: the
+    /// lists of a world are read, changed and written whole. It waits for as long as the other
+    /// change takes: a big world has no known limit.
+    async fn bedrock_content_turn(&self) -> Option<File> {
+        take_turn(self.paths().root(), "bedrock-content", None)
+            .await
+            .unwrap_or(None)
+    }
+
     /// Is the engine's data folder missing? In a new instance it is not there until the game is
     /// opened once, and meanwhile listing, importing and installing fail with `invalid_input`.
     /// `false` if the engine does not work on this system or does not allow installing (its
@@ -1298,9 +1309,14 @@ impl Core {
         world: Option<&str>,
     ) -> Result<ImportReport> {
         let dirs = self.bedrock_content_dirs(host, instance).await?;
+        let turn = self.bedrock_content_turn().await;
         self.ensure_bedrock_stopped(instance).await?;
         let (path, world) = (path.to_owned(), world.map(str::to_owned));
-        blocking(move || import_sync(&dirs, &path, world.as_deref())).await
+        blocking(move || {
+            let _turn = turn;
+            import_sync(&dirs, &path, world.as_deref())
+        })
+        .await
     }
 
     /// Packs, worlds and templates of the instance's engine.
@@ -1336,9 +1352,14 @@ impl Core {
         file: &str,
     ) -> Result<BedrockContent> {
         let dirs = self.bedrock_content_dirs(host, instance).await?;
+        let turn = self.bedrock_content_turn().await;
         self.ensure_bedrock_stopped(instance).await?;
         let file = file.to_owned();
-        blocking(move || remove_sync(&dirs, &file)).await
+        blocking(move || {
+            let _turn = turn;
+            remove_sync(&dirs, &file)
+        })
+        .await
     }
 
     /// Activates or deactivates a pack in a world (its folder or its name). On activating, it
@@ -1363,9 +1384,14 @@ impl Core {
         enabled: bool,
     ) -> Result<BedrockContent> {
         let dirs = self.bedrock_content_dirs(host, instance).await?;
+        let turn = self.bedrock_content_turn().await;
         self.ensure_bedrock_stopped(instance).await?;
         let (file, world) = (file.to_owned(), world.to_owned());
-        blocking(move || set_active_sync(&dirs, &file, &world, enabled)).await
+        blocking(move || {
+            let _turn = turn;
+            set_active_sync(&dirs, &file, &world, enabled)
+        })
+        .await
     }
 }
 
