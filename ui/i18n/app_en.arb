@@ -295,6 +295,7 @@
   "sourceUnknown": "Unknown source",
   "byAuthor": "by {author}",
   "errCurseforgeKey": "The CurseForge API key is missing. Add it in Settings › Integrations.",
+  "errCurseforgeKeyRejected": "CurseForge didn’t accept the API key. Change it in Settings › Integrations.",
   "errSecrets": "The system keyring could not be used.",
   "kindMods": "Mods",
   "kindResourcepacks": "Resource packs",

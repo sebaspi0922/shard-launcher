@@ -595,6 +595,7 @@
     }
   },
   "errCurseforgeKey": "Falta la clave de API de CurseForge. Añádela en Ajustes › Integraciones.",
+  "errCurseforgeKeyRejected": "CurseForge no aceptó la clave de API. Cámbiala en Ajustes › Integraciones.",
   "errSecrets": "No se pudo usar el almacén de claves del sistema.",
   "kindMods": "Mods",
   "kindResourcepacks": "Paquetes de recursos",

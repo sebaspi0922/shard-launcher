@@ -20,6 +20,7 @@ fn cause_key(kind: &str, cause: &str) -> Option<&'static str> {
         ("network", "connect") => "errNetConnect",
         ("network", "interrupted") => "errNetInterrupted",
         ("http_status", "server_error" | "rate_limited") => "errHttpServer",
+        ("http_status", "curseforge_key") => "errCurseforgeKeyRejected",
         ("io", "disk_full" | "quota") => "errIoDiskFull",
         ("io", "permission_denied") => "errIoPermission",
         ("io", "read_only") => "errIoReadOnly",
@@ -78,7 +79,8 @@ fn kind_key(kind: &str) -> &'static str {
     }
 }
 
-/// The cause the UI goes by: the core's (`Error::cause`) or, for an unexpected failure of the
+/// The cause the UI goes by: the core's (`Error::cause`) or, if CurseForge denies access,
+/// `curseforge_key` (all it asks for is the key) and, for an unexpected failure of the
 /// Shard account, `shard_account`. The service only travels in the variant, not in the
 /// `kind`, and that error is not a Microsoft one. Whatever keeps only the `kind` and the cause
 /// (a failed launch on the card) still tells them apart.
@@ -89,6 +91,10 @@ pub fn cause(e: &lcore::Error) -> Option<&'static str> {
         {
             Some("shard_account")
         }
+        lcore::Error::HttpStatus {
+            status: 401 | 403,
+            url,
+        } if url.starts_with(lcore::content::curseforge::DEFAULT_BASE) => Some("curseforge_key"),
         _ => e.cause(),
     }
 }
@@ -416,6 +422,30 @@ mod tests {
         ("io", "file_too_large", "errIo"),
         ("http_status", "forbidden", "errNetwork"),
     ];
+
+    /// CurseForge answered: it is the key, not the connection. Elsewhere, the usual text.
+    #[test]
+    fn a_key_that_curseforge_rejects_is_not_a_connection_problem() {
+        let shown = |status, base: &str| {
+            let url = format!("{base}/mods/search?gameId=432");
+            super::Failure::new("en", &Error::HttpStatus { status, url }).message
+        };
+        let curseforge = lcore::content::curseforge::DEFAULT_BASE;
+        for status in [401, 403] {
+            assert_eq!(
+                shown(status, curseforge),
+                "CurseForge didn’t accept the API key. Change it in Settings › Integrations."
+            );
+            assert_eq!(
+                shown(status, lcore::content::modrinth::DEFAULT_BASE),
+                crate::i18n::text("en", "errNetwork")
+            );
+        }
+        assert_eq!(
+            shown(503, curseforge),
+            crate::i18n::text("en", "errHttpServer")
+        );
+    }
 
     #[test]
     fn la_causa_elige_una_clave_que_existe_en_los_arb() {
