@@ -361,6 +361,26 @@ fn the_version_lists_reach_the_oldest_one() {
     }
 }
 
+/// A Bedrock instance takes no Java loader: it has no Minecraft Java version, and it would lose its
+/// engine. Nothing is saved.
+#[test]
+fn a_bedrock_instance_takes_no_java_loader() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let create = ["instance", "create", "Roca", "--bedrock", "windows_store"];
+    let r = shard(data, &create);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    for loader in ["fabric", "vanilla"] {
+        let r = shard(data, &["instance", "set", "roca", "loader", loader]);
+        assert_eq!(r.code, 2, "{loader}: {}", r.json);
+        assert_eq!(r.json["error"], "invalid_input");
+        assert_eq!(
+            shard(data, &["instance", "show", "roca"]).json["game"],
+            json!({"mc": "latest", "loader": "bedrock", "loader_version": "windows_store"})
+        );
+    }
+}
+
 /// The import warnings are still a list of texts in `warnings` and, next to it,
 /// `warning_details` carries the `kind` and the parameters of each one.
 #[test]

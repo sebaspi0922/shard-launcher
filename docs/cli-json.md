@@ -435,7 +435,7 @@ loader version is dropped (it becomes "the latest", as with the app's version
 change; `instance set loader` also drops it). Pin one again with `instance set
 loader-version`. `instance set
 loader horizon` is rejected (the build fixes the version): use `horizon
-create`.
+create`. So is `instance set loader` on a Bedrock instance.
 
 `game.loader_version` as `null` means "the latest" only until the first
 launch: Fabric, Quilt, Forge and NeoForge store there the version that launch

@@ -2604,6 +2604,12 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
             value,
         } => {
             let i = core.find_instance(&instance).await?;
+            if matches!(key, InstanceKey::Loader) && i.game.loader == LoaderKind::Bedrock {
+                return Err(Error::InvalidInput(format!(
+                    "{} is a Bedrock instance: it takes no loader",
+                    i.id
+                )));
+            }
             let apply = parse_instance_setting(key, &value)?;
             let i = core.update_instance(&i.id, apply).await?;
             out.value(&i, || println!("Saved."));
