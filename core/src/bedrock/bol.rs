@@ -146,6 +146,20 @@ pub async fn versions(host: &Host, d: &Detected) -> Result<Vec<GameBuild>> {
     Ok(parse_versions(&out))
 }
 
+/// The instance's channel. That of a specific build comes from the engine's list (release if it is
+/// not there).
+pub async fn channel(host: &Host, d: Option<&Detected>, instance: &Instance) -> Channel {
+    match (instance.game.mc.as_str(), d) {
+        (PREVIEW, _) => Channel::Preview,
+        (LATEST, _) | (_, None) => Channel::Release,
+        (build, Some(d)) => versions(host, d)
+            .await
+            .ok()
+            .and_then(|l| l.into_iter().find(|b| b.id == build).map(|b| b.channel))
+            .unwrap_or(Channel::Release),
+    }
+}
+
 /// `play`, first with `setup` if the instance asks for Preview or a build.
 pub fn launch(host: &Host, d: &Detected, instance: &Instance, channel: Channel) -> Launch {
     let (program, base) = command(host, d);
@@ -437,11 +451,17 @@ fn data_dir(host: &Host, d: Option<&Detected>) -> Option<PathBuf> {
     Some(xdg.join("bedrock-on-linux"))
 }
 
-/// Worlds are in `compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock`
-/// (per account, in `Users/*/games/com.mojang/minecraftWorlds`). Only if it already exists.
-pub fn worlds_dir(host: &Host, d: Option<&Detected>) -> Option<PathBuf> {
+/// Worlds are in `compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock`, or
+/// `Minecraft Bedrock Preview` for that channel (per account, in
+/// `Users/*/games/com.mojang/minecraftWorlds`). Only if it already exists.
+pub async fn worlds_dir(host: &Host, d: Option<&Detected>, instance: &Instance) -> Option<PathBuf> {
+    let name = match channel(host, d, instance).await {
+        Channel::Release => "Minecraft Bedrock",
+        Channel::Preview => "Minecraft Bedrock Preview",
+    };
     let dir = data_dir(host, d)?
-        .join("compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock");
+        .join("compatdata/pfx/drive_c/users/steamuser/AppData/Roaming")
+        .join(name);
     dir.is_dir().then_some(dir)
 }
 

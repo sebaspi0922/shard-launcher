@@ -1231,7 +1231,7 @@ impl Core {
             )));
         }
         let detected = host::detect(engine, host).await;
-        host::content_dirs(engine, host, detected.as_ref(), instance)
+        host::content_dirs(engine, host, detected.as_ref(), instance).await
     }
 
     /// Is the engine's data folder missing? In a new instance it is not there until the game is
@@ -1253,7 +1253,8 @@ impl Core {
             return Ok(false);
         }
         let detected = host::detect(engine, host).await;
-        Ok(host::data_folder(engine, host, detected.as_ref(), instance).is_none())
+        let folder = host::data_folder(engine, host, detected.as_ref(), instance).await;
+        Ok(folder.is_none())
     }
 
     /// Installs a `.mcpack`, `.mcaddon`, `.mcworld`, `.mctemplate` or `.zip` (also one just

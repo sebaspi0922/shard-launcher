@@ -649,7 +649,7 @@ impl Core {
             return Ok(None);
         }
         let detected = host::detect(engine, &host).await;
-        Ok(host::worlds_dir(engine, &host, detected.as_ref(), instance))
+        Ok(host::worlds_dir(engine, &host, detected.as_ref(), instance).await)
     }
 }
 

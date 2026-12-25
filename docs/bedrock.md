@@ -147,6 +147,8 @@ signing in or opening the game).
   comes out signed out gets a toast that points to the instance's page.
 - **Worlds**: `<datos>/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock`
   (`~/.local/share/bedrock-on-linux`, or `~/.var/app/<id>/data/bedrock-on-linux` in Flatpak).
+  Preview, or a build of its channel according to `versions`, uses `Minecraft Bedrock Preview`
+  next to it.
 - **Never** calls `inject`, `betterrtx` or LeviLamina.
 - If Shard runs as a Flatpak it does not see the system's BoL (it would need `flatpak-spawn --host`).
 

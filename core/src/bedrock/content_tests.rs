@@ -1126,3 +1126,47 @@ async fn una_instancia_que_no_es_bedrock_da_invalid_input() {
     let err = core.bedrock_list_content_with(&h, &inst).await.unwrap_err();
     assert_eq!(err.kind(), "invalid_input");
 }
+
+/// BedrockOnLinux keeps Preview in its own folder of the same prefix (`DATA_FOLDERS` in its
+/// `bol/saves.py`): a Preview instance neither shows nor changes the stable game's packs.
+#[tokio::test]
+async fn preview_on_bedrock_on_linux_uses_its_own_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = host(Os::Linux, tmp.path());
+    let core = core(&tmp.path().join("datos")).await;
+    let stable = instance(&core, EngineId::BedrockOnLinux, "latest").await;
+    let preview = instance(&core, EngineId::BedrockOnLinux, "preview").await;
+    let roaming = tmp.path().join(
+        "home/.local/share/bedrock-on-linux/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming",
+    );
+    touch_options(&roaming.join("Minecraft Bedrock/Users/777"), 1);
+    touch_options(&roaming.join("Minecraft Bedrock Preview/Users/777"), 1);
+    let bp = save(
+        tmp.path(),
+        "p.mcpack",
+        &mcpack(BP, "Stable", [1, 0, 0], "data"),
+    );
+    core.bedrock_import_content_with(&h, &stable, &bp, None)
+        .await
+        .unwrap();
+    let rp = save(
+        tmp.path(),
+        "r.mcpack",
+        &mcpack(RP, "New", [1, 0, 0], "resources"),
+    );
+    core.bedrock_import_content_with(&h, &preview, &rp, None)
+        .await
+        .unwrap();
+    let names = |l: Vec<BedrockContent>| l.into_iter().map(|i| i.name).collect::<Vec<_>>();
+    let in_preview = names(core.bedrock_list_content_with(&h, &preview).await.unwrap());
+    let in_stable = names(core.bedrock_list_content_with(&h, &stable).await.unwrap());
+    assert_eq!(
+        (in_stable, in_preview),
+        (vec!["Stable".to_owned()], vec!["New".to_owned()])
+    );
+    assert!(
+        roaming
+            .join("Minecraft Bedrock Preview/Users/Shared/games/com.mojang/resource_packs/New_22222222")
+            .is_dir()
+    );
+}

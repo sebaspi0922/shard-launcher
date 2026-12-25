@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use super::content::ContentDirs;
 use super::{
-    Channel, Detected, EngineId, GameBuild, Handoff, InstallHint, LATEST, Launch, PREVIEW,
-    blockintosh, bol, mcpelauncher, windows_store,
+    Detected, EngineId, GameBuild, Handoff, InstallHint, Launch, blockintosh, bol, mcpelauncher,
+    windows_store,
 };
 use crate::instance::Instance;
 use crate::{Error, Result};
@@ -171,18 +171,7 @@ pub(crate) async fn launch(
     match engine {
         EngineId::WindowsStore => Ok(windows_store::launch(instance)),
         EngineId::BedrockOnLinux => {
-            // A specific build: its channel comes from the engine's list (release if it is not
-            // there).
-            let mc = instance.game.mc.as_str();
-            let channel = if mc == LATEST || mc == PREVIEW {
-                Channel::Release
-            } else {
-                bol::versions(host, detected)
-                    .await
-                    .ok()
-                    .and_then(|l| l.into_iter().find(|b| b.id == mc).map(|b| b.channel))
-                    .unwrap_or(Channel::Release)
-            };
+            let channel = bol::channel(host, Some(detected), instance).await;
             Ok(bol::launch(host, detected, instance, channel))
         }
         EngineId::Blockintosh => Ok(blockintosh::launch()),
@@ -191,7 +180,7 @@ pub(crate) async fn launch(
 }
 
 /// Worlds folder, if known.
-pub(crate) fn worlds_dir(
+pub(crate) async fn worlds_dir(
     engine: EngineId,
     host: &Host,
     detected: Option<&Detected>,
@@ -199,7 +188,7 @@ pub(crate) fn worlds_dir(
 ) -> Option<PathBuf> {
     match engine {
         EngineId::WindowsStore => windows_store::worlds_dir(host, instance),
-        EngineId::BedrockOnLinux => bol::worlds_dir(host, detected),
+        EngineId::BedrockOnLinux => bol::worlds_dir(host, detected, instance).await,
         EngineId::Mcpelauncher => mcpelauncher::worlds_dir(host, detected),
         EngineId::Blockintosh => None,
     }
@@ -207,7 +196,7 @@ pub(crate) fn worlds_dir(
 
 /// Where the engine stores content (`behavior_packs/`, `minecraftWorlds/`…), or why Shard
 /// cannot write there.
-pub(crate) fn content_dirs(
+pub(crate) async fn content_dirs(
     engine: EngineId,
     host: &Host,
     detected: Option<&Detected>,
@@ -229,12 +218,14 @@ pub(crate) fn content_dirs(
             _ => format!("Import it from the {engine} app."),
         }));
     }
-    data_folder(engine, host, detected, instance).ok_or_else(no_root)
+    data_folder(engine, host, detected, instance)
+        .await
+        .ok_or_else(no_root)
 }
 
 /// The content folders if the engine's data folder already exists (it is not there until the
 /// game is opened once). Blockintosh has none that Shard knows of.
-pub(crate) fn data_folder(
+pub(crate) async fn data_folder(
     engine: EngineId,
     host: &Host,
     detected: Option<&Detected>,
@@ -245,7 +236,8 @@ pub(crate) fn data_folder(
             windows_store::worlds_dir(host, instance).map(|root| ContentDirs::gdk(engine, root))
         }
         EngineId::BedrockOnLinux => {
-            bol::worlds_dir(host, detected).map(|root| ContentDirs::gdk(engine, root))
+            let root = bol::worlds_dir(host, detected, instance).await;
+            root.map(|root| ContentDirs::gdk(engine, root))
         }
         EngineId::Mcpelauncher => mcpelauncher::data_dir(host, detected)
             .filter(|d| d.is_dir())

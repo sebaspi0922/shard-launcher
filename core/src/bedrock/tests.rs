@@ -743,6 +743,20 @@ async fn bol_en_el_path_con_versiones_y_lanzamiento() {
         args(&l).1.as_deref(),
         Some("setup --mc release --version 1.26.70.3")
     );
+    // The worlds folder follows the same channel: Preview keeps its own.
+    let roaming = dir.path().join(
+        "home/.local/share/bedrock-on-linux/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming",
+    );
+    for (mc, folder) in [
+        (LATEST, "Minecraft Bedrock"),
+        ("1.26.70.3", "Minecraft Bedrock"),
+        (PREVIEW, "Minecraft Bedrock Preview"),
+        ("1.27.0.20", "Minecraft Bedrock Preview"),
+    ] {
+        let w = roaming.join(folder);
+        std::fs::create_dir_all(&w).unwrap();
+        assert_eq!(bol::worlds_dir(&h, Some(&d), &i(mc)).await, Some(w), "{mc}");
+    }
     // Never anything about injection or mods.
     let log = std::fs::read_to_string(dir.path().join("args.log")).unwrap();
     assert!(
@@ -783,9 +797,14 @@ async fn bol_como_flatpak() {
         "home/.var/app/{}/data/bedrock-on-linux/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock",
         bol::FLATPAK_ID
     ));
-    assert_eq!(bol::worlds_dir(&h, Some(&d)), None, "solo si existe");
+    let i = instancia(EngineId::BedrockOnLinux, LATEST);
+    assert_eq!(
+        bol::worlds_dir(&h, Some(&d), &i).await,
+        None,
+        "solo si existe"
+    );
     std::fs::create_dir_all(&w).unwrap();
-    assert_eq!(bol::worlds_dir(&h, Some(&d)), Some(w));
+    assert_eq!(bol::worlds_dir(&h, Some(&d), &i).await, Some(w));
 }
 
 /// A fake `bedrock-on-linux` of version `version` whose `login` does `login` (shell builtins
