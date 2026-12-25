@@ -448,6 +448,8 @@ export component ServersPage inherits Rectangle {
         }
         if !ServersState.loaded: Spinner { accessible-id: "loading"; }
         if ServersState.items.length > 0: Flickable {
+            // Dragging moves a server, not the list.
+            mouse-drag-pan-enabled: false;
             content-height: ServersState.items.length * 96px + 32px;
             for it[i] in ServersState.items: card := ServerCardView {
                 total: ServersState.items.length;

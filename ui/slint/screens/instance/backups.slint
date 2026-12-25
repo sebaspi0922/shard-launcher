@@ -457,6 +457,8 @@ export component BackupsTab inherits Rectangle {
             width: min(330px, max(280px, root.width * 0.34));
             // The page can be shorter than the panel, more so with a notice under it.
             if BackupsState.settings-ready: Flickable {
+                // Dragging moves the sliders, not the page.
+                mouse-drag-pan-enabled: false;
                 content-height: opts.preferred-height;
                 opts := AutoSettings {
                     x: 0;

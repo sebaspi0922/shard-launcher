@@ -595,6 +595,8 @@ component SettingsBody inherits Rectangle {
         }
     }
     flick := Flickable {
+        // Dragging moves the sliders, not the page.
+        mouse-drag-pan-enabled: false;
         x: root.indexed ? 264px : 32px;
         width: root.width - self.x;
         height: root.height;

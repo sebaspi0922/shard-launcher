@@ -184,6 +184,29 @@ pub fn double_click_at(ui: &MainWindow, point: (f32, f32)) {
     settle();
 }
 
+/// Presses at `from`, moves 14 px every 15 ms up to `to` and releases, as a hand does.
+pub fn drag(ui: &MainWindow, from: (f32, f32), to: (f32, f32)) {
+    let button = PointerEventButton::Left;
+    let position = slint::LogicalPosition::new(from.0, from.1);
+    ui.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    ui.window()
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let steps = (dx.hypot(dy) / 14.0).ceil();
+    for i in 1..=steps as i32 {
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(15);
+        let t = i as f32 / steps;
+        let position = slint::LogicalPosition::new(from.0 + dx * t, from.1 + dy * t);
+        ui.window()
+            .dispatch_event(WindowEvent::PointerMoved { position });
+    }
+    let position = slint::LogicalPosition::new(to.0, to.1);
+    ui.window()
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
+    settle();
+}
+
 /// Left, top, right and bottom.
 pub fn edges(e: &ElementHandle) -> [f32; 4] {
     let (p, s) = (e.absolute_position(), e.size());

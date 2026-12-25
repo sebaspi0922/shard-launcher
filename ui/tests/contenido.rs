@@ -2122,6 +2122,30 @@ fn the_import_menu_with_a_long_name_is_inside_the_window() {
     comun::assert_in_window(&a.ui, &menu, "the import menu");
 }
 
+/// With more servers than fit, the handle moves the server at once: the list does not scroll in
+/// its place.
+fn a_quick_drag_moves_a_server_of_a_long_list() {
+    for n in [5, 12] {
+        let a = app("es");
+        a.ui.window()
+            .set_size(slint::LogicalSize::new(1280.0, 720.0));
+        let list = (0..n).map(|i| {
+            let mut s = fixtures::sample_servers()[0].clone();
+            s.id = format!("m{i}");
+            s
+        });
+        a.ctl.set_servers(list.collect());
+        a.ui.set_route(Route::Servers);
+        settle();
+        a.rec.take();
+        let p = by_id(&a.ui, "server")[0].absolute_position();
+        let from = (p.x + 20.0, p.y + 42.0);
+        comun::drag(&a.ui, from, (from.0, from.1 + 2.0 * 96.0));
+        assert_eq!(a.rec.take(), ["move-server m0 2"], "{n} servers");
+        assert_eq!(by_id(&a.ui, "server")[0].absolute_position(), p);
+    }
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2169,4 +2193,5 @@ fn contenido_y_servidores() {
     the_import_menu_with_many_instances_is_inside_the_window();
     the_import_menu_without_servers_is_inside_the_window();
     the_import_menu_with_a_long_name_is_inside_the_window();
+    a_quick_drag_moves_a_server_of_a_long_list();
 }

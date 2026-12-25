@@ -158,6 +158,8 @@ export component SettingsTab inherits Rectangle {
         // The whole width: the wheel also works beside the column.
         Flickable {
             vertical-stretch: 1;
+            // Dragging moves the slider, not the page.
+            mouse-drag-pan-enabled: false;
             content-height: rows.preferred-height;
             // Not the layout directly: a Flickable takes the `max-height` of a layout inside it,
             // and with a short form (Bedrock) the unsaved bar would climb under the last row.
