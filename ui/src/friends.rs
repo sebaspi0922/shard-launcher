@@ -30,8 +30,8 @@ use crate::{FriendsState, FriendsView, InstanceTab, MainWindow, i18n};
 /// «Qué es e4mc» ("What is e4mc").
 pub const E4MC_URL: &str = "https://e4mc.link";
 
-/// How often the log is checked while waiting for the link (only needed if the game was
-/// opened by another process: those of this session notify with events).
+/// How often the log is checked while waiting for the link and, if the game was opened by
+/// another process, also with the link (those of this session notify with events).
 pub const LINK_POLL: Duration = Duration::from_secs(5);
 
 /// Whether the Friends tab appears on an instance with that loader: Vanilla (it is
@@ -139,7 +139,7 @@ pub struct Friends {
     /// How many `LanLink`/`LanLinkEnded` arrived per instance: a log read requested before one
     /// of them is no longer valid.
     epochs: RefCell<HashMap<String, u64>>,
-    /// Checks the log again while waiting for the link.
+    /// Checks the log again (see [`LINK_POLL`]).
     poll: slint::Timer,
 }
 
@@ -209,6 +209,14 @@ impl Friends {
 
     fn phase(&self, id: &str) -> Phase {
         self.detail.controller().model.borrow().phase(id)
+    }
+
+    /// The open game of `id` belongs to another process: none of its events arrive here, so its
+    /// log is the only source.
+    fn external(&self, id: &str) -> bool {
+        let m = self.detail.controller().model.borrow();
+        let s = m.launches.state(id);
+        s.phase == Phase::Running && s.game_id.is_none()
     }
 
     /// How many link events arrived for `instance` (see [`Friends::link_read`]).
@@ -288,29 +296,34 @@ impl Friends {
         };
         st.set_version(version.into());
         st.set_domain(link.unwrap_or_default().into());
-        self.watch_log(&id, v == FriendsView::Waiting && self.shown(&id));
+        let reads = match v {
+            FriendsView::Waiting => true,
+            FriendsView::Link => self.external(&id),
+            _ => false,
+        };
+        self.watch_log(&id, reads && self.shown(&id));
     }
 
-    /// Waiting for the link with the tab in view: the log is read now (once per game) and every
-    /// [`LINK_POLL`]; otherwise, nothing.
-    fn watch_log(&self, id: &str, waiting: bool) {
-        if !waiting {
+    /// With the tab in view and a link that can change in the log: it is read now (once per
+    /// game, or when coming back to a link that may be old) and every [`LINK_POLL`]; otherwise,
+    /// nothing.
+    fn watch_log(&self, id: &str, reads: bool) {
+        if !reads {
             self.poll.stop();
             return;
         }
-        if self.asked.borrow_mut().insert(id.to_owned()) {
+        let back = !self.poll.running() && self.links.borrow().contains_key(id);
+        if self.asked.borrow_mut().insert(id.to_owned()) || back {
             self.actions.read_link(id, self.epoch(id));
         }
         if !self.poll.running() {
-            let id = id.to_owned();
-            self.poll
-                .start(slint::TimerMode::Repeated, LINK_POLL, move || {
-                    with(|f| {
-                        if f.id().as_deref() == Some(id.as_str()) {
-                            f.actions.read_link(&id, f.epoch(&id));
-                        }
-                    })
-                });
+            self.poll.start(slint::TimerMode::Repeated, LINK_POLL, || {
+                with(|f| {
+                    if let Some(id) = f.id() {
+                        f.actions.read_link(&id, f.epoch(&id));
+                    }
+                })
+            });
         }
     }
 
@@ -439,11 +452,11 @@ impl Friends {
         self.render();
     }
 
-    /// Result of [`FriendsActions::read_link`]. It only adds: the end of the publication
-    /// arrives with `LanLinkEnded` or when the game closes, so a read that went out before a
-    /// `LanLink` does not delete it. If a `LanLink` or a `LanLinkEnded` arrived between the
-    /// request and the response (another `epoch`), the read is old and does not bring back a
-    /// link that already ended.
+    /// Result of [`FriendsActions::read_link`]. With a game of this session it only adds: the end
+    /// of the publication arrives with `LanLinkEnded` or when the game closes, so a read that
+    /// went out before a `LanLink` does not delete it. If a `LanLink` or a `LanLinkEnded` arrived
+    /// between the request and the response (another `epoch`), the read is old and does not bring
+    /// back a link that already ended.
     pub fn link_read(&self, instance: &str, epoch: u64, result: Result<Option<String>, Failure>) {
         match result {
             Ok(Some(domain)) => {
@@ -452,7 +465,12 @@ impl Friends {
                     self.render();
                 }
             }
-            Ok(None) => {}
+            Ok(None) => {
+                if self.external(instance) && epoch == self.epoch(instance) {
+                    self.links.borrow_mut().remove(instance);
+                    self.render();
+                }
+            }
             Err(f) => {
                 tracing::debug!(instance, error = %f.detail, "no se pudo leer el link de e4mc")
             }
