@@ -209,18 +209,30 @@ fn download_order(planned: &[Planned]) -> Vec<Vec<&Planned>> {
                 || d.version_id.as_ref() == Some(&b.version.id)
         })
     };
-    let mut left: Vec<&Planned> = planned.iter().collect();
-    let mut groups = Vec::new();
-    // From the last group to the first: each time, what nothing of the rest needs.
-    while !left.is_empty() {
-        let is_needed = |p: &&Planned| left.iter().any(|o| !std::ptr::eq(*o, *p) && needs(o, p));
-        let (mut needed, mut group): (Vec<_>, Vec<_>) = left.iter().copied().partition(is_needed);
-        if group.is_empty() {
-            // They need each other: the one closest to what was requested goes last.
-            group.push(needed.remove(0));
+    // What each one needs, also through others.
+    let all_needs = |p| {
+        let (mut all, mut next) = (vec![p], 0);
+        while let Some(&a) = all.get(next) {
+            let more = |b: &usize| !all.contains(b) && needs(&planned[a], &planned[*b]);
+            let more: Vec<usize> = (0..planned.len()).filter(more).collect();
+            all.extend(more);
+            next += 1;
         }
-        groups.push(group);
-        left = needed;
+        all
+    };
+    let all_needs: Vec<Vec<usize>> = (0..planned.len()).map(all_needs).collect();
+    let mut left: Vec<usize> = (0..planned.len()).collect();
+    let mut groups = Vec::new();
+    // From the last group to the first: each time, what nothing of the rest needs, except those
+    // that it needs back: mods that need each other go together.
+    while !left.is_empty() {
+        let is_last = |p: &usize| {
+            let mut left = left.iter();
+            left.all(|o| !all_needs[*o].contains(p) || all_needs[*p].contains(o))
+        };
+        let (group, rest): (Vec<_>, Vec<_>) = left.iter().copied().partition(is_last);
+        groups.push(group.into_iter().map(|p| &planned[p]).collect());
+        left = rest;
     }
     groups.reverse();
     groups

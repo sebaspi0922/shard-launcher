@@ -103,6 +103,22 @@ async fn an_update_cut_halfway_leaves_no_new_dependency_without_its_own() {
     assert_eq!(left, ["y.jar"], "LIB needs CORE");
 }
 
+/// `A` and `B` need each other, but `CORE` does not need them.
+#[tokio::test]
+async fn two_mods_that_need_each_other_go_after_what_they_need() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    mount_slow_core(&env).await;
+    mount_needing(&env, "A", "a.jar", &["B", "CORE"]).await;
+    mount_needing(&env, "B", "b.jar", &["A"]).await;
+    mount_needing(&env, "Y", "y.jar", &["CORE", "A"]).await;
+    let install = env
+        .content
+        .install(&inst.id, Source::Modrinth, "Y", None, None);
+    let left = cut_at_core(&env, &inst, install).await;
+    assert!(left.is_empty(), "without CORE, which A needs: {left:?}");
+}
+
 /// Two mods that need each other are installed too, and the progress counts all the files together.
 #[tokio::test]
 async fn the_progress_counts_the_mod_and_its_dependencies_together() {
