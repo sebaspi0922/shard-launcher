@@ -425,7 +425,10 @@ impl Core {
             .await?;
 
         let asked = installed.version.java_major();
-        let own = instance.java.path.as_deref().and_then(own_java_major);
+        let own = match &instance.java.path {
+            Some(p) => self.own_java_major(p).await,
+            None => None,
+        };
         let missing = match &instance.java.path {
             // A Java of Shard's own from when the instance had an older Minecraft: this one cannot
             // open with it.
@@ -1391,9 +1394,23 @@ async fn open_new_log(dir: &Path) -> Result<Option<tokio::fs::File>> {
     Ok(tokio::fs::File::create(&latest).await.ok())
 }
 
+impl Core {
+    /// The version of `java` if Shard installed it. One of another program can be in a folder with
+    /// the same shape (`~/.local/share/mise/installs/java/21/bin/java`): it was chosen by hand. If
+    /// it is gone, the path is all there is.
+    pub(crate) async fn own_java_major(&self, java: &Path) -> Option<u32> {
+        let major = own_java_major(java)?;
+        let Ok(java) = tokio::fs::canonicalize(java).await else {
+            return Some(major);
+        };
+        let ours = tokio::fs::canonicalize(self.paths().java_dir()).await;
+        ours.is_ok_and(|dir| java.starts_with(dir)).then_some(major)
+    }
+}
+
 /// The version of a Java that Shard installed, from its path: `<data>/java/<major>/…/bin/java`, with
 /// whatever that system puts in between. The data folder may be an old one.
-pub(crate) fn own_java_major(java: &Path) -> Option<u32> {
+fn own_java_major(java: &Path) -> Option<u32> {
     let bin = java.parent().filter(|d| d.ends_with("bin"))?;
     bin.ancestors().find_map(|home| {
         let major = home.file_name()?.to_str()?.parse().ok()?;
@@ -1720,12 +1737,18 @@ mod tests {
             .unwrap();
         assert_eq!(program().await, java("25"));
 
-        // One that is not in a `java/<version>/` folder is never changed for another.
+        // One that is not in a `java/<version>/` folder is never changed for another. Neither is one
+        // of another program in a folder with that shape, as the ones of mise.
         let chosen = dir.path().join("jdk-21/bin/java");
-        core.update_instance(&id, |i| i.java.path = Some(chosen.clone()))
-            .await
-            .unwrap();
-        assert_eq!(program().await, chosen);
+        let of_mise = dir.path().join("mise/installs/java/21/bin/java");
+        std::fs::create_dir_all(of_mise.parent().unwrap()).unwrap();
+        std::fs::write(&of_mise, "").unwrap();
+        for chosen in [chosen, of_mise] {
+            core.update_instance(&id, |i| i.java.path = Some(chosen.clone()))
+                .await
+                .unwrap();
+            assert_eq!(program().await, chosen);
+        }
     }
 
     /// Leaves Forge `build` of `mc` installed, as its installer does: its jar in `installers/` and

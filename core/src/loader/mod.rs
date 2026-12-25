@@ -12,7 +12,6 @@ use serde::Serialize;
 
 use crate::backup::{BackupEntry, BackupRequest};
 use crate::instance::{GameVersion, Instance, LoaderKind};
-use crate::launch::own_java_major;
 use crate::launcher::Core;
 use crate::{Error, Result};
 
@@ -255,8 +254,10 @@ impl Core {
     /// Whether the instance has a Java of Shard and Minecraft `mc` asks for an older one than its
     /// current version. If one of the two is not known, it keeps its Java.
     async fn asks_for_an_older_java(&self, instance: &Instance, mc: &str) -> bool {
-        let own = instance.java.path.as_deref().and_then(own_java_major);
-        if own.is_none() || instance.game.mc == mc {
+        let Some(java) = &instance.java.path else {
+            return false;
+        };
+        if instance.game.mc == mc || self.own_java_major(java).await.is_none() {
             return false;
         }
         match (
