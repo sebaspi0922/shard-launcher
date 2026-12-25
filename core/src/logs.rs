@@ -94,9 +94,14 @@ pub fn texto_seguro(s: &str) -> Cow<'_, str> {
 }
 
 /// Path of the crash report if the line announces that one was saved. A path with letters that
-/// could not be read (U+FFFD) does not exist, so it does not count.
+/// could not be read (U+FFFD) does not exist, so it does not count. Neither does the chat, which
+/// other people write: the client marks it with `[CHAT]`, and the world of whoever hosts logs it
+/// at the INFO level of its server thread, where a real notice is an ERROR.
 pub fn crash_report_path(line: &str) -> Option<PathBuf> {
     let line = strip_ansi(line);
+    if line.contains("[CHAT]") || line.contains("[Server thread/INFO]") {
+        return None;
+    }
     let c = CRASH_PATH.captures(&line)?;
     let path = c["path"].trim().trim_matches(['"', '\'']).trim();
     (!path.is_empty() && !path.contains('\u{FFFD}')).then(|| PathBuf::from(path))

@@ -456,3 +456,22 @@ async fn the_log_of_a_game_that_outlives_shard_reaches_its_end() {
         "`shard logs` says: {text}"
     );
 }
+
+/// What other players write in the chat is not the game announcing a crash report. The world of
+/// a player who hosts writes it a second time, from the server thread.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_message_about_a_crash_report_is_not_a_crash() {
+    for chat in [
+        "[12:00:00] [Render thread/INFO]: [CHAT] <Bob> my crash report saved to my desktop",
+        "[12:00:00] [Render thread/INFO]: [System] [CHAT] <Bob> Crash report saved to: /tmp/x.txt",
+        "[12:00:00] [Server thread/INFO]: <Bob> Crash report saved to: /tmp/x.txt",
+    ] {
+        let events = lanzar_y_esperar(&format!("echo '{chat}'\nexit 0")).await;
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, Event::GameCrashed { .. })),
+            "{chat}: {events:?}"
+        );
+    }
+}
