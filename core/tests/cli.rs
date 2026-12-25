@@ -1510,8 +1510,6 @@ fn the_jvm_args_example_of_the_help_works() {
     assert_eq!(set(&["name", "-"]).json["name"], "-");
 }
 
-/// `shard lan` with `--json`, offline: status and off read the disk, link has nothing with
-/// the game closed, and setup needs Modrinth to pick the e4mc build.
 /// `shard` with a stdout or a stderr that nobody reads any more, like `shard … | head`.
 fn with_closed_output(data: &Path, args: &[&str], stderr: bool) -> std::process::Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_shard"));
@@ -1558,6 +1556,8 @@ fn a_log_that_nobody_reads_does_not_cut_the_command() {
     serde_json::from_slice::<Value>(&out.stdout).expect("the result");
 }
 
+/// `shard lan` with `--json`, offline: status and off read the disk, link has nothing with
+/// the game closed, and setup needs Modrinth to pick the e4mc build.
 #[test]
 fn lan_status_link_off_and_setup_offline() {
     let dir = tempfile::tempdir().unwrap();
