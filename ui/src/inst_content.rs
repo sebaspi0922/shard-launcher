@@ -773,18 +773,27 @@ impl InstContent {
         self.refresh();
     }
 
-    /// Result of [`ContentActions::update_all`]: how many were updated and how many failed.
+    /// [`Self::updated_all_because`] without a reason. Only for tests, like [`Self::listed`].
     pub fn updated_all(&self, id: &str, ok: usize, failed: usize) {
+        self.updated_all_because(id, ok, failed, None);
+    }
+
+    /// Result of [`ContentActions::update_all`]: how many were updated, how many failed and why
+    /// the first of them did.
+    pub fn updated_all_because(&self, id: &str, ok: usize, failed: usize, why: Option<Failure>) {
         self.updating_all.set(false);
         let lang = self.lang();
         if failed == 0 {
             self.ctl
                 .toast(&plural(&lang, "contentUpdatedAll", ok), false);
         } else {
-            let msg = fill(
+            let mut msg = fill(
                 i18n::text(&lang, "contentUpdatedSome"),
                 &[("ok", &ok.to_string()), ("failed", &failed.to_string())],
             );
+            if let Some(f) = why {
+                msg = format!("{msg}. {}", f.message);
+            }
             self.ctl.toast(&msg, true);
         }
         if self.is_current(id) {
@@ -1114,16 +1123,21 @@ impl ContentActions for CoreContent {
             let (mut ok, mut failed) = (0, 0);
             // A single backup for all of them, the one from before the first one that changes.
             let mut backup = None;
+            let mut why = None;
             for k in &keys {
                 match core.update_content_with_backup(&id, k, &mut backup).await {
                     Ok(_) => ok += 1,
                     Err(e) => {
                         tracing::warn!(file = %k, error = %e, "no se pudo actualizar");
                         failed += 1;
+                        why.get_or_insert(e);
                     }
                 }
             }
-            post(move |c| c.updated_all(&id, ok, failed));
+            post(move |c| {
+                let why = why.map(|e| fail(c, &e));
+                c.updated_all_because(&id, ok, failed, why)
+            });
         });
     }
 
