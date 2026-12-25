@@ -1646,6 +1646,99 @@ fn the_eula_error_says_how_to_accept_it() {
     assert!(message.contains("shard host eula con-amigos"), "{message}");
 }
 
+/// Makes the server `con-amigos` and starts its supervisor, as `host start` does, with a `sh`
+/// script in place of Minecraft. Returns the supervisor.
+#[cfg(unix)]
+fn supervised_server(data: &Path, script: &str) -> std::process::Child {
+    use std::process::Stdio;
+    seed_manifest(data);
+    let made = shard(data, &["instance", "create", "Humo", "--mc", "1.21.1"]);
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    let r = shard(data, &["host", "create", "humo", "--name", "Con amigos"]);
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    let dir = data.join("hosting/con-amigos");
+    std::fs::create_dir_all(dir.join("server")).unwrap();
+    Command::new(env!("CARGO_BIN_EXE_shard"))
+        .arg(lcore::hosting::HOST_RUN_ARG)
+        .arg(&dir)
+        .args(["--", "/bin/sh", "-c", script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+/// A server that says it is ready, takes invitations and ends when asked.
+#[cfg(unix)]
+const OBEDIENT_SERVER: &str = r#"
+    echo '[Server thread/INFO]: Done (0.042s)! For help, type "help"'
+    while read -r order _ name; do
+        case "$order" in
+            whitelist) echo "[Server thread/INFO]: Added $name to the whitelist" ;;
+            stop) exit 0 ;;
+        esac
+    done"#;
+
+#[cfg(unix)]
+fn wait_until_ready(data: &Path) {
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while shard(data, &["host", "status", "con-amigos"]).json["ready"] != true {
+        assert!(std::time::Instant::now() < limit, "the server is not ready");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// The server only listens on 127.0.0.1 and has no public address yet: an invitation does not say
+/// that the friend can join, and says who can reach the server.
+#[cfg(unix)]
+#[test]
+fn an_invitation_without_an_address_says_who_can_reach_the_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let mut supervisor = supervised_server(data, OBEDIENT_SERVER);
+    wait_until_ready(data);
+    let said = plain(data, &["host", "invite", "con-amigos", "Ana"], &[]);
+    let again = shard(data, &["host", "invite", "con-amigos", "Ana"]);
+    let stopped = shard(data, &["host", "stop", "con-amigos"]);
+    supervisor.wait().unwrap();
+    assert_eq!(stopped.code, 0, "{} {}", stopped.json, stopped.stderr);
+    assert_eq!(again.json["address"], Value::Null, "{}", again.json);
+    assert!(said.contains("Ana"), "{said}");
+    assert!(!said.contains("can join"), "{said}");
+    assert!(said.contains("this computer"), "{said}");
+}
+
+/// A server that closed by itself is not one that the person stopped: `host status` says so and
+/// where to look.
+#[cfg(unix)]
+#[test]
+fn a_server_that_closed_by_itself_is_not_one_that_was_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let mut supervisor = supervised_server(data, OBEDIENT_SERVER);
+    wait_until_ready(data);
+    let r = shard(data, &["host", "stop", "con-amigos"]);
+    supervisor.wait().unwrap();
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    let status = ["host", "status", "con-amigos"];
+    let stopped = plain(data, &status, &[]);
+    assert!(!stopped.contains("host logs"), "{stopped}");
+
+    let other = tempfile::tempdir().unwrap();
+    let data = other.path();
+    let mut supervisor = supervised_server(data, "echo 'Incompatible mods found!'; exit 1");
+    supervisor.wait().unwrap();
+    let record = std::fs::read(data.join("hosting/con-amigos/.run.json")).unwrap();
+    let record: Value = serde_json::from_slice(&record).unwrap();
+    assert_eq!(record["exit_code"], 1, "{record}");
+    let crashed = plain(data, &status, &[]);
+    assert_ne!(crashed, stopped, "a crash and a stop say the same");
+    assert!(crashed.contains("shard host logs con-amigos"), "{crashed}");
+    let json = shard(data, &status).json;
+    assert_eq!(json["exit_code"], 1, "{json}");
+}
+
 /// Only the open app makes the automatic backups: turning them on says so, like the app does
 /// under its switch.
 #[test]
@@ -1780,6 +1873,70 @@ fn lan_setup_says_that_e4mc_was_enabled() {
     let did = plain(data, &["lan", "setup", "humo"], &[]);
     assert!(did.contains("enabled"), "{did}");
     assert!(!did.contains("e4mc be enabled"), "{did}");
+}
+
+/// With the game open and without a working e4mc, opening the world to LAN gives no link:
+/// `lan link` says what is missing, like `lan status`, and that the game has to be opened again:
+/// the open one does not load it. `lan setup` says so too. With e4mc on, it says to open the world.
+#[cfg(unix)]
+#[test]
+fn lan_link_says_that_e4mc_is_missing() {
+    use std::os::unix::process::CommandExt;
+    struct Game(std::process::Child);
+    impl Drop for Game {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_e4mc(data);
+    let inst = data.join("instances/humo");
+    // A stand-in for the game: its command line names the folder of the instance.
+    let open_game = || {
+        let game = Game(
+            Command::new("sh")
+                .args(["-c", "read _"])
+                .arg(inst.join("game"))
+                .process_group(0)
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let record =
+            json!({"started_at": now, "pid": game.0.id(), "running": true, "ended_at": null});
+        write(inst.join(".last_launch.json"), record.to_string());
+        game
+    };
+    let game = open_game();
+
+    let args = ["lan", "link", "humo"];
+    let link = shard(data, &args);
+    assert_eq!(link.json["running"], true, "{} {}", link.json, link.stderr);
+    let mut said = vec![("not installed", plain(data, &args, &[]))];
+    write(inst.join("game/mods/e4mc.jar.disabled"), b"jar");
+    let index = json!({"schema": 1, "files": [{
+        "type": "mod", "file": "e4mc.jar", "enabled": false, "source": "modrinth",
+        "project_id": "qANg5Jrr", "version_id": "RNDvrMAd", "version_number": "6",
+    }]});
+    write(inst.join("content.json"), index.to_string());
+    said.push(("turned off", plain(data, &args, &[])));
+    for (state, text) in said {
+        assert!(text.contains("shard lan setup humo"), "{state}: {text}");
+        assert!(text.contains("open it again"), "{state}: {text}");
+    }
+    let setup = plain(data, &["lan", "setup", "humo"], &[]);
+    assert!(setup.contains("open it again"), "{setup}");
+
+    drop(game);
+    let _game = open_game();
+    let on = plain(data, &args, &[]);
+    assert!(on.contains("open the world to LAN"), "{on}");
 }
 
 /// `import prism` without a path uses the launcher folder found on the machine (here only

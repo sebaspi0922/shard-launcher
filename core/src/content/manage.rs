@@ -708,6 +708,11 @@ impl Content {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let (item, beside_active) = self.find_to_remove(&inst.id, file).await?;
+        // A datapack is in a world: as `Core::remove_datapack`, not while the game has it open.
+        if let Some(world) = &item.world {
+            let world = game_dir.join("saves").join(world);
+            self.core.ensure_worlds_free(&inst.id, &[world]).await?;
+        }
         if beside_active {
             let path = disk_path(&game_dir, item.kind, &item.file, false)?;
             let removed = if item.is_dir {

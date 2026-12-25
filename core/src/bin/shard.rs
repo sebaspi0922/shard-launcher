@@ -845,7 +845,8 @@ enum HostCmd {
         /// Id of the server.
         server: String,
     },
-    /// Add a player to the running server's allowlist.
+    /// Add a player to the running server's allowlist. For now only this computer can reach the
+    /// server (127.0.0.1).
     Invite {
         /// Id of the server.
         server: String,
@@ -1176,8 +1177,21 @@ enum CapeCmd {
     },
 }
 
+/// The commands run on a thread of their own: Windows gives the main one 1 MB, and the deepest
+/// commands of a debug build do not fit there. 8 MB is what Linux and macOS give.
+fn main() -> ExitCode {
+    std::thread::Builder::new()
+        .name("shard".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(start)
+        .expect("a thread for the command")
+        .join()
+        // The panic is already on stderr.
+        .unwrap_or(ExitCode::from(101))
+}
+
 #[tokio::main]
-async fn main() -> ExitCode {
+async fn start() -> ExitCode {
     // Make `shard … | head` end silently instead of aborting.
     #[cfg(unix)]
     // SAFETY: the default action for SIGPIPE is restored before any I/O threads are created.
@@ -3112,8 +3126,9 @@ async fn lan(core: &Core, out: &Out, cmd: LanCmd) -> Result<()> {
                     println!("e4mc is already ready in {id}.");
                 } else if !r.dry_run {
                     println!(
-                        "e4mc is ready in {id}. Open the world to LAN in the game, then \
-                         `shard lan link {id}` gives the address for friends."
+                        "e4mc is ready in {id}. If the game is open, close it and open it again. \
+                         Open the world to LAN in the game, then `shard lan link {id}` gives the \
+                         address for friends."
                     );
                 }
             });
@@ -3143,8 +3158,18 @@ async fn lan(core: &Core, out: &Out, cmd: LanCmd) -> Result<()> {
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             };
+            // Without e4mc, opening the world to LAN gives no link.
+            let no_e4mc = !out.json
+                && link.invite.is_none()
+                && link.running
+                && core.lan_status(&id).await.is_ok_and(|st| !st.enabled);
             out.value(&link, || match (&link.invite, link.running) {
                 (Some(code), _) => println!("{code}"),
+                (None, true) if no_e4mc => println!(
+                    "No link: e4mc, which makes it, is not installed, is off or is not for this \
+                     version of the game: `shard lan setup {id}`, then close the game and open \
+                     it again."
+                ),
                 (None, true) => {
                     println!("No link yet: open the world to LAN in the game (Esc → Open to LAN).")
                 }
@@ -3332,6 +3357,14 @@ async fn host(core: &Core, out: &Out, cmd: HostCmd) -> Result<()> {
             out.value(&v, || {
                 let ready = if st.ready { "ready" } else { "starting" };
                 match st.state {
+                    HostState::Stopped if st.ended_at.is_some() => {
+                        let code = st.exit_code.map(|c| format!(" (code {c})"));
+                        println!(
+                            "{id} closed by itself{}: `shard host logs {id}` shows why.",
+                            code.unwrap_or_default(),
+                            id = st.server_id,
+                        );
+                    }
                     HostState::Stopped => println!("{} is off.", st.server_id),
                     HostState::Stopping => println!("{} is stopping.", st.server_id),
                     HostState::Running => println!("{} is on ({ready}).", st.server_id),
@@ -3392,14 +3425,19 @@ async fn host(core: &Core, out: &Out, cmd: HostCmd) -> Result<()> {
         }
         HostCmd::Invite { server, player } => {
             let r = core.invite_to_server(&server, &player).await?;
-            out.value(&r, || {
-                if r.added {
-                    println!("{} can join {}.", r.player, r.server_id);
-                } else {
-                    println!("{} could already join {}.", r.player, r.server_id);
-                }
-                if let Some(a) = &r.address {
+            out.value(&r, || match &r.address {
+                Some(a) => {
+                    if r.added {
+                        println!("{} can join {}.", r.player, r.server_id);
+                    } else {
+                        println!("{} could already join {}.", r.player, r.server_id);
+                    }
                     println!("Address: {a}");
+                }
+                None => {
+                    let is = if r.added { "is" } else { "was already" };
+                    println!("{} {is} on the allowlist of {}.", r.player, r.server_id);
+                    println!("For now only this computer can reach the server (127.0.0.1).");
                 }
             });
         }

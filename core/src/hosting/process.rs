@@ -101,6 +101,10 @@ pub struct RunRecord {
     pub ended_at: Option<i64>,
     #[serde(default)]
     pub exit_code: Option<i32>,
+    /// Whether somebody asked for the stop; if not, the server closed by itself. `None` in the
+    /// record of a version that did not save it.
+    #[serde(default)]
+    pub stop_asked: Option<bool>,
     /// It had to be killed: it did not exit with `stop` within the deadline.
     #[serde(default)]
     pub forced: bool,
@@ -131,6 +135,11 @@ pub struct HostStatus {
     /// `false` with the server alive: its supervisor died suddenly, so there is no console and
     /// `stop` can only signal it.
     pub supervised: bool,
+    /// When the server closed by itself in its last run. `None` if it is on, if it was asked to
+    /// stop or if it is not known.
+    pub ended_at: Option<i64>,
+    /// With `ended_at`: its exit code, if it had one (a signal gives none).
+    pub exit_code: Option<i32>,
 }
 
 /// Respuesta de `list`.
@@ -237,6 +246,8 @@ impl Core {
             pid: None,
             started_at: None,
             supervised: false,
+            ended_at: None,
+            exit_code: None,
         };
         if supervisor_alive(&dir) {
             status.supervised = true;
@@ -270,6 +281,14 @@ impl Core {
             status.ready = record.ready;
             status.pid = record.server_pid;
             status.started_at = Some(record.started_at);
+        }
+        if status.state == HostState::Stopped
+            && let Some(record) = read_record(&dir).await
+            && record.state == RunState::Stopped
+            && record.stop_asked == Some(false)
+        {
+            status.ended_at = record.ended_at;
+            status.exit_code = record.exit_code;
         }
         Ok(status)
     }
@@ -666,6 +685,7 @@ impl Supervisor {
             ready: false,
             ended_at: None,
             exit_code: None,
+            stop_asked: Some(false),
             forced: false,
             error: None,
             os_error: None,
@@ -780,6 +800,7 @@ impl Supervisor {
                         if deadline.is_none() {
                             send_line(&mut stdin, "stop").await;
                             self.record.state = RunState::Stopping;
+                            self.record.stop_asked = Some(true);
                             self.save().await;
                         }
                         // With two stops at once, the shorter deadline wins.
