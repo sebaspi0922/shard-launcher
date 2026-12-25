@@ -406,16 +406,21 @@ impl Core {
         self.map_assets_to_resources_with(&installed.assets, &game_dir, verify)
             .await?;
 
-        // A Java of Shard's own that is gone, because the data folder is not where it was or it was
-        // deleted: the same version is looked for as if it had no path.
-        let gone = match &instance.java.path {
-            Some(p) if !tokio::fs::try_exists(p).await.unwrap_or(false) => own_java_major(p),
+        let asked = installed.version.java_major();
+        let own = instance.java.path.as_deref().and_then(own_java_major);
+        let missing = match &instance.java.path {
+            // A Java of Shard's own from when the instance had an older Minecraft: this one cannot
+            // open with it.
+            Some(_) if own.is_some_and(|major| major < asked) => Some(asked),
+            // One that is gone, because the data folder is not where it was or it was deleted: the
+            // same version is looked for as if it had no path.
+            Some(p) if !tokio::fs::try_exists(p).await.unwrap_or(false) => own,
             _ => None,
         };
         let java = match &instance.java.path {
-            Some(p) if gone.is_none() => p.clone(),
+            Some(p) if missing.is_none() => p.clone(),
             _ => {
-                let major = gone.unwrap_or_else(|| installed.version.java_major());
+                let major = missing.unwrap_or(asked);
                 self.java_for_game(instance.game.loader, major, Some(&instance.id))
                     .await?
                     .path
@@ -1572,55 +1577,67 @@ mod tests {
         }
     }
 
-    /// Another computer, user name or drive letter: the data folder is somewhere else, with its
-    /// Java inside. The instance keeps the old path of the one that Doctor gave it.
+    /// Leaves on the disk each `(Minecraft, Java it asks for)` and the Javas of Shard: opening them
+    /// needs no network.
     #[cfg(unix)]
-    #[tokio::test]
-    async fn the_java_of_shard_is_found_after_the_data_folder_moves() {
-        use crate::testutil::{core_un_intento, sha1_hex};
+    async fn seed_versions(core: &Core, versions: &[(&str, u32)], javas: &[u32]) {
+        use crate::testutil::sha1_hex;
         const URL: &str = "http://127.0.0.1:9/nothing";
-        let dir = tempfile::tempdir().unwrap();
-        let (old, new) = (dir.path().join("old"), dir.path().join("new"));
-
-        // A Minecraft that asks for Java 17 and the Java 17 and 21 of Shard, all on the disk.
-        let core = core_un_intento(&old, true).await;
         let write = |path: PathBuf, text: &str| {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         };
         let file = |t: &str| serde_json::json!({"url": URL, "sha1": sha1_hex(t.as_bytes()), "size": t.len()});
         let index = r#"{"objects": {}}"#;
+        write(core.paths().assets_dir().join("indexes/i.json"), index);
         let mut assets = file(index);
         assets["id"] = "i".into();
-        let version = serde_json::json!({
-            "id": "1.20.4", "type": "release", "mainClass": "x", "libraries": [],
-            "arguments": {"game": [], "jvm": []},
-            "assetIndex": assets, "downloads": {"client": file("client")},
-            "javaVersion": {"component": "java-runtime-gamma", "majorVersion": 17},
-        })
-        .to_string();
+        let mut listed = Vec::new();
+        for (mc, java) in versions {
+            let version = serde_json::json!({
+                "id": mc, "type": "release", "mainClass": "x", "libraries": [],
+                "arguments": {"game": [], "jvm": []},
+                "assetIndex": assets, "downloads": {"client": file("client")},
+                "javaVersion": {"component": "java-runtime", "majorVersion": java},
+            })
+            .to_string();
+            listed.push(serde_json::json!({"id": mc, "type": "release", "url": URL, "sha1": sha1_hex(version.as_bytes())}));
+            let dir = core.paths().versions_dir().join(mc);
+            write(dir.join(format!("{mc}.json")), &version);
+            write(dir.join(format!("{mc}.jar")), "client");
+        }
+        let latest = versions[0].0;
         let manifest = serde_json::json!({
-            "latest": {"release": "1.20.4", "snapshot": "1.20.4"},
-            "versions": [{"id": "1.20.4", "type": "release", "url": URL, "sha1": sha1_hex(version.as_bytes())}],
+            "latest": {"release": latest, "snapshot": latest}, "versions": listed,
         });
         core.http()
             .seed_cache(crate::meta::MANIFEST_URL, &manifest.to_string())
             .await;
-        let versions = core.paths().versions_dir().join("1.20.4");
-        write(versions.join("1.20.4.json"), &version);
-        write(versions.join("1.20.4.jar"), "client");
-        write(core.paths().assets_dir().join("indexes/i.json"), index);
-        for major in ["17", "21"] {
+        for major in javas.iter().map(u32::to_string) {
             // Written by another process: a program that this one still has open to write, or a
             // child of another test, cannot be run.
             let made = std::process::Command::new("sh")
                 .args(["-c", r#"mkdir -p "$1" && cd "$1" && printf '#!/bin/sh\necho java.version = %s.0.1 >&2\n' "$2" > java && chmod +x java"#, "sh"])
-                .arg(core.paths().java_dir().join(major).join("bin"))
-                .arg(major)
+                .arg(core.paths().java_dir().join(&major).join("bin"))
+                .arg(&major)
                 .status()
                 .unwrap();
             assert!(made.success());
         }
+    }
+
+    /// Another computer, user name or drive letter: the data folder is somewhere else, with its
+    /// Java inside. The instance keeps the old path of the one that Doctor gave it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_java_of_shard_is_found_after_the_data_folder_moves() {
+        use crate::testutil::core_un_intento;
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("old"), dir.path().join("new"));
+
+        // A Minecraft that asks for Java 17 and the Java 17 and 21 of Shard, all on the disk.
+        let core = core_un_intento(&old, true).await;
+        seed_versions(&core, &[("1.20.4", 17)], &[17, 21]).await;
         core.add_offline_account("Steve").await.unwrap();
         let id = crate::testutil::instance(&core, "Mods").await;
         let java_21 = core.paths().java_dir().join("21/bin/java");
@@ -1648,6 +1665,47 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(program(&core).await, chosen);
+    }
+
+    /// A mod of 1.20.4 asked for Java 21 and Doctor gave it to the instance: a newer Minecraft that
+    /// asks for Java 25 cannot open with it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_java_of_shard_older_than_the_new_version_needs_is_not_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core_un_intento(dir.path(), true).await;
+        seed_versions(&core, &[("1.20.4", 17), ("26.1", 25)], &[17, 21, 25]).await;
+        core.add_offline_account("Steve").await.unwrap();
+        let id = crate::testutil::instance(&core, "Mods").await;
+        let game = |mc: &str| GameVersion {
+            mc: mc.into(),
+            loader: LoaderKind::Vanilla,
+            loader_version: None,
+            extra: Default::default(),
+        };
+        let program = async || {
+            let opts = LaunchOptions::default();
+            core.prepare_launch(&id, &opts).await.unwrap().1.program
+        };
+        let java = |major: &str| core.paths().java_dir().join(major).join("bin/java");
+        core.change_instance_version(&id, game("1.20.4"), None)
+            .await
+            .unwrap();
+        let fix = crate::doctor::FixAction::InstallJava { major: 21 };
+        core.apply_fix(&id, &fix).await.unwrap();
+        assert_eq!(program().await, java("21"));
+
+        core.change_instance_version(&id, game("26.1"), None)
+            .await
+            .unwrap();
+        assert_eq!(program().await, java("25"));
+
+        // One from outside Shard's folder is never changed for another.
+        let chosen = dir.path().join("jdk-21/bin/java");
+        core.update_instance(&id, |i| i.java.path = Some(chosen.clone()))
+            .await
+            .unwrap();
+        assert_eq!(program().await, chosen);
     }
 
     #[test]
