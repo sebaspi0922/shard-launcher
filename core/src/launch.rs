@@ -406,10 +406,16 @@ impl Core {
         self.map_assets_to_resources_with(&installed.assets, &game_dir, verify)
             .await?;
 
-        let major = installed.version.java_major();
+        // A Java of Shard's own that is gone, because the data folder is not where it was or it was
+        // deleted: the same version is looked for as if it had no path.
+        let gone = match &instance.java.path {
+            Some(p) if !tokio::fs::try_exists(p).await.unwrap_or(false) => own_java_major(p),
+            _ => None,
+        };
         let java = match &instance.java.path {
-            Some(p) => p.clone(),
-            None => {
+            Some(p) if gone.is_none() => p.clone(),
+            _ => {
+                let major = gone.unwrap_or_else(|| installed.version.java_major());
                 self.java_for_game(instance.game.loader, major, Some(&instance.id))
                     .await?
                     .path
@@ -1357,6 +1363,16 @@ async fn open_new_log(dir: &Path) -> Result<Option<tokio::fs::File>> {
     Ok(tokio::fs::File::create(&latest).await.ok())
 }
 
+/// The version of a Java that Shard installed, from its path: `<data>/java/<major>/…/bin/java`, with
+/// whatever that system puts in between. The data folder may be an old one.
+fn own_java_major(java: &Path) -> Option<u32> {
+    let bin = java.parent().filter(|d| d.ends_with("bin"))?;
+    bin.ancestors().find_map(|home| {
+        let major = home.file_name()?.to_str()?.parse().ok()?;
+        home.parent()?.ends_with("java").then_some(major)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1537,6 +1553,101 @@ mod tests {
         assert!(joined.contains("--server play.example.org --port 25570"));
         assert!(!joined.contains("--width"));
         assert!(!joined.contains("${"), "{joined}");
+    }
+
+    #[test]
+    fn the_java_of_shard_is_known_by_its_path() {
+        for (path, major) in [
+            ("/home/ana/shard/java/21/bin/java", Some(21)),
+            ("D:/Shard/java/8/bin/java.exe", Some(8)),
+            ("/d/java/21/Contents/Home/bin/java", Some(21)),
+            ("/d/java/21/zulu-21.jre/Contents/Home/bin/java", Some(21)),
+            ("/usr/lib/jvm/java-21-openjdk/bin/java", None),
+            ("/opt/java/openjdk/bin/java", None),
+            ("/opt/21/bin/java", None),
+            ("/d/java/21/java", None),
+            ("java", None),
+        ] {
+            assert_eq!(own_java_major(Path::new(path)), major, "{path}");
+        }
+    }
+
+    /// Another computer, user name or drive letter: the data folder is somewhere else, with its
+    /// Java inside. The instance keeps the old path of the one that Doctor gave it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_java_of_shard_is_found_after_the_data_folder_moves() {
+        use crate::testutil::{core_un_intento, sha1_hex};
+        const URL: &str = "http://127.0.0.1:9/nothing";
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("old"), dir.path().join("new"));
+
+        // A Minecraft that asks for Java 17 and the Java 17 and 21 of Shard, all on the disk.
+        let core = core_un_intento(&old, true).await;
+        let write = |path: PathBuf, text: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let file = |t: &str| serde_json::json!({"url": URL, "sha1": sha1_hex(t.as_bytes()), "size": t.len()});
+        let index = r#"{"objects": {}}"#;
+        let mut assets = file(index);
+        assets["id"] = "i".into();
+        let version = serde_json::json!({
+            "id": "1.20.4", "type": "release", "mainClass": "x", "libraries": [],
+            "arguments": {"game": [], "jvm": []},
+            "assetIndex": assets, "downloads": {"client": file("client")},
+            "javaVersion": {"component": "java-runtime-gamma", "majorVersion": 17},
+        })
+        .to_string();
+        let manifest = serde_json::json!({
+            "latest": {"release": "1.20.4", "snapshot": "1.20.4"},
+            "versions": [{"id": "1.20.4", "type": "release", "url": URL, "sha1": sha1_hex(version.as_bytes())}],
+        });
+        core.http()
+            .seed_cache(crate::meta::MANIFEST_URL, &manifest.to_string())
+            .await;
+        let versions = core.paths().versions_dir().join("1.20.4");
+        write(versions.join("1.20.4.json"), &version);
+        write(versions.join("1.20.4.jar"), "client");
+        write(core.paths().assets_dir().join("indexes/i.json"), index);
+        for major in ["17", "21"] {
+            // Written by another process: a program that this one still has open to write, or a
+            // child of another test, cannot be run.
+            let made = std::process::Command::new("sh")
+                .args(["-c", r#"mkdir -p "$1" && cd "$1" && printf '#!/bin/sh\necho java.version = %s.0.1 >&2\n' "$2" > java && chmod +x java"#, "sh"])
+                .arg(core.paths().java_dir().join(major).join("bin"))
+                .arg(major)
+                .status()
+                .unwrap();
+            assert!(made.success());
+        }
+        core.add_offline_account("Steve").await.unwrap();
+        let id = crate::testutil::instance(&core, "Mods").await;
+        let java_21 = core.paths().java_dir().join("21/bin/java");
+        core.update_instance(&id, |i| {
+            i.game.mc = "1.20.4".into();
+            i.java.path = Some(java_21.clone());
+        })
+        .await
+        .unwrap();
+        let program = async |core: &Core| {
+            let opts = LaunchOptions::default();
+            core.prepare_launch(&id, &opts).await.unwrap().1.program
+        };
+        assert_eq!(program(&core).await, java_21);
+        drop(core);
+
+        std::fs::rename(&old, &new).unwrap();
+        let core = core_un_intento(&new, true).await;
+        let java_21 = core.paths().java_dir().join("21/bin/java");
+        assert_eq!(program(&core).await, java_21);
+
+        // One from outside Shard's folder is never changed for another.
+        let chosen = dir.path().join("jdk-21/bin/java");
+        core.update_instance(&id, |i| i.java.path = Some(chosen.clone()))
+            .await
+            .unwrap();
+        assert_eq!(program(&core).await, chosen);
     }
 
     #[test]
