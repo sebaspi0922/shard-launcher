@@ -756,7 +756,7 @@ export component BackupsLayer inherits Rectangle {
         TouchArea { clicked => { BackupsState.menu-open = false; } }
         MenuPanel {
             x: BackupsState.menu-x;
-            y: BackupsState.menu-y;
+            y: min(BackupsState.menu-y, parent.height - self.height - 8px);
             accessible-id: "backup-menu";
             MenuEntry {
                 icon: Icons.label;

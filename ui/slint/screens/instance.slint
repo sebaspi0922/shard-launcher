@@ -451,7 +451,8 @@ export component InstanceLayer inherits Rectangle {
         dismissed => { InstanceState.menu-open = false; }
         TouchArea { clicked => { InstanceState.menu-open = false; } }
         if InstanceState.item.loader != "bedrock": MenuPanel {
-            x: InstanceState.menu-x;
+            // The entry of a loader with a long version widens it.
+            x: min(InstanceState.menu-x, parent.width - self.width - 8px);
             y: InstanceState.menu-y + 6px;
             accessible-id: "menu";
             MenuEntry {

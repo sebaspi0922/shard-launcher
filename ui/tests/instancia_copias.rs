@@ -647,6 +647,36 @@ fn la_fila_no_restaura_y_el_pin_aparece() {
     assert_eq!((shows(0), shows(1)), (true, true), "keyboard on it");
 }
 
+/// The last copy is where the list ends: its menu has no room below, and it is still whole.
+fn the_menu_of_the_last_copy_is_inside_the_window() {
+    let a = app("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    let mut list = Vec::new();
+    for i in 0..12 {
+        let mut e = fixtures::backups::sample_backups()[0].clone();
+        e.id = format!("many-{i}");
+        list.push(e);
+    }
+    a.b.listed(ID, Ok(list));
+    settle();
+    wheel(&a.ui, &by_id(&a.ui, "backup")[2], -5000.0);
+    let last = by_id(&a.ui, "dots").pop().unwrap();
+    assert_in_window(&a.ui, &last, "the button of the last copy");
+    click(&last);
+    assert_eq!(a.st().get_menu_item().id, a.item(11).id);
+    let menu = by_id(&a.ui, "backup-menu").remove(0);
+    assert_in_window(&a.ui, &menu, "the menu of the last copy");
+    click(
+        &menu
+            .query_descendants()
+            .match_accessible_label("Eliminar")
+            .find_first()
+            .unwrap(),
+    );
+    assert!(a.st().get_delete_open());
+}
+
 #[test]
 fn pestana_copias() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -668,4 +698,5 @@ fn pestana_copias() {
     en_ingles();
     los_ajustes_se_desplazan_en_la_ventana_minima();
     la_fila_no_restaura_y_el_pin_aparece();
+    the_menu_of_the_last_copy_is_inside_the_window();
 }

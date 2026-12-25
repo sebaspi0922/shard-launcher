@@ -170,6 +170,36 @@ pub fn click_y_settle(e: &ElementHandle) {
     settle();
 }
 
+/// The whole element is inside the window.
+#[track_caller]
+pub fn assert_in_window(ui: &MainWindow, e: &ElementHandle, what: &str) {
+    let window = ui.window().size().to_logical(ui.window().scale_factor());
+    let (p, s) = (e.absolute_position(), e.size());
+    let (right, bottom) = (p.x + s.width, p.y + s.height);
+    assert!(
+        p.x >= 0.0 && p.y >= 0.0 && right <= window.width && bottom <= window.height,
+        "{what}: from ({}, {}) to ({right}, {bottom}), out of the window of {} x {}",
+        p.x,
+        p.y,
+        window.width,
+        window.height
+    );
+}
+
+/// Turns the wheel over the centre of the element: a negative `delta_y` goes down.
+pub fn wheel(ui: &MainWindow, e: &ElementHandle, delta_y: f32) {
+    let (p, s) = (e.absolute_position(), e.size());
+    let position = slint::LogicalPosition::new(p.x + s.width / 2.0, p.y + s.height / 2.0);
+    ui.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    ui.window().dispatch_event(WindowEvent::PointerScrolled {
+        position,
+        delta_x: 0.0,
+        delta_y,
+    });
+    settle();
+}
+
 /// Deja pasar 500 ms de reloj simulado (animaciones, avisos, temporizadores).
 pub fn settle() {
     i_slint_backend_testing::testing_backend::mock_elapsed_time(500);

@@ -31,8 +31,10 @@ global MenuNav {
 }
 
 export component MenuPanel inherits Rectangle {
-    width: max(192px, col.preferred-width + 12px);
-    height: col.preferred-height + 12px;
+    // The tallest it can be: with more entries than fit, they scroll.
+    in property <length> limit: 100000px;
+    width: clamp(col.preferred-width + 12px, 192px, 480px);
+    height: min(root.limit, col.preferred-height + 12px);
     border-radius: Theme.radius-card;
     background: Theme.blend(Palette.surface3, Palette.background);
     border-width: Theme.hairline;
@@ -41,11 +43,18 @@ export component MenuPanel inherits Rectangle {
     drop-shadow-blur: 8px;
     drop-shadow-offset-y: 3px;
     accessible-role: list;
-    col := VerticalLayout {
-        x: 6px;
-        y: 6px;
-        width: parent.width - 12px;
-        @children
+    // The gap is inside, so that it does not cut the focus ring of an entry.
+    Flickable {
+        y: Theme.hairline;
+        width: parent.width;
+        height: parent.height - 2 * Theme.hairline;
+        content-height: col.preferred-height + 12px - 2 * Theme.hairline;
+        col := VerticalLayout {
+            x: 6px;
+            y: 6px - Theme.hairline;
+            width: parent.width - 12px;
+            @children
+        }
     }
 }
 

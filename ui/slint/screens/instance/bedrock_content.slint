@@ -259,7 +259,8 @@ export component BedrockContentLayer inherits Rectangle {
             // Aligned to the right with the button (menu-x is its right edge) and inside the
             // window.
             x: max(8px, min(BedrockContentState.menu-x - self.width, parent.width - self.width - 8px));
-            y: min(BedrockContentState.menu-y + 6px, parent.height - self.height - 8px);
+            y: max(8px, min(BedrockContentState.menu-y + 6px, parent.height - self.height - 8px));
+            limit: parent.height - 16px;
             accessible-id: "bedrock-menu";
             for w in BedrockContentState.menu-worlds: MenuEntry {
                 icon: w.active ? Icons.check-circle : Icons.radio-unchecked;

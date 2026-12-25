@@ -2036,6 +2036,92 @@ fn modpack_avisos_en_el_idioma_de_la_interfaz() {
     }
 }
 
+/// Twelve servers in a window of 1280 × 720, with the list at its end.
+fn many_servers() -> App {
+    let a = app("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    let mut list = Vec::new();
+    for i in 0..12 {
+        let mut s = fixtures::sample_servers()[0].clone();
+        s.id = format!("m{i}");
+        s.name = format!("Servidor {i}");
+        list.push(s);
+    }
+    a.ctl.set_servers(list);
+    a.ui.set_route(Route::Servers);
+    settle();
+    a.rec.take();
+    comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], -5000.0);
+    a
+}
+
+/// The last server is where the list ends: its menu has no room below, and it is still whole.
+fn the_menu_of_the_last_server_is_inside_the_window() {
+    let a = many_servers();
+    let last = by_id(&a.ui, "server-more").pop().unwrap();
+    comun::assert_in_window(&a.ui, &last, "the button of the last server");
+    click(&last);
+    assert_eq!(a.ui.global::<ServersState>().get_menu(), "m11");
+    comun::assert_in_window(
+        &a.ui,
+        &by_id(&a.ui, "server-menu")[0],
+        "the menu of the last server",
+    );
+    click(&by_id(&a.ui, "menu-remove")[0]);
+    assert_eq!(a.ui.global::<ServersState>().get_confirm_id(), "m11");
+}
+
+/// With more instances than fit, the import menu stays in the window and its wheel reaches the
+/// last one.
+fn the_import_menu_with_many_instances_is_inside_the_window() {
+    let a = app("es");
+    let list = (0..30).map(|i| {
+        let mut r = fixtures::sample_instances()[0].clone();
+        r.id = format!("i{i}");
+        r.name = format!("Instancia {i}");
+        r
+    });
+    a.ctl.set_instances(list.collect());
+    open_servers(&a);
+    click(&by_id(&a.ui, "import")[0]);
+    let menu = by_id(&a.ui, "import-menu").remove(0);
+    comun::assert_in_window(&a.ui, &menu, "the import menu");
+    let items = a.ui.global::<ServersState>().get_import_items();
+    let last = items.row_data(items.row_count() - 1).unwrap();
+    comun::wheel(&a.ui, &menu, -5000.0);
+    let row = by_label(&a.ui, &last.label).pop().unwrap();
+    comun::assert_in_window(&a.ui, &row, "the last instance");
+    click(&row);
+    assert_eq!(a.rec.take(), [format!("import-servers {}", last.value)]);
+}
+
+/// Without servers «Importar» is the last button on the right: its menu still fits.
+fn the_import_menu_without_servers_is_inside_the_window() {
+    for (w, h) in [(1280.0, 720.0), (960.0, 600.0)] {
+        let a = app("es");
+        a.ui.window().set_size(slint::LogicalSize::new(w, h));
+        a.ctl.set_servers(vec![]);
+        a.ui.set_route(Route::Servers);
+        settle();
+        click(&by_id(&a.ui, "import")[0]);
+        let menu = by_id(&a.ui, "import-menu").remove(0);
+        comun::assert_in_window(&a.ui, &menu, "the import menu");
+    }
+}
+
+/// A long instance name does not push the import menu out of the window.
+fn the_import_menu_with_a_long_name_is_inside_the_window() {
+    let a = app("es");
+    let mut list = fixtures::sample_instances();
+    list[0].name = "Un nombre de instancia que no cabe entero ".repeat(5);
+    a.ctl.set_instances(list);
+    open_servers(&a);
+    click(&by_id(&a.ui, "import")[0]);
+    let menu = by_id(&a.ui, "import-menu").remove(0);
+    comun::assert_in_window(&a.ui, &menu, "the import menu");
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2079,4 +2165,8 @@ fn contenido_y_servidores() {
     servidores_estrecho_con_nombres_largos();
     servidores_dialogo();
     servidores_menu_importar_y_orden();
+    the_menu_of_the_last_server_is_inside_the_window();
+    the_import_menu_with_many_instances_is_inside_the_window();
+    the_import_menu_without_servers_is_inside_the_window();
+    the_import_menu_with_a_long_name_is_inside_the_window();
 }

@@ -485,7 +485,8 @@ component MenuRow inherits Rectangle {
     in property <bool> has-instance;
     callback activated;
     height: 40px;
-    width: max(180px, lay.preferred-width);
+    min-width: 180px;
+    preferred-width: lay.preferred-width;
     background: ta.has-hover ? Palette.hover : transparent;
     accessible-role: AccessibleRole.button;
     accessible-label: text;
@@ -515,14 +516,21 @@ component MenuPanel inherits Rectangle {
     drop-shadow-offset-y: 6px;
     clip: true;
     accessible-role: list;
-    width: col.preferred-width + 2 * Theme.hairline;
-    height: col.preferred-height + 2 * Theme.hairline;
-    col := VerticalLayout {
+    // The tallest it can be: with more entries than fit, they scroll.
+    in property <length> limit: 100000px;
+    width: min(480px, col.preferred-width + 2 * Theme.hairline);
+    height: min(root.limit, col.preferred-height + 2 * Theme.hairline);
+    Flickable {
         x: Theme.hairline;
         y: Theme.hairline;
-        padding-top: 4px;
-        padding-bottom: 4px;
-        @children
+        width: parent.width - 2 * Theme.hairline;
+        height: parent.height - 2 * Theme.hairline;
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            padding-top: 4px;
+            padding-bottom: 4px;
+            @children
+        }
     }
 }
 
@@ -611,8 +619,9 @@ export component ServersLayer inherits Rectangle {
         dismissed => { ServersState.menu = ""; }
         TouchArea { clicked => { ServersState.menu = ""; } }
         if ServersState.menu == "import": MenuPanel {
-            x: ServersState.menu-x;
-            y: ServersState.menu-y + 6px;
+            x: max(8px, min(ServersState.menu-x, parent.width - self.width - 8px));
+            y: max(8px, min(ServersState.menu-y + 6px, parent.height - self.height - 8px));
+            limit: parent.height - 16px;
             accessible-id: "import-menu";
             for m in ServersState.import-items: MenuRow {
                 text: m.label;
@@ -626,7 +635,7 @@ export component ServersLayer inherits Rectangle {
         }
         if ServersState.menu != "import": MenuPanel {
             x: ServersState.menu-x;
-            y: ServersState.menu-y;
+            y: min(ServersState.menu-y, parent.height - self.height - 8px);
             accessible-id: "server-menu";
             MenuRow {
                 icon: Icons.edit;

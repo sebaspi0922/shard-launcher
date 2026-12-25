@@ -2133,6 +2133,22 @@ fn cuentas_con_teclado() {
     );
 }
 
+/// The menu of the detail fits also with the long version of a loader.
+fn the_menu_with_a_long_loader_version_is_inside_the_window() {
+    let a = app(Route::Instances);
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(960.0, 600.0));
+    let id = "survival-amigos";
+    a.detail.open(id, Some(InstanceTab::Settings));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    a.detail.loader_checked(id, "26.1.0.0-alpha.15+snapshot-11");
+    settle();
+    click(&by_id(&a.ui, "more")[0]);
+    let menu = by_id(&a.ui, "menu").remove(0);
+    comun::assert_in_window(&a.ui, &menu, "the menu of the detail");
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2175,5 +2191,6 @@ fn recorridos_con_tab() {
     papelera_conserva_el_foco();
     cuentas_con_teclado();
     contenido_bedrock_con_teclado();
+    the_menu_with_a_long_loader_version_is_inside_the_window();
     propiedades::todas();
 }
