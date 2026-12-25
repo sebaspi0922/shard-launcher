@@ -248,11 +248,14 @@ impl Core {
         let (instance, _turn) = self.copy_turn(instance_id).await?;
         let instance_id = &instance.id;
         let dir = self.world_dir(instance_id, folder).await?;
-        self.ensure_worlds_free(instance_id).await?;
         let meta = tokio::fs::symlink_metadata(&dir)
             .await
             .map_err(|e| Error::io(&dir, e))?;
-        if meta.file_type().is_symlink() {
+        let is_link = meta.file_type().is_symlink();
+        // Of a link, only the link goes.
+        let worlds = if is_link { vec![] } else { vec![dir.clone()] };
+        self.ensure_worlds_free(instance_id, &worlds).await?;
+        if is_link {
             remove_link(&dir).map_err(|e| Error::io(&dir, e))
         } else {
             tokio::fs::remove_dir_all(&dir)
@@ -296,8 +299,9 @@ impl Core {
         name: &str,
         enabled: bool,
     ) -> Result<()> {
-        let packs = self.world_dir(instance_id, world).await?.join("datapacks");
-        self.ensure_worlds_free(instance_id).await?;
+        let world = self.world_dir(instance_id, world).await?;
+        let packs = world.join("datapacks");
+        self.ensure_worlds_free(instance_id, &[world]).await?;
         let name = datapack_name(name)?;
         blocking(move || {
             let active = packs.join(&name);
@@ -336,8 +340,9 @@ impl Core {
 
     /// Borra un datapack (activo o desactivado).
     pub async fn remove_datapack(&self, instance_id: &str, world: &str, name: &str) -> Result<()> {
-        let packs = self.world_dir(instance_id, world).await?.join("datapacks");
-        self.ensure_worlds_free(instance_id).await?;
+        let world = self.world_dir(instance_id, world).await?;
+        let packs = world.join("datapacks");
+        self.ensure_worlds_free(instance_id, &[world]).await?;
         let name = datapack_name(name)?;
         blocking(move || {
             let off = datapack_off(&packs, name.as_ref());
@@ -369,8 +374,9 @@ impl Core {
         world: &str,
         source: &Path,
     ) -> Result<DatapackInfo> {
-        let packs = self.world_dir(instance_id, world).await?.join("datapacks");
-        self.ensure_worlds_free(instance_id).await?;
+        let world_dir = self.world_dir(instance_id, world).await?;
+        let packs = world_dir.join("datapacks");
+        self.ensure_worlds_free(instance_id, &[world_dir]).await?;
         let name = source
             .file_name()
             .and_then(|n| n.to_str())
@@ -508,7 +514,8 @@ impl Core {
         f: impl FnOnce(&mut HashMap<String, Value>) -> Result<()> + Send + 'static,
     ) -> Result<WorldInfo> {
         let dir = self.world_dir(instance_id, folder).await?;
-        self.ensure_worlds_free(instance_id).await?;
+        self.ensure_worlds_free(instance_id, std::slice::from_ref(&dir))
+            .await?;
         let folder = folder.to_owned();
         // Two changes at once, here or from another Shard, would each save without the other's.
         let turn = self.save_turn("worlds").await;
