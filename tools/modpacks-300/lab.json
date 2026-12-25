@@ -2,15 +2,24 @@
  "parallel": 7,
  "runs": [
   {
-   "tag": "last",
+   "tag": "final-fixes",
    "ref": "0fed961cefe433b3c2db341f4d29ac197ecd8e7f",
+   "half": "final",
    "os": [
-    "linux"
+    "linux",
+    "windows"
    ],
-   "packs": [
-    "elysium-days"
+   "per_job": 5
+  },
+  {
+   "tag": "final-main",
+   "ref": "d15f5b85f40a4c2f0ca73dd3a15956d24779076f",
+   "half": "final",
+   "os": [
+    "linux",
+    "windows"
    ],
-   "per_job": 1
+   "per_job": 5
   }
  ]
 }
