@@ -1181,7 +1181,10 @@ impl Core {
         }
         let _guard = self.inner.instances_lock.lock().await;
         let _turn = self.save_turn("instances").await;
+        // A link is an instance on another disk, which may be away; `remove_dir` takes out a link on
+        // Windows.
         if let Ok(dir) = self.instance_dir(id)
+            && std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir())
             && !dir.join("instance.json").exists()
         {
             let _ = blocking(move || {

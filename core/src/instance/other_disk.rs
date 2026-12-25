@@ -236,3 +236,31 @@ async fn a_copy_that_was_cut_is_swept_from_the_trash() {
         .await;
     assert_eq!(names(trash), [""; 0]);
 }
+
+/// The disk of an instance goes away while something is written in it: its link is not a folder that
+/// was created again. On Windows, a junction, which needs no permission.
+#[tokio::test]
+async fn a_link_to_a_disk_that_is_away_is_not_removed() {
+    let (dir, disk) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let core = core(dir.path()).await;
+    let id = instance(&core, "Survival").await;
+    let link = core.instance_dir(&id).unwrap();
+    let (mounted, away) = (disk.path().join("mounted"), disk.path().join("away"));
+    std::fs::rename(&link, &mounted).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&mounted, &link).unwrap();
+    #[cfg(windows)]
+    {
+        let out = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            // `cmd` takes a `/` in a path for an option.
+            .args([&link, &mounted].map(|p| p.components().collect::<std::path::PathBuf>()))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    std::fs::rename(&mounted, &away).unwrap();
+    core.forget_recreated(&id).await;
+    std::fs::rename(&away, &mounted).unwrap();
+    assert_eq!(core.list_instances().await.unwrap()[0].id, id);
+}
