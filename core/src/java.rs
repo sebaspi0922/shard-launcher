@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 use tokio::task::JoinSet;
 
+use crate::doctor::metadata::is_before;
 use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::fsutil::blocking;
 use crate::install::next_task_id;
@@ -408,16 +409,16 @@ impl Core {
         self.find_java_for(major, search, false).await
     }
 
-    /// With `game`, a headless Java 8 of the system does not count: a server runs with it, but
-    /// the game does not open.
+    /// With `lwjgl2`, a headless Java 8 of the system does not count: the window of LWJGL 2 does not
+    /// open with it. A server and Minecraft 1.13 or newer do run.
     async fn find_java_for(
         &self,
         major: u32,
         search: &SystemSearch,
-        game: bool,
+        lwjgl2: bool,
     ) -> Result<Option<JavaInstall>> {
         let cache = self.probe_cache().await;
-        let found = self.find_java_cached(major, search, game, &cache).await;
+        let found = self.find_java_cached(major, search, lwjgl2, &cache).await;
         cache.save().await;
         found
     }
@@ -431,7 +432,7 @@ impl Core {
         &self,
         major: u32,
         search: &SystemSearch,
-        game: bool,
+        lwjgl2: bool,
         cache: &Arc<ProbeCache>,
     ) -> Result<Option<JavaInstall>> {
         // 1. Manual setting, only if it is exactly that version.
@@ -481,7 +482,7 @@ impl Core {
         )
         .await;
         system.retain(|j| !(cfg!(target_pointer_width = "64") && j.is_32_bit));
-        system.retain(|j| !(game && j.major == 8 && is_headless_8(&j.path)));
+        system.retain(|j| !(lwjgl2 && j.major == 8 && is_headless_8(&j.path)));
         if let Some(install) = system.iter().find(|j| j.major == major) {
             return Ok(Some(install.clone()));
         }
@@ -541,10 +542,10 @@ impl Core {
         sources: &[Source<'_>],
         major: u32,
         search: &SystemSearch,
-        game: bool,
+        lwjgl2: bool,
     ) -> Result<JavaInstall> {
         let _java = self.java_lock(major).await;
-        if let Some(java) = self.find_java_for(major, search, game).await?
+        if let Some(java) = self.find_java_for(major, search, lwjgl2).await?
             && java.major == major
         {
             return Ok(java);
@@ -569,7 +570,7 @@ impl Core {
         }
     }
 
-    /// The Java to start a game that asks for `major`, for the instance `owner`.
+    /// The Java to start a Minecraft `mc` that asks for `major`, for the instance `owner`.
     ///
     /// Vanilla starts with a newer Java. A loader reads the classes of Java itself, so an old
     /// Forge breaks with one that came out after it: with mods it is the exact version, downloaded
@@ -578,23 +579,26 @@ impl Core {
     pub async fn java_for_game(
         &self,
         loader: LoaderKind,
+        mc: &str,
         major: u32,
         owner: Option<&str>,
     ) -> Result<JavaInstall> {
         let search = SystemSearch::from_env();
-        self.java_for_game_with(loader, major, owner, &search, SOURCES)
+        self.java_for_game_with(loader, mc, major, owner, &search, SOURCES)
             .await
     }
 
     async fn java_for_game_with(
         &self,
         loader: LoaderKind,
+        mc: &str,
         major: u32,
         owner: Option<&str>,
         search: &SystemSearch,
         sources: &[Source<'_>],
     ) -> Result<JavaInstall> {
-        let found = self.find_java_for(major, search, true).await?;
+        let lwjgl2 = is_before(mc, "1.13");
+        let found = self.find_java_for(major, search, lwjgl2).await?;
         if let Some(java) = &found
             && (java.major == major || loader == LoaderKind::Vanilla)
         {
@@ -604,7 +608,7 @@ impl Core {
             Error::JavaRequired { major }
         } else {
             match self
-                .install_missing_java(owner, sources, major, search, true)
+                .install_missing_java(owner, sources, major, search, lwjgl2)
                 .await
             {
                 Ok(installed) => return Ok(installed),
@@ -1420,7 +1424,7 @@ mod tests {
         let sources = [Source::adoptium("http://127.0.0.1:1")];
         for core in [&offline, &f.core] {
             let java = async |major| {
-                core.java_for_game_with(LoaderKind::Forge, major, None, &search, &sources)
+                core.java_for_game_with(LoaderKind::Forge, "1.20.1", major, None, &search, &sources)
                     .await
             };
             assert_eq!(java(8).await.unwrap().path, java_32);
@@ -1491,11 +1495,34 @@ mod tests {
             let game = async |others: &[&Path], api: &str| {
                 let sources = [Source::adoptium(api)];
                 f.core
-                    .java_for_game_with(LoaderKind::Vanilla, 8, None, &search(others), &sources)
+                    .java_for_game_with(
+                        LoaderKind::Vanilla,
+                        "1.12.2",
+                        8,
+                        None,
+                        &search(others),
+                        &sources,
+                    )
                     .await
                     .unwrap()
             };
             let nowhere = "http://127.0.0.1:1";
+
+            // Minecraft 1.13 and newer (LWJGL 3) do open with it: nothing is downloaded.
+            let sources = [Source::adoptium(&server.uri())];
+            let newer = f
+                .core
+                .java_for_game_with(
+                    LoaderKind::Vanilla,
+                    "1.16.5",
+                    8,
+                    None,
+                    &search(&[]),
+                    &sources,
+                )
+                .await
+                .unwrap();
+            assert_eq!(newer.path, bin.join("java"));
 
             for other in [&full, &unknown] {
                 let found = game(&[other.parent().unwrap()], nowhere).await;
@@ -1991,8 +2018,9 @@ mod tests {
             let core = core(dir.path()).await;
             let (search, uri) = (SystemSearch::default(), server.uri());
             let only = [Source::adoptium(&uri)];
-            let launch =
-                |who| core.java_for_game_with(LoaderKind::Fabric, 21, Some(who), &search, &only);
+            let launch = |who| {
+                core.java_for_game_with(LoaderKind::Fabric, "1.21.1", 21, Some(who), &search, &only)
+            };
             let (a, b) = tokio::join!(launch("survival"), launch("skyblock"));
             // ETXTBSY of the fake `java`: again.
             if is_etxtbsy(&a) || is_etxtbsy(&b) {
@@ -2035,7 +2063,7 @@ mod tests {
         // Without sources: a download would be an error.
         let play = f
             .core
-            .java_for_game_with(LoaderKind::Vanilla, 21, None, &search, &[]);
+            .java_for_game_with(LoaderKind::Vanilla, "1.21.1", 21, None, &search, &[]);
         let disk = async {
             loop {
                 while std::fs::remove_file(&started).is_err() {
@@ -2071,7 +2099,7 @@ mod tests {
         let play = async |core: &Core| {
             for _ in 0..20 {
                 let java = core
-                    .java_for_game_with(LoaderKind::Vanilla, 21, None, &search, &only)
+                    .java_for_game_with(LoaderKind::Vanilla, "1.21.1", 21, None, &search, &only)
                     .await;
                 if !is_etxtbsy(&java) {
                     return java.unwrap();
@@ -2129,7 +2157,7 @@ mod tests {
             let mark = dir.path().join("java/21/first");
             let launch = async |core: &Core| {
                 let java = core
-                    .java_for_game_with(LoaderKind::Fabric, 21, None, &search, &only)
+                    .java_for_game_with(LoaderKind::Fabric, "1.21.1", 21, None, &search, &only)
                     .await;
                 let kept = mark.exists();
                 if java.is_ok() {
@@ -2397,7 +2425,14 @@ mod tests {
         f.managed(25, "jdk-25-jre", "25.0.1");
         let java = async |loader, api: &str| {
             f.core
-                .java_for_game_with(loader, 17, None, &f.search(), &[Source::adoptium(api)])
+                .java_for_game_with(
+                    loader,
+                    "1.20.1",
+                    17,
+                    None,
+                    &f.search(),
+                    &[Source::adoptium(api)],
+                )
                 .await
                 .unwrap()
                 .major
@@ -2440,7 +2475,7 @@ mod tests {
         .unwrap();
         let java = async || {
             offline
-                .java_for_game_with(LoaderKind::Forge, 17, None, &f.search(), SOURCES)
+                .java_for_game_with(LoaderKind::Forge, "1.20.1", 17, None, &f.search(), SOURCES)
                 .await
         };
         assert!(matches!(

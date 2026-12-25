@@ -409,9 +409,14 @@ impl Core {
         let java = match &instance.java.path {
             Some(p) => p.clone(),
             None => {
-                self.java_for_game(instance.game.loader, major, Some(&instance.id))
-                    .await?
-                    .path
+                self.java_for_game(
+                    instance.game.loader,
+                    &instance.game.mc,
+                    major,
+                    Some(&instance.id),
+                )
+                .await?
+                .path
             }
         };
 

@@ -436,7 +436,12 @@ impl Core {
             }
             FixAction::InstallJava { major } => {
                 let java = match self
-                    .java_for_game(instance.game.loader, *major, Some(instance_id))
+                    .java_for_game(
+                        instance.game.loader,
+                        &instance.game.mc,
+                        *major,
+                        Some(instance_id),
+                    )
                     .await
                 {
                     // «You need Java N» is what is being fixed: say why it cannot be installed.
