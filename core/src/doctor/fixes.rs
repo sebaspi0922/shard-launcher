@@ -556,9 +556,10 @@ impl Core {
                     changed.push(rel);
                 }
                 if changed.is_empty() {
-                    return Err(Error::InvalidInput(
-                        "there is no shader configuration (config/iris.properties or optionsshaders.txt)".into(),
-                    ));
+                    return Err(Error::InvalidInput(format!(
+                        "there is no shader configuration ({})",
+                        super::SHADER_SETTINGS.join(", ")
+                    )));
                 }
                 Ok(format!(
                     "Shader {name} selected in {}.",

@@ -348,7 +348,8 @@ A file is not in the list if its new version is already next to it and only one
 of the two is enabled: the other one is a copy kept to go back. Neither is a
 disabled file if the update of an enabled one is the same file.
 If a shader or resource pack in use changes its file name, the game's settings
-(`config/iris.properties`, `optionsshaders.txt`, `options.txt`) follow it.
+(`config/iris.properties`, `config/oculus.properties`, `optionsshaders.txt`,
+`options.txt`) follow it.
 
 ```json
 {
@@ -680,8 +681,8 @@ read; in `latest.log` it is the 400 KiB tail).
 
 Pack fixes: `{"type": "select_resource_pack", "file": "…zip"}` adds the pack to
 `resourcePacks` in `options.txt`; `{"type": "set_shader_pack", "file":
-"…zip"}` changes `shaderPack=` in `config/iris.properties` or
-`optionsshaders.txt`.
+"…zip"}` changes `shaderPack=` in `config/iris.properties`,
+`config/oculus.properties` or `optionsshaders.txt`.
 
 ### `doctor <inst> --bisect [--timeout S]`
 

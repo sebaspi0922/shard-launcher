@@ -561,8 +561,13 @@ async fn list_names(dir: &Path) -> Vec<String> {
     out
 }
 
-/// The settings where Iris and OptiFine keep the chosen shader (`shaderPack=`).
-pub(crate) const SHADER_SETTINGS: [&str; 2] = ["config/iris.properties", "optionsshaders.txt"];
+/// The settings where Iris, Oculus (Iris for Forge) and OptiFine keep the chosen shader
+/// (`shaderPack=`).
+pub(crate) const SHADER_SETTINGS: [&str; 3] = [
+    "config/iris.properties",
+    "config/oculus.properties",
+    "optionsshaders.txt",
+];
 
 /// The shader of a `shaderPack=` line, without the Java escapes.
 pub(crate) fn shader_of_line(line: &str) -> Option<String> {
@@ -588,7 +593,7 @@ pub(crate) fn shader_line(name: &str) -> String {
     format!("shaderPack={escaped}")
 }
 
-/// The shader chosen in Iris or OptiFine.
+/// The shader chosen in Iris, Oculus or OptiFine.
 pub(crate) async fn selected_shader(game_dir: &Path) -> Option<String> {
     for file in SHADER_SETTINGS {
         let Ok(text) = tokio::fs::read_to_string(game_dir.join(file)).await else {

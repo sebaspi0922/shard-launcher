@@ -4,6 +4,7 @@
 use super::*;
 
 const IRIS: &str = "config/iris.properties";
+const OCULUS: &str = "config/oculus.properties";
 const OPTIFINE: &str = "optionsshaders.txt";
 
 /// Installs `old`, leaves the game's settings as in `settings`, updates it to `new` and
@@ -64,6 +65,7 @@ async fn updating_the_chosen_shader_keeps_it_chosen() {
         ["s-1.zip", "s-2.zip"],
         &[
             (IRIS, "enableShaders=true\r\nshaderPack=s-1.zip\r\n"),
+            (OCULUS, "shaderPack=s-1.zip\n"),
             (OPTIFINE, "shaderPack=s-1.zip\nantialiasingLevel=0\n"),
         ],
     )
@@ -73,6 +75,7 @@ async fn updating_the_chosen_shader_keeps_it_chosen() {
         read(&game, IRIS),
         "enableShaders=true\r\nshaderPack=s-2.zip\r\n"
     );
+    assert_eq!(read(&game, OCULUS), "shaderPack=s-2.zip\n");
     assert_eq!(
         read(&game, OPTIFINE),
         "shaderPack=s-2.zip\nantialiasingLevel=0\n"
