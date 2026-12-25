@@ -149,6 +149,119 @@ versionRange="*"
     assert_eq!(m.breaks[0].id, "embeddium");
 }
 
+/// Crosshair Bobbing: outside it only has the metadata of Fabric, and in Forge it is a service that
+/// finds the mod it has inside.
+#[test]
+fn a_fabric_jar_that_finds_its_own_forge_mod() {
+    let inner = jar(&[
+        ("fabric.mod.json", br#"{"id": "xbob", "version": "1.9"}"#),
+        (
+            "META-INF/mods.toml",
+            b"[[mods]]\nmodId=\"xbob\"\nversion=\"1.9\"\n",
+        ),
+    ]);
+    let outer = |service: &str| {
+        jar(&[
+            (
+                "fabric.mod.json",
+                br#"{"id": "xbob_modloader", "version": "1.0", "jars": [{"file": "mod.jar"}]}"#,
+            ),
+            (service, b"krash220.xbob.loader.Locator"),
+            ("mod.jar", &inner),
+        ])
+    };
+    let file = "CrosshairBobbing-1.9.jar";
+    let found = |j: JarMeta, loader| {
+        let t = Target {
+            mc: "1.19.2",
+            loader,
+            loader_version: None,
+        };
+        kinds(&check(&[j], &t, &[]))
+            .iter()
+            .map(|k| k.to_string())
+            .collect::<Vec<_>>()
+    };
+    let locator = "META-INF/services/net.minecraftforge.forgespi.locating.IModLocator";
+    assert_eq!(
+        found(read(file, outer(locator)), LoaderKind::Forge),
+        [""; 0]
+    );
+    assert_eq!(
+        found(read(file, outer(locator)), LoaderKind::Fabric),
+        [""; 0]
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(file);
+    std::fs::write(&path, outer(locator)).unwrap();
+    let old = read_jar_for_old_forge(&path, file, true);
+    assert_eq!(found(old, LoaderKind::Forge), ["wrong_loader_mod"]);
+    let other = "META-INF/services/some.other.Service";
+    assert_eq!(
+        found(read(file, outer(other)), LoaderKind::Forge),
+        ["wrong_loader_mod"]
+    );
+}
+
+/// A jar for several loaders: each format says what it carries, and only the one that the loader
+/// reads counts.
+#[test]
+fn what_a_jar_for_several_loaders_carries() {
+    let lib = |id: &str| {
+        jar(&[(
+            "fabric.mod.json",
+            json!({"id": id, "version": "0.6.0"}).to_string().as_bytes(),
+        )])
+    };
+    let forge_lib = jar(&[(
+        "META-INF/mods.toml",
+        b"[[mods]]\nmodId=\"forgelib\"\nversion=\"1.0\"\n",
+    )]);
+    let both = jar(&[
+        (
+            "fabric.mod.json",
+            json!({"id": "zoom", "version": "5.0.0", "depends": {"fabriclib": "*"},
+                "jars": [{"file": "META-INF/jars/fabriclib.jar"}]})
+            .to_string()
+            .as_bytes(),
+        ),
+        (
+            "quilt.mod.json",
+            json!({"quilt_loader": {"id": "zoom", "version": "5.0.0",
+                "depends": [{"id": "quiltlib", "versions": ">=0.6.0"}],
+                "jars": ["META-INF/jars/quiltlib.jar"]}})
+            .to_string()
+            .as_bytes(),
+        ),
+        (
+            "META-INF/mods.toml",
+            b"[[mods]]\nmodId=\"zoom\"\nversion=\"5.0.0\"\n[[dependencies.zoom]]\nmodId=\"forgelib\"\nmandatory=true\nversionRange=\"[1.0,)\"\n",
+        ),
+        (
+            "META-INF/jarjar/metadata.json",
+            br#"{"jars": [{"path": "META-INF/jarjar/forgelib.jar"}]}"#,
+        ),
+        ("META-INF/jars/fabriclib.jar", &lib("fabriclib")),
+        ("META-INF/jars/quiltlib.jar", &lib("quiltlib")),
+        ("META-INF/jarjar/forgelib.jar", &forge_lib),
+    ]);
+    let j = read("zoom.jar", both);
+    let provides: Vec<Vec<&str>> = mods(&j)
+        .iter()
+        .map(|m| m.provides.iter().map(|(id, _)| id.as_str()).collect())
+        .collect();
+    assert_eq!(provides, [["fabriclib"], ["quiltlib"], ["forgelib"]]);
+    for loader in [LoaderKind::Fabric, LoaderKind::Quilt, LoaderKind::Forge] {
+        let t = Target {
+            mc: "1.19.4",
+            loader,
+            loader_version: None,
+        };
+        let d = check(std::slice::from_ref(&j), &t, &[]);
+        assert!(d.is_empty(), "{loader:?}: {d:?}");
+    }
+}
+
 #[test]
 fn lee_quilt() {
     let q = jar(&[(
