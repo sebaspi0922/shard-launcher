@@ -4609,6 +4609,7 @@ mod after_changing_minecraft;
 mod capital_zip;
 mod curseforge_opcionales;
 mod curseforge_projects;
+mod cut_install;
 mod datapack_as_mod;
 mod datapack_two_worlds;
 mod dependencia_puesta_a_mano;

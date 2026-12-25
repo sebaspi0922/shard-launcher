@@ -79,8 +79,8 @@ async fn an_install_puts_back_the_dependency_that_a_failed_one_deleted() {
 }
 
 /// `Y` and `LIB` were deleted by hand, so their entries are still in `content.json`, and installing
-/// them again fails halfway. Those entries are not another install's: with its file left there, `Y`
-/// would pass for installed and the next try would skip it, without its dependency.
+/// them again fails halfway. Those entries are not another install's: with its file left there,
+/// `LIB` would pass for installed.
 #[tokio::test]
 async fn a_failed_reinstall_leaves_no_file_for_its_old_entry() {
     let env = env().await;
@@ -89,17 +89,16 @@ async fn a_failed_reinstall_leaves_no_file_for_its_old_entry() {
     let mut y = Ver::new("v-Y", "Y", "y.jar", b"Y");
     y.deps = vec![("LIB", "required")];
     mount_versions(&env.server, "Y", vec![y.json(&env.server)]).await;
-    mount_file(&env.server, "y.jar", b"Y").await;
-    // The second time, `LIB` gives a 404 when the file of `Y` is already on disk.
+    // The second time, `Y` gives a 404 when the file of `LIB` is already on disk.
     Mock::given(method("GET"))
-        .and(path("/files/lib.jar"))
-        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"lib"))
+        .and(path("/files/y.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"Y"))
         .up_to_n_times(1)
         .mount(&env.server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/files/lib.jar"))
-        .respond_with(ResponseTemplate::new(404).set_delay(Duration::from_millis(300)))
+        .and(path("/files/y.jar"))
+        .respond_with(ResponseTemplate::new(404))
         .mount(&env.server)
         .await;
     mount_simple(&env.server, "LIB", "mod", "lib.jar", b"lib").await;
@@ -113,7 +112,7 @@ async fn a_failed_reinstall_leaves_no_file_for_its_old_entry() {
         std::fs::remove_file(mods.join(jar)).unwrap();
     }
 
-    assert!(install().await.is_err(), "the file of LIB gives a 404");
+    assert!(install().await.is_err(), "the file of Y gives a 404 now");
     let left = std::fs::read_dir(&mods).unwrap().count();
     assert_eq!(left, 0, "the failed install left its file");
 }

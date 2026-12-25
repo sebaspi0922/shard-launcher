@@ -201,6 +201,32 @@ impl Plan {
     }
 }
 
+/// `planned` in groups to download one after the other: what others need goes before them. If Shard
+/// is closed halfway, no mod is left in `mods/` without its dependencies: the game would not open.
+fn download_order(planned: &[Planned]) -> Vec<Vec<&Planned>> {
+    let needs = |a: &Planned, b: &Planned| {
+        a.version.required_dependencies().any(|d| {
+            d.project_id.as_ref() == Some(&b.project.id)
+                || d.version_id.as_ref() == Some(&b.version.id)
+        })
+    };
+    let mut left: Vec<&Planned> = planned.iter().collect();
+    let mut groups = Vec::new();
+    // From the last group to the first: each time, what nothing of the rest needs.
+    while !left.is_empty() {
+        let is_needed = |p: &&Planned| left.iter().any(|o| !std::ptr::eq(*o, *p) && needs(o, p));
+        let (mut needed, mut group): (Vec<_>, Vec<_>) = left.iter().copied().partition(is_needed);
+        if group.is_empty() {
+            // They need each other: the one closest to what was requested goes last.
+            group.push(needed.remove(0));
+        }
+        groups.push(group);
+        left = needed;
+    }
+    groups.reverse();
+    groups
+}
+
 /// The mods of each jar read (a broken jar gives none).
 fn mods_de(jars: Vec<JarMeta>) -> Vec<Vec<ModMeta>> {
     jars.into_iter()
@@ -803,7 +829,6 @@ impl Content {
             size: (p.file.size > 0).then_some(p.file.size),
         };
         let free = |p: &&Planned| matches!(p.state, DestState::Free);
-        let tasks: Vec<DownloadTask> = plan.planned.iter().filter(free).map(task_of).collect();
         for p in &plan.planned {
             if p.file.sha1.is_none() {
                 plan.warnings.push(format!(
@@ -824,25 +849,36 @@ impl Content {
 
         let task_id = next_task_id();
         let task = TaskGuard::new(&self.core.inner.events, task_id);
-        let events = self.core.inner.events.clone();
         let concurrency = self.core.settings().await.max_concurrent_downloads;
-        let mut result = download_all(
-            self.core.http(),
-            tasks,
-            concurrency,
-            Verify::Size,
-            move |done, total| {
-                events.emit(Event::Progress {
-                    task_id,
-                    owner: None,
-                    stage: "content".into(),
-                    done,
-                    total,
-                    unit: ProgressUnit::Files,
-                });
-            },
-        )
-        .await;
+        let total = fresh.len() as u64;
+        let mut before = 0;
+        let mut result = Ok(0);
+        for group in download_order(&plan.planned) {
+            let tasks: Vec<_> = group.into_iter().filter(free).map(task_of).collect();
+            let count = tasks.len() as u64;
+            let events = self.core.inner.events.clone();
+            result = download_all(
+                self.core.http(),
+                tasks,
+                concurrency,
+                Verify::Size,
+                move |done, _| {
+                    events.emit(Event::Progress {
+                        task_id,
+                        owner: None,
+                        stage: "content".into(),
+                        done: before + done,
+                        total,
+                        unit: ProgressUnit::Files,
+                    });
+                },
+            )
+            .await;
+            if result.is_err() {
+                break;
+            }
+            before += count;
+        }
         if result.is_ok() {
             // A dependency shared with another install that failed in the meantime: it was not
             // recorded yet, so that one deleted it.
