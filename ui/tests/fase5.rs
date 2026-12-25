@@ -1001,6 +1001,148 @@ fn planes_que_no_arreglan(a: &App) {
     click(&by_id(&a.ui, "close")[0]);
 }
 
+/// Opens the Doctor and leaves «Aplicar 2 arreglos» running; it gives its `seq`.
+fn apply_the_plan(a: &App) -> u64 {
+    a.doctor.open("survival-amigos");
+    let seq = last_seq(&a.rec.take());
+    a.doctor.report(seq, Ok(fixtures::sample_report()));
+    settle();
+    click(&by_id(&a.ui, "auto-fix")[0]);
+    let seq = last_seq(&a.rec.take());
+    a.doctor.planned(seq, Ok(fixtures::sample_plan(false)));
+    settle();
+    click(&by_id(&a.ui, "auto-apply")[0]);
+    let asked = a.rec.take();
+    assert!(asked[0].ends_with(" apply"), "{asked:?}");
+    last_seq(&asked)
+}
+
+/// Fixes being applied are still so after closing and opening the dialog: nothing else starts
+/// meanwhile, and their result is told.
+fn applying_survives_reopening(a: &App) {
+    let st = a.ui.global::<DoctorState>();
+    let applying = apply_the_plan(a);
+    click(&by_id(&a.ui, "close")[0]);
+    assert!(!st.get_open());
+    a.doctor.open("survival-amigos");
+    let seq = last_seq(&a.rec.take());
+    a.doctor.report(seq, Ok(fixtures::sample_report()));
+    settle();
+    a.ui.set_toast_message("".into());
+    assert!(st.get_applying(), "the first run has not ended");
+    assert_eq!(status(a), "Aplicando…");
+    st.invoke_auto_fix();
+    st.invoke_apply("mod_dependency".into());
+    assert!(a.rec.take().is_empty(), "one operation at a time");
+    a.doctor.planned(applying, Ok(fixtures::sample_plan(true)));
+    settle();
+    assert_eq!(
+        a.ui.get_toast_message(),
+        "Arreglos aplicados; hay una copia por si quieres deshacerlos"
+    );
+    let asked = a.rec.take();
+    assert_eq!(asked.len(), 1, "the findings are the old ones: {asked:?}");
+    assert!(asked[0].starts_with("diagnose survival-amigos "));
+    a.doctor
+        .report(last_seq(&asked), Ok(fixtures::sample_report()));
+    settle();
+    assert!(!st.get_applying());
+    assert_eq!(status(a), "2 problemas y 1 nota");
+    click(&by_id(&a.ui, "close")[0]);
+}
+
+/// The notice does not say «applied» if every fix of the list below failed.
+fn no_success_notice_if_every_fix_failed(a: &App) {
+    let seq = apply_the_plan(a);
+    let mut failed = fixtures::sample_plan(true);
+    for action in &mut failed.actions {
+        action.result = action.result.take().map(|(_, m)| (false, m));
+    }
+    a.ui.set_toast_message("".into());
+    a.doctor.planned(seq, Ok(failed));
+    let (message, error) = (a.ui.get_toast_message(), a.ui.get_toast_error());
+    click(&by_id(&a.ui, "close")[0]);
+    a.rec.take();
+    assert!(message.is_empty() || error, "success notice: {message}");
+}
+
+/// With the dialog closed there is no list that says why: the notice does.
+fn the_notice_says_why_every_fix_failed_with_the_dialog_closed(a: &App) {
+    let seq = apply_the_plan(a);
+    click(&by_id(&a.ui, "close")[0]);
+    let mut failed = fixtures::sample_plan(true);
+    for action in &mut failed.actions {
+        action.result = action.result.take().map(|_| (false, "No".into()));
+    }
+    a.ui.set_toast_message("".into());
+    a.doctor.planned(seq, Ok(failed));
+    assert_eq!(
+        (a.ui.get_toast_message().as_str(), a.ui.get_toast_error()),
+        ("No", true)
+    );
+    a.rec.take();
+}
+
+/// Undo takes a while (it makes a copy first): closing the dialog does not hide that it failed.
+fn undo_tells_its_result_with_the_dialog_closed(a: &App) {
+    a.doctor.open("survival-amigos");
+    let mut r = fixtures::sample_report();
+    r.can_undo = true;
+    a.doctor.report(last_seq(&a.rec.take()), Ok(r));
+    settle();
+    click(&by_id(&a.ui, "undo")[0]);
+    assert_eq!(a.rec.take(), ["undo survival-amigos"]);
+    click(&by_id(&a.ui, "close")[0]);
+    a.ui.set_toast_message("".into());
+    a.doctor.undone(
+        "survival-amigos",
+        Err(Failure {
+            kind: "io".into(),
+            cause: None,
+            message: "No".into(),
+            detail: "d".into(),
+        }),
+    );
+    assert_eq!(
+        (a.ui.get_toast_message().as_str(), a.ui.get_toast_error()),
+        ("No", true)
+    );
+    assert!(a.rec.take().is_empty(), "nothing to analyze: it is closed");
+}
+
+/// Undo goes on too after closing and opening the dialog.
+fn undoing_survives_reopening(a: &App) {
+    let st = a.ui.global::<DoctorState>();
+    let mut r = fixtures::sample_report();
+    r.can_undo = true;
+    a.doctor.open("survival-amigos");
+    a.doctor.report(last_seq(&a.rec.take()), Ok(r.clone()));
+    settle();
+    click(&by_id(&a.ui, "undo")[0]);
+    click(&by_id(&a.ui, "close")[0]);
+    a.rec.take();
+    // Another instance waits, and its report stays when the undo ends.
+    a.doctor.open("create-aeronautica");
+    a.doctor.report(last_seq(&a.rec.take()), Ok(r.clone()));
+    assert!(st.get_applying());
+    // The same one says what is going on.
+    a.doctor.open("survival-amigos");
+    a.doctor.report(last_seq(&a.rec.take()), Ok(r.clone()));
+    settle();
+    assert_eq!(status(a), "Deshaciendo…");
+    st.invoke_undo();
+    st.invoke_auto_fix();
+    assert!(a.rec.take().is_empty(), "one operation at a time");
+    a.doctor.open("create-aeronautica");
+    a.doctor.report(last_seq(&a.rec.take()), Ok(r));
+    a.doctor.undone("survival-amigos", Ok(()));
+    settle();
+    assert!(!st.get_applying());
+    assert_eq!(status(a), "2 problemas y 1 nota");
+    assert!(a.rec.take().is_empty(), "the other one is not analyzed");
+    click(&by_id(&a.ui, "close")[0]);
+}
+
 /// With the keyboard, the focus never stays on a button that is gone: Esc keeps closing.
 fn doctor_con_teclado(a: &App) {
     let st = a.ui.global::<DoctorState>();
@@ -1590,6 +1732,11 @@ fn fase5() {
     doctor(&a);
     identificar_y_arreglar(&a);
     planes_que_no_arreglan(&a);
+    applying_survives_reopening(&a);
+    no_success_notice_if_every_fix_failed(&a);
+    the_notice_says_why_every_fix_failed_with_the_dialog_closed(&a);
+    undo_tells_its_result_with_the_dialog_closed(&a);
+    undoing_survives_reopening(&a);
     doctor_con_teclado(&a);
     doctor_en_bedrock(&a);
     primer_arranque(&a);

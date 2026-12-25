@@ -176,6 +176,16 @@ impl Auto {
     }
 }
 
+/// What is changing an instance.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Change {
+    /// The fix of this diagnosis.
+    Fix(String),
+    /// The plan, requested with this `seq`.
+    Plan(u64),
+    Undo,
+}
+
 fn category(c: lcore::doctor::Category) -> &'static str {
     use lcore::doctor::Category::*;
     match c {
@@ -263,9 +273,9 @@ pub struct Doctor {
     /// Last analysis requested (old ones do not overwrite).
     seq: Cell<u64>,
     report: RefCell<Option<Report>>,
-    /// Fix in progress: (instance, diagnosis). It survives closing the dialog: there is one at
-    /// a time.
-    applying: RefCell<Option<(String, String)>>,
+    /// Change in progress and its instance. It survives closing the dialog: there is one at a
+    /// time.
+    applying: RefCell<Option<(String, Change)>>,
     items: Rc<VecModel<DiagnosisItem>>,
     auto: Cell<Auto>,
     /// The analysis that follows an applied plan is on its way: the findings on screen are the
@@ -374,6 +384,9 @@ impl Doctor {
             .unwrap_or_else(|| (instance_id.to_owned(), false));
         *self.instance.borrow_mut() = Some(instance_id.to_owned());
         self.reset_auto();
+        if self.applying_here(|c| *c == Change::Undo) {
+            self.auto.set(Auto::Undoing);
+        }
         if let Some(ui) = self.ui.upgrade() {
             let st = ui.global::<DoctorState>();
             st.set_instance_name(name.into());
@@ -405,7 +418,8 @@ impl Doctor {
         self.seq.set(seq);
         // `seq` discards the «Identificar y arreglar» ("Identify and fix") response that was in
         // flight: without this, the screen would stay waiting for it (#148). A plan not applied
-        // was made from the findings that go away now.
+        // was made from the findings that go away now. One being applied goes on: `applying` has
+        // it.
         if matches!(
             self.auto.get(),
             Auto::Planning | Auto::Ready | Auto::Applying
@@ -455,25 +469,41 @@ impl Doctor {
         } else {
             Auto::Planning
         });
+        if apply {
+            *self.applying.borrow_mut() = Some((id.clone(), Change::Plan(seq)));
+        }
         self.refresh(None);
         self.actions.auto_fix(&id, seq, apply);
     }
 
     /// Resultado de «Identificar y arreglar».
     pub fn planned(&self, seq: u64, r: Result<Plan, Failure>) {
+        let applied_to = self
+            .applying
+            .borrow_mut()
+            .take_if(|(_, c)| *c == Change::Plan(seq))
+            .map(|(id, _)| id);
         if seq != self.seq.get() {
+            // The dialog was opened or analyzed again meanwhile: the files changed all the same.
+            if let Some(id) = applied_to {
+                match &r {
+                    Ok(plan) => self.tell_applied(plan, false),
+                    Err(f) => self.shell.toast(&f.message, true),
+                }
+                self.changed(&id);
+            }
             return;
         }
         match r {
             Ok(plan) => {
                 let applied = plan.applied;
+                if applied {
+                    self.tell_applied(&plan, self.instance.borrow().is_some());
+                }
                 *self.plan.borrow_mut() = Some(plan);
                 self.auto
                     .set(if applied { Auto::Done } else { Auto::Ready });
                 if applied {
-                    let lang = self.shell.lang();
-                    self.shell
-                        .toast(&i18n::text(&lang, "doctorAutoDone"), false);
                     // The report changes: it is analyzed again without losing the summary.
                     if let Some(id) = self.instance.borrow().clone() {
                         let seq = self.seq.get() + 1;
@@ -491,6 +521,37 @@ impl Doctor {
         self.refresh(None);
     }
 
+    /// Notice of an applied plan. If every fix failed, the list of the dialog says why, or the
+    /// notice does if the list is not on screen.
+    fn tell_applied(&self, plan: &Plan, listed: bool) {
+        let mut results = plan.actions.iter().filter_map(|a| a.result.as_ref());
+        if results.clone().any(|(ok, _)| *ok) {
+            let lang = self.shell.lang();
+            self.shell
+                .toast(&i18n::text(&lang, "doctorAutoDone"), false);
+        } else if !listed && let Some((_, why)) = results.next() {
+            self.shell.toast(why, true);
+        }
+    }
+
+    /// The change in progress is of the open instance and is `what`.
+    fn applying_here(&self, what: impl Fn(&Change) -> bool) -> bool {
+        self.applying
+            .borrow()
+            .as_ref()
+            .is_some_and(|(id, c)| self.instance.borrow().as_ref() == Some(id) && what(c))
+    }
+
+    /// A change of `instance_id` ended: it is analyzed again if it is the open one. If not, the
+    /// buttons are free again and the report (or its error) of the other is not touched.
+    fn changed(&self, instance_id: &str) {
+        if self.instance.borrow().as_deref() == Some(instance_id) {
+            self.analyze();
+        } else if let Some(ui) = self.ui.upgrade() {
+            ui.global::<DoctorState>().set_applying(false);
+        }
+    }
+
     fn start_undo(&self) {
         if self.applying.borrow().is_some() || self.auto.get().busy() {
             return;
@@ -499,22 +560,23 @@ impl Doctor {
             return;
         };
         self.auto.set(Auto::Undoing);
+        *self.applying.borrow_mut() = Some((id.clone(), Change::Undo));
         self.refresh(None);
         self.actions.undo(&id);
     }
 
     /// Resultado de «Deshacer».
     pub fn undone(&self, instance_id: &str, r: Result<(), Failure>) {
-        if self.instance.borrow().as_deref() != Some(instance_id) {
-            return;
-        }
+        *self.applying.borrow_mut() = None;
         let lang = self.shell.lang();
         match r {
             Ok(()) => self.shell.toast(&i18n::text(&lang, "doctorUndone"), false),
             Err(f) => self.shell.toast(&f.message, true),
         }
-        self.reset_auto();
-        self.analyze();
+        if self.instance.borrow().as_deref() == Some(instance_id) {
+            self.reset_auto();
+        }
+        self.changed(instance_id);
     }
 
     fn apply(&self, diagnosis_id: &str) {
@@ -524,7 +586,7 @@ impl Doctor {
         let Some(id) = self.instance.borrow().clone() else {
             return;
         };
-        *self.applying.borrow_mut() = Some((id.clone(), diagnosis_id.to_owned()));
+        *self.applying.borrow_mut() = Some((id.clone(), Change::Fix(diagnosis_id.to_owned())));
         self.refresh(None);
         self.actions.apply_fix(&id, diagnosis_id);
     }
@@ -568,7 +630,6 @@ impl Doctor {
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<DoctorState>();
         let report = self.report.borrow();
-        let applying = self.applying.borrow().clone();
         let state = match (&*report, &error) {
             (_, Some(f)) => {
                 st.set_error_message(f.message.as_str().into());
@@ -587,7 +648,10 @@ impl Doctor {
         st.set_notes(count("info"));
         st.set_crash_excerpt(r.crash_excerpt.clone().unwrap_or_default().into());
         st.set_has_report(r.crash_report_path.is_some());
-        st.set_applying(applying.is_some() || self.auto.get().busy() || self.rechecking.get());
+        st.set_applying(
+            self.applying.borrow().is_some() || self.auto.get().busy() || self.rechecking.get(),
+        );
+        st.set_applying_plan(self.applying_here(|c| matches!(c, Change::Plan(_))));
         st.set_rechecking(self.rechecking.get());
         st.set_undoing(self.auto.get() == Auto::Undoing);
         st.set_can_fix(
@@ -646,9 +710,7 @@ impl Doctor {
                 confidence: d.confidence as i32,
                 detail: detail(d, &fix, excerpt).into(),
                 fix: fix.into(),
-                applying: applying.as_ref().is_some_and(|(i, a)| {
-                    self.instance.borrow().as_deref() == Some(i.as_str()) && *a == d.id
-                }),
+                applying: self.applying_here(|c| matches!(c, Change::Fix(f) if *f == d.id)),
             }
         };
         let items: Vec<DiagnosisItem> = r.diagnoses.iter().map(item).collect();
