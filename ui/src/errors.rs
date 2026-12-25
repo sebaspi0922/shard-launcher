@@ -25,6 +25,7 @@ fn cause_key(kind: &str, cause: &str) -> Option<&'static str> {
         ("io", "read_only") => "errIoReadOnly",
         ("io", "not_found") => "errIoNotFound",
         ("auth_unexpected", "shard_account") => "errAuthShardUnexpected",
+        ("invalid_input", "bedrock_not_installed") => "errBedrockNotInstalled",
         _ => return None,
     })
 }
@@ -80,14 +81,18 @@ fn kind_key(kind: &str) -> &'static str {
 
 /// The cause the UI goes by: the core's (`Error::cause`) or, for an unexpected failure of the
 /// Shard account, `shard_account`. The service only travels in the variant, not in the
-/// `kind`, and that error is not a Microsoft one. Whatever keeps only the `kind` and the cause
-/// (a failed launch on the card) still tells them apart.
+/// `kind`, and that error is not a Microsoft one. A Minecraft Bedrock, or its engine, that is not
+/// there is `bedrock_not_installed`. Whatever keeps only the `kind` and the cause (a failed launch
+/// on the card) still tells them apart.
 pub fn cause(e: &lcore::Error) -> Option<&'static str> {
     match e {
         lcore::Error::Auth(lcore::auth::AuthError::Unexpected { service, .. })
             if *service == lcore::auth::SERVICIO_SHARD =>
         {
             Some("shard_account")
+        }
+        lcore::Error::InvalidInput(why) if why.contains(lcore::bedrock::NOT_INSTALLED) => {
+            Some("bedrock_not_installed")
         }
         _ => e.cause(),
     }

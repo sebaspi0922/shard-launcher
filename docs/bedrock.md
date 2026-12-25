@@ -76,7 +76,8 @@ warns (`version_warning`) and lets you try anyway.
   Microsoft.MinecraftUWP,Microsoft.MinecraftWindowsBeta`, which gives the name, the version
   and the `InstallLocation` of each package. Minecraft and Preview are two packages and two
   Store listings, and an instance uses its own: `preview` opens Preview and the others open
-  Minecraft. If its channel is missing, opening fails with `invalid_input` and the listing of that channel:
+  Minecraft. If its channel is missing, opening fails with `invalid_input` and the listing of that channel
+  (the app says that it is not installed, as when any other engine is missing):
 
   | Channel | Package | Listing |
   |---|---|---|

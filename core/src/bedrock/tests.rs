@@ -367,6 +367,8 @@ async fn store_cada_instancia_pide_su_canal() {
         panic!("Minecraft no está instalado");
     };
     assert!(msg.contains("productid=9NBLGGH2JHXJ"), "{msg}");
+    // What the app looks for to say it on the card.
+    assert!(msg.contains(NOT_INSTALLED), "{msg}");
 
     // Neither: each instance with its listing. A preview with a broken package, the same.
     powershell(

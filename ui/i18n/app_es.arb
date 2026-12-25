@@ -124,6 +124,7 @@
   "errHashMismatch": "Un archivo descargado llegó dañado. Vuelve a intentarlo.",
   "errIo": "No se pudo leer o escribir en el disco.",
   "errInvalidInput": "Hay un dato que no es válido.",
+  "errBedrockNotInstalled": "Minecraft o su motor de Bedrock no está instalado, o le faltan archivos. Instálalo y vuelve a intentarlo.",
   "errInstanceIdCase": "Ya hay una carpeta en instances con el mismo nombre salvo por las mayúsculas: en Windows y macOS serían la misma carpeta. Usa otro nombre o cambia el nombre de esa carpeta.",
   "errImportRunning": "Ya hay otra importación en marcha. Espera a que termine y vuelve a intentarlo.",
   "instancesCaseConflict": "Hay instancias cuyo id solo se diferencia en las mayúsculas ({ids}): en Windows y macOS serían la misma carpeta. Cambia el nombre de una de sus carpetas en instances.",

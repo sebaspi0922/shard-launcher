@@ -725,6 +725,10 @@ async fn status(engine: EngineId, host: &Host) -> EngineStatus {
     }
 }
 
+/// Part of the error of an engine, or a Minecraft of the Store, that is not there: the app tells it
+/// apart from other `invalid_input`.
+pub const NOT_INSTALLED: &str = "is not installed";
+
 /// The detected engine, or the error that explains why it cannot be used.
 pub(crate) async fn installed(engine: EngineId, host: &Host) -> Result<Detected> {
     if !engine.available_on(host.os) {
@@ -734,7 +738,7 @@ pub(crate) async fn installed(engine: EngineId, host: &Host) -> Result<Detected>
     }
     host::detect(engine, host).await.ok_or_else(|| {
         Error::InvalidInput(format!(
-            "{engine} is not installed ({})",
+            "{engine} {NOT_INSTALLED} ({})",
             match host::install_hint(engine, host) {
                 InstallHint::Verified { .. } => format!(
                     "install it with `shard bedrock install {}`",
