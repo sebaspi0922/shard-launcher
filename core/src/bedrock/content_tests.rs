@@ -1497,3 +1497,35 @@ fn a_folder_next_to_the_world_folder_does_not_hide_the_world() {
     assert!(world.join("behavior_packs/bp/manifest.json").is_file());
     assert!(!e.packs.join("behavior_packs").exists());
 }
+
+/// A map zipped again with its folder, or several versions of it: each folder with a world installs
+/// as one, and its packs stay in it.
+#[test]
+fn worlds_at_any_depth_are_installed_with_their_packs() {
+    for (file, folders) in [
+        ("Again.zip", &["Map/Map/"][..]),
+        ("Again.mcworld", &["Map/Map/"]),
+        ("Two.zip", &["Easy/", "Hard/"]),
+    ] {
+        let e = env();
+        let mut files = Vec::new();
+        for folder in folders {
+            files.extend(world_files(folder, folder));
+            files.push((
+                format!("{folder}behavior_packs/bp/manifest.json"),
+                manifest(BP, "Embedded", [1, 0, 0], "data", &[]),
+            ));
+        }
+        let r = import(&e, &e.input(file, &zip_of(&files)), None).unwrap();
+        let expected: Vec<_> = folders
+            .iter()
+            .map(|f| (ContentType::World, f.to_string()))
+            .collect();
+        assert_eq!(kinds(&r), expected, "{file}");
+        for world in &r.installed {
+            let world = e.worlds.join(&world.file);
+            assert!(world.join("behavior_packs/bp/manifest.json").is_file());
+        }
+        assert!(!e.packs.join("behavior_packs").exists(), "{file}");
+    }
+}

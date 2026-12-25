@@ -2,8 +2,8 @@
 //! (docs/bedrock.md, «Contenido»). Shard downloads nothing here: it installs what is already
 //! on disk (a user's file or one just downloaded) into the engine's `com.mojang` folders.
 //!
-//! - A file (`.mcpack`, `.mcaddon`, `.mcworld`, `.mctemplate`, `.zip`) is a zip. With
-//!   `level.dat` and `db/` it is a world (or a template); otherwise each `manifest.json` is
+//! - A file (`.mcpack`, `.mcaddon`, `.mcworld`, `.mctemplate`, `.zip`) is a zip. A folder with
+//!   `level.dat` and `db/` is a world (or a template); outside of them, each `manifest.json` is
 //!   a pack.
 //! - It is extracted to a temporary folder next to the destination, with caps, and renamed
 //!   at the end: if something fails, nothing is left half done.
@@ -856,28 +856,16 @@ fn zip_names(path: &Path) -> Result<Vec<String>> {
         .map_err(|e| Error::InvalidInput(format!("{} is not a valid zip: {e}", path.display())))
 }
 
-/// If the zip is a world: `Some("")` with `level.dat` and `db/` at the root, or
-/// `Some("<carpeta>/")` if they are inside a container folder, the only one with a world. What is
-/// next to that folder, like a readme or screenshots, does not count.
-fn world_prefix(names: &[String]) -> Option<String> {
-    let names: Vec<&str> = names
-        .iter()
-        .map(String::as_str)
-        .filter(|n| !n.starts_with("__MACOSX/") && !n.ends_with(".DS_Store"))
-        .collect();
-    if names.contains(&"level.dat") && names.iter().any(|n| n.starts_with("db/")) {
-        return Some(String::new());
-    }
+/// The zip has a world: a folder, at any depth, with `level.dat` and `db/`.
+fn has_world(names: &[String]) -> bool {
     let with_db: HashSet<&str> = names
         .iter()
-        .filter_map(|n| n.split_once("/db/").map(|(d, _)| d))
+        .flat_map(|n| n.match_indices("db/").map(|(i, _)| &n[..i]))
         .collect();
-    let mut worlds = names
+    names
         .iter()
-        .filter_map(|n| n.strip_suffix("/level.dat"))
-        .filter(|d| with_db.contains(d) && single_segment(d).is_ok());
-    let first = worlds.next()?;
-    worlds.all(|w| w == first).then(|| format!("{first}/"))
+        .filter_map(|n| n.strip_suffix("level.dat"))
+        .any(|folder| with_db.contains(folder))
 }
 
 fn file_stem(path: &Path) -> String {
@@ -887,12 +875,28 @@ fn file_stem(path: &Path) -> String {
 }
 
 fn import_archive(ctx: &mut Ctx, path: &Path, depth: usize) -> Result<()> {
-    let names = zip_names(path)?;
+    let root = if has_world(&zip_names(path)?) {
+        ctx.dirs.worlds()?
+    } else {
+        ctx.dirs.packs()
+    };
     let stem = file_stem(path);
-    match world_prefix(&names) {
-        Some(prefix) => import_world(ctx, path, &prefix, &stem, depth),
-        None => import_packs(ctx, path, &stem, depth),
+    std::fs::create_dir_all(&root).map_err(|e| Error::io(&root, e))?;
+    let staging = Staging::new(&root)?;
+    extract_zip_capped(path, &staging.0, &mut ctx.budget)?;
+    // The packs inside a world stay in it; the others are for the whole game.
+    let mut worlds = Vec::new();
+    find_worlds(&staging.0, 0, &mut worlds)?;
+    for (i, world) in worlds.iter_mut().enumerate() {
+        let apart = staging.0.with_file_name(format!("world{i}"));
+        std::fs::rename(&*world, &apart).map_err(|e| Error::io(&*world, e))?;
+        *world = apart;
     }
+    import_extracted(ctx, &staging.0, &stem, depth)?;
+    for world in worlds {
+        install_world(ctx, path, &world, &stem)?;
+    }
+    Ok(())
 }
 
 /// A new world id, like the game's: 12 characters `[A-Za-z0-9]`.
@@ -905,22 +909,9 @@ fn new_world_id(dir: &Path) -> String {
     }
 }
 
-fn import_world(ctx: &mut Ctx, path: &Path, prefix: &str, stem: &str, depth: usize) -> Result<()> {
+/// Installs the world, or the template, of the extracted folder `world`.
+fn install_world(ctx: &mut Ctx, path: &Path, world: &Path, stem: &str) -> Result<()> {
     let root = ctx.dirs.worlds()?;
-    std::fs::create_dir_all(&root).map_err(|e| Error::io(&root, e))?;
-    let staging = Staging::new(&root)?;
-    extract_zip_capped(path, &staging.0, &mut ctx.budget)?;
-    let world = if prefix.is_empty() {
-        staging.0.clone()
-    } else {
-        // The packs next to the folder of the world are for the whole game; those inside it stay
-        // in it.
-        let from = staging.0.join(prefix.trim_end_matches('/'));
-        let world = staging.0.with_file_name("world");
-        std::fs::rename(&from, &world).map_err(|e| Error::io(&from, e))?;
-        import_extracted(ctx, &staging.0, stem, depth)?;
-        world
-    };
     let manifest = std::fs::read(world.join("manifest.json"))
         .ok()
         .and_then(|b| parse_manifest(&b).ok());
@@ -928,7 +919,7 @@ fn import_world(ctx: &mut Ctx, path: &Path, prefix: &str, stem: &str, depth: usi
         || manifest
             .as_ref()
             .is_some_and(|m| m.kind == ContentType::WorldTemplate);
-    let level = level_name(&world);
+    let level = level_name(world);
     if template {
         let name = manifest
             .as_ref()
@@ -941,12 +932,12 @@ fn import_world(ctx: &mut Ctx, path: &Path, prefix: &str, stem: &str, depth: usi
             ));
         };
         let sub = root.join(TEMPLATES);
-        return place(ctx, &sub, ContentType::WorldTemplate, &m, &name, &world);
+        return place(ctx, &sub, ContentType::WorldTemplate, &m, &name, world);
     }
     let sub = root.join(WORLDS);
     std::fs::create_dir_all(&sub).map_err(|e| Error::io(&sub, e))?;
     let id = new_world_id(&sub);
-    std::fs::rename(&world, sub.join(&id)).map_err(|e| Error::io(&world, e))?;
+    std::fs::rename(world, sub.join(&id)).map_err(|e| Error::io(world, e))?;
     ctx.report.installed.push(Installed {
         kind: ContentType::World,
         uuid: None,
@@ -955,6 +946,24 @@ fn import_world(ctx: &mut Ctx, path: &Path, prefix: &str, stem: &str, depth: usi
         file: format!("{WORLDS}/{id}"),
         folder: id,
     });
+    Ok(())
+}
+
+/// Folders with a world.
+fn find_worlds(dir: &Path, depth: usize, worlds: &mut Vec<PathBuf>) -> Result<()> {
+    if dir.join("level.dat").is_file() && dir.join("db").is_dir() {
+        worlds.push(dir.to_owned());
+        return Ok(());
+    }
+    if depth >= MAX_WALK_DEPTH {
+        return Ok(());
+    }
+    for entry in read_dir_sorted(dir)? {
+        let kind = entry.file_type().map_err(|e| Error::io(entry.path(), e))?;
+        if kind.is_dir() && entry.file_name() != "__MACOSX" {
+            find_worlds(&entry.path(), depth + 1, worlds)?;
+        }
+    }
     Ok(())
 }
 
@@ -983,14 +992,6 @@ fn find_candidates(
         }
     }
     Ok(())
-}
-
-fn import_packs(ctx: &mut Ctx, path: &Path, stem: &str, depth: usize) -> Result<()> {
-    let root = ctx.dirs.packs();
-    std::fs::create_dir_all(&root).map_err(|e| Error::io(&root, e))?;
-    let staging = Staging::new(&root)?;
-    extract_zip_capped(path, &staging.0, &mut ctx.budget)?;
-    import_extracted(ctx, &staging.0, stem, depth)
 }
 
 /// Installs the packs in the extracted folder `root`, also those in nested files.
