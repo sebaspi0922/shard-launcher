@@ -1276,3 +1276,39 @@ async fn enabling_several_packs_at_once_loses_none() {
         );
     }
 }
+
+/// A file that cannot be deleted (on Windows, one that the game or an antivirus holds; here, one in
+/// a read-only folder) does not leave half a pack behind, which would count as Marketplace.
+#[cfg(unix)]
+#[test]
+fn a_pack_that_cannot_be_deleted_is_not_left_half_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = env();
+    let f = e.input(
+        "p.mcpack",
+        &zip_bytes(&[
+            (
+                "manifest.json",
+                &manifest(RP, "Pack", [1, 0, 0], "resources", &[]),
+            ),
+            ("textures/a.png", b"png"),
+        ]),
+    );
+    import(&e, &f, None).unwrap();
+    let packs = e.packs.join("resource_packs");
+    let textures = packs.join("Pack_22222222/textures");
+    std::fs::set_permissions(&textures, std::fs::Permissions::from_mode(0o555)).unwrap();
+    if std::fs::write(textures.join("x"), "").is_ok() {
+        return; // root: permissions do not stop it.
+    }
+    let removed = remove_sync(&e.dirs, "resource_packs/Pack_22222222");
+    // So that the temporary folder can be deleted.
+    for left in std::fs::read_dir(&packs).unwrap() {
+        let textures = left.unwrap().path().join("textures");
+        std::fs::set_permissions(textures, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    removed.unwrap();
+    assert!(list_sync(&e.dirs).unwrap().is_empty());
+    // And the same file installs again.
+    assert_eq!(import(&e, &f, None).unwrap().installed.len(), 1);
+}

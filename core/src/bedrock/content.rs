@@ -1036,11 +1036,18 @@ fn bump_in_worlds(dirs: &ContentDirs, kind: ContentType, m: &Manifest) {
     }
 }
 
+/// Moves a pack's folder out of the way with a hidden name next to it, where it is not listed: all
+/// of it or nothing (Windows does not move a folder with an open file inside).
+fn park(dir: &Path) -> Result<PathBuf> {
+    let parked = dir.with_file_name(format!(".shard-old-{:08x}", fastrand::u32(..)));
+    std::fs::rename(dir, &parked).map_err(|e| Error::io(dir, e))?;
+    Ok(parked)
+}
+
 /// Swaps `old` for `staged` (which ends up in `dest`); if it cannot be done, `old` stays as
 /// it was.
 fn replace_dir(staged: &Path, dest: &Path, old: &Path) -> Result<()> {
-    let parked = old.with_file_name(format!(".shard-old-{:08x}", fastrand::u32(..)));
-    std::fs::rename(old, &parked).map_err(|e| Error::io(old, e))?;
+    let parked = park(old)?;
     let moved = if dest.exists() {
         Err(Error::InvalidInput(format!(
             "A folder {} already exists.",
@@ -1179,7 +1186,12 @@ fn remove_sync(dirs: &ContentDirs, file: &str) -> Result<BedrockContent> {
             }
         }
     }
-    std::fs::remove_dir_all(&path).map_err(|e| Error::io(&path, e))?;
+    // Deleted in place, a failure halfway would leave a pack without its manifest, which counts as
+    // Marketplace and can be neither removed nor installed again.
+    let parked = park(&path)?;
+    if let Err(e) = std::fs::remove_dir_all(&parked) {
+        tracing::warn!(error = %e, path = %parked.display(), "could not delete all of a removed pack");
+    }
     Ok(item)
 }
 
