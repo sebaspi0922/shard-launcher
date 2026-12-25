@@ -22,6 +22,9 @@ fn variant(d: &Diagnosis) -> &str {
         "java_version_mismatch" if has("only_for") => "java_version_mismatch_only",
         "java_version_mismatch" if has("class_file_major") => "java_version_mismatch_tool",
         "java_version_mismatch" if has("flag") => "java_version_mismatch_flag",
+        "java_version_mismatch" if has("required") && has("required_by") => {
+            "java_version_mismatch_required_by"
+        }
         "java_version_mismatch" if has("required") => "java_version_mismatch_required",
         "out_of_memory" if param(d, "scope") == Some("native") => "out_of_memory_native",
         "bad_jvm_flag"

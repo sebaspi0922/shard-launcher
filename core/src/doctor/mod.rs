@@ -282,11 +282,13 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
         && !found
             .iter()
             .any(|d| d.severity == Severity::Critical && !vague(d))
+        && !signatures::no_graphics_memory(&ctx)
         && !rules::of_the_computer(input)
         && !loading::platform_failed(input)
     {
         // No clear cause: does the error point to a specific mod?
-        if let Some(d) = loading::diagnose(input)
+        if let Some(d) = rules::block_id_conflict(input)
+            .or_else(|| loading::diagnose(input))
             .or_else(|| rules::missing_library(input))
             .or_else(|| rules::missing_class_of_installed_mod(input))
             .or_else(|| rules::mod_code_crash(input))

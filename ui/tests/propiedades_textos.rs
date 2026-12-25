@@ -1073,7 +1073,7 @@ type Compuesta = (
     &'static [(&'static str, &'static str)],
 );
 
-const COMPUESTAS: [Compuesta; 17] = [
+const COMPUESTAS: [Compuesta; 18] = [
     ("java_version_mismatch_mod", "java_version_mismatch", &[]),
     (
         "java_version_mismatch_tool",
@@ -1083,6 +1083,11 @@ const COMPUESTAS: [Compuesta; 17] = [
     ("java_version_mismatch_flag", "java_version_mismatch", &[]),
     (
         "java_version_mismatch_required",
+        "java_version_mismatch",
+        &[],
+    ),
+    (
+        "java_version_mismatch_required_by",
         "java_version_mismatch",
         &[],
     ),
