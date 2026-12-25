@@ -635,19 +635,26 @@ fn copy_mods(from: &Path, to: &Path, e4mc: &[String]) -> Result<(Vec<String>, Ve
             return Err(Error::io(to.join(file), e));
         }
     }
-    // Before the new ones: with other capitals, theirs can be the same file.
-    for entry in std::fs::read_dir(to).map_err(|e| Error::io(to, e))? {
-        let entry = entry.map_err(|e| Error::io(to, e))?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.ends_with(".jar") && !copied.contains(&name) {
-            let path = entry.path();
-            std::fs::remove_file(&path).map_err(|e| Error::io(&path, e))?;
+    let remove_jars = |leftover: &dyn Fn(&str) -> bool| -> Result<()> {
+        for entry in std::fs::read_dir(to).map_err(|e| Error::io(to, e))? {
+            let entry = entry.map_err(|e| Error::io(to, e))?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".jar") && leftover(&name) {
+                let path = entry.path();
+                std::fs::remove_file(&path).map_err(|e| Error::io(&path, e))?;
+            }
         }
-    }
+        Ok(())
+    };
+    // Before the new ones only what can be the same file as one of them, with other capitals.
+    let capitals: Vec<String> = copied.iter().map(|f| f.to_lowercase()).collect();
+    remove_jars(&|n| !copied.iter().any(|f| f == n) && capitals.contains(&n.to_lowercase()))?;
     for file in &copied {
         let dest = to.join(file);
         std::fs::rename(new.join(file), &dest).map_err(|e| Error::io(&dest, e))?;
     }
     let _ = std::fs::remove_dir(&new);
+    // Last: if one cannot be deleted, the new ones are already there.
+    remove_jars(&|n| !copied.iter().any(|f| f == n))?;
     Ok((copied, left_out))
 }

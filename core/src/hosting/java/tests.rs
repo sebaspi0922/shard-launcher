@@ -446,6 +446,22 @@ fn a_mod_that_is_a_symbolic_link_is_copied() {
     assert_eq!(std::fs::read(there).unwrap(), lib);
 }
 
+/// An old jar that cannot be deleted (open in another program on Windows; here, a folder) is an
+/// error, but the server already has the new mods.
+#[test]
+fn an_old_mod_that_cannot_be_deleted_does_not_hold_the_new_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("mods"), dir.path().join("server/mods"));
+    std::fs::create_dir_all(&from).unwrap();
+    std::fs::create_dir_all(to.join("stuck.jar")).unwrap();
+    std::fs::write(to.join("blocks-1.jar"), b"old").unwrap();
+    std::fs::write(from.join("blocks-2.jar"), b"new").unwrap();
+
+    let e = copy_mods(&from, &to, &[]).unwrap_err();
+    assert!(e.to_string().contains("stuck.jar"), "{e}");
+    assert_eq!(std::fs::read(to.join("blocks-2.jar")).unwrap(), b"new");
+}
+
 /// Without capitals on the disk (macOS, Windows), the new jar has the name of the old one, which
 /// is no leftover then.
 #[test]
