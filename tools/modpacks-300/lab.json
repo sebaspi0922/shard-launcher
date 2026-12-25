@@ -2,101 +2,16 @@
  "parallel": 7,
  "runs": [
   {
-   "tag": "final-fixes",
-   "ref": "0fed961cefe433b3c2db341f4d29ac197ecd8e7f",
-   "os": [
-    "linux"
-   ],
-   "packs": [
-    "create-explore-ce",
-    "conquest-reforged-modpack",
-    "skyblocker-modpack",
-    "plo",
-    "reimagined-intro-archived"
-   ],
-   "per_job": 5
-  },
-  {
    "tag": "final-main",
    "ref": "d15f5b85f40a4c2f0ca73dd3a15956d24779076f",
    "os": [
     "linux"
    ],
    "packs": [
-    "winter-zombies",
-    "ahznb-modpack",
-    "peojecteavaritiacreate",
-    "kingdom-of-daldar",
-    "pixelmon-jenny",
-    "the-one-piece-experience",
-    "mtr-craft",
-    "onepie",
-    "minehattan-project",
-    "gta-5",
-    "tensura-suraimu",
-    "berk-adventure",
-    "100-days-at-freddys",
-    "cave-horror-project-1-19-2",
-    "mine-strike",
-    "the-last-stand",
-    "creat-more-attachments-and-optimization",
-    "cobblemon-island",
-    "create-customised",
-    "jojos-pack",
-    "crackers-wither-storm-performance",
-    "gunsfun",
-    "shader-plus",
-    "thunder",
-    "the-content-smp",
-    "cabricality",
-    "create-combined",
-    "vred",
-    "arcomua",
-    "yet-another-bingo-ultimate",
-    "fastly-optimised",
-    "create-plus-modpack",
-    "old-school-minecraft",
-    "alex-adventure-pro-max",
-    "createaeronautic",
-    "enhanced-fps-forge",
-    "survival-useful-circuit",
-    "forgeulously-optimized",
-    "lost-world-the-broken-script",
-    "ccraftcreate",
-    "server-optimizationn",
-    "1000-ways-to-explode",
-    "xplus-periotable-modpack-neoforge",
-    "shaders-shaders-shaders",
-    "optiprime",
-    "lumen-pack",
-    "sop-continued",
-    "smoothserver",
-    "656youhua",
-    "optimobile",
-    "speedrun",
-    "create-explore-ce",
-    "conquest-reforged-modpack",
-    "skyblocker-modpack",
-    "plo",
     "reimagined-intro-archived",
     "breakneck",
     "re-pvp",
     "spirity-boostx"
-   ],
-   "per_job": 5
-  },
-  {
-   "tag": "final-main",
-   "ref": "d15f5b85f40a4c2f0ca73dd3a15956d24779076f",
-   "os": [
-    "windows"
-   ],
-   "packs": [
-    "pvp-client",
-    "mtr-craft",
-    "creat-more-attachments-and-optimization",
-    "create-combined",
-    "survival-useful-circuit"
    ],
    "per_job": 5
   }
