@@ -1,0 +1,4 @@
+{"runs": [
+ {"tag": "trial", "ref": "32635b916a0eaec32aa439c635be3a1c7174db42", "os": ["linux"], "per_job": 2, "packs": ["rapid_optimization", "modpack-better-pvp", "legacy-minecraft", "the-pixelmon-modpack", "fabulously-optimized", "create_plus", "adrenaline", "prehistoric-world-modpack", "fresh-smooth", "cobbleverse", "simply-optimized-reloaded", "oneclient-modpack", "ba-plus", "better-mc-forge-bmc4"]},
+ {"tag": "trial", "ref": "32635b916a0eaec32aa439c635be3a1c7174db42", "os": ["windows"], "per_job": 2, "packs": ["fabulously-optimized", "fresh-smooth"]}
+]}

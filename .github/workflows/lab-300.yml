@@ -1,0 +1,129 @@
+# Only lives in the branch lab/modpacks-300. It is never merged.
+name: Lab 300 play
+on:
+  push:
+    branches: [lab/modpacks-300]
+    paths: [tools/modpacks-300/lab.json]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: lab-modpacks-300
+  cancel-in-progress: false
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      builds: ${{ steps.m.outputs.builds }}
+      jobs: ${{ steps.m.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        run: python3 tools/modpacks-300/matrix.py >> "$GITHUB_OUTPUT"
+  build:
+    needs: plan
+    name: build ${{ matrix.b.tag }} ${{ matrix.b.os }}
+    runs-on: ${{ matrix.b.runner }}
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        b: ${{ fromJson(needs.plan.outputs.builds) }}
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.b.ref }}", persist-credentials: false }
+      - id: bin
+        uses: actions/cache@v4
+        with:
+          key: lab300-bin-${{ matrix.b.ref }}-${{ matrix.b.os }}
+          path: target/release/shard${{ runner.os == 'Windows' && '.exe' || '' }}
+      - if: runner.os == 'Linux' && steps.bin.outputs.cache-hit != 'true'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libdbus-1-dev
+      - if: steps.bin.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+      - if: steps.bin.outputs.cache-hit != 'true'
+        run: cargo build --release -p lcore --locked --bin shard
+      # Only the program of Shard, which is of this repository.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.b.tag }}-${{ matrix.b.os }}
+          path: target/release/shard${{ runner.os == 'Windows' && '.exe' || '' }}
+          retention-days: 5
+  play:
+    needs: [plan, build]
+    name: play ${{ matrix.j.tag }} ${{ matrix.j.os }} ${{ matrix.j.n }} ${{ matrix.j.slugs }}
+    runs-on: ${{ matrix.j.runner }}
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        j: ${{ fromJson(needs.plan.outputs.jobs) }}
+    defaults:
+      run: { shell: bash }
+    steps:
+      - run: echo "STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: "bin-${{ matrix.j.tag }}-${{ matrix.j.os }}", path: bin }
+      - name: A screen (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb openbox wmctrl xdotool x11-xserver-utils mesa-utils libgl1 libgl1-mesa-dri libglx-mesa0 libegl1 mesa-vulkan-drivers libxkbcommon-x11-0 libxi6 libxtst6 libxcursor1 libxrandr2 libxinerama1 libxxf86vm1 libgtk-3-0t64 zenity python3-venv
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q psutil pillow
+          sudo rm -rf /usr/local/lib/android &
+          ls /usr/lib/jvm; free -m; df -h /
+      - name: Mesa and the Java of the machine where Shard looks for it (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install -q psutil pillow
+          # The machine has no graphics card: Mesa draws with the processor. The hash is the one that GitHub publishes.
+          $r = gh api repos/pal1000/mesa-dist-win/releases/latest | ConvertFrom-Json
+          $a = $r.assets | Where-Object { $_.name -match '^mesa3d-.*-release-msvc\.7z$' } | Select-Object -First 1
+          Invoke-WebRequest $a.browser_download_url -OutFile mesa.7z
+          $h = 'sha256:' + (Get-FileHash mesa.7z -Algorithm SHA256).Hash.ToLower()
+          Write-Host "$($a.name) $h"
+          if ($h -ne $a.digest) { throw "the hash is not $($a.digest)" }
+          7z x mesa.7z -omesa -y | Out-Null
+          $sys = "$env:SystemRoot\System32"
+          takeown /F "$sys\opengl32.dll" /A | Out-Null
+          icacls "$sys\opengl32.dll" /grant '*S-1-5-32-544:F' | Out-Null
+          Move-Item "$sys\opengl32.dll" "$sys\opengl32.old.dll" -Force
+          Copy-Item mesa\x64\*.dll $sys -Force -ErrorAction Continue
+          New-Item -ItemType Directory -Force 'C:\Program Files\Java' | Out-Null
+          foreach ($v in 8, 17, 21, 25) {
+            $home_ = [Environment]::GetEnvironmentVariable("JAVA_HOME_${v}_X64")
+            if ($home_) { New-Item -ItemType Junction -Path "C:\Program Files\Java\jdk-$v" -Target $home_.TrimEnd('\') | Out-Null }
+          }
+          Get-ChildItem 'C:\Program Files\Java'
+      - name: Play
+        env: { GH_TOKEN: "${{ github.token }}", SLUGS: "${{ matrix.j.slugs }}" }
+        run: |
+          chmod +x bin/* || true
+          export LAB_JDK="$JAVA_HOME_21_X64"
+          bash tools/modpacks-300/probe/build.sh probe-out
+          py=python
+          if [ "$RUNNER_OS" = Linux ]; then
+            py="$RUNNER_TEMP/venv/bin/python"
+            env -u GH_TOKEN Xvfb :99 -noreset -screen 0 900x560x24 +extension GLX +extension RANDR &
+            export DISPLAY=:99
+            sleep 2; xsetroot -solid '#3050a0'; env -u GH_TOKEN openbox & sleep 1
+          fi
+          for slug in $SLUGS; do
+            # A pack takes up to an hour, and the machine leaves at 340 minutes.
+            if [ $(( $(date +%s) - STARTED )) -gt 15600 ]; then echo "NO TIME LEFT: $slug"; continue; fi
+            "$py" tools/modpacks-300/yield_first.py ${{ matrix.j.n }} || { echo "LEFT FOR LATER: $slug and the rest"; break; }
+            echo "PACK $slug"
+            env -u GH_TOKEN $(env | grep -o '^JAVA_HOME[^=]*' | sed 's/^/-u /') \
+              "$py" -I tools/modpacks-300/play.py --shard "$(ls -d bin/shard*)" --probe probe-out --data "$RUNNER_TEMP/packs" --out out "$slug" || true
+            "$py" -I tools/modpacks-300/results.py print out
+            rm -rf out
+            df -h "$RUNNER_TEMP" | tail -1
+          done
