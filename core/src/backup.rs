@@ -15,7 +15,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex as StdMutex;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, MutexGuard};
@@ -1096,9 +1096,16 @@ impl ZipJob {
                         Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                         Err(e) => return Err(Error::io(&item.abs, e)),
                     };
+                    let modified = src.metadata().ok().and_then(|m| mtime_secs(&m));
                     let opts = base
                         .unix_permissions(mode)
-                        .large_file(size >= u64::from(u32::MAX));
+                        .large_file(size >= u64::from(u32::MAX))
+                        .with_extended_timestamp(
+                            modified.and_then(|t| t.try_into().ok()),
+                            None,
+                            None,
+                        )
+                        .map_err(|e| zip_error(&self.part, e))?;
                     zip.start_file(item.name.as_str(), opts)
                         .map_err(|e| zip_error(&self.part, e))?;
                     io::copy(&mut src, &mut zip).map_err(|e| Error::io(&item.abs, e))?;
@@ -1896,6 +1903,14 @@ fn extract_filtered(
         }
         let mut file = fs::File::create(&target).map_err(|e| Error::io(&target, e))?;
         io::copy(&mut entry, &mut file).map_err(|e| Error::io(&target, e))?;
+        // The screenshots show their date. The copies of earlier versions do not have it.
+        let modified = entry.extra_data_fields().find_map(|x| match x {
+            zip::ExtraField::ExtendedTimestamp(t) => t.mod_time(),
+            _ => None,
+        });
+        if let Some(t) = modified {
+            let _ = file.set_modified(UNIX_EPOCH + Duration::from_secs(t.into()));
+        }
         drop(file);
         #[cfg(unix)]
         if let Some(mode) = entry.unix_mode() {
