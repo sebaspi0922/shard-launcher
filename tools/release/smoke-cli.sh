@@ -13,6 +13,7 @@ case "$key" in
     *-appimage) kind=app_image ;;
     *-tar | *-zip) kind=archive ;;
     *-deb) kind=deb ;;
+    *-rpm) kind=rpm ;;
     *-nsis) kind=windows_installer ;;
     *-dmg) kind=mac_app ;;
     *) echo "unknown key: $key" >&2; exit 2 ;;
