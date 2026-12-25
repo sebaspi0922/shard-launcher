@@ -616,6 +616,31 @@ fn identificar_desconocidos() {
     assert!(a.ui.get_toast_error());
 }
 
+/// Identifying reads every file and asks Modrinth: like the updates, it is still running after
+/// looking at another tab, and the result of another instance does not end it.
+fn identify_stays_running_after_changing_tab() {
+    let a = loaded("es");
+    click(&by_id(&a.ui, "identify-play")[0]);
+    assert_eq!(a.rec.take(), [format!("content-identify {ID}")]);
+
+    a.detail.select_tab(InstanceTab::Worlds);
+    settle();
+    a.detail.select_tab(InstanceTab::Content);
+    fx::deliver(&a.content, ID);
+    settle();
+    a.rec.take();
+    click(&by_id(&a.ui, "identify-play")[0]);
+    assert!(a.rec.take().is_empty(), "a second pass was started");
+    assert!(st(&a).get_identifying());
+
+    a.content.identified("create-aeronautica", Ok((1, 0)));
+    settle();
+    assert!(st(&a).get_identifying());
+    a.content.identified(ID, Ok((1, 1)));
+    settle();
+    assert!(!st(&a).get_identifying());
+}
+
 fn vacio_error_e_ingles() {
     // Empty: state with «Explorar contenido», which searches mods.
     let a = app("es");
@@ -740,6 +765,7 @@ fn pestana_contenido() {
     actualizar_uno_y_todos();
     actualizar_todo_sigue_al_cambiar_de_pestana();
     identificar_desconocidos();
+    identify_stays_running_after_changing_tab();
     vacio_error_e_ingles();
     cambiar_version_busca_otra_vez();
 }

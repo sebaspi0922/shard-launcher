@@ -374,7 +374,8 @@ pub struct InstContent {
     updating: RefCell<HashSet<(String, String)>>,
     /// Instances with «Actualizar todo» ("Update all") running.
     updating_all: RefCell<HashSet<String>>,
-    identifying: Cell<bool>,
+    /// Instances whose unknown files are being identified. It outlives the tab too.
+    identifying: RefCell<HashSet<String>>,
     /// Times the whole view was rebuilt (`refresh`). Only for benches and tests.
     refreshes: Cell<u64>,
     rows: Rc<VecModel<ContentRow>>,
@@ -411,7 +412,7 @@ impl InstContent {
             toggles: RefCell::default(),
             updating: RefCell::default(),
             updating_all: RefCell::default(),
-            identifying: Cell::new(false),
+            identifying: RefCell::default(),
             refreshes: Cell::new(0),
             rows: Rc::new(VecModel::default()),
             filters: Rc::new(VecModel::default()),
@@ -513,7 +514,6 @@ impl InstContent {
         self.updates_failed.set(false);
         self.filter.set(Filter::All);
         self.query.borrow_mut().clear();
-        self.identifying.set(false);
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<InstContentState>().set_remove_key("".into());
         }
@@ -816,7 +816,7 @@ impl InstContent {
 
     /// Result of [`ContentActions::identify`]: `(recognized, unrecognized)`.
     pub fn identified(&self, id: &str, result: Result<(usize, usize), Failure>) {
-        self.identifying.set(false);
+        self.identifying.borrow_mut().remove(id);
         match result {
             Ok((found, missing)) => {
                 let msg = fill(
@@ -917,10 +917,9 @@ impl InstContent {
 
     fn identify(&self) {
         let Some(id) = self.id() else { return };
-        if self.identifying.get() {
+        if !self.identifying.borrow_mut().insert(id.clone()) {
             return;
         }
-        self.identifying.set(true);
         self.actions.identify(&id);
         self.refresh();
     }
@@ -1026,7 +1025,7 @@ impl InstContent {
                 .into(),
         );
         st.set_updating_all(updating_all);
-        st.set_identifying(self.identifying.get());
+        st.set_identifying(self.identifying.borrow().contains(&id));
         st.set_horizon(self.id().is_some_and(|id| self.is_horizon(&id)));
         match &*self.load.borrow() {
             Load::Loading => st.set_load(LoadState::Loading),
