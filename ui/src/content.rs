@@ -1589,9 +1589,7 @@ impl Content {
         let edition = self.search.borrow().filters.edition;
         match t {
             Some(t) if kind != "modpack" && !(kind == "datapack" && t.world.is_none()) => {
-                self.busy
-                    .borrow_mut()
-                    .insert((t.instance_id.clone(), p.id.clone()));
+                self.install_started((t.instance_id.clone(), p.id.clone()));
                 self.actions.install(&InstallRequest {
                     edition,
                     instance_id: t.instance_id,
@@ -1606,6 +1604,14 @@ impl Content {
             }
             _ => self.open_sheet(id),
         }
+    }
+
+    /// `install` waits for its result, and what its last try said no longer counts.
+    fn install_started(&self, install: (String, String)) {
+        self.waiting_notices
+            .borrow_mut()
+            .retain(|n| n.install != install);
+        self.busy.borrow_mut().insert(install);
     }
 
     /// Resultado de [`ContentActions::install`].
@@ -1698,7 +1704,7 @@ impl Content {
         // Of the good ones only the last is said, and a new try replaces what the last one said.
         self.waiting_notices
             .borrow_mut()
-            .retain(|n| n.error && n.install != install);
+            .retain(|n| (n.error || error) && n.install != install);
         let notice = InstallNotice {
             install,
             text,
@@ -1943,9 +1949,7 @@ impl Content {
             x.installing_in = Some(instance.clone());
             x.blocked = false;
         }
-        self.busy
-            .borrow_mut()
-            .insert((instance.clone(), s.project.id.clone()));
+        self.install_started((instance.clone(), s.project.id.clone()));
         self.actions.install(&InstallRequest {
             edition: s.edition,
             instance_id: instance,
