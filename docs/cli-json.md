@@ -491,6 +491,12 @@ waited for. On Bedrock only the record is copied: the packs and
 worlds are in the engine's folder, which they share. It returns the new
 instance, like `instance show`.
 
+### `world delete <inst> <world> --yes`
+
+Deletes the world for good: it does not go through the trash. With the game open,
+`instance_running` (7); a backup or a restore of the instance that is under way is waited for,
+so no backup is left with half of the world.
+
 ### `lan setup|status|link|off <inst>`, `lan join <code>`
 
 Play with friends over e4mc (`docs/jugar-con-amigos.md`): e4mc publishes a world opened
