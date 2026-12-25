@@ -3060,18 +3060,24 @@ async fn lan(core: &Core, out: &Out, cmd: LanCmd) -> Result<()> {
             };
             let r = core.lan_setup(&id, opts).await?;
             out.value(&r, || {
-                let would = if r.dry_run { "would " } else { "" };
+                let say = |would, did| if r.dry_run { would } else { did };
                 if r.switched_to_fabric {
-                    println!("{id} {would}move from Vanilla to Fabric.");
+                    let moved = say("would move", "moved");
+                    println!("{id} {moved} from Vanilla to Fabric.");
                 }
                 if let Some(b) = &r.backup {
                     println!("Backup {} made first.", b.id);
                 }
                 for f in &r.removed {
-                    println!("{f}: {would}be removed (not for this loader or version).");
+                    let removed = say("would be removed", "removed");
+                    println!("{f}: {removed} (not for this loader or version).");
                 }
                 if r.reenabled {
-                    println!("e4mc {would}be enabled again.");
+                    let enabled = say("would be enabled", "is enabled");
+                    println!("e4mc {enabled} again.");
+                }
+                if let Some(o) = &r.install {
+                    print_outcome(o);
                 }
                 if !r.changed {
                     println!("e4mc is already ready in {id}.");
