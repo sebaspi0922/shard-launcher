@@ -802,6 +802,25 @@ fn mixin_candidates(text: &str) -> Vec<String> {
     }
 }
 
+/// The log without its warnings, which can have a trace. What the game prints when it dies, the
+/// report or the error of a thread, comes without an entry of its own.
+fn without_warnings(log: &str) -> String {
+    let mut warning = false;
+    let mut kept = String::with_capacity(log.len());
+    for l in log.lines() {
+        if closing::ENTRY.is_match(l) {
+            warning = l.contains("/warn]");
+        } else if l.starts_with("----") || l.starts_with("exception in thread ") {
+            warning = false;
+        }
+        if !warning {
+            kept.push_str(l);
+            kept.push('\n');
+        }
+    }
+    kept
+}
+
 fn mixin_crash(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let key = [
         "mixinapplyerror",
@@ -810,14 +829,18 @@ fn mixin_crash(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         "mixin apply failed",
         "mixin transformation of",
     ];
-    if !(ctx.has_any(&key) || (ctx.has("mixin") && ctx.has("failed to apply"))) {
+    // Mixin warns of one that the game can do without.
+    let (report, log) = ctx.all.split_at(ctx.primary.len());
+    let text = format!("{report}{}", without_warnings(log));
+    let has = |k: &str| text.contains(k);
+    if !(key.iter().any(|k| has(k)) || (has("mixin") && has("failed to apply"))) {
         return;
     }
     // Any mod would fail with that Java.
     if java_too_new(ctx) {
         return;
     }
-    let candidates = mixin_candidates(&ctx.all);
+    let candidates = mixin_candidates(&text);
     let found = candidates.iter().find_map(|c| {
         let m = ctx.files_of(c);
         (!m.is_empty()).then_some((c, m))
@@ -1722,7 +1745,7 @@ pub(crate) fn fallback_mod_loading(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
 
 re!(
     ZIP_PATH,
-    r"error in opening zip file\s+([^\n]+)|error analyzing \[(.+?)\]: "
+    r"error in opening zip file[ \t]+([^\n]+)|error analyzing \[(.+?)\]: "
 );
 
 re!(
@@ -1803,6 +1826,15 @@ fn corrupted_archive(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         && (gone || ctx.input.applied.iter().any(fixed))
     {
         ctx.settled.set(true);
+        return;
+    }
+    // The game goes on without a file that it cannot open: if the report is about something else,
+    // that is what closed it.
+    let in_report = || {
+        let mut words = key.iter().chain(&["zipexception", "zip file is empty"]);
+        words.any(|k| ctx.primary.contains(k))
+    };
+    if ctx.input.crash_text.is_some() && in_list.is_none() && !in_report() {
         return;
     }
     // A name near the error says nothing of a file that is known to open.
@@ -2265,6 +2297,23 @@ fn skipped_jars<'a>(ctx: &Ctx<'a>) -> Vec<&'a ModFile> {
     files
 }
 
+// The errors of a report and what it says that the game was doing.
+re!(
+    REPORTED_ERROR,
+    r"(?m)^(?:description:|(?:caused by: )?[\w.$]+(?:exception|error)\b)[^\n]*"
+);
+
+/// Did the game fail at something else than loading its mods? Fabric, Quilt, NeoForge and Forge
+/// from 1.16 on leave out the jars of other loaders and start.
+fn failed_after_loading(ctx: &Ctx) -> bool {
+    let of_the_loader = |error: &str| {
+        error.contains("mod loading") || LOADER_EVIDENCE.iter().any(|k| error.contains(k))
+    };
+    ctx.has_any(&["joined the game", "logged in with entity id"])
+        || ctx.input.crash_text.is_some()
+            && !(REPORTED_ERROR.find_iter(&ctx.primary)).any(|m| of_the_loader(m.as_str()))
+}
+
 fn wrong_loader_mod(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let loader = ctx.input.loader;
     let skipped = skipped_jars(ctx);
@@ -2295,6 +2344,11 @@ fn wrong_loader_mod(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     if !ctx.crashed || !ctx.has_any(&LOADER_EVIDENCE) {
         return;
     }
+    let severity = if failed_after_loading(ctx) {
+        Severity::Warning
+    } else {
+        Severity::Critical
+    };
     let has_connector = has_connector(ctx);
     // The table of loaded mods in Forge's crash report: the loader did accept these.
     let loaded: Vec<&str> = ctx
@@ -2337,7 +2391,7 @@ fn wrong_loader_mod(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             Diagnosis::new(
                 "wrong_loader_mod",
                 Category::Loader,
-                Severity::Critical,
+                severity,
                 ctx.conf(70, &LOADER_EVIDENCE),
                 "Mod for another loader",
                 format!(
