@@ -7,12 +7,10 @@
    "os": [
     "linux"
    ],
-   "per_job": 1,
    "packs": [
-    "hope-and-despair",
-    "dominated-by-fear",
     "elysium-days"
-   ]
+   ],
+   "per_job": 1
   }
  ]
 }
