@@ -1176,8 +1176,21 @@ enum CapeCmd {
     },
 }
 
+/// The commands run on a thread of their own: Windows gives the main one 1 MB, and the deepest
+/// commands of a debug build do not fit there. 8 MB is what Linux and macOS give.
+fn main() -> ExitCode {
+    std::thread::Builder::new()
+        .name("shard".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(start)
+        .expect("a thread for the command")
+        .join()
+        // The panic is already on stderr.
+        .unwrap_or(ExitCode::from(101))
+}
+
 #[tokio::main]
-async fn main() -> ExitCode {
+async fn start() -> ExitCode {
     // Make `shard … | head` end silently instead of aborting.
     #[cfg(unix)]
     // SAFETY: the default action for SIGPIPE is restored before any I/O threads are created.
