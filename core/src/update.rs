@@ -258,7 +258,7 @@ impl Package {
     }
 
     /// Does the system update this package by itself, from our repository?
-    fn from_repository(&self) -> bool {
+    fn has_repository(&self) -> bool {
         let file = match self {
             Package::Deb => APT_SOURCE,
             Package::Rpm => DNF_REPO,
@@ -573,7 +573,7 @@ impl Core {
             package: package.clone(),
             artifact,
             // The repository only has stable versions.
-            from_repository: latest.1.0.is_empty() && package.from_repository(),
+            from_repository: latest.1.0.is_empty() && package.has_repository(),
         }))
     }
 
@@ -1479,8 +1479,8 @@ mod tests {
             assert_eq!(info.install_command().as_deref(), Some(command));
         }
         // An AppImage updates itself, whatever the system has.
-        assert!(!Package::AppImage { path: "/x".into() }.from_repository());
-        assert!(!Package::Unpackaged.from_repository());
+        assert!(!Package::AppImage { path: "/x".into() }.has_repository());
+        assert!(!Package::Unpackaged.has_repository());
     }
 
     #[test]
