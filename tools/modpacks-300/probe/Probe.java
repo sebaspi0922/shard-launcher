@@ -195,9 +195,12 @@ public class Probe {
             || n.endsWith("MutableComponent") || n.equals("net.minecraft.class_5250");
     }
 
-    static void walk(Object o, int depth, Map<Object, Integer> widgets, Set<Object> seen) {
+    static void walk(Object o, int depth, List<Object> widgets, Map<Object, Integer> depths, Set<Object> seen) {
         if (o == null || depth > 4 || seen.size() > 6000 || !seen.add(o)) return;
-        if (widgetClass != null && widgetClass.isInstance(o)) widgets.put(o, depth);
+        if (widgetClass != null && widgetClass.isInstance(o)) {
+            widgets.add(o);
+            depths.put(o, depth);
+        }
         if (o instanceof Map) o = ((Map<?, ?>) o).values();
         if (o instanceof Collection || o instanceof Object[]) {
             Object[] items;
@@ -206,17 +209,16 @@ public class Probe {
             } catch (Throwable changing) {
                 return;
             }
-            for (int i = 0; i < Math.min(items.length, 300); i++) walk(items[i], depth, widgets, seen);
+            for (int i = 0; i < Math.min(items.length, 300); i++) walk(items[i], depth, widgets, depths, seen);
             return;
         }
-        Package p = o.getClass().getPackage();
         String n = o.getClass().getName();
         if (n.startsWith("java.") || n.startsWith("jdk.") || n.startsWith("sun.") || mcClass.isInstance(o)) return;
         for (Field f : fields(o.getClass(), null)) {
             Class<?> t = f.getType();
             boolean list = Collection.class.isAssignableFrom(t) || Map.class.isAssignableFrom(t) || (t.isArray() && !t.getComponentType().isPrimitive());
             boolean widget = widgetClass != null && widgetClass.isAssignableFrom(t);
-            if (list || widget) walk(get(o, f), depth + 1, widgets, seen);
+            if (list || widget) walk(get(o, f), depth + 1, widgets, depths, seen);
         }
     }
 
@@ -261,16 +263,17 @@ public class Probe {
                 }
                 b.append(",\"size\":[").append(size[0]).append(',').append(size[1]).append(']');
                 b.append(",\"title\":").append(quote(text(title))).append(",\"title_key\":").append(quote(key(title, 0)));
-                Map<Object, Integer> found = new IdentityHashMap<>();
-                walk(screen, 0, found, Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>()));
-                List<Map.Entry<Object, Integer>> order = new ArrayList<>(found.entrySet());
-                Collections.sort(order, new Comparator<Map.Entry<Object, Integer>>() {
-                    public int compare(Map.Entry<Object, Integer> x, Map.Entry<Object, Integer> y) {
-                        return x.getValue() - y.getValue();
+                final Map<Object, Integer> depth = new IdentityHashMap<>();
+                List<Object> found = new ArrayList<>();
+                walk(screen, 0, found, depth, Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>()));
+                // The nearest first; at the same distance, in the order of the game.
+                Collections.sort(found, new Comparator<Object>() {
+                    public int compare(Object x, Object y) {
+                        return depth.get(x) - depth.get(y);
                     }
                 });
                 List<String> ws = new ArrayList<>();
-                for (Map.Entry<Object, Integer> e : order) if (ws.size() < 80) ws.add(widget(e.getKey(), e.getValue()));
+                for (Object w : found) if (ws.size() < 80) ws.add(widget(w, depth.get(w)));
                 b.append(",\"widgets\":").append(ws);
             }
         }

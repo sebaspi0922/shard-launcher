@@ -47,6 +47,10 @@ BROKEN = re.compile(r"\.(?:LoadingErrorScreen|ErrorScreen|DatapackLoadFailureScr
                     r"FatalErrorScreen|GuiErrorScreen|OutOfMemoryScreen|class_4902)$|ErrorScreen$|GuiModsMissing|GuiDupes|GuiWrongMinecraft")
 
 
+SINGLE_OLD = ((".GuiMainMenu", 1),)
+CREATE_OLD = ((".GuiSelectWorld", 3), (".GuiWorldSelection", 3), (".GuiCreateWorld", 0))
+
+
 class Hands:
     """The mouse and the keyboard."""
 
@@ -181,14 +185,16 @@ class Player(marathon.Marathon):
         return None
 
     @staticmethod
-    def button(state, keys=(), text=None):
-        """The first one that is on the screen, the nearest to its root."""
+    def button(state, keys=(), text=None, numbers=()):
+        """The first one that is on the screen, the nearest to its root. `numbers`: (screen, number of the
+        button), because until 1.12 a button has no key and its text can be in any language."""
         sw, sh = state.get("size") or (0, 0)
         for w in state.get("widgets") or []:
             if w["w"] <= 0 or not (0 <= w["x"] + w["w"] / 2 <= sw and 0 <= w["y"] + w["h"] / 2 <= sh):
                 continue
             label = (w.get("text") or "").strip()
-            if w.get("key") in keys or (text and label and text.fullmatch(label)):
+            if w.get("key") in keys or (text and label and text.fullmatch(label)) \
+                    or any((state.get("screen") or [""])[0].endswith(c) and w.get("id") == n for c, n in numbers):
                 return w
         return None
 
@@ -355,8 +361,8 @@ class Player(marathon.Marathon):
                 if not go or clicks.get(name, 0) > 2:
                     out["error_screen"] = short(s)
                     return "world_error" if asked else "menu_error"
-            create = self.button(s, (CREATE,), NEW_WORLD)
-            single = self.button(s, (SINGLE,)) or self.button(s, (), PLAY)
+            create = self.button(s, (CREATE,), NEW_WORLD, CREATE_OLD)
+            single = self.button(s, (SINGLE,), None, SINGLE_OLD) or self.button(s, (), PLAY)
             if create and clicks.get(name, 0) < 6:
                 if still > 2 and now - clicks.get("at", 0) > 8 and Hands.click(game, s, create):
                     clicks[name], clicks["at"] = clicks.get(name, 0) + 1, now

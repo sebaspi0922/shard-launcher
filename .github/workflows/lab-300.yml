@@ -16,6 +16,7 @@ jobs:
     outputs:
       builds: ${{ steps.m.outputs.builds }}
       jobs: ${{ steps.m.outputs.jobs }}
+      parallel: ${{ steps.m.outputs.parallel }}
     steps:
       - uses: actions/checkout@v4
       - id: m
@@ -57,7 +58,7 @@ jobs:
     timeout-minutes: 340
     strategy:
       fail-fast: false
-      max-parallel: 8
+      max-parallel: ${{ fromJson(needs.plan.outputs.parallel) }}
       matrix:
         j: ${{ fromJson(needs.plan.outputs.jobs) }}
     defaults:
@@ -66,6 +67,9 @@ jobs:
       - run: echo "STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
+      - name: Others go first
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: $(command -v python3 || command -v python) tools/modpacks-300/yield_first.py ${{ matrix.j.n }} ${{ needs.plan.outputs.parallel }}
       - uses: actions/download-artifact@v4
         with: { name: "bin-${{ matrix.j.tag }}-${{ matrix.j.os }}", path: bin }
       - name: A screen (Linux)
@@ -119,7 +123,7 @@ jobs:
           for slug in $SLUGS; do
             # A pack takes up to an hour, and the machine leaves at 340 minutes.
             if [ $(( $(date +%s) - STARTED )) -gt 15600 ]; then echo "NO TIME LEFT: $slug"; continue; fi
-            "$py" tools/modpacks-300/yield_first.py ${{ matrix.j.n }} || { echo "LEFT FOR LATER: $slug and the rest"; break; }
+            "$py" tools/modpacks-300/yield_first.py ${{ matrix.j.n }} ${{ needs.plan.outputs.parallel }} || { echo "LEFT FOR LATER: $slug and the rest"; break; }
             echo "PACK $slug"
             env -u GH_TOKEN $(env | grep -o '^JAVA_HOME[^=]*' | sed 's/^/-u /') \
               "$py" -I tools/modpacks-300/play.py --shard "$(ls -d bin/shard*)" --probe probe-out --data "$RUNNER_TEMP/packs" --out out "$slug" || true

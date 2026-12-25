@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Before each pack: the checks of the pull requests and the releases go first.
 
-    yield_first.py <number of the job>
+    yield_first.py <number of the job> <jobs at once>
 
 If another workflow of the repository waits for a machine, or a release is being made, only one of every
-four jobs of the lab goes on (2 of 8). The others wait ten minutes, and then leave their machine: exit 1."""
+four jobs of the lab goes on (2 of 8). The others look three times in
+four minutes, and then leave their machine: exit 1. With two jobs at once nobody leaves."""
 
 import json
 import subprocess
@@ -30,9 +31,9 @@ def busy():
 
 
 def main():
-    if int(sys.argv[1]) % 4 == 0:
+    if int(sys.argv[1]) % 4 == 0 or int(sys.argv[2]) <= 2:
         return 0
-    for _ in range(5):
+    for _ in range(3):
         why = busy()
         if not why:
             return 0
