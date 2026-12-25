@@ -226,7 +226,12 @@ impl JoinFriend {
             self.shell
                 .toast(&fill(self.text("joinEntering"), &named), false);
         } else {
-            *self.error.borrow_mut() = fill(self.text("serverAlreadyRunning"), &named);
+            // `enter` also says no to an instance that the list does not have.
+            let key = match self.shell.instance_item(&instance.id) {
+                Some(_) => "serverAlreadyRunning",
+                None => "instanceNotFound",
+            };
+            *self.error.borrow_mut() = fill(self.text(key), &named);
             self.render();
         }
     }
@@ -328,6 +333,10 @@ impl JoinActions for CoreJoin {
         let (core, code) = (self.0.core.clone(), code.to_owned());
         self.0.rt.spawn(async move {
             let r = core.join_plan(&code).await;
+            if r.is_ok() {
+                // The plan reads the disk: it may choose an instance that the CLI just created.
+                crate::create_instance::reload_instances(&core).await;
+            }
             post(move |j| j.planned(attempt, r.map_err(|e| Failure::new(&j.shell.lang(), &e))));
         });
     }
