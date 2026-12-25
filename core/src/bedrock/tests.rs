@@ -1569,6 +1569,9 @@ async fn mcpelauncher_official_appimage_is_detected() {
         let apps = dir.path().join("home/Applications");
         std::fs::create_dir_all(&apps).unwrap();
         std::fs::write(apps.join(name), "").unwrap();
+        // As a browser leaves it, Play cannot open it.
+        assert_eq!(mcpelauncher::detect(&h).await, None, "{name}");
+        bol::make_executable(&apps.join(name)).unwrap();
         let d = mcpelauncher::detect(&h).await;
         assert_eq!(
             d.map(|d| (d.path, d.via)),
@@ -1591,6 +1594,7 @@ async fn mcpelauncher_flatpak_path_o_appimage() {
     let appimage = apps.join("Mcpelauncher-v1.8.8-x86_64.AppImage");
     std::fs::write(&appimage, "").unwrap();
     std::fs::write(apps.join("otra-cosa.AppImage"), "").unwrap();
+    bol::make_executable(&appimage).unwrap();
     let d = mcpelauncher::detect(&h).await.unwrap();
     assert_eq!(
         (d.path.clone(), d.via, d.version.clone()),

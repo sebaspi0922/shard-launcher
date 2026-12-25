@@ -191,7 +191,7 @@ and does not call `mcpelauncher-client` directly. It always shows the notice tha
 behind the game (Realms and new servers may not accept it).
 
 - **Detect on Linux**: the Flatpak `io.mrarm.mcpelauncher` (with its version, through
-  `flatpak info`), `mcpelauncher-ui-qt` in the `PATH` or an AppImage in `~/Applications` or
+  `flatpak info`), `mcpelauncher-ui-qt` in the `PATH` or an AppImage with permission to run in `~/Applications` or
   `~/.local/bin`: the official one (`Minecraft_Bedrock_Launcher-….AppImage`) or another with
   "mcpelauncher" in the name. The UI has no
   `--version`, so outside the Flatpak it is seen without a version.
