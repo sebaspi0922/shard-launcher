@@ -1430,12 +1430,12 @@ fn lan_status_of_an_e4mc_for_another_version() {
     );
     assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
     let inst = data.join("instances/humo");
-    write(&inst.join("game/mods/e4mc.jar"), b"jar");
+    write(inst.join("game/mods/e4mc.jar"), b"jar");
     let index = json!({"schema": 1, "files": [{
         "type": "mod", "file": "e4mc.jar", "enabled": true, "source": "modrinth",
         "project_id": "qANg5Jrr", "version_id": "RNDvrMAd", "version_number": "6.2.3-fabric-modern",
     }]});
-    write(&inst.join("content.json"), index.to_string().as_bytes());
+    write(inst.join("content.json"), index.to_string().as_bytes());
 
     let unknown = shard(data, &["lan", "status", "humo"]).json;
     assert_eq!(unknown["compatible"], Value::Null, "{unknown}");
