@@ -39,6 +39,7 @@ Before opening the window, `ui/src/libs_linux.rs` looks at the session (the same
 2. Tag `v<version>` on `main` and push. `release.yml` builds the three systems, starts each package (AppImage, ZIP, installer and DMG) against a local `latest.json`, tests the CLI of all five (`tools/release/smoke-cli.sh`: `shard --version` and that `shard update` detects its package), uninstalls the Windows installer and, in the `Publicar release` job, signs with the `MINISIGN_KEY` secret (the signing tool comes built from its own job, `Compilar el firmador`, which has no key), writes `latest.json` and creates the release as a **draft and prerelease**. That way nobody downloads it and the updater doesn't see it while it is being tested.
 3. Test the draft's packages. To publish it: `gh release edit v<version> --draft=false --prerelease=false --latest`. It has to end up as `Latest`: the app reads `latest.json` from `/releases/latest`, which doesn't see drafts or prereleases (D8).
 4. After publishing, redeploy the website.
+5. After a stable release, point the MCP files (`Dockerfile`, `server.json`, `deploy/mcpb/`) at it with `tools/release/mcp-files.sh <version>`; the steps are in [`deploy/mcpb/README.md`](../deploy/mcpb/README.md).
 
 ### Pre-releases
 
