@@ -692,6 +692,27 @@ fn a_datapack_switch_keeps_the_focus() {
     assert_eq!(after, Some(before), "the focus is lost");
 }
 
+/// A double click on a thumbnail opens that picture: the second one does not press the arrow of
+/// the viewer that appears under the pointer.
+fn a_double_click_on_a_thumbnail_opens_that_picture() {
+    let a = viewer();
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    settle();
+    let next = edges(&by_id(&a.ui, "viewer-next")[0]);
+    teclado::esc(&a.ui);
+    let (i, point) = by_id(&a.ui, "shot")
+        .iter()
+        .map(edges)
+        .enumerate()
+        .find_map(|(i, s)| shared_point(s, next).map(|p| (i, p)))
+        .expect("a thumbnail under the arrow");
+    double_click_at(&a.ui, point);
+    let st = a.ui.global::<ScreenshotsState>();
+    assert!(st.get_viewer_open());
+    assert_eq!(st.get_viewer_index(), i as i32, "another picture");
+}
+
 #[test]
 fn mundos_y_capturas() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -714,4 +735,5 @@ fn mundos_y_capturas() {
     tab_stays_in_the_viewer();
     the_viewer_shows_the_picture_large();
     a_datapack_switch_keeps_the_focus();
+    a_double_click_on_a_thumbnail_opens_that_picture();
 }
