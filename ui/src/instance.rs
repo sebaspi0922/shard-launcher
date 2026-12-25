@@ -383,7 +383,13 @@ impl InstanceDetail {
                     self.reload();
                 }
             }
-            Err(f) => self.ctl.toast(&f.message, true),
+            Err(f) => {
+                self.ctl.toast(&f.message, true);
+                // Read again, it goes back into the menu.
+                if self.id().as_deref() == Some(id) {
+                    self.reload();
+                }
+            }
         }
     }
 

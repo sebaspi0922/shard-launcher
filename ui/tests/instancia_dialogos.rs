@@ -537,6 +537,8 @@ fn actualizar_loader_desde_el_menu() {
     settle();
     assert_eq!(toast(&a.ui), "Sin conexión");
     assert!(a.ui.get_toast_error());
+    // The detail is read again, which offers it again: it can be retried.
+    assert_eq!(a.rec.take(), ["load-instance survival-amigos"]);
 
     // It works: notice, and the detail is reloaded.
     a.detail
