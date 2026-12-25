@@ -403,6 +403,11 @@ class Player(marathon.Marathon):
             if s.get("overlay") or not name:
                 continue
             still = now - last_change
+            if s.get("title_key") == "createWorld.preparing" or any(w.get("key") == "createWorld.preparing" for w in s.get("widgets", [])):
+                # It reads what every mod adds to the world. Leaving and asking again would only start it twice.
+                if still > 300:
+                    return "world_stuck"
+                continue
             if name and BROKEN.search(name):
                 go = self.button(s, GO_KEYS, GO)
                 if not go or clicks.get(name, 0) > 2:
