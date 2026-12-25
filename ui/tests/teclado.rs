@@ -2410,6 +2410,18 @@ fn screenshots_with_keyboard() {
     assert_eq!(st.get_viewer_index(), 1);
 }
 
+/// The name that «Nueva instancia» suggests is replaced by what is typed.
+fn typed_name_replaces_the_suggested_one() {
+    let a = new_instance_form();
+    let st = a.ui.global::<CreateInstanceState>();
+    assert_eq!(st.get_name(), "Minecraft 1.21.5");
+    assert_eq!(nombre_foco(&a.ui), "Nombre");
+    for c in "Bosque".chars() {
+        teclado::pulsar_texto(&a.ui, &[], &c.to_string());
+    }
+    assert_eq!(st.get_name(), "Bosque");
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2453,6 +2465,7 @@ fn recorridos_con_tab() {
     server_menu_with_keyboard();
     server_import_menu_with_keyboard();
     screenshots_with_keyboard();
+    typed_name_replaces_the_suggested_one();
     ajustes_de_instancia_con_teclado();
     intro_confirma();
     tarjetas_y_filas();

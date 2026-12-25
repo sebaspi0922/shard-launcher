@@ -909,7 +909,11 @@ impl CreateInstance {
             }
             if !s.name_edited
                 && (s.picker.mc.clone(), s.picker.loader.clone()) != before
-                && let Some(mc) = &s.picker.mc
+                && let Some(mc) = match s.picker.loader.as_str() {
+                    // Their name does not have the version, which may not have arrived.
+                    HORIZON | BEDROCK => Some(""),
+                    _ => s.picker.mc.as_deref(),
+                }
             {
                 s.name = suggested_name(&lang, &s.picker.loader, mc);
             }
@@ -937,6 +941,7 @@ impl CreateInstance {
         let lang = self.lang();
         let st = ui.global::<CreateInstanceState>();
         st.set_picker(keep_rows(st.get_picker(), s.picker.view(&lang)));
+        st.set_name_suggested(!s.name_edited);
         if st.get_name().as_str() != s.name {
             st.set_name(s.name.as_str().into());
         }

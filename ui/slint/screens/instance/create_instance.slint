@@ -99,6 +99,8 @@ export global CreateInstanceState {
     in property <[EditionInfo]> editions;
     in property <PickerData> picker;
     in-out property <string> name;
+    // The app wrote the name: typing replaces it.
+    in property <bool> name-suggested;
     in-out property <string> search;
     // «Ponle un nombre.» tras pulsar «Crear» con el nombre vacío.
     in property <string> name-error;
@@ -700,7 +702,9 @@ component CreateInstanceDialog inherits FormDialog {
             accessible-id: "field";
             edited(t) => { CreateInstanceState.name-edited(t); }
             // Al abrir ya en el formulario o al llegar desde las tarjetas.
-            init => { self.focus-input(); }
+            property <string> current: CreateInstanceState.name;
+            changed current => { if CreateInstanceState.name-suggested && self.has-focus { self.select-all(); } }
+            init => { self.focus-input(); if CreateInstanceState.name-suggested { self.select-all(); } }
         }
         Rectangle { height: 16px; }
         if CreateInstanceState.edition == "java": HorizontalLayout {

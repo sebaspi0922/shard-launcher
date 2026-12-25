@@ -15,6 +15,7 @@ use shard_ui::controller::Controller;
 use shard_ui::create_instance::{
     self, CreateActions, CreateInstance, Engine, EngineInstall, NewInstance,
 };
+use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::{CreateInstanceState, MainWindow, Route, trash};
 use slint::{ComponentHandle, Model};
@@ -317,6 +318,49 @@ fn engine_with_keyboard() {
     a.ui.hide().unwrap();
 }
 
+/// The name is already suggested when the form opens from its card: typing replaces it.
+fn typed_name_replaces_the_suggested_one() {
+    for (card, suggested) in [
+        ("Java", "Minecraft 1.21.5"),
+        ("Bedrock", "Bedrock"),
+        ("Horizon", "Horizon"),
+    ] {
+        let a = montar("es");
+        a.abrir(linux(Some("3.0.2")));
+        click(&tarjeta(&a.ui, card));
+        assert_eq!(a.st().get_name(), suggested);
+        assert_eq!(teclado::focused(&a.ui).unwrap().nombre(), "Nombre");
+        comun::type_text(&a.ui, "Bosque");
+        assert_eq!(a.st().get_name(), "Bosque", "{card}");
+        a.ui.hide().unwrap();
+    }
+}
+
+fn offline() -> Failure {
+    Failure {
+        kind: "network".into(),
+        cause: None,
+        message: "Sin conexión".into(),
+        detail: "network: x".into(),
+    }
+}
+
+/// Bedrock and Horizon have the same name for any Minecraft version: without the version list
+/// it is suggested too.
+fn the_name_does_not_need_the_version_list() {
+    let a = montar("es");
+    for edition in ["Horizon", "Bedrock"] {
+        a.ctl.new_instance();
+        a.create.versions_loaded(false, Err(offline()));
+        a.create.engines_loaded(Ok(linux(Some("3.0.2"))));
+        click(&tarjeta(&a.ui, edition));
+        assert!(a.st().get_can_create(), "{edition}");
+        assert_eq!(a.st().get_name(), edition, "suggested name");
+        a.create.close();
+    }
+    a.ui.hide().unwrap();
+}
+
 #[test]
 fn crear_por_edicion() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -543,6 +587,8 @@ fn crear_por_edicion() {
     a_double_click_on_new_instance_leaves_it_open();
     a_double_click_on_java_keeps_the_latest_version();
     engine_with_keyboard();
+    typed_name_replaces_the_suggested_one();
+    the_name_does_not_need_the_version_list();
 }
 
 /// The card of an edition in «Nueva instancia». By label alone it would collide with the
