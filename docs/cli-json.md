@@ -582,7 +582,8 @@ between versions without notice.
 - `host invite <server> <player>` adds the player to the allowlist of the running server
   (`server_not_running` when off); `added` is `false` if they were already there. Until
   `host status` says `ready` it fails with `io` and adds nobody.
-- `host update-mods <server>` copies the instance's mods again. It fails with
+- `host update-mods <server>` copies the instance's mods again and gives the server the
+  instance's version of Fabric Loader, which the next start downloads. It fails with
   `invalid_input`, and changes nothing, if the instance is now on another Minecraft version
   or loader than the server.
 - `host remove <server>` moves the folder to `hosting/.trash/`.

@@ -31,6 +31,9 @@ pub(crate) const FABRIC_META: &str = "https://meta.fabricmc.net/v2";
 const SERVER_JAR: &str = "server.jar";
 const PROPERTIES: &str = "server.properties";
 const MODS_DIR: &str = "mods";
+/// Inside the server's `mods/`: the new ones until they are all there. Fabric does not look into
+/// folders.
+const NEW_MODS: &str = ".new";
 /// Ports tried after the saved one when it is taken.
 const PORT_TRIES: u16 = 100;
 /// Java when the version JSON does not say (versions before 1.17 ran on Java 8).
@@ -402,7 +405,8 @@ impl Core {
 
     /// Copies the instance's Fabric mods to the server's `mods/`: all but those that
     /// only run on the client and e4mc. What the server had in `mods/` from before is
-    /// replaced. Fails, copying nothing, when a mod that would go needs one that only
+    /// replaced, and the server takes the instance's version of Fabric Loader, which the
+    /// new mods may ask for. Fails, copying nothing, when a mod that would go needs one that only
     /// runs on the client, or when the instance is gone or is no longer Fabric for the
     /// Minecraft version of the server.
     pub async fn sync_server_mods(&self, id: &str) -> Result<ServerMods> {
@@ -436,9 +440,37 @@ impl Core {
             .join(MODS_DIR);
         let e4mc = self.content().lan_files(&origin.id).await?;
         let e4mc: Vec<_> = e4mc.into_iter().map(|c| c.file).collect();
-        let (copied, left_out) = blocking(move || copy_mods(&from, &to, &e4mc)).await?;
-        out.copied = copied;
-        out.left_out = left_out;
+        let dir = to.clone();
+        let staged = blocking(move || stage_mods(&from, &dir, &e4mc)).await?;
+        // Without a version yet (not played with it), the instance uses the latest: the server
+        // keeps its own unless the new mods refuse it.
+        let refused = |loader: &str| {
+            let mods = staged.mods.iter().filter_map(|j| match j {
+                JarMeta::Mods { mods, .. } => Some(mods),
+                JarMeta::Corrupt { .. } => None,
+            });
+            mods.flatten().flat_map(|m| &m.depends).any(|d| {
+                matches!(d.id.as_str(), "fabricloader" | "fabric-loader")
+                    && d.matches(loader) == Some(false)
+            })
+        };
+        let loader = origin.game.loader_version;
+        if loader != server.loader_version
+            && (loader.is_some() || server.loader_version.as_deref().is_some_and(refused))
+        {
+            // Before the mods: if it is cut here, the ones it had also run on a newer loader, while
+            // the new ones may not run on the old one.
+            let saved = self
+                .update_hosted_server(&server.id, |s| s.loader_version = loader)
+                .await;
+            if let Err(e) = saved {
+                let _ = tokio::fs::remove_dir_all(to.join(NEW_MODS)).await;
+                return Err(e);
+            }
+        }
+        out.copied = staged.copied.clone();
+        out.left_out = staged.left_out;
+        blocking(move || place_mods(&to, &staged.copied)).await?;
         Ok(out)
     }
 }
@@ -553,9 +585,17 @@ pub(crate) fn merge_properties(existing: &str, set: &[(&str, String)]) -> String
     out
 }
 
-/// Copies the `.jar`s of `from` that run on the server into `to`, and removes from
-/// `to` the jars that are not among them. Returns (copied, left out).
-fn copy_mods(from: &Path, to: &Path, e4mc: &[String]) -> Result<(Vec<String>, Vec<LeftOutMod>)> {
+/// What `stage_mods` left in [`NEW_MODS`].
+struct StagedMods {
+    copied: Vec<String>,
+    left_out: Vec<LeftOutMod>,
+    /// What the copied jars say.
+    mods: Vec<JarMeta>,
+}
+
+/// Copies the `.jar`s of `from` that run on the server into a folder of `to`, whose own jars
+/// stay as they were until `place_mods`.
+fn stage_mods(from: &Path, to: &Path, e4mc: &[String]) -> Result<StagedMods> {
     let mut jars: Vec<String> = match std::fs::read_dir(from) {
         Ok(entries) => entries
             .filter_map(|e| e.ok())
@@ -642,8 +682,8 @@ fn copy_mods(from: &Path, to: &Path, e4mc: &[String]) -> Result<(Vec<String>, Ve
         }
     }
     // Whole and apart first: a full disk leaves the server with the mods it had. Inside `to`, to
-    // be on its disk; Fabric does not look into folders.
-    let new = to.join(".new");
+    // be on its disk.
+    let new = to.join(NEW_MODS);
     let _ = std::fs::remove_dir_all(&new); // what a cut copy left
     std::fs::create_dir_all(&new).map_err(|e| Error::io(&new, e))?;
     for file in &copied {
@@ -652,6 +692,17 @@ fn copy_mods(from: &Path, to: &Path, e4mc: &[String]) -> Result<(Vec<String>, Ve
             return Err(Error::io(to.join(file), e));
         }
     }
+    Ok(StagedMods {
+        copied,
+        left_out,
+        mods: server_mods,
+    })
+}
+
+/// Puts the jars that `stage_mods` copied in `to`, and removes from `to` the ones that are not
+/// among them.
+fn place_mods(to: &Path, copied: &[String]) -> Result<()> {
+    let new = to.join(NEW_MODS);
     let remove_jars = |leftover: &dyn Fn(&str) -> bool| -> Result<()> {
         for entry in std::fs::read_dir(to).map_err(|e| Error::io(to, e))? {
             let entry = entry.map_err(|e| Error::io(to, e))?;
@@ -666,12 +717,11 @@ fn copy_mods(from: &Path, to: &Path, e4mc: &[String]) -> Result<(Vec<String>, Ve
     // Before the new ones only what can be the same file as one of them, with other capitals.
     let capitals: Vec<String> = copied.iter().map(|f| f.to_lowercase()).collect();
     remove_jars(&|n| !copied.iter().any(|f| f == n) && capitals.contains(&n.to_lowercase()))?;
-    for file in &copied {
+    for file in copied {
         let dest = to.join(file);
         std::fs::rename(new.join(file), &dest).map_err(|e| Error::io(&dest, e))?;
     }
     let _ = std::fs::remove_dir(&new);
     // Last: if one cannot be deleted, the new ones are already there.
-    remove_jars(&|n| !copied.iter().any(|f| f == n))?;
-    Ok((copied, left_out))
+    remove_jars(&|n| !copied.iter().any(|f| f == n))
 }

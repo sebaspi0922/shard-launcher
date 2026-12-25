@@ -194,7 +194,7 @@ Paper's documentation asks for a User-Agent that identifies the program with a c
 - Each jar is opened and `fabric.mod.json` is read. If `environment` is `"client"`, it is not copied. If it is `"server"`, `"*"` or absent, it is. Nested jars (`META-INF/jars`) are not looked at.
 - Second source: `server_side == "unsupported"` in Modrinth also excludes it [VERIFICAR field names in the Modrinth docs].
 - e4mc is never copied: its author advises against it on dedicated servers.
-- If the instance moved to another Minecraft version or loader, nothing is copied: the server stays on the one it was made with.
+- If the instance moved to another Minecraft version or loader, nothing is copied: the server stays on the one it was made with. Another version of Fabric Loader goes to the server with the mods.
 - Before each «Prender», the list is compared with the instance's. If it changed, the card says «La instancia tiene 2 mods nuevos» (the instance has 2 new mods) with «Actualizar mods del servidor» (update server mods) in the menu. The server does not change by itself.
 - If a mod that goes to the server depends on one that is client-only, a warning is given and it is not started.
 

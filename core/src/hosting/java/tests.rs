@@ -323,6 +323,12 @@ fn fabric_mod(id: &str, environment: Option<&str>, depends: &[&str]) -> Vec<u8> 
     zip_bytes(&[("fabric.mod.json", meta.to_string().as_bytes())])
 }
 
+fn copy_mods(from: &Path, to: &Path, e4mc: &[String]) -> Result<(Vec<String>, Vec<LeftOutMod>)> {
+    let staged = stage_mods(from, to, e4mc)?;
+    place_mods(to, &staged.copied)?;
+    Ok((staged.copied, staged.left_out))
+}
+
 #[test]
 fn only_mods_that_run_on_the_server_are_copied() {
     let dir = tempfile::tempdir().unwrap();
@@ -718,6 +724,81 @@ async fn mods_for_another_version_or_loader_do_not_replace_the_ones_of_the_serve
         );
         assert_eq!(updated.unwrap_err().kind(), "invalid_input");
     }
+}
+
+/// The instance updated its loader and its new mods ask for that one: the server gets the loader
+/// with them. If they are not copied, it keeps the loader too.
+#[tokio::test]
+async fn the_loader_of_the_instance_goes_to_the_server_with_its_mods() {
+    use crate::instance::{GameVersion, NewInstance};
+    const NEWER: &str = "0.17.2";
+    let dir = tempfile::tempdir().unwrap();
+    let core = crate::testutil::core(dir.path()).await;
+    let made = core.create_instance(NewInstance {
+        name: "Survival".into(),
+        game: GameVersion {
+            mc: MC.into(),
+            loader: LoaderKind::Fabric,
+            loader_version: Some(LOADER.into()),
+            extra: Default::default(),
+        },
+    });
+    let id = made.await.unwrap().id;
+    let mods = core.instance_game_dir(&id).unwrap().join(MODS_DIR);
+    std::fs::create_dir_all(&mods).unwrap();
+    let asks_for = |loader: &str| {
+        let meta = json!({"schemaVersion": 1, "id": "blocks", "version": "1.0.0",
+                          "depends": {"fabricloader": format!(">={loader}")}});
+        zip_bytes(&[("fabric.mod.json", meta.to_string().as_bytes())])
+    };
+    std::fs::write(mods.join("blocks-1.jar"), asks_for(LOADER)).unwrap();
+    let plan = core
+        .plan_server(&id, ServerGame::Same, None, None)
+        .await
+        .unwrap();
+    let server = core.create_server(plan).await.unwrap().server;
+    let there = work(&core, &server).join(MODS_DIR);
+    let state = async || {
+        let files = std::fs::read_dir(&there).unwrap();
+        let mut files: Vec<_> = files.map(|e| e.unwrap().file_name()).collect();
+        files.sort();
+        let server = core.hosted_server(&server.id).await.unwrap();
+        (server.loader_version, files)
+    };
+    let old = (Some(LOADER.to_owned()), vec!["blocks-1.jar".into()]);
+    let set_loader = async |version: Option<&str>| {
+        core.update_instance(&id, |i| i.game.loader_version = version.map(Into::into))
+            .await
+            .unwrap();
+    };
+
+    // Not played yet with another version: these mods work with the one of the server.
+    set_loader(None).await;
+    core.sync_server_mods(&server.id).await.unwrap();
+    assert_eq!(state().await, old);
+
+    std::fs::remove_file(mods.join("blocks-1.jar")).unwrap();
+    std::fs::write(mods.join("blocks-2.jar"), asks_for(NEWER)).unwrap();
+    set_loader(Some(NEWER)).await;
+    let menu = fabric_mod("menu", Some("client"), &[]);
+    std::fs::write(mods.join("menu.jar"), menu).unwrap();
+    let addon = mods.join("addon.jar");
+    std::fs::write(&addon, fabric_mod("addon", None, &["menu"])).unwrap();
+    core.sync_server_mods(&server.id).await.unwrap_err();
+    assert_eq!(state().await, old);
+
+    std::fs::remove_file(addon).unwrap();
+    core.sync_server_mods(&server.id).await.unwrap();
+    let new = vec!["blocks-2.jar".into()];
+    assert_eq!(state().await, (Some(NEWER.to_owned()), new.clone()));
+
+    // Not played yet, and the mods refuse the one of the server: the latest, as in the instance.
+    core.update_hosted_server(&server.id, |s| s.loader_version = Some(LOADER.into()))
+        .await
+        .unwrap();
+    set_loader(None).await;
+    core.sync_server_mods(&server.id).await.unwrap();
+    assert_eq!(state().await, (None, new));
 }
 
 /// No e4mc goes to a server, wherever it came from and however many there are: in a CurseForge
