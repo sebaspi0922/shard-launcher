@@ -21,7 +21,7 @@ use crate::backup::{BackupEntry, BackupRequest};
 use crate::doctor::metadata::{JarMeta, ModMeta};
 use crate::doctor::{ModFile, list_mods, read_jars};
 use crate::download::{DownloadTask, Verify, download_all, download_one, sha1_file};
-use crate::events::{Event, ProgressUnit};
+use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::install::next_task_id;
 use crate::instance::Instance;
 use crate::paths::single_segment;
@@ -575,6 +575,7 @@ impl Content {
             .collect();
 
         let task_id = next_task_id();
+        let task = TaskGuard::new(&self.core.inner.events, task_id);
         let events = self.core.inner.events.clone();
         let concurrency = self.core.settings().await.max_concurrent_downloads;
         let mut result = download_all(
@@ -648,7 +649,7 @@ impl Content {
             }
             Err(e) => Err(e),
         };
-        if let Err(e) = recorded {
+        if recorded.is_err() {
             // What another install recorded in the meantime (a shared dependency) is its file now.
             // An entry from before is not: its file was missing.
             let recorded = load_index(&index_path).await.unwrap_or_default();
@@ -658,18 +659,9 @@ impl Content {
                     let _ = tokio::fs::remove_file(&path).await;
                 }
             }
-            self.core.inner.events.emit(Event::TaskFinished {
-                task_id,
-                ok: false,
-                message: Some(e.to_string()),
-            });
-            return Err(e);
         }
-        self.core.inner.events.emit(Event::TaskFinished {
-            task_id,
-            ok: true,
-            message: None,
-        });
+        task.finish(&recorded);
+        recorded?;
 
         Ok(outcome(inst.id, false, plan))
     }
@@ -1275,10 +1267,11 @@ impl Content {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let list = self.list_disk(&inst.id).await?;
-        let archivos: Vec<InstalledContent> = list
+        // A file whose path cannot be told from its name does not stop the others.
+        let (archivos, lost): (Vec<InstalledContent>, Vec<InstalledContent>) = list
             .into_iter()
             .filter(|i| i.source == SOURCE_UNKNOWN && !i.is_dir)
-            .collect();
+            .partition(|i| disk_path(&game_dir, i.kind, &i.file, i.enabled).is_ok());
         // This hash is stored in `content.json`: it is always read from disk, so that an error in
         // the hash cache is never persisted.
         let hashes = self
@@ -1301,6 +1294,7 @@ impl Content {
             .collect();
 
         let mut report = IdentifyReport::default();
+        report.unmatched.extend(lost.into_iter().map(|i| i.file));
         let mut entries = Vec::new();
         for (item, hash) in targets {
             let Some(version) = versions.get(&hash) else {

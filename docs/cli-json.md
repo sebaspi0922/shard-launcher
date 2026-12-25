@@ -210,7 +210,13 @@ was left out and why, and which instances did come in (`imported: …`).
 Only one import at a time works in a data folder: the second one fails with
 `import_running` (7).
 
-The warnings of importing (`import roxy|dot-minecraft|prism`) and of
+`import prism` and `import atlauncher` do not follow a link in the folder of the
+instances, and do not take a folder there whose name is not valid text or looks
+like one of the launcher's own (`.tmp`, `_LAUNCHER_TEMP`). When an instance is
+behind one of those, or the link is broken, that instance is not imported and
+`warnings` says so, also with `--dry-run`.
+
+The warnings of importing (`import roxy|dot-minecraft|prism|atlauncher`) and of
 installing a modpack (`modpack install`, also with `--dry-run`) also carry a
 stable kind, so an interface can show them in its own language. Next to
 `warnings` (which stays the list of strings, in English) comes
@@ -480,7 +486,8 @@ record of its game, Doctor's undo, a half-done bisection or symbolic links (as
 when importing), and the play time starts from zero. The default name is
 «<name> (copia)» (in the code it is Spanish, "<name> (copy)"); the id comes from the name as on create (`-2`,
 `-3`… if taken), so it never overwrites another instance. With the game open,
-`instance_running` (7). On Bedrock only the record is copied: the packs and
+`instance_running` (7); a backup or a restore of the instance that is under way is
+waited for. On Bedrock only the record is copied: the packs and
 worlds are in the engine's folder, which they share. It returns the new
 instance, like `instance show`.
 
@@ -864,7 +871,8 @@ unpacks it and asks it for `--launch-api`. With `--dry-run` it resolves the
 release and checks the signature, without downloading the archive. `tag` is
 the version it is installed as: the nightly's comes from its title
 (`nightly-<fecha>-<commit>`), even though on GitHub it is called `nightly`;
-you can also ask for it that way.
+you can also ask for it that way. If another Shard is installing the same
+version, it waits for it to end and answers `already_installed: true`.
 
 ```json
 {"tag": "nightly-2026-12-13-7ec3f5b", "dry_run": true, "already_installed": false,

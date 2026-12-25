@@ -6,6 +6,7 @@
 //!   login and are deleted when the account is removed.
 
 use std::path::Path;
+use std::time::Duration;
 
 use minecraft_auth::java::{JavaAuthManager, JavaLaunchSession};
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,7 @@ use crate::auth::mc::{self, Profile, SkinVariant};
 use crate::auth::msa::{self, DeviceCode};
 use crate::auth::{Account, AccountKind, AuthError, Session, UserType, offline, yggdrasil};
 use crate::events::Event;
+use crate::file_lock::take_turn;
 use crate::fsutil::{now_secs, read_json, write_json};
 use crate::launcher::Core;
 use crate::paths::APP_ID;
@@ -23,6 +25,9 @@ use crate::settings::DEFAULT_YGGDRASIL_BASE_URL;
 use crate::{Error, Result};
 
 const ACCOUNTS_SCHEMA: u32 = 1;
+/// How long a session waits for another one of the same account to be renewed. After this, the
+/// server does not answer it or its process is stopped.
+const RENEWAL_WAIT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AccountsFile {
@@ -396,6 +401,44 @@ impl Core {
         self.session_with_account(&account).await
     }
 
+    /// The session of the Shard account `id`, renewed if it expired. The server only renews the
+    /// last token it gave, so the sessions of an account go one at a time, also between processes:
+    /// the next one finds the new token saved. This turn goes before `accounts_lock`, never after.
+    async fn shard_login(&self, id: &str) -> Result<ShardLogin> {
+        let turn = format!("session-{id}");
+        let turn = take_turn(self.paths().root(), &turn, Some(RENEWAL_WAIT)).await;
+        if turn.is_err() {
+            tracing::warn!("the session is still being renewed; not waiting more");
+        }
+        let old = self
+            .secret_get(shard_service(), id.to_owned())
+            .await?
+            .ok_or(AuthError::RefreshTokenMissing)?;
+        let mut login: ShardLogin =
+            serde_json::from_str(&old).map_err(|e| Error::json("Shard session", e))?;
+        if yggdrasil::validate(self.http(), &login.base, &login.credentials).await? {
+            return Ok(login);
+        }
+        // On its own task: if whoever asked for it gives up (a cancelled launch), the token that
+        // the server has already changed is saved all the same.
+        let (core, id) = (self.clone(), id.to_owned());
+        tokio::spawn(async move {
+            let _turn = turn;
+            login.credentials =
+                yggdrasil::refresh(core.http(), &login.base, &login.credentials).await?;
+            let new = serde_json::to_string(&login).map_err(|e| Error::json("Shard session", e))?;
+            let _guard = core.inner.accounts_lock.lock().await;
+            let _accounts = core.save_turn("accounts").await;
+            // Meanwhile the account may have been removed, or signed in again.
+            if core.secret_get(shard_service(), id.clone()).await? == Some(old) {
+                core.secret_set(shard_service(), id, new).await?;
+            }
+            Ok(login)
+        })
+        .await
+        .map_err(|e| Error::Secrets(format!("task interrupted: {e}")))?
+    }
+
     /// Validates or renews the session and saves only what changed. The name of a Microsoft
     /// account is corrected in `accounts.json` if Mojang changed it; `last_used` is set by
     /// `launch` when it opens the game.
@@ -412,20 +455,7 @@ impl Core {
                 user_type: UserType::Legacy,
             },
             AccountKind::Shard => {
-                let json = self
-                    .secret_get(shard_service(), account.id.clone())
-                    .await?
-                    .ok_or(AuthError::RefreshTokenMissing)?;
-                let mut login: ShardLogin =
-                    serde_json::from_str(&json).map_err(|e| Error::json("Shard session", e))?;
-                if !yggdrasil::validate(self.http(), &login.base, &login.credentials).await? {
-                    login.credentials =
-                        yggdrasil::refresh(self.http(), &login.base, &login.credentials).await?;
-                    let json = serde_json::to_string(&login)
-                        .map_err(|e| Error::json("Shard session", e))?;
-                    self.secret_set(shard_service(), account.id.clone(), json)
-                        .await?;
-                }
+                let login = self.shard_login(&account.id).await?;
                 base = Some(login.base);
                 Session {
                     uuid: login.credentials.selected_profile.id.simple().to_string(),
@@ -561,4 +591,8 @@ impl Core {
 #[cfg(test)]
 mod props;
 #[cfg(test)]
+mod shard_session;
+#[cfg(test)]
 mod two_processes;
+#[cfg(test)]
+mod windows_limit;

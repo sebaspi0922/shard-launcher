@@ -286,6 +286,32 @@ async fn if_the_first_two_fail_the_java_comes_from_the_third() {
     assert!(started.elapsed() < Duration::from_secs(20));
 }
 
+/// Trying a second source is still one task: cut while that one downloads, or failing in both, it
+/// is closed once.
+#[tokio::test]
+async fn with_several_sources_the_task_closes_once() {
+    use crate::testutil::{closes, drop_at_first_progress, vaciar};
+    let (adoptium, azul) = (MockServer::start().await, MockServer::start().await);
+    mount_adoptium(&adoptium, page(403)).await;
+    // Another content: it is asked again after a wait, and then the install fails.
+    let served = ResponseTemplate::new(200).set_body_bytes(b"what is served!!!!");
+    mount_azul_file(&azul, b"what was published", served).await;
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let (first, second) = (adoptium.uri(), azul.uri());
+    let sources = [Source::adoptium(&first), Source::azul(&second)];
+    let install = || core.install_java_de(None, &sources, 21, next_task_id());
+
+    let events = drop_at_first_progress(&core, install()).await;
+    assert_eq!(closes(&events), [(false, None)]);
+    assert_eq!(azul.received_requests().await.unwrap().len(), 2);
+
+    let mut rx = core.subscribe();
+    let error = install().await.unwrap_err();
+    assert_eq!(error.kind(), "java_download_failed");
+    assert_eq!(closes(&vaciar(&mut rx)), [(false, Some(error.to_string()))]);
+}
+
 /// A slow connection is not a stopped one: while something arrives, Adoptium is not left.
 #[cfg(unix)]
 #[tokio::test]

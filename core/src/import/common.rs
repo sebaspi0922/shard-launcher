@@ -6,10 +6,11 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::download::part_path;
-use crate::events::{Event, EventBus, ProgressUnit};
+use crate::events::{Event, EventBus, ProgressUnit, TaskGuard};
 use crate::instance::{otra_con_mayusculas, slugify};
 use crate::launcher::Core;
 use crate::notice::{self, Warnings};
@@ -148,6 +149,37 @@ fn copy_with(
     }
     drop(out);
     let _ = fs::set_permissions(dst, meta.permissions());
+    Ok(())
+}
+
+/// Copies the folder `src` to `dst`, which must not exist, as moving it would leave it: links stay
+/// links, without following them, and dates and permissions are kept (as far as possible).
+/// `except` is an entry of `src` to leave out.
+pub(crate) fn copy_folder(src: &Path, dst: &Path, except: Option<&str>) -> Result<()> {
+    fs::create_dir(dst).map_err(|e| Error::io(dst, e))?;
+    for entry in fs::read_dir(src).map_err(|e| Error::io(src, e))? {
+        let entry = entry.map_err(|e| Error::io(src, e))?;
+        if except.is_some_and(|name| entry.file_name() == name) {
+            continue;
+        }
+        let (from, to) = (entry.path(), dst.join(entry.file_name()));
+        let kind = entry.file_type().map_err(|e| Error::io(&from, e))?;
+        if kind.is_dir() {
+            copy_folder(&from, &to, None)?;
+        } else if kind.is_symlink() {
+            let to_dir = fs::metadata(&from).is_ok_and(|m| m.is_dir());
+            fs::read_link(&from)
+                .and_then(|target| crate::fsutil::make_link(&target, &to, to_dir))
+                .map_err(|e| Error::io(&from, e))?;
+        } else if kind.is_file() {
+            copy_file_new(&from, &to).map_err(|e| Error::io(&from, e))?;
+        } else {
+            tracing::warn!(path = %from.display(), "neither a file nor a folder; not copied");
+        }
+    }
+    if let Ok(meta) = fs::metadata(src) {
+        let _ = fs::set_permissions(dst, meta.permissions());
+    }
     Ok(())
 }
 
@@ -312,19 +344,24 @@ pub(crate) fn split_jvm_args(args: &str) -> Option<Vec<String>> {
     )
 }
 
-/// Progress per file copied, as a `Progress` event with stage `import`.
+/// Progress per file copied, as a `Progress` event with stage `import`. The copying threads hold it
+/// too: a dropped import closes its task when the last of them lets go.
 pub(crate) struct Progress {
     events: EventBus,
     pub task_id: u64,
     total: u64,
     done: AtomicU64,
+    /// Taken by [`Progress::finish`].
+    task: Mutex<Option<TaskGuard>>,
 }
 
 impl Progress {
     pub fn new(events: EventBus, total: u64) -> Self {
+        let task_id = NEXT_TASK_ID.fetch_add(1, Ordering::Relaxed);
         Self {
+            task: Mutex::new(Some(TaskGuard::new(&events, task_id))),
             events,
-            task_id: NEXT_TASK_ID.fetch_add(1, Ordering::Relaxed),
+            task_id,
             total,
             done: AtomicU64::new(0),
         }
@@ -345,17 +382,41 @@ impl Progress {
     }
 
     pub fn finish<T>(&self, result: &Result<T>) {
-        self.events.emit(Event::TaskFinished {
-            task_id: self.task_id,
-            ok: result.is_ok(),
-            message: result.as_ref().err().map(|e| e.to_string()),
-        });
+        if let Some(task) = self.task.lock().unwrap().take() {
+            task.finish(result);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The copying thread keeps a clone after the import is dropped and goes on ticking.
+    #[test]
+    fn a_dropped_import_closes_its_task_when_the_last_holder_lets_go() {
+        use crate::testutil::{closes, vaciar};
+        let bus = EventBus::new();
+        let mut rx = bus.subscribe();
+        let waiting = std::sync::Arc::new(Progress::new(bus, 1));
+        let thread = waiting.clone();
+        drop(waiting);
+        thread.tick(1);
+        assert_eq!(closes(&vaciar(&mut rx)), []);
+        drop(thread);
+        assert_eq!(closes(&vaciar(&mut rx)), [(false, None)]);
+    }
+
+    #[test]
+    fn a_finished_import_closes_its_task_only_once() {
+        use crate::testutil::{closes, vaciar};
+        let bus = EventBus::new();
+        let mut rx = bus.subscribe();
+        let progress = Progress::new(bus, 1);
+        progress.finish(&Ok(()));
+        drop(progress);
+        assert_eq!(closes(&vaciar(&mut rx)), [(true, None)]);
+    }
 
     #[test]
     fn jvm_args_sin_memoria() {

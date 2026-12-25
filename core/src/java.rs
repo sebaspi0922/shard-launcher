@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 use tokio::task::JoinSet;
 
-use crate::events::{Event, ProgressUnit};
+use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::fsutil::blocking;
 use crate::install::next_task_id;
 use crate::instance::LoaderKind;
@@ -621,6 +621,7 @@ impl Core {
             });
         };
 
+        let task = TaskGuard::new(&self.inner.events, task_id);
         let result = async {
             let mut failures = Vec::new();
             for (i, source) in sources.iter().enumerate() {
@@ -641,11 +642,7 @@ impl Core {
         }
         .await;
 
-        self.inner.events.emit(Event::TaskFinished {
-            task_id,
-            ok: result.is_ok(),
-            message: result.as_ref().err().map(ToString::to_string),
-        });
+        task.finish(&result);
         result
     }
 
@@ -1895,6 +1892,39 @@ mod tests {
         let size = fake_jre_tar_gz("21.0.5").len() as u64;
         assert_eq!(last, Some((size, size)));
         assert!(finished);
+    }
+
+    /// Cut while it downloads, the install closes its task; left alone, with its error.
+    #[tokio::test]
+    async fn a_java_install_closes_its_task_once() {
+        use crate::testutil::{closes, drop_at_first_progress, vaciar};
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v3/assets/latest/21/hotspot"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(asset_json(
+                &format!("{}/files/jre.tar.gz", server.uri()),
+                "jre.tar.gz",
+                b"what was published",
+            )))
+            .mount(&server)
+            .await;
+        // Another content: the hash does not match, so it is asked again after a wait.
+        Mock::given(method("GET"))
+            .and(path("/files/jre.tar.gz"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"what is served!!!!"))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let uri = server.uri();
+        let install = || core.install_java_from(&uri, 21, next_task_id());
+
+        let events = drop_at_first_progress(&core, install()).await;
+        assert_eq!(closes(&events), [(false, None)]);
+
+        let mut rx = core.subscribe();
+        let error = install().await.unwrap_err().to_string();
+        assert_eq!(closes(&vaciar(&mut rx)), [(false, Some(error))]);
     }
 
     /// With mods the loader has to understand the classes of Java itself: an old Forge does not

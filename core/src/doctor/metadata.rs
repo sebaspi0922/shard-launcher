@@ -216,6 +216,12 @@ pub fn read_jar_for_old_forge(path: &Path, file: &str, enabled: bool) -> JarMeta
         && let Ok(f) = std::fs::File::open(path)
         && let Ok(mut zip) = zip::ZipArchive::new(f)
     {
+        // It does not know the services that find mods inside a jar either.
+        if mods.iter().any(|m| m.format == MetaFormat::Fabric)
+            && zip.index_for_name("META-INF/mods.toml").is_none()
+        {
+            mods.retain(|m| m.format != MetaFormat::Forge);
+        }
         let toml = mods.iter().any(|m| m.format == MetaFormat::Forge);
         if (toml
             || zip.index_for_name("mcmod.info").is_some()
@@ -530,18 +536,27 @@ fn mods_in<R: Read + Seek>(
     budget: &mut Budget,
 ) -> Vec<ModMeta> {
     let mut out = Vec::new();
-    let mut nested_paths: Vec<String> = Vec::new();
+    // Each one with the formats that carry it: a jar can be for several loaders.
+    let mut nested_paths: BTreeMap<String, Vec<MetaFormat>> = BTreeMap::new();
+    let mut carries = |path: String, formats: &[MetaFormat]| {
+        let known = nested_paths.entry(path).or_default();
+        let new = formats.iter().filter(|f| !known.contains(f));
+        known.extend(new.copied().collect::<Vec<_>>());
+    };
+    const JARJAR: [MetaFormat; 2] = [MetaFormat::Forge, MetaFormat::NeoForge];
     if let Some(text) = read_text(zip, "fabric.mod.json", depth, budget)
         && let Some((m, jars)) = parse_fabric(&text, budget)
     {
         out.push(m);
-        nested_paths.extend(jars);
+        jars.into_iter()
+            .for_each(|p| carries(p, &[MetaFormat::Fabric]));
     }
     if let Some(text) = read_text(zip, "quilt.mod.json", depth, budget)
         && let Some((m, jars)) = parse_quilt(&text, budget)
     {
         out.push(m);
-        nested_paths.extend(jars);
+        jars.into_iter()
+            .for_each(|p| carries(p, &[MetaFormat::Quilt]));
     }
     // A manifest cuts its lines at 72 bytes and goes on in the next one, after a space.
     let manifest = read_text(zip, "META-INF/MANIFEST.MF", depth, budget)
@@ -566,7 +581,7 @@ fn mods_in<R: Read + Seek>(
     {
         for j in v["jars"].as_array().into_iter().flatten() {
             if let Some(p) = j["path"].as_str() {
-                nested_paths.push(p.to_owned());
+                carries(p.to_owned(), &JARJAR);
             }
         }
     }
@@ -575,7 +590,7 @@ fn mods_in<R: Read + Seek>(
         .any(|s| zip.index_for_name(s).is_some());
     // Where Connector 1.x says that its mod is; since 2.0 it uses the list of jarjar.
     if locates && let Some(p) = attribute(&manifest, "Embedded-Dependencies-Mod") {
-        nested_paths.push(p.to_owned());
+        carries(p.to_owned(), &JARJAR);
     }
     // Forge ignores a jar without mods unless it says what it is or it is a service that finds
     // them; a nested one is a library.
@@ -583,9 +598,7 @@ fn mods_in<R: Read + Seek>(
         !out.is_empty() || depth > 0 || locates || attribute(&manifest, "FMLModType").is_some();
     if depth < MAX_NESTING && loads {
         let mut nested = Vec::new();
-        nested_paths.sort();
-        nested_paths.dedup();
-        for p in nested_paths {
+        for (p, formats) in nested_paths {
             if budget.jars == 0 {
                 break;
             }
@@ -611,14 +624,45 @@ fn mods_in<R: Read + Seek>(
             let Ok(mut inner) = zip::ZipArchive::new(Cursor::new(lectura.bytes)) else {
                 continue;
             };
-            nested.extend(mods_in(&mut inner, &p, depth + 1, budget));
+            nested.push((formats, mods_in(&mut inner, &p, depth + 1, budget)));
         }
-        // Nested content is covered by the jar's main mod.
-        match out.first_mut() {
-            Some(main) => main.provides.extend(nested.into_iter().flat_map(covered)),
-            None => {
-                out = library_mods(file, &manifest, nested, budget);
-                budget.library |= depth == 0 && !out.is_empty();
+        if out.is_empty() {
+            let nested = nested.into_iter().flat_map(|(_, mods)| mods).collect();
+            out = library_mods(file, &manifest, nested, budget);
+            budget.library |= depth == 0 && !out.is_empty();
+            return out;
+        }
+        // One with the metadata of Fabric that in Forge is a service which finds its own mods.
+        let forge = |m: &ModMeta| matches!(m.format, MetaFormat::Forge | MetaFormat::NeoForge);
+        if locates && !out.iter().any(forge) {
+            let mut found = Vec::new();
+            for (_, mods) in &mut nested {
+                let (own, rest) = std::mem::take(mods).into_iter().partition(forge);
+                *mods = rest;
+                found.extend::<Vec<_>>(own);
+            }
+            out.extend(library_mods(file, &manifest, found, budget));
+        }
+        // Nested content is covered by the main mod of the format that carries it.
+        for (formats, mods) in nested {
+            let provides: Vec<_> = mods.into_iter().flat_map(covered).collect();
+            let mut owners: Vec<usize> = formats
+                .iter()
+                .filter_map(|f| out.iter().position(|m| m.format == *f))
+                .collect();
+            owners.sort_unstable();
+            owners.dedup();
+            if owners.is_empty() {
+                owners.push(0);
+            }
+            // Each copy counts for what a jar can take up.
+            let last = owners.pop();
+            for i in owners {
+                let copy = cobrar_provides(provides.iter().cloned(), budget);
+                out[i].provides.extend(copy);
+            }
+            if let Some(i) = last {
+                out[i].provides.extend(provides);
             }
         }
     }
@@ -777,6 +821,41 @@ fn parse_fabric(text: &str, budget: &mut Budget) -> Option<(ModMeta, Vec<String>
         .filter_map(|j| j["file"].as_str().map(str::to_owned))
         .collect();
     Some((m, jars))
+}
+
+/// Changes in `jars` what `config/fabric_loader_dependencies.json` changes in Fabric: a pack uses
+/// it so that a mod does not ask for another one, or goes with one that it rejects.
+pub(crate) fn override_dependencies(jars: &mut [JarMeta], game_dir: &Path) {
+    let path = game_dir.join("config/fabric_loader_dependencies.json");
+    let mut text = String::new();
+    let read =
+        std::fs::File::open(path).and_then(|f| f.take(MAX_ENTRY_BYTES).read_to_string(&mut text));
+    let Some(v) = (read.ok()).and_then(|_| lenient_json(text.trim_start_matches('\u{feff}')))
+    else {
+        return;
+    };
+    let budget = &mut Budget::new();
+    let mods = jars.iter_mut().flat_map(|j| match j {
+        JarMeta::Mods { mods, .. } => mods.as_mut_slice(),
+        JarMeta::Corrupt { .. } => &mut [],
+    });
+    for m in mods.filter(|m| m.format == MetaFormat::Fabric) {
+        let changes = &v["overrides"][m.id.as_str()];
+        for (kind, rules) in [
+            ("depends", &mut m.depends),
+            ("breaks", &mut m.breaks),
+            ("conflicts", &mut m.conflicts),
+        ] {
+            // Without a sign it replaces them all and the other two do not count. What `+` adds
+            // goes with what the mod already asks for.
+            if changes[kind].is_object() {
+                *rules = fabric_rules(&changes[kind], budget);
+                continue;
+            }
+            rules.retain(|r| changes[format!("-{kind}")].get(&r.id).is_none());
+            rules.extend(fabric_rules(&changes[format!("+{kind}")], budget));
+        }
+    }
 }
 
 /// An entry of Quilt's `depends`/`breaks`: a bare id or an object.
@@ -1584,14 +1663,19 @@ impl<'a> Now<'a> {
     /// Is `dependency` there, in a version that the mod `by` accepts? If `by` is not known, it is
     /// enough that it is there.
     pub(crate) fn solves(&self, by: Option<&str>, dependency: &str) -> bool {
-        let asks = by
+        // There can be two: what the pack adds goes with what the mod asks for.
+        let asks: Vec<&Rule> = by
             .and_then(|by| self.counted.loaded.iter().find(|m| m.id == by))
-            .and_then(|m| m.depends.iter().find(|r| r.id == dependency));
+            .map(|m| m.depends.iter().filter(|r| r.id == dependency).collect())
+            .unwrap_or_default();
         if let Some(have) = platform_version(dependency, &self.target) {
-            return matches!((asks, have), (Some(r), Some(v)) if platform_matches(r, v, &self.target) == Some(true));
+            return !asks.is_empty()
+                && have.is_some_and(|v| {
+                    (asks.iter()).all(|r| platform_matches(r, v, &self.target) == Some(true))
+                });
         }
         self.counted.present.get(dependency).is_some_and(|there| {
-            asks.is_none_or(|r| there.iter().any(|(v, _)| r.matches(v) != Some(false)))
+            (there.iter()).any(|(v, _)| asks.iter().all(|r| r.matches(v) != Some(false)))
         })
     }
 }

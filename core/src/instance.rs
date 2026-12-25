@@ -5,7 +5,11 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::fsutil::{blocking, mtime_secs, now_secs, read_json, write_json, write_json_std};
+use crate::fsutil::{
+    blocking, mtime_secs, now_secs, read_json, sync_dir, sync_tree, write_atomic_std, write_json,
+    write_json_std,
+};
+use crate::import::common::copy_folder;
 use crate::launcher::Core;
 use crate::paths::single_segment;
 use crate::{Error, Result};
@@ -16,7 +20,7 @@ const TRASH_SEPARATOR: &str = "__";
 /// Folder, inside the instance in the trash, with its backups.
 const TRASH_BACKUPS: &str = ".backups";
 /// Prefix of the folders of `instances/` (and `backups/`) where an import or a modpack is prepared,
-/// and of `hosting/` for a new server.
+/// of `hosting/` for a new server, and of what goes to the trash or comes back from another disk.
 const IMPORT_STAGING: &str = ".importando-";
 /// After this, that folder belongs to an import or a modpack that was interrupted.
 const IMPORT_STAGING_MAX_SECS: i64 = 24 * 3600;
@@ -671,13 +675,11 @@ impl Core {
 
     /// `import_staging_dir` in `parent`, a folder that `purge_stale_imports` sweeps.
     pub(crate) async fn staging_dir_in(&self, parent: &Path) -> Result<Staging> {
-        static SIGUIENTE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         tokio::fs::create_dir_all(parent)
             .await
             .map_err(|e| Error::io(parent, e))?;
         loop {
-            let n = SIGUIENTE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let nombre = format!("{IMPORT_STAGING}{}-{}-{n}", now_secs(), std::process::id());
+            let nombre = staging_name();
             let dir = parent.join(&nombre);
             match tokio::fs::create_dir(&dir).await {
                 Ok(()) => return Staging::new(dir, self.paths().backups_dir().join(nombre)),
@@ -761,18 +763,19 @@ impl Core {
         }
     }
 
-    /// Deletes the folders of interrupted imports, modpacks and new servers (`staging_dir_in`)
-    /// older than a day at `ahora`: by the name they belong to one of them and by the lock none is
-    /// still running, neither here nor in another process.
+    /// Deletes the folders of interrupted imports, modpacks, new servers and moves to or from the
+    /// trash (`staging_dir_in`, `retire`) older than a day at `ahora`: by the name they belong to
+    /// one of them and by the lock none is still running, neither here nor in another process.
     pub(crate) async fn purge_stale_imports(&self, ahora: i64) {
         let (instances, backups) = (self.paths().instances_dir(), self.paths().backups_dir());
-        let hosting = self.paths().hosting_dir();
+        let (hosting, trash) = (self.paths().hosting_dir(), self.paths().trash_dir());
         let _ = blocking(move || {
             let entradas = |dir| std::fs::read_dir(dir).into_iter().flatten().flatten();
             // The lock is in `instances/`: backups are left over once that folder is gone.
             for e in entradas(&instances)
                 .chain(entradas(&backups))
                 .chain(entradas(&hosting))
+                .chain(entradas(&trash))
             {
                 let nombre = e.file_name().to_string_lossy().into_owned();
                 let creada = nombre
@@ -830,10 +833,12 @@ impl Core {
     /// to the original), nor symbolic links; play time starts from zero. The default name is
     /// "<nombre> (copia)" and the id comes from it as on create (`-2`, `-3`… if taken): it never
     /// writes over another instance. With the game open it fails with `instance_running` (the
-    /// worlds would be copied half saved). In Bedrock only the record is copied: the packs and
-    /// worlds live in the engine's folder, which both share.
+    /// worlds would be copied half saved); a backup or a restore under way is waited for. In
+    /// Bedrock only the record is copied: the packs and worlds live in the engine's folder, which
+    /// both share.
     pub async fn duplicate_instance(&self, id: &str, name: Option<&str>) -> Result<Instance> {
-        let original = self.get_instance(id).await?;
+        // Until the copy is made: in the middle of a restore it would mix two states.
+        let (original, _turn) = self.copy_turn(id).await?;
         let last_game = self.last_game_opened(&original.id).await;
         self.ensure_instance_stopped(&original.id).await?;
         let name = match name.map(str::trim) {
@@ -914,7 +919,7 @@ impl Core {
 
     /// Which game was the last one to open, by its record (`None`: there is none or it cannot be
     /// read).
-    async fn last_game_opened(&self, id: &str) -> Option<(i64, Option<u32>)> {
+    pub(crate) async fn last_game_opened(&self, id: &str) -> Option<(i64, Option<u32>)> {
         let record = self.last_launch(id).await.ok()??;
         Some((record.started_at, record.pid))
     }
@@ -1009,11 +1014,12 @@ impl Core {
     }
 
     /// Sends the instance to the trash.
-    /// Its backups go with it (`trash/<trash_id>/.backups`).
+    /// Its backups go with it (`trash/<trash_id>/.backups`). If something is on another disk than
+    /// the trash, it is copied there and then deleted.
     pub async fn delete_instance(&self, id: &str) -> Result<TrashedInstance> {
         // A save halfway would create the folder again after the move, with only `instance.json`.
-        let _guard = self.inner.instances_lock.lock().await;
-        let _turn = self.save_turn("instances").await;
+        let guard = self.inner.instances_lock.lock().await;
+        let turn = self.save_turn("instances").await;
         let instance = self.get_instance(id).await?;
         // From here on, the real folder id: `id` may come with other case (Windows, macOS) and
         // would not match the one of the watched game.
@@ -1070,19 +1076,89 @@ impl Core {
         let con_backups = tokio::fs::try_exists(&backups)
             .await
             .map_err(|e| Error::io(&backups, e))?;
-        tokio::fs::rename(&from, &to)
+        let mut moved = tokio::fs::rename(&from, &to)
             .await
-            .map_err(|e| Error::io(&from, e))?;
-        if con_backups && let Err(e) = tokio::fs::rename(&backups, to.join(TRASH_BACKUPS)).await {
+            .map_err(|e| Error::io(&from, e));
+        if moved.is_ok()
+            && con_backups
+            && let Err(e) = tokio::fs::rename(&backups, to.join(TRASH_BACKUPS)).await
+        {
             // Without the backups the instance does not stay in the trash: it would go split.
             let _ = tokio::fs::rename(&to, &from).await;
-            return Err(Error::io(&backups, e));
+            moved = Err(Error::io(&backups, e));
+        }
+        match moved {
+            Err(Error::Io { source, .. })
+                if source.kind() == std::io::ErrorKind::CrossesDevices =>
+            {
+                // Copying can take minutes: the other changes to instances do not wait for it.
+                drop((turn, guard));
+                self.trash_by_copy(id, con_backups.then_some(backups), to)
+                    .await?;
+            }
+            r => r?,
         }
         Ok(TrashedInstance {
             trash_id,
             instance,
             deleted_at: now,
         })
+    }
+
+    /// The rest of `delete_instance` when the instance or its `backups` cannot be moved to the
+    /// trash because they are on another disk. Until the copy of both is whole in the trash as
+    /// `to`, the originals are not touched.
+    async fn trash_by_copy(&self, id: &str, backups: Option<PathBuf>, to: PathBuf) -> Result<()> {
+        let from = self.instance_dir(id)?;
+        // No backup is made or restored meanwhile: the copy would not have it.
+        let _backup = self.copy_turn(id).await?;
+        let last_game = self.last_game_opened(id).await;
+        self.ensure_instance_stopped(id).await?;
+        let trash = self.paths().trash_dir();
+        let staged = self.staging_dir_in(&trash).await?;
+        let copy = staged.join("instance");
+        let trashed = async {
+            let (de, a, b) = (from.clone(), copy.clone(), backups.clone());
+            blocking(move || {
+                copy_folder(&de, &a, None)?;
+                if let Some(b) = b {
+                    copy_folder(&b, &a.join(TRASH_BACKUPS), None)?;
+                }
+                sync_tree(&a)
+            })
+            .await?;
+            #[cfg(test)]
+            crate::sessions::tests::pausa(&from).await;
+            let _guard = self.inner.instances_lock.lock().await;
+            let _turn = self.save_turn("instances").await;
+            // It may be gone by now, and a game that opened meanwhile, even if it already ended,
+            // may have been saving the worlds.
+            self.get_instance(id).await?;
+            if self.last_game_opened(id).await != last_game {
+                return Err(Error::InstanceRunning(id.to_owned()));
+            }
+            self.ensure_instance_stopped(id).await?;
+            blocking(move || {
+                // What was saved in it during the copy.
+                let json = from.join("instance.json");
+                let saved = std::fs::read(&json).map_err(|e| Error::io(&json, e))?;
+                write_atomic_std(&copy.join("instance.json"), &saved)?;
+                rename_waiting(&copy, &to).map_err(|e| Error::io(&copy, e))?;
+                sync_dir(&trash);
+                retire(&from).inspect_err(|_| {
+                    let _ = std::fs::rename(&to, &copy);
+                })?;
+                // They are already in the trash: what is left of them is only a copy.
+                if let Some(Err(e)) = backups.as_deref().map(retire) {
+                    tracing::warn!(error = %e, "could not delete the backups that are in the trash");
+                }
+                Ok(())
+            })
+            .await
+        }
+        .await;
+        staged.discard().await;
+        trashed
     }
 
     pub async fn list_trash(&self) -> Result<Vec<TrashedInstance>> {
@@ -1127,14 +1203,14 @@ impl Core {
     /// Recovers an instance from the trash (with another id if the original is taken, also if
     /// it is only taken by another that differs in case: `Survival` in the trash and `survival`
     /// in `instances/` gives `Survival-2`). It does not fail because of that, so as not to leave
-    /// it trapped.
+    /// it trapped. If the trash is on another disk, it is copied and then deleted from the trash.
     pub async fn restore_instance(&self, trash_id: &str) -> Result<Instance> {
         // Two recoveries at once are queued and the second no longer finds the entry. The
         // reservations alone are not enough: on Windows `rename` can follow the open folder and not
         // its path, and both would end well with the same folder.
-        let _guard = self.inner.instances_lock.lock().await;
+        let guard = self.inner.instances_lock.lock().await;
         let from = self.paths().trash_dir().join(single_segment(trash_id)?);
-        let mut instance: Instance = read_json(&from.join("instance.json"))
+        let instance: Instance = read_json(&from.join("instance.json"))
             .await?
             .ok_or_else(|| Error::InstanceNotFound(trash_id.to_owned()))?;
         // An error while checking is returned, with everything in the trash: treating it as "no
@@ -1147,6 +1223,80 @@ impl Core {
         tokio::fs::create_dir_all(&instances)
             .await
             .map_err(|e| Error::io(&instances, e))?;
+        match self
+            .place_trashed(&from, None, con_backups, instance.clone())
+            .await
+        {
+            Err(Error::Io { source, .. })
+                if source.kind() == std::io::ErrorKind::CrossesDevices => {}
+            r => return r,
+        }
+        // Copying can take minutes: the other changes to instances do not wait for it.
+        drop(guard);
+        let staged = self.import_staging_dir().await?;
+        let restored = self
+            .restore_by_copy(&staged, trash_id, from, con_backups, instance)
+            .await;
+        staged.discard().await;
+        restored
+    }
+
+    /// The rest of `restore_instance` when `from` cannot be moved out of the trash because it is
+    /// on another disk. The trash is not touched until the instance is in its place.
+    async fn restore_by_copy(
+        &self,
+        staged: &Staging,
+        trash_id: &str,
+        from: PathBuf,
+        con_backups: bool,
+        instance: Instance,
+    ) -> Result<Instance> {
+        let copy = staged.join("instance");
+        let (de, a, b) = (from.clone(), copy.clone(), staged.backups.clone());
+        blocking(move || {
+            copy_folder(&de, &a, Some(TRASH_BACKUPS))?;
+            sync_tree(&a)?;
+            if con_backups {
+                if let Some(dir) = b.parent() {
+                    std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
+                }
+                copy_folder(&de.join(TRASH_BACKUPS), &b, None)?;
+                sync_tree(&b)?;
+            }
+            Ok(())
+        })
+        .await?;
+        let _guard = self.inner.instances_lock.lock().await;
+        let _turn = self.save_turn("instances").await;
+        // Meanwhile it may have been recovered or deleted for good.
+        if !from.join("instance.json").exists() {
+            return Err(Error::InstanceNotFound(trash_id.to_owned()));
+        }
+        let restored = self
+            .place_trashed(&copy, Some(&staged.backups), con_backups, instance)
+            .await?;
+        let (instances, backups) = (self.paths().instances_dir(), self.paths().backups_dir());
+        blocking(move || {
+            sync_dir(&instances);
+            sync_dir(&backups);
+            if let Err(e) = retire(&from) {
+                tracing::warn!(error = %e, "the recovered instance is still in the trash");
+            }
+            Ok(())
+        })
+        .await?;
+        Ok(restored)
+    }
+
+    /// Moves the instance in `from` to `instances/`, with the backups in `backups` (`None`: those
+    /// it has inside). The caller has `instances_lock`.
+    async fn place_trashed(
+        &self,
+        from: &Path,
+        backups: Option<&Path>,
+        con_backups: bool,
+        mut instance: Instance,
+    ) -> Result<Instance> {
         // The destination is a free id reserved with an exclusive `create_dir`, as on create or
         // import: never someone else's folder. If the trash brings backups, `backups/<id>` also
         // takes up the id (leftovers that must not be overwritten). If it does not bring them,
@@ -1156,7 +1306,8 @@ impl Core {
         let mut n = 1;
         loop {
             instance.id = self.free_id_con(&base, n, con_backups).await?;
-            let (de, a) = (from.clone(), self.instance_dir(&instance.id)?);
+            let (de, a) = (from.to_path_buf(), self.instance_dir(&instance.id)?);
+            let trae = backups.map_or_else(|| a.join(TRASH_BACKUPS), Path::to_path_buf);
             let backups = self.paths().backups_dir().join(&instance.id);
             let recuperada = instance.clone();
             // Reserving, moving, putting the new id in `instance.json` and extracting the backups
@@ -1168,7 +1319,7 @@ impl Core {
                 }
                 // The trash `instance.json` as is, to return it byte by byte.
                 let antes = std::fs::read(a.join("instance.json")).ok();
-                match colocar_recuperada(&a, &recuperada, &backups) {
+                match colocar_recuperada(&a, &recuperada, &trae, &backups) {
                     Ok(()) => Ok(Ok(())),
                     Err(e) => {
                         // All or nothing: if any step fails, the instance goes back to the trash as
@@ -1193,7 +1344,7 @@ impl Core {
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                     n = siguiente_n(&base, &instance.id);
                 }
-                Err(e) => return Err(Error::io(&from, e)),
+                Err(e) => return Err(Error::io(from, e)),
             }
         }
     }
@@ -1356,6 +1507,25 @@ fn rename_waiting(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::rename(from, to)
 }
 
+/// Name for a folder that is being filled or deleted: nothing lists it, and if that is cut
+/// `purge_stale_imports` deletes it a day later.
+fn staging_name() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{IMPORT_STAGING}{}-{}-{n}", now_secs(), std::process::id())
+}
+
+/// Deletes the folder `dir`, which is already whole on another disk: it disappears at once, so if
+/// it is cut nothing is left that looks like an instance or its backups.
+fn retire(dir: &Path) -> Result<()> {
+    let hidden = dir.with_file_name(staging_name());
+    rename_waiting(dir, &hidden).map_err(|e| Error::io(dir, e))?;
+    if let Err(e) = std::fs::remove_dir_all(&hidden) {
+        tracing::warn!(error = %Error::io(&hidden, e), "leftovers of a move to another disk");
+    }
+    Ok(())
+}
+
 /// Creates the instance in `dir` if it was free (`false` if it belongs to someone else). If
 /// it fails halfway it removes what it created, which is still empty: without
 /// `instance.json` the folder is not listed and would take up the id.
@@ -1376,11 +1546,16 @@ fn crear_en(dir: &Path, instance: &Instance) -> Result<bool> {
     r.map(|()| true)
 }
 
-/// Leaves the instance just recovered to `dir` with its id in `instance.json` and its backups in
-/// `backups`. The id first: it is what the following actions use.
-fn colocar_recuperada(dir: &Path, instance: &Instance, backups: &Path) -> Result<()> {
+/// Leaves the instance just recovered to `dir` with its id in `instance.json` and its backups, now
+/// in `brought`, in `backups`. The id first: it is what the following actions use.
+fn colocar_recuperada(
+    dir: &Path,
+    instance: &Instance,
+    brought: &Path,
+    backups: &Path,
+) -> Result<()> {
     write_json_std(&dir.join("instance.json"), instance)?;
-    colocar_backups(&dir.join(TRASH_BACKUPS), backups)
+    colocar_backups(brought, backups)
 }
 
 /// Moves the backups `de` that an instance brings (from the trash or the import), if any, to
@@ -1407,6 +1582,9 @@ mod ida_y_vuelta;
 
 #[cfg(test)]
 mod mayusculas;
+
+#[cfg(test)]
+mod other_disk;
 
 #[cfg(test)]
 mod tests {
@@ -4017,6 +4195,41 @@ mod tests {
             let left = std::fs::read_dir(core.paths().instances_dir()).unwrap();
             assert_eq!(left.count(), 1);
         }
+    }
+
+    /// While a backup of the instance is being restored, duplicating it waits: the copy has the
+    /// files and the version of after, not half of each.
+    #[tokio::test]
+    async fn duplicating_waits_for_a_restore_in_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = nueva(&core, "Survival").await.id;
+        let mods = core.instance_game_dir(&id).unwrap().join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::write(mods.join("m.jar"), "before").unwrap();
+        // The turn that a restore keeps from its start to its end.
+        let restoring = crate::file_lock::take_turn(dir.path(), &format!("backup-{id}"), None)
+            .await
+            .unwrap();
+        let copying = tokio::spawn({
+            let (core, id) = (core.clone(), id.clone());
+            async move { core.duplicate_instance(&id, None).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        std::fs::write(mods.join("m.jar"), "after").unwrap();
+        core.update_instance(&id, |i| i.game.mc = "1.20.1".into())
+            .await
+            .unwrap();
+        drop(restoring);
+        let copy = copying.await.unwrap().unwrap();
+        let copied = core.instance_game_dir(&copy.id).unwrap().join("mods/m.jar");
+        assert_eq!(
+            (
+                copy.game.mc.as_str(),
+                std::fs::read_to_string(copied).unwrap().as_str()
+            ),
+            ("1.20.1", "after")
+        );
     }
 
     /// Two processes that change different fields of the same instance at once (the app and a

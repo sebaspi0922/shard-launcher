@@ -18,7 +18,7 @@ const SESSION_LOCK: &str = "session.lock";
 impl Core {
     /// Copies the instance's world `folder` (in `saves/`) to the server as its world.
     /// The game and the server have to be closed, and the server must not have a world
-    /// yet: nothing is replaced.
+    /// yet: nothing is replaced. A backup or a restore under way is waited for.
     pub async fn copy_world_to_server(&self, id: &str, folder: &str) -> Result<HostedServer> {
         let server = self.hosted_server(id).await?;
         let Some(instance) = server.instance_id.clone() else {
@@ -27,7 +27,11 @@ impl Core {
                 server.id
             )));
         };
+        // Until the copy is made: in the middle of a restore it would mix two states.
+        let (instance, _turn) = self.copy_turn(&instance).await?;
+        let instance = instance.id;
         let from = self.world_dir(&instance, folder).await?;
+        let last_game = self.last_game_opened(&instance).await;
         self.ensure_instance_stopped(&instance).await?;
         if self.hosted_server_status(&server.id).await?.state != HostState::Stopped {
             return Err(Error::ServerRunning(server.id));
@@ -42,19 +46,41 @@ impl Core {
             )));
         }
         let staging = work.join(COPY_STAGING);
-        blocking(move || copy_world(&from, &staging, &to)).await?;
+        let copy = staging.clone();
+        blocking(move || copy_world(&from, &copy)).await?;
+        #[cfg(test)]
+        crate::sessions::tests::pausa(&work).await;
+        // Copying takes a while: a game that opened meanwhile, even if it already ended, may have
+        // been saving the world.
+        let placed = async {
+            if self.last_game_opened(&instance).await != last_game {
+                return Err(Error::InstanceRunning(instance));
+            }
+            self.ensure_instance_stopped(&instance).await?;
+            tokio::fs::rename(&staging, &to)
+                .await
+                .map_err(|e| Error::io(&to, e))
+        }
+        .await;
+        if placed.is_err() {
+            let _ = tokio::fs::remove_dir_all(&staging).await;
+        }
+        placed?;
         Ok(server)
     }
 }
 
 /// `level-name` in the server's `server.properties`, or `world`.
-async fn level_name(work: &Path) -> Result<String> {
+pub(super) async fn level_name(work: &Path) -> Result<String> {
     let path = work.join("server.properties");
-    let text = match tokio::fs::read_to_string(&path).await {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+    let bytes = match tokio::fs::read(&path).await {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(e) => return Err(Error::io(&path, e)),
     };
+    // Like the server: UTF-8 and, if it is not, Latin-1.
+    let text = String::from_utf8(bytes)
+        .unwrap_or_else(|e| e.into_bytes().into_iter().map(char::from).collect());
     let level = text
         .lines()
         .filter(|l| !l.trim_start().starts_with(['#', '!']))
@@ -69,9 +95,9 @@ async fn level_name(work: &Path) -> Result<String> {
         .map_err(|_| Error::InvalidInput(format!("level-name {level:?} is not a folder name")))
 }
 
-/// Copies `from` to `staging` without links or the game's `session.lock`, then moves it
-/// to `to`. On an error nothing is left at `to`.
-fn copy_world(from: &Path, staging: &Path, to: &Path) -> Result<()> {
+/// Copies `from` to `staging` without links or the game's `session.lock`. On an error nothing
+/// is left there.
+fn copy_world(from: &Path, staging: &Path) -> Result<()> {
     use crate::import::common::{Progress, Tree, copy_tree};
     let _ = std::fs::remove_dir_all(staging);
     let mut tree = Tree::default();
@@ -95,7 +121,7 @@ fn copy_world(from: &Path, staging: &Path, to: &Path) -> Result<()> {
         &tree,
         &Progress::new(crate::events::EventBus::new(), tree.files),
     )
-    .and_then(|_| std::fs::rename(staging, to).map_err(|e| Error::io(to, e)));
+    .map(|_| ());
     if copied.is_err() {
         let _ = std::fs::remove_dir_all(staging);
     }

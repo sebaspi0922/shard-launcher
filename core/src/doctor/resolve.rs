@@ -12,8 +12,8 @@ use std::time::{Duration, SystemTime};
 use serde::Serialize;
 
 use super::metadata::{
-    JarMeta, ModMeta, Target, check, forge_ignores_toml, is_present, read_jar,
-    read_jar_for_old_forge,
+    JarMeta, ModMeta, Target, check, forge_ignores_toml, is_present, override_dependencies,
+    read_jar, read_jar_for_old_forge,
 };
 use super::{FixAction, ModFile, Severity, list_mods};
 use crate::backup::BackupEntry;
@@ -23,7 +23,7 @@ use crate::content::{
 };
 use crate::download::{DownloadTask, download_one};
 use crate::fsutil::blocking;
-use crate::instance::Instance;
+use crate::instance::{Instance, LoaderKind};
 use crate::{Error, Result};
 
 /// Candidates that are tried per mod.
@@ -172,8 +172,16 @@ pub(crate) async fn read_jars_for(
     mods: Vec<ModFile>,
 ) -> Result<Vec<JarMeta>> {
     let read = reader_for(inst);
+    let fabric = inst.game.loader == LoaderKind::Fabric;
     let dir = dir.to_path_buf();
-    blocking(move || Ok(read_jars_sync(&dir, &mods, read))).await
+    blocking(move || {
+        let mut jars = read_jars_sync(&dir, &mods, read);
+        if fabric && let Some(game_dir) = dir.parent() {
+            override_dependencies(&mut jars, game_dir);
+        }
+        Ok(jars)
+    })
+    .await
 }
 
 type ReadJar = fn(&Path, &str, bool) -> JarMeta;
@@ -284,7 +292,16 @@ impl Content {
         }
         let name = f.filename.clone();
         let read = reader_for(ctx.inst);
-        let meta = blocking(move || Ok(read(&dest, &name, true))).await?;
+        let fabric = ctx.inst.game.loader == LoaderKind::Fabric;
+        let game_dir = self.core.instance_game_dir(&ctx.inst.id)?;
+        let meta = blocking(move || {
+            let mut meta = read(&dest, &name, true);
+            if fabric {
+                override_dependencies(std::slice::from_mut(&mut meta), &game_dir);
+            }
+            Ok(meta)
+        })
+        .await?;
         Ok(Some(meta))
     }
 
@@ -428,7 +445,8 @@ impl Content {
                         continue;
                     }
                 }
-                return Ok(vec![PlannedChange::new(None, v)]);
+                let damaged = self.damaged_copy(ctx, jars, v).await?;
+                return Ok(vec![PlannedChange::new(damaged, v)]);
             }
         }
         Err(Error::InvalidInput(format!(
@@ -436,6 +454,35 @@ impl Content {
             ctx.inst.game.mc,
             ctx.inst.game.loader.as_str()
         )))
+    }
+
+    /// The file of that project that cannot be opened, if there is one: a good copy replaces it.
+    async fn damaged_copy(
+        &self,
+        ctx: &Ctx<'_>,
+        jars: &[JarMeta],
+        version: &ContentVersion,
+    ) -> Result<Option<String>> {
+        let installed = self.list(&ctx.inst.id).await?;
+        // One put in by hand is only known by its name.
+        let same = |file: &str| {
+            let file = file.strip_suffix(".disabled").unwrap_or(file);
+            version.primary_file().is_some_and(|f| f.filename == file)
+                || installed.iter().any(|c| {
+                    c.kind == ContentKind::Mod
+                        && c.file == file
+                        && c.project_id.as_deref() == Some(version.project_id.as_str())
+                })
+        };
+        let damaged = |active: bool| {
+            jars.iter().find_map(|j| match j {
+                JarMeta::Corrupt { file, enabled, .. } if *enabled == active && same(file) => {
+                    Some(file.clone())
+                }
+                _ => None,
+            })
+        };
+        Ok(damaged(true).or_else(|| damaged(false)))
     }
 
     async fn resolve_update(
@@ -588,20 +635,20 @@ impl Content {
         if backup.is_none() && !changes.is_empty() {
             *backup = Some(self.backup_before(&inst.id, "antes del doctor").await?);
         }
-        let mod_id = match fix {
-            FixAction::InstallDependency { mod_id } | FixAction::UpdateMod { mod_id, .. } => mod_id,
-            _ => "",
-        };
-        self.apply_changes(&inst.id, mod_id, &changes).await
+        self.apply_changes(&inst.id, fix, &changes).await
     }
 
     async fn apply_changes(
         &self,
         instance: &str,
-        mod_id: &str,
+        fix: &FixAction,
         changes: &[PlannedChange],
     ) -> Result<String> {
         let inst = self.core.find_instance(instance).await?;
+        let mod_id = match fix {
+            FixAction::InstallDependency { mod_id } | FixAction::UpdateMod { mod_id, .. } => mod_id,
+            _ => "",
+        };
         let mut done = Vec::new();
         for c in changes {
             let version = self.modrinth.version(&c.version_id).await?;
@@ -624,6 +671,9 @@ impl Content {
                         },
                     )
                     .await?;
+                    if let FixAction::InstallDependency { mod_id } = fix {
+                        self.activate_installed(&inst.id, mod_id, c, false).await?;
+                    }
                 }
                 None => {
                     let outcome = self
@@ -677,7 +727,16 @@ impl Content {
             // installs and the second is skipped, but it is already covered. It is always checked,
             // also after installing a new file: another active copy (e.g. loose and for another
             // Minecraft version) can take its place.
-            if self.dependency_is_active(instance, mod_id).await? {
+            // An old Forge has the ids in the classes, which are not read: there it is enough that
+            // the version that was chosen is the one enabled.
+            let inst = self.core.find_instance(instance).await?;
+            let chosen = Some(change.version_id.as_str());
+            if forge_ignores_toml(&target(&inst))
+                && copies
+                    .iter()
+                    .any(|f| f.enabled && f.version_id.as_deref() == chosen)
+                || self.dependency_is_active(instance, mod_id).await?
+            {
                 return Ok(());
             }
             return Err(Error::InvalidInput(if omitido {

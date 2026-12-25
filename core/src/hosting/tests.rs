@@ -345,6 +345,16 @@ async fn the_console_log_has_a_size_limit() {
     assert_eq!(last_previous + 1, first_current);
 }
 
+/// The server writes `server.properties` in UTF-8 or, the older ones, in Latin-1.
+#[tokio::test]
+async fn the_name_of_the_world_is_read_in_utf_8_and_in_latin_1() {
+    let dir = tempfile::tempdir().unwrap();
+    for text in ["level-name=Niños\n".as_bytes(), b"level-name=Ni\xf1os\n"] {
+        std::fs::write(dir.path().join("server.properties"), text).unwrap();
+        assert_eq!(super::world::level_name(dir.path()).await.unwrap(), "Niños");
+    }
+}
+
 #[tokio::test]
 async fn a_world_of_the_instance_is_copied_once_and_without_its_lock() {
     let dir = tempfile::tempdir().unwrap();
@@ -401,6 +411,76 @@ async fn a_world_of_the_instance_is_copied_once_and_without_its_lock() {
         .await
         .unwrap_err();
     assert_eq!(e.kind(), "invalid_input", "{e}");
+}
+
+/// If the game opens while its world is being copied, the server does not get it: it could be half
+/// saved. Not even if the game has already ended.
+#[tokio::test]
+async fn a_world_is_not_copied_if_the_game_opens_meanwhile() {
+    for still_open in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = instance(&core, "Mi mundo").await;
+        let world = core.instance_game_dir(&id).unwrap().join("saves/Casa");
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(world.join("level.dat"), b"nivel").unwrap();
+        let mut new = nuevo("Con amigos", ServerKind::Vanilla);
+        new.instance_id = Some(id.clone());
+        let server = core.create_hosted_server(new).await.unwrap().id;
+        let work = core.hosted_server_dir(&server).unwrap().join(WORK_DIR);
+        let (copied, go_on) = crate::sessions::tests::pause_at(&work);
+        let copying = tokio::spawn({
+            let core = core.clone();
+            async move { core.copy_world_to_server(&server, "Casa").await }
+        });
+        copied.await.unwrap();
+        let record = crate::sessions::LaunchRecord {
+            started_at: crate::fsutil::now_secs(),
+            pid: None,
+            running: still_open,
+            ended_at: None,
+            stop_requested: false,
+            ending: None,
+        };
+        core.write_launch_record(&id, &record).await.unwrap();
+        go_on.send(()).unwrap();
+        let copy = copying.await.unwrap();
+        assert!(
+            matches!(copy, Err(crate::Error::InstanceRunning(_))),
+            "still_open={still_open}: {copy:?}"
+        );
+        // Neither the world nor half of it.
+        assert_eq!(std::fs::read_dir(&work).unwrap().count(), 0);
+    }
+}
+
+/// A world is not copied in the middle of a restore of its instance.
+#[tokio::test]
+async fn copying_a_world_waits_for_a_restore_in_progress() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let id = instance(&core, "Mi mundo").await;
+    let world = core.instance_game_dir(&id).unwrap().join("saves/Casa");
+    std::fs::create_dir_all(&world).unwrap();
+    std::fs::write(world.join("level.dat"), b"before").unwrap();
+    let mut new = nuevo("Con amigos", ServerKind::Vanilla);
+    new.instance_id = Some(id.clone());
+    let server = core.create_hosted_server(new).await.unwrap().id;
+    let work = core.hosted_server_dir(&server).unwrap().join(WORK_DIR);
+    // The turn that a restore keeps from its start to its end.
+    let restoring = crate::file_lock::take_turn(dir.path(), &format!("backup-{id}"), None)
+        .await
+        .unwrap();
+    let copying = tokio::spawn({
+        let core = core.clone();
+        async move { core.copy_world_to_server(&server, "Casa").await }
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    std::fs::write(world.join("level.dat"), b"after").unwrap();
+    drop(restoring);
+    copying.await.unwrap().unwrap();
+    let copied = std::fs::read(work.join("world/level.dat")).unwrap();
+    assert_eq!(copied, b"after");
 }
 
 #[test]

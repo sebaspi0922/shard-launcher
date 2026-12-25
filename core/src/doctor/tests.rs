@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 
 use super::*;
@@ -44,6 +45,41 @@ fn param<'a>(d: &'a Diagnosis, key: &str) -> &'a str {
 
 // --- Java y memoria --------------------------------------------------------------
 
+/// «Before 16» is a limit, not the Java to install.
+#[test]
+fn a_mod_that_does_not_go_with_a_newer_java() {
+    let mut input = log(
+        "[main/ERROR]: Incompatible mod set!\nA potential solution has been determined:\n\t - Replace 'OpenJDK 64-Bit Server VM' (java) 21 with any version between 8 (inclusive) and 16 (exclusive).\nUnmet dependency listing:\n\t - Mod 'Hydrogen' (hydrogen) 0.2 requires any version before 16 of 'OpenJDK 64-Bit Server VM' (java), but only the wrong version is present: 21!\n",
+    );
+    input.required_java = Some(8);
+    let d = analyze(&input);
+    let j = get(&d, "java_version_mismatch");
+    assert_eq!(j.fix, Some(FixAction::InstallJava { major: 8 }));
+    assert_eq!(param(j, "only_for"), "hydrogen");
+    // The limit itself is out.
+    input.log_tail = (input.log_tail).map(|l| l.replace("21!", "16!"));
+    let d = analyze(&input);
+    let j = get(&d, "java_version_mismatch");
+    assert_eq!(j.fix, Some(FixAction::InstallJava { major: 8 }));
+    // If the one of the game does not go with it either, no Java solves it: the mod is another.
+    input.mods = vec![m("hydrogen-0.2.jar")];
+    for java in [16, 17, 21] {
+        input.required_java = Some(java);
+        let d = analyze(&input);
+        assert_eq!(kinds(&d), ["dependency_version_mismatch"]);
+        assert_eq!(d[0].culprit.as_deref(), Some("hydrogen-0.2.jar"));
+    }
+    // The other way round, the number is what it needs.
+    input.log_tail = Some("- Mod 'Foo' (foo) 1.0 requires any version after 16 of 'OpenJDK 64-Bit Server VM' (java), but only the wrong version is present: 16!\n".into());
+    input.required_java = Some(17);
+    let d = analyze(&input);
+    assert!(
+        !get(&d, "java_version_mismatch")
+            .params
+            .contains_key("only_for")
+    );
+}
+
 #[test]
 fn java_demasiado_antigua() {
     let input = crash(
@@ -88,6 +124,113 @@ fn asm_no_entiende_la_java_no_propone_instalar() {
     );
 }
 
+/// Legacy Minecraft (1.12.2) and Rapid Optimization (1.7.10) with Java 21: all that the game says.
+#[test]
+fn old_forge_with_a_newer_java() {
+    for text in [
+        "Exception in thread \"main\" java.lang.ClassCastException: class jdk.internal.loader.ClassLoaders$AppClassLoader cannot be cast to class java.net.URLClassLoader (jdk.internal.loader.ClassLoaders$AppClassLoader and java.net.URLClassLoader are in module java.base of loader 'bootstrap')\n\tat net.minecraft.launchwrapper.Launch.<init>(Launch.java:34)\n\tat net.minecraft.launchwrapper.Launch.main(Launch.java:28)\n",
+        // Java 9 and 10 say it like this.
+        "Exception in thread \"main\" java.lang.ClassCastException: java.base/jdk.internal.loader.ClassLoaders$AppClassLoader cannot be cast to java.base/java.net.URLClassLoader\n\tat net.minecraft.launchwrapper.Launch.<init>(Launch.java:34)\n",
+    ] {
+        let mut input = log(text);
+        input.required_java = Some(8);
+        input.mc = Some("1.12.2".into());
+        let d = analyze(&input);
+        assert_eq!(kinds(&d), ["java_version_mismatch"]);
+        assert_eq!(d[0].severity, Severity::Critical);
+        assert_eq!(param(&d[0], "only_for"), "Minecraft 1.12.2");
+        assert!(d[0].evidence.is_some());
+        assert_eq!(d[0].fix, Some(FixAction::InstallJava { major: 8 }));
+    }
+}
+
+/// A relauncher opens old Forge with a newer Java, and there a mod can fail the same way without
+/// closing anything.
+#[test]
+fn the_cast_of_the_class_loader_only_counts_at_the_start() {
+    let mut input = log(
+        "[main/WARN] [somemod]: no classpath\njava.lang.ClassCastException: class jdk.internal.loader.ClassLoaders$AppClassLoader cannot be cast to class java.net.URLClassLoader (x)\n\tat com.example.somemod.Core.init(Core.java:40)\n\tat net.minecraft.launchwrapper.Launch.launch(Launch.java:135)\n\tat net.minecraft.launchwrapper.Launch.<init>(Launch.java:34)\n",
+    );
+    input.required_java = Some(8);
+    assert_eq!(analyze(&input), []);
+}
+
+/// The Pixelmon Modpack (1.16.5) with Java 21: Mixin cannot read the classes of that Java, and the
+/// mod whose turn it was is not to blame.
+#[test]
+fn a_java_that_mixin_cannot_read_blames_no_mod() {
+    let text = "\
+[03:23:03] [main/WARN] [mixin/]: Error loading class: java/lang/String (java.lang.IllegalArgumentException: Class file major version 65 is not supported by active ASM (version 9.0 supports class version 61), reading java.lang.String)
+[03:23:03] [main/FATAL] [mixin/]: Mixin apply failed notenoughcrashes.forge.mixins.json:client.MixinMain -> net.minecraft.client.main.Main: org.spongepowered.asm.mixin.transformer.throwables.InvalidMixinException Unexpecteded ClassMetadataNotFoundException whilst transforming the mixin class
+[03:23:03] [main/INFO] [STDERR/]: [java.lang.ThreadGroup:uncaughtException:-1]: org.spongepowered.asm.mixin.transformer.throwables.MixinTransformerError: An unexpected critical error was encountered
+[03:23:03] [main/INFO] [STDERR/]: [java.lang.Throwable:lockedPrintStackTrace:-1]: Caused by: org.spongepowered.asm.mixin.throwables.ClassMetadataNotFoundException: java.lang.String
+";
+    let mut input = log(text);
+    input.required_java = Some(8);
+    input.mods = vec![m("notenoughcrashes-4.1.4+1.16.5-forge.jar")];
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["java_version_mismatch"]);
+    assert_eq!(d[0].severity, Severity::Critical);
+    assert_eq!(d[0].fix, Some(FixAction::InstallJava { major: 8 }));
+
+    // Another mod fails after that one was put up with: what counts is the last error.
+    let after = "MixinTransformerError: An unexpected critical error was encountered\nCaused by: InvalidInjectionException: Critical injection failure: othermod.mixins.json:B\n";
+    let known = input.log_tail.replace(format!("{text}{after}"));
+    get(&analyze(&input), "mixin_crash_known");
+    input.log_tail = known;
+
+    // With the Java of the game, or if what cannot be read is not of Java, it is the mod's.
+    let other = text.replace("java/lang/String", "com/foo/Bar");
+    input.log_tail = Some(other.replace("java.lang.String", "com.foo.Bar"));
+    get(&analyze(&input), "mixin_crash_known");
+    input.log_tail = Some(text.into());
+    input.required_java = Some(21);
+    get(&analyze(&input), "mixin_crash_known");
+    input.required_java = Some(8);
+    input.log_tail = Some(text.replace(
+        "Exception: java.lang.String",
+        "Exception: net.minecraft.class_310",
+    ));
+    get(&analyze(&input), "mixin_crash_known");
+
+    // NeoForge 1.21.1 with Java 25, after the complaints of the mods that lost their classes.
+    let text = "\
+[04:14:27.111] [main/ERROR] [mixin/]: entity_texture_features-common.mixins.json:entity.misc.MixinPlayerEntity from mod entity_texture_features: Super class 'net.minecraft.world.entity.Entity' of entity.misc.MixinPlayerEntity was not found in the hierarchy of target class 'net/minecraft/world/entity/player/Player' org.spongepowered.asm.mixin.transformer.throwables.InvalidMixinException: Super class was not found
+[04:14:27.683] [main/WARN] [mixin/]: Error loading class: java/util/function/Consumer (java.lang.IllegalArgumentException: Unsupported class file major version 69)
+Exception in thread \"main\" java.lang.RuntimeException: org.spongepowered.asm.mixin.transformer.throwables.MixinTransformerError: An unexpected critical error was encountered
+Caused by: org.spongepowered.asm.mixin.transformer.throwables.MixinTransformerError: An unexpected critical error was encountered
+Caused by: org.spongepowered.asm.mixin.throwables.ClassMetadataNotFoundException: java.util.function.Consumer
+";
+    let mut input = log(text);
+    input.required_java = Some(21);
+    input.mods = vec![m("entity_texture_features_neoforge_1.21.1-6.2.9.jar")];
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["java_version_mismatch"]);
+    assert_eq!(d[0].severity, Severity::Critical);
+    assert_eq!(d[0].fix, Some(FixAction::InstallJava { major: 21 }));
+}
+
+/// NeoForge 1.21.4 with Java 25, which no longer brings that part.
+#[test]
+fn a_part_of_java_that_the_game_needs_and_is_gone() {
+    let mut input = log(
+        "Exception in thread \"main\" java.lang.module.FindException: Module jdk.crypto.ec not found, required by com.nimbusds.jose.jwt\n\tat java.base/java.lang.module.Resolver.findFail(Unknown Source)\n",
+    );
+    input.required_java = Some(21);
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["java_version_mismatch"]);
+    assert_eq!(d[0].fix, Some(FixAction::InstallJava { major: 21 }));
+
+    // With the Java that the game asks for, the problem is of who needs that part.
+    input.required_java = Some(25);
+    assert!(!kinds(&analyze(&input)).contains(&"java_version_mismatch"));
+    input.required_java = Some(21);
+
+    // One that Java left out long ago, or that is not of Java, is a problem of the mod.
+    input.log_tail = (input.log_tail).map(|l| l.replace("jdk.crypto.ec", "jdk.scripting.nashorn"));
+    assert!(!kinds(&analyze(&input)).contains(&"java_version_mismatch"));
+}
+
 #[test]
 fn sin_memoria_de_heap_sugiere_mas() {
     let mut input = crash(
@@ -102,6 +245,29 @@ fn sin_memoria_de_heap_sugiere_mas() {
     assert_eq!(param(o, "suggested"), "3072");
     assert_eq!(o.fix, Some(FixAction::SetMemory { mb: 3072 }));
     assert_eq!(o.confidence, 85);
+}
+
+/// C2ME brings parts for newer Javas, and Fabric lists them next to what is really missing.
+#[test]
+fn the_java_of_an_optional_part_is_not_the_problem() {
+    let text = "[main/ERROR]: Incompatible mods found!\nA potential solution has been determined, this may resolve your problem:\n\t - Install sodium, version 0.8.13+mc1.21.1.\nMore details:\n\t - Mod 'Iris' (iris) 1.8.14 requires any 0.8.x version of sodium, which is missing!\n\t - Mod 'Natives Math' (c2me-opts-natives-math) 0.4.0 requires version 25 or later of 'OpenJDK 64-Bit Server VM' (java), but only the wrong version is present: 21!\n";
+    let d = analyze(&log(text));
+    assert_eq!(kinds(&d), ["missing_dependency"]);
+    assert_eq!(d[0].culprit.as_deref(), Some("sodium"));
+
+    // If the solution has a Java, or there is nothing else, it is.
+    for java in [
+        "\t - Replace 'OpenJDK 64-Bit Server VM' (java) 21 with version 25 or later.\n",
+        "\t - Replace mod 'X' (x) 1.0 with any version that is compatible with:\n\t\t - java 21\n",
+    ] {
+        let d = analyze(&log(
+            &text.replace("More details", &format!("{java}More details"))
+        ));
+        assert!(kinds(&d).contains(&"java_version_mismatch"), "{d:?}");
+    }
+    let alone: Vec<&str> = text.lines().filter(|l| !l.contains("(iris)")).collect();
+    let d = analyze(&log(&alone.join("\n")));
+    assert_eq!(kinds(&d), ["java_version_mismatch"]);
 }
 
 #[test]
@@ -198,6 +364,92 @@ fn xmx_menor_que_xms() {
         Some(FixAction::RemoveJvmArg {
             arg: "-Xmx256M".into()
         })
+    );
+}
+
+/// Optimized FPS (1.7.10) without GTNHLib: the game stays on an error screen.
+#[test]
+fn old_forge_says_which_mod_is_missing() {
+    let d = analyze(&log(
+        "[02:58:58] [Client thread/ERROR] [FML]: The mod angelica (Angelica) requires mods [gtnhlib] to be available\n",
+    ));
+    let x = get(&d, "missing_dependency");
+    assert_eq!(x.culprit.as_deref(), Some("gtnhlib"));
+    assert_eq!(param(x, "required_by"), "angelica");
+    assert_eq!(
+        x.fix,
+        Some(FixAction::InstallDependency {
+            mod_id: "gtnhlib".into()
+        })
+    );
+
+    let d = analyze(&log(
+        "[Client thread/FATAL] [FML]: net.minecraftforge.fml.common.MissingModsException: Mod hordes (The Hordes) requires [atlaslib@[1.1.5,), baubles]\n",
+    ));
+    let x = get(&d, "missing_dependency");
+    assert_eq!(param(x, "dependencies"), "atlaslib, baubles");
+    assert_eq!(param(x, "expected"), "[1.1.5,)");
+}
+
+#[test]
+fn old_forge_names_in_the_message_are_read_whole() {
+    let missing = |list: &str| {
+        format!(
+            "net.minecraftforge.fml.common.MissingModsException: Mod a (A [x] (y)) requires [{list}]\n"
+        )
+    };
+    // An add-on named like the mod it is for is not that mod.
+    let mut input = log(&missing("jei@[4.7.4,)"));
+    input.mods = vec![m("jeiintegration_1.12.2-1.6.0.jar"), m("a-1.0.jar")];
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["missing_dependency"]);
+    assert_eq!(d[0].culprit.as_deref(), Some("jei"));
+
+    // It was put in after that game: neither missing nor in another version.
+    input.log_tail = Some(missing("baubles@[1.5.2,)"));
+    input.mods = vec![m("Baubles-forge-mc1.12-1.5.2.jar")];
+    input.mods_changed = true;
+    input.last_added = vec!["Baubles-forge-mc1.12-1.5.2.jar".into()];
+    let d = analyze(&input);
+    assert!(d.iter().all(|x| x.culprit.is_none()), "{d:?}");
+    // It was there, and what came was another one.
+    input.last_added = vec!["other.jar".into()];
+    get(&analyze(&input), "forge_dependency_version_mismatch");
+
+    let d = analyze(&log(&missing("jei@[4.0,4.2),[4.5,), baubles")));
+    assert_eq!(param(&d[0], "dependencies"), "jei, baubles");
+    let d = analyze(&log(
+        "The mod Some Mod (Some) requires mods [Not Enough Items] to be available\n",
+    ));
+    assert_eq!(param(&d[0], "dependencies"), "not enough items");
+    assert_eq!(param(&d[0], "required_by"), "some mod");
+}
+
+/// Parasites Reloaded (1.12.2) with the Atlas Lib of 1.20.1: Forge says the same as if it were
+/// missing, and it is there.
+#[test]
+fn old_forge_with_the_wrong_version_of_a_dependency() {
+    let mut input = log(
+        "[Client thread/FATAL] [FML]: net.minecraftforge.fml.common.MissingModsException: Mod hordes (The Hordes) requires [atlaslib@1.1.5]\n",
+    );
+    input.mods = vec![
+        m("Atlas Lib-1.20.1-1.1.12.jar"),
+        m("hordes-1.12.2-1.5.4.jar"),
+    ];
+    let d = analyze(&input);
+    let x = get(&d, "forge_dependency_version_mismatch");
+    assert_eq!(x.culprit.as_deref(), Some("atlaslib"));
+    assert!(matches!(&x.fix, Some(FixAction::UpdateMod { mod_id, .. }) if mod_id == "atlaslib"));
+    assert!(!kinds(&d).contains(&"missing_dependency"));
+
+    let d = analyze(&log(
+        "[Client thread/ERROR] [FML]: The mod a (A) requires mod versions [b@[2.0,)] to be available\n",
+    ));
+    assert_eq!(
+        get(&d, "forge_dependency_version_mismatch")
+            .culprit
+            .as_deref(),
+        Some("b")
     );
 }
 
@@ -338,6 +590,53 @@ fn forge_dependencia_opcional_en_otra_version() {
             mod_id: "beta".into(),
             file_name: Some("beta-1.18.2-9.7.2.jar".into())
         })
+    );
+}
+
+/// The jars of `input.mods`, read as the doctor does: name of the file, id and what it needs.
+fn with_jars(input: &mut DoctorInput, mods: &[(&str, &str, &[&str])]) {
+    let jars = mods.iter().map(|(file, id, depends)| {
+        let depends: BTreeMap<&str, &str> = depends.iter().map(|d| (*d, "*")).collect();
+        let meta = serde_json::json!({"id": id, "version": "1.0.0", "depends": depends});
+        let data = metadata::tests::jar(&[("fabric.mod.json", meta.to_string().as_bytes())]);
+        metadata::tests::read(file, data)
+    });
+    input.jars = Some(jars.collect());
+    input.mods = mods.iter().map(|(file, ..)| m(file)).collect();
+}
+
+/// Create Oneblock (1.20.1): the mod `sodium` is not the first file that starts like it.
+#[test]
+fn the_id_of_the_jar_counts_more_than_its_name() {
+    let mut input = crash(
+        "---- Minecraft Crash Report ----\nCaused by: org.spongepowered.asm.mixin.throwables.MixinApplyError: Mixin [sodium.mixins.json:features.shader.uniform.ShaderProgramMixin from mod sodium] from phase [DEFAULT] in config [sodium.mixins.json] FAILED during APPLY\n",
+    );
+    with_jars(
+        &mut input,
+        &[
+            (
+                "sodium-extra-0.5.9+mc1.20.1.jar",
+                "sodium-extra",
+                &["sodium"],
+            ),
+            ("sodium-fabric-0.5.13+mc1.20.1.jar", "sodium", &[]),
+        ],
+    );
+    let d = analyze(&input);
+    let x = get(&d, "mixin_crash_known");
+    assert_eq!(
+        x.culprit.as_deref(),
+        Some("sodium-fabric-0.5.13+mc1.20.1.jar")
+    );
+    assert!(!x.params.contains_key("alternatives"));
+
+    // Once it is disabled, the one that only starts like it does not take its place.
+    input.mods[1].enabled = false;
+    input.applied = vec![x.fix.clone().unwrap()];
+    assert_eq!(kinds(&analyze(&input)), ["fixed_since_last_game"]);
+    assert!(
+        d.iter()
+            .all(|x| x.culprit.as_deref() != Some("sodium-extra-0.5.9+mc1.20.1.jar"))
     );
 }
 
@@ -836,6 +1135,68 @@ fn archivo_zip_corrupto_sin_mod_en_la_lista() {
     assert_eq!(x.category, Category::CorruptedFile);
 }
 
+/// NeoForge does not say which file it is: the one that cannot be opened.
+#[test]
+fn a_damaged_file_that_the_log_does_not_name() {
+    let mut input = log(
+        "Failure details:\nAn unexpected IO error occurred trying to setup the game directory\nzip END header not found\n",
+    );
+    input.mods = vec![m("ok.jar"), m("[地图] xaeroworldmap-1.40.11.jar")];
+    let jar = |file: &str, enabled| JarMeta::Corrupt {
+        file: file.into(),
+        enabled,
+        error: "invalid Zip archive".into(),
+    };
+    input.jars = Some(vec![jar("[地图] xaeroworldmap-1.40.11.jar", true)]);
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["corrupted_archive"]);
+    assert_eq!(
+        d[0].fix,
+        Some(FixAction::DisableMod {
+            file_name: "[地图] xaeroworldmap-1.40.11.jar".into()
+        })
+    );
+    // One that is disabled does not stop the game.
+    input.jars = Some(vec![jar("old.jar.disabled", false)]);
+    assert_eq!(get(&analyze(&input), "corrupted_archive").fix, None);
+
+    // Once it is out of the way there is nothing left to fix.
+    let file = "[地图] xaeroworldmap-1.40.11.jar";
+    input.jars = Some(vec![jar(&format!("{file}.disabled"), false)]);
+    input.mods.remove(1);
+    input.mods_changed = true;
+    input.applied = vec![FixAction::DisableMod {
+        file_name: file.into(),
+    }];
+    assert_eq!(kinds(&analyze(&input)), ["fixed_since_last_game"]);
+
+    // Other changes in mods/ do not solve it, neither if the file is there nor if it is not a mod.
+    for path in ["/x/mods/ok.jar", "/x/libraries/org/lib-1.0.jar"] {
+        let mut input = log(&format!(
+            "java.util.zip.ZipException: error in opening zip file {path}\n"
+        ));
+        input.mods = vec![m("ok.jar"), m("new.jar")];
+        input.jars = Some(Vec::new());
+        input.mods_changed = true;
+        input.applied = vec![FixAction::DisableMod {
+            file_name: "other.jar".into(),
+        }];
+        assert_eq!(kinds(&analyze(&input)), ["corrupted_archive"], "{path}");
+    }
+
+    // A healthy mod named next to the error is not the damaged one.
+    let mut input = log(
+        "[main/INFO] [loading.moddiscovery.ModDiscoverer/SCAN]: Found mod file \"ok.jar\"\nzip END header not found\n",
+    );
+    input.mods = vec![m("ok.jar"), m("bad.jar")];
+    input.jars = Some(vec![jar("bad.jar", true)]);
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["corrupted_archive"]);
+    assert_eq!(d[0].culprit.as_deref(), Some("bad.jar"));
+    input.jars = Some(Vec::new());
+    assert_eq!(get(&analyze(&input), "corrupted_archive").fix, None);
+}
+
 #[test]
 fn options_txt_ilegible() {
     let d = analyze(&log(
@@ -976,6 +1337,32 @@ fn mod_de_otro_loader() {
         .map(|x| x.id.as_str())
         .collect();
     assert_eq!(ids, vec!["wrong_loader_mod", "wrong_loader_mod-2"]);
+}
+
+/// NeoForge skips the Fabric mods and says so in every game; Connector loads them afterwards.
+#[test]
+fn a_skipped_fabric_mod_loads_with_connector() {
+    let text = "\
+[04:14:21.475] [main/WARN] [loading.moddiscovery.ModDiscoverer/SCAN]: Skipping jar. File mods/capes-1.5.4+1.21-fabric.jar is a Fabric mod and cannot be loaded
+[04:14:21.480] [main/WARN] [loading.moddiscovery.ModDiscoverer/SCAN]: Skipping jar. File mods/old-1.0.jar is for Minecraft Forge or an older version of NeoForge, and cannot be loaded
+";
+    let mut input = log(text);
+    input.loader = LoaderKind::NeoForge;
+    input.mods = vec![m("capes-1.5.4+1.21-fabric.jar"), m("old-1.0.jar")];
+    let blamed = |input: &DoctorInput| {
+        let mut files: Vec<_> = (analyze(input).into_iter())
+            .filter(|d| d.kind == "wrong_loader_mod")
+            .filter_map(|d| d.culprit)
+            .collect();
+        files.sort();
+        files
+    };
+    assert_eq!(
+        blamed(&input),
+        ["capes-1.5.4+1.21-fabric.jar", "old-1.0.jar"]
+    );
+    input.mods.push(m("connector-2.0.0-beta.8+1.21.1-full.jar"));
+    assert_eq!(blamed(&input), ["old-1.0.jar"]);
 }
 
 #[test]
@@ -1347,6 +1734,104 @@ fn set_age(path: &std::path::Path, secs_ago: u64) {
         .unwrap();
 }
 
+/// The packs change what their mods ask for in `config/fabric_loader_dependencies.json`.
+#[tokio::test]
+async fn what_the_pack_overrides_is_not_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let new = NewInstance {
+        name: "Pack".into(),
+        game: fabric(),
+    };
+    let inst = core.create_instance(new).await.unwrap();
+    let game_dir = core.instance_game_dir(&inst.id).unwrap();
+    std::fs::create_dir_all(game_dir.join("mods")).unwrap();
+    let jar = |file: &str, meta| {
+        std::fs::write(
+            game_dir.join("mods").join(file),
+            metadata::tests::fabric_jar(meta),
+        )
+        .unwrap();
+    };
+    jar(
+        "quests.jar",
+        serde_json::json!({"id": "quests", "version": "1.0", "depends": {"ftbquests": "*", "lib": "*"}}),
+    );
+    jar(
+        "bosses.jar",
+        serde_json::json!({"id": "bosses", "version": "1.0", "breaks": {"quests": "*"}}),
+    );
+    let found = async || {
+        let d = core.diagnose(&inst.id).await.unwrap().diagnoses;
+        let mut d: Vec<_> = (d.iter())
+            .map(|d| (d.kind.clone(), d.culprit.clone().unwrap_or_default()))
+            .collect();
+        d.sort();
+        d
+    };
+    let expect = |list: &[(&str, &str)]| -> Vec<_> {
+        (list.iter())
+            .map(|(k, c)| (k.to_string(), c.to_string()))
+            .collect()
+    };
+    let (clash, quests, lib) = (
+        ("incompatible_mods", "bosses"),
+        ("missing_dependency", "ftbquests"),
+        ("missing_dependency", "lib"),
+    );
+    assert_eq!(found().await, expect(&[clash, quests, lib]));
+
+    let config = game_dir.join("config/fabric_loader_dependencies.json");
+    for (overrides, left) in [
+        (
+            r#""quests": {"-depends": {"ftbquests": ""}}"#,
+            vec![clash, lib],
+        ),
+        (
+            r#""quests": {"depends": {}}, "bosses": {"breaks": {}}"#,
+            vec![],
+        ),
+        // Without a sign, the other two do not count.
+        (
+            r#""quests": {"depends": {"lib": "*"}, "+depends": {"ftbquests": "*"}}"#,
+            vec![clash, lib],
+        ),
+        (r#""other": {"depends": {}}"#, vec![clash, quests, lib]),
+        // What `+` adds goes with what it already asked for: `bosses` is not at the version 2.
+        (
+            r#""bosses": {"+depends": {"quests": ">=2"}, "breaks": {}}, "quests": {"depends": {"bosses": "1.0"}, "breaks": {}}"#,
+            vec![("dependency_version_mismatch", "quests")],
+        ),
+    ] {
+        write(
+            &config,
+            // As the Notepad of Windows saves it.
+            &format!("\u{feff}{{\"version\": 1, \"overrides\": {{{overrides}}}}}"),
+        );
+        assert_eq!(found().await, expect(&left), "{overrides}");
+    }
+    // Neither does the loader forget the first one.
+    let old = metadata::tests::fabric(
+        "lib.jar",
+        serde_json::json!({"id": "lib", "version": "1.0"}),
+    );
+    let needs = serde_json::json!({"id": "a", "version": "1.0", "depends": {"lib": ">=2"}});
+    let mut jars = vec![metadata::tests::fabric("a.jar", needs), old];
+    write(
+        &config,
+        r#"{"overrides": {"a": {"+depends": {"lib": "*"}}}}"#,
+    );
+    metadata::override_dependencies(&mut jars, &game_dir);
+    let target = metadata::Target {
+        mc: "1.20.4",
+        loader: LoaderKind::Fabric,
+        loader_version: None,
+    };
+    assert!(!metadata::Now::new(&jars, target).solves(Some("a"), "lib"));
+    write(&config, "{ cut");
+    assert_eq!(found().await, expect(&[clash, quests, lib]));
+}
+
 /// A `.last_launch.json` with an extreme start time (a hand edit, a broken clock) does not
 /// make the analysis panic: the record only narrows which crash reports count.
 #[tokio::test]
@@ -1371,6 +1856,49 @@ async fn an_extreme_launch_time_does_not_break_the_analysis() {
         };
         core.write_launch_record(&inst.id, &record).await.unwrap();
         core.diagnose(&inst.id).await.unwrap();
+    }
+}
+
+/// Playing right after a fix: the report of the game before it does not count for the new one.
+#[tokio::test]
+async fn the_report_of_the_game_before_is_not_of_this_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let inst = core
+        .create_instance(NewInstance {
+            name: "Again".into(),
+            game: fabric(),
+        })
+        .await
+        .unwrap();
+    let report = core
+        .instance_game_dir(&inst.id)
+        .unwrap()
+        .join("crash-reports/crash-1-client.txt");
+    write(
+        &report,
+        "---- Minecraft Crash Report ----\njava.lang.OutOfMemoryError: Java heap space\n",
+    );
+    let written = std::fs::metadata(&report)
+        .unwrap()
+        .modified()
+        .unwrap()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    for (started_at, healthy) in [(written, false), (written + 15, true)] {
+        let record = crate::sessions::LaunchRecord {
+            started_at,
+            pid: None,
+            running: false,
+            ended_at: None,
+            stop_requested: false,
+            ending: None,
+        };
+        core.write_launch_record(&inst.id, &record).await.unwrap();
+        let report = core.diagnose(&inst.id).await.unwrap();
+        assert_eq!(report.healthy, healthy, "{:?}", report.diagnoses);
+        assert_eq!(report.crash_report_path.is_none(), healthy);
     }
 }
 
@@ -1433,6 +1961,74 @@ async fn old_forge_looks_at_the_class_and_not_at_mods_toml() {
         .map(|d| d.culprit.as_deref())
         .collect();
     assert_eq!(blamed, [Some("modern.jar")]);
+}
+
+/// What Forge 1.7.10 writes in every game, also when nothing is wrong (rapid_optimization 1.7.10).
+const FORGE_SPECS: &str = "\
+[02:53:44] [Client thread/INFO] [STDOUT]: [cpw.mods.fml.client.SplashProgress:start:188]: ---- Minecraft Crash Report ----
+// Don't be sad. I'll do better next time, I promise!
+
+Time: 12/24/26 2:53 AM
+Description: Loading screen debug info
+
+This is just a prompt for computer specs to be printed. THIS IS NOT A ERROR
+
+
+A detailed walkthrough of the error, its code path and all known details is as follows:
+---------------------------------------------------------------------------------------
+
+-- System Details --
+Details:
+\tMinecraft Version: 1.7.10
+\tMixins in Stacktrace: 
+\t\tcpw.mods.fml.client.SplashProgress:
+\t\t\tmixins.angelica.early.json:angelica.archaic.AccessorSplashProgress from mod angelica
+";
+
+#[tokio::test]
+async fn the_specs_that_old_forge_writes_are_not_a_crash() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let inst = core
+        .create_instance(NewInstance {
+            name: "Old Forge".into(),
+            game: GameVersion {
+                mc: "1.7.10".into(),
+                loader: LoaderKind::Forge,
+                loader_version: Some("10.13.4.1614".into()),
+                extra: Default::default(),
+            },
+        })
+        .await
+        .unwrap();
+    let log = core.instance_dir(&inst.id).unwrap().join("logs/latest.log");
+    let end = "[02:54:09] [Sound Library Loader/INFO]: Sound engine started\n";
+
+    write(&log, &format!("{FORGE_SPECS}{end}"));
+    let report = core.diagnose(&inst.id).await.unwrap();
+    assert!(report.healthy, "{:?}", report.diagnoses);
+    assert_eq!(report.crash_excerpt, None);
+
+    // What Java itself writes when it dies has no time, and comes right after them.
+    write(
+        &log,
+        &format!(
+            "{FORGE_SPECS}#\n# There is insufficient memory for the Java Runtime Environment to continue.\n"
+        ),
+    );
+    let report = core.diagnose(&inst.id).await.unwrap();
+    assert_eq!(report.diagnoses[0].kind, "out_of_memory");
+
+    // A crash after them is still seen, and explained by its own lines.
+    let crash = "[02:54:10] [Client thread/INFO] [STDOUT]: ---- Minecraft Crash Report ----\n\
+        Description: Initializing game\n\njava.lang.OutOfMemoryError: Java heap space\n";
+    write(&log, &format!("{FORGE_SPECS}{end}{crash}"));
+    let report = core.diagnose(&inst.id).await.unwrap();
+    assert_eq!(report.diagnoses[0].kind, "out_of_memory");
+    assert_eq!(
+        report.crash_excerpt.as_deref(),
+        Some("Description: Initializing game")
+    );
 }
 
 #[tokio::test]

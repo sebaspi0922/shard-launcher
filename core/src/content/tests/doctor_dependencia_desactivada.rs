@@ -161,6 +161,74 @@ async fn instalar_la_dependencia_desactivada_la_reactiva() {
     assert!(api[0].enabled && api[0].tracked);
 }
 
+/// The jars for an old Forge do not say their id where it is read: the dependency is installed, and
+/// the doctor said that it still did not load. With another version enabled nothing is installed,
+/// and it does say so.
+#[tokio::test]
+async fn a_dependency_of_old_forge_is_installed() {
+    let env = env().await;
+    let versions = [
+        ("gl-1", "gtnhlib-0.12.23.jar", "2026-01-02T00:00:00Z", " "),
+        ("gl-0", "gtnhlib-0.6.38.jar", "2026-01-01T00:00:00Z", ""),
+    ]
+    .map(|(id, file, date, space)| Cand {
+        id,
+        project: PROYECTO,
+        file,
+        date,
+        beta: false,
+        jar: crate::testutil::zip_bytes(&[(
+            "mcmod.info",
+            format!("[{space}{{\"modid\": \"gtnhlib\"}}]").as_bytes(),
+        )]),
+    });
+    let mut list = Vec::new();
+    for v in &versions {
+        let mut one = v.json(&env.server);
+        one["game_versions"] = json!(["1.7.10"]);
+        one["loaders"] = json!(["forge"]);
+        Mock::given(method("GET"))
+            .and(path(format!("/v2/version/{}", v.id)))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&one))
+            .mount(&env.server)
+            .await;
+        mount_file(&env.server, v.file, &v.jar).await;
+        list.push(one);
+    }
+    Mock::given(method("GET"))
+        .and(path("/v2/project/gtnhlib/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!(list)))
+        .mount(&env.server)
+        .await;
+    mount_project(&env.server, PROYECTO, "mod").await;
+    let fix = FixAction::InstallDependency {
+        mod_id: "gtnhlib".into(),
+    };
+
+    let inst = instance(&env, "1.7.10", LoaderKind::Forge).await;
+    let done = env
+        .core
+        .apply_fix_with(&env.content, &inst.id, &fix, &mut None)
+        .await
+        .unwrap();
+    assert!(done.contains("gtnhlib-0.12.23.jar"), "{done}");
+    let mods = game_dir(&env, &inst).join("mods");
+    assert!(mods.join("gtnhlib-0.12.23.jar").is_file());
+
+    let inst = instance(&env, "1.7.10", LoaderKind::Forge).await;
+    env.content
+        .install(&inst.id, Source::Modrinth, PROYECTO, Some("gl-0"), None)
+        .await
+        .unwrap();
+    let done = env
+        .core
+        .apply_fix_with(&env.content, &inst.id, &fix, &mut None)
+        .await;
+    assert!(done.is_err(), "{done:?}");
+    let mods = game_dir(&env, &inst).join("mods");
+    assert!(!mods.join("gtnhlib-0.12.23.jar").exists());
+}
+
 /// Two dependencies of the same project (two Fabric API modules): the first
 /// installs and the second is already covered, it is not a failure.
 #[tokio::test]
@@ -187,6 +255,95 @@ async fn dos_dependencias_del_mismo_proyecto_se_arreglan_las_dos() {
     assert!(mods.join("fabric-api.jar").is_file());
     let informe = env.core.diagnose(&inst.id).await.unwrap();
     assert!(!pide_la_dependencia(&informe), "{:?}", informe.diagnoses);
+}
+
+/// The download of the library was cut: a good copy takes its place, in the same version or in
+/// another one, and the mod that needs it stays.
+#[tokio::test]
+async fn a_damaged_dependency_is_replaced() {
+    for (version, file) in [("fa-1", "fabric-api.jar"), ("fa-0", "fabric-api-old.jar")] {
+        let env = env().await;
+        montar_modrinth(&env).await;
+        let inst = instancia_con_modmenu(&env).await;
+        let mods = game_dir(&env, &inst).join("mods");
+        env.content
+            .install(&inst.id, Source::Modrinth, PROYECTO, Some(version), None)
+            .await
+            .unwrap();
+        let whole = std::fs::read(mods.join(file)).unwrap();
+        std::fs::write(mods.join(file), &whole[..whole.len() / 3]).unwrap();
+        // The log of that game, as Fabric writes it.
+        let logs = game_dir(&env, &inst).join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(
+            logs.join("latest.log"),
+            format!("[main/ERROR]: Incompatible mods found!\nCaused by: java.lang.RuntimeException: Error analyzing [/x/mods/{file}]: java.util.zip.ZipException: error in opening zip file\n"),
+        )
+        .unwrap();
+        let minute_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(logs.join("latest.log"))
+            .unwrap()
+            .set_modified(minute_ago)
+            .unwrap();
+        let started = crate::fsutil::now_secs() - 60;
+        std::fs::write(
+            env.core
+                .instance_dir(&inst.id)
+                .unwrap()
+                .join(".last_launch.json"),
+            format!(r#"{{"started_at":{started},"running":false}}"#),
+        )
+        .unwrap();
+
+        let plan = env.content.identify_and_fix(&inst.id, false).await.unwrap();
+
+        assert!(plan.results.iter().all(|r| r.ok), "{:?}", plan.results);
+        let mut left: Vec<_> = std::fs::read_dir(&mods)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["fabric-api.jar", "modmenu.jar"]);
+        let report = env.core.diagnose(&inst.id).await.unwrap();
+        assert!(report.healthy, "{:?}", report.diagnoses);
+    }
+}
+
+/// The same with one put in by hand, that `content.json` does not know.
+#[tokio::test]
+async fn a_damaged_dependency_put_in_by_hand_is_replaced() {
+    let env = env().await;
+    montar_modrinth(&env).await;
+    let inst = instancia_con_modmenu(&env).await;
+    let mods = game_dir(&env, &inst).join("mods");
+    std::fs::write(mods.join("fabric-api.jar"), "PK").unwrap();
+
+    let plan = env.content.identify_and_fix(&inst.id, false).await.unwrap();
+
+    assert!(plan.results.iter().all(|r| r.ok), "{:?}", plan.results);
+    assert!(!mods.join("fabric-api.jar.disabled").exists());
+    let report = env.core.diagnose(&inst.id).await.unwrap();
+    assert!(report.diagnoses.is_empty(), "{:?}", report.diagnoses);
+}
+
+/// If the damaged one was already disabled by hand, the good copy comes enabled.
+#[tokio::test]
+async fn a_damaged_dependency_already_disabled_is_replaced() {
+    let env = env().await;
+    montar_modrinth(&env).await;
+    let inst = instancia_con_modmenu(&env).await;
+    let mods = game_dir(&env, &inst).join("mods");
+    instalar_version_vieja(&env, &inst, true).await;
+    std::fs::write(mods.join("fabric-api-old.jar.disabled"), "PK").unwrap();
+
+    aplicar(&env, &inst).await.unwrap();
+
+    assert!(mods.join("fabric-api.jar").is_file());
+    assert!(!mods.join("fabric-api-old.jar.disabled").exists());
+    let report = env.core.diagnose(&inst.id).await.unwrap();
+    assert!(!pide_la_dependencia(&report), "{:?}", report.diagnoses);
 }
 
 /// An active one of another version that does not provide the dependency: the fix

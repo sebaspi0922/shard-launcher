@@ -104,8 +104,11 @@ impl Content {
                     Some(h) => candidatos.push((item, Some(h.to_ascii_lowercase()))),
                     None if item.size > MAX_HASHED_BYTES => {}
                     None => {
-                        rutas.push(disk_path(&game_dir, item.kind, &item.file, item.enabled)?);
-                        candidatos.push((item, None));
+                        // Neither the one whose path cannot be told, as the unreadable ones below.
+                        if let Ok(p) = disk_path(&game_dir, item.kind, &item.file, item.enabled) {
+                            rutas.push(p);
+                            candidatos.push((item, None));
+                        }
                     }
                 },
             }
