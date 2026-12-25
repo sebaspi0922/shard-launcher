@@ -147,6 +147,9 @@ class Player(marathon.Marathon):
         self.probe = Path(args.probe).resolve()
         # `bin-doctor-<name>-<system>/shard`: other versions of the Doctor read the same game.
         self.doctors = {p.parent.name.split("-")[2]: str(p.resolve()) for p in sorted(Path(args.doctors or "none").glob("*/shard*"))}
+        if not WINDOWS:
+            # Minecraft 26 asks for a window in sRGB, which the virtual screen does not have and a real one does.
+            self.env.setdefault("SDL_OPENGL_FORCE_SRGB_FRAMEBUFFER", "skip")
         self.eyes = self.work / "eyes"
         jdk = os.environ.get("LAB_JDK")
         self.jdk = Path(jdk) / "bin" if jdk else None
