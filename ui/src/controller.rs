@@ -635,12 +635,14 @@ impl Controller {
         let timers = match result {
             Ok(game) => self.model.borrow_mut().launches.launched(id, game),
             Err(f) => {
-                // Home and the instance have a note for it; Servers does not.
-                if self
-                    .ui
-                    .upgrade()
-                    .is_some_and(|ui| ui.get_route() == Route::Servers)
-                {
+                // The instance and Home's big one have a note for it; Servers and the rest of Home
+                // do not.
+                let no_note = |ui: MainWindow| match ui.get_route() {
+                    Route::Servers => true,
+                    Route::Home => ui.global::<HomeState>().get_hero().id != id,
+                    _ => false,
+                };
+                if self.ui.upgrade().is_some_and(no_note) {
                     self.toast(&self.failure(Some(&f), "").detail, true);
                 }
                 self.model.borrow_mut().launches.failed(id, f);
