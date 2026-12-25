@@ -97,6 +97,7 @@ fn needles(kind: &str) -> &'static [&'static str] {
         "shader_newer_than_game" => &["unknown variable: biome_"],
         "wrong_loader_mod" => &["skipping jar", "non-fabric mod"],
         "world_tick_crash_known" | "world_tick_crash_unknown" => &["ticking"],
+        "block_id_conflict" => &["is already occupied by"],
         "session_lock_corrupted" => &["session.lock"],
         _ => &[],
     }
@@ -337,7 +338,7 @@ pub(crate) fn class_owner<'m>(input: &'m DoctorInput, class: &str) -> Option<&'m
 
 re!(
     COMPILED_NEWER,
-    r"(?i)([\w/.$]+) has been compiled by a more recent version of the java runtime \(class file version (\d+)\.\d+\)"
+    r"(?i)([\w/.$]+)(?: has been compiled by a more recent version of the java runtime \(class file version| ?: unsupported major\.minor version) (\d+)\.\d+"
 );
 
 /// A mod compiled for a newer Java than the one Minecraft asks for: the mod has to be
@@ -351,22 +352,15 @@ pub(crate) fn mod_compiled_for_newer_java(input: &DoctorInput, found: &mut [Diag
         input.crash_text.as_deref().unwrap_or(""),
         input.log_tail.as_deref().unwrap_or("")
     );
-    let Some(c) = COMPILED_NEWER.captures(&text) else {
-        return;
-    };
-    let Some(needed) = c[2]
-        .parse::<u32>()
-        .ok()
-        .filter(|v| *v >= 49)
-        .map(|v| v - 44)
-    else {
-        return;
-    };
-    let Some(owner) = class_owner(input, &c[1]) else {
+    let Some((owner, needed)) = COMPILED_NEWER.captures_iter(&text).find_map(|c| {
+        let needed = c[2].parse::<u32>().ok().filter(|v| *v >= 49)? - 44;
+        Some((class_owner(input, &c[1])?, needed))
+    }) else {
         return;
     };
     // If Minecraft already asks for that Java, what is missing is the Java.
     if input.required_java.is_some_and(|mc| mc >= needed) {
+        d.params.insert("required_by".into(), mod_id_of(owner));
         return;
     }
     d.culprit = Some(owner.file_name.clone());
@@ -555,6 +549,12 @@ re!(
     r"failed loading config file (\S+\.toml) of type \w+ for modid ([a-z0-9_]+)"
 );
 
+// Forge up to 1.12: «'Speed' has no scope in '/game/config/mod.cfg:36'».
+re!(
+    OLD_FORGE_CONFIG,
+    r"(?i)(?:has no scope in|unknown character '[^\n]{1,4}' in|malformed list property|close to many categories) ['\x22]([^'\x22\n]+\.cfg):\d+"
+);
+
 /// The words with which the readers of JSON and TOML complain.
 pub(crate) const UNREADABLE: [&str; 8] = [
     "parsingexception",
@@ -587,6 +587,29 @@ pub(crate) fn damaged_configs(input: &DoctorInput, crashed: bool, found: &mut Ve
         let mut d = corrupted_config(95, path).param("mod_id", &c[2]);
         // The one of a world is not among what «Undo» gives back: it is deleted by hand.
         if !path.starts_with("config/") {
+            d.fix = None;
+        }
+        found.push(d);
+        return;
+    }
+    // Forge can set the file aside and write another one; then the game goes on.
+    let recovered = text.contains("a new config file will be generated");
+    // With the capitals that its name has.
+    let named = [&input.crash_text, &input.log_tail]
+        .into_iter()
+        .flatten()
+        .find_map(|t| OLD_FORGE_CONFIG.captures(t));
+    if let Some(c) = named.filter(|_| !recovered) {
+        let path = c[1].replace('\\', "/");
+        let on_disk = |d: &&DamagedConfig| {
+            (path.to_lowercase()).ends_with(&format!("/{}", d.path.to_lowercase()))
+        };
+        let shown = match input.damaged_configs.iter().find(on_disk) {
+            Some(d) => d.path.clone(),
+            None => (path.rfind("/config/")).map_or(path.clone(), |i| path[i + 1..].to_owned()),
+        };
+        let mut d = corrupted_config(95, &shown);
+        if !shown.starts_with("config/") {
             d.fix = None;
         }
         found.push(d);
@@ -935,6 +958,46 @@ pub(crate) fn trace_owner<'m>(input: &'m DoctorInput, trace: &str) -> Option<Opt
         }
     }
     viewer
+}
+
+re!(
+    OCCUPIED,
+    r"(?i)Slot (\d+) is already occupied by ([\w.$]+)(?:@\w+)? when adding ([\w.$]+)"
+);
+
+/// Up to 1.6 every block has a number in the settings of its mod, and two have the same one.
+pub(crate) fn block_id_conflict(input: &DoctorInput) -> Option<Diagnosis> {
+    let text = closing_error(input)?;
+    let c = OCCUPIED.captures(text)?;
+    let name = |class: &str, owner: Option<&ModFile>| match owner {
+        Some(m) => mod_id_of(m),
+        None if is_platform(class) => "Minecraft".to_owned(),
+        None => class.to_owned(),
+    };
+    let first = name(&c[2], class_owner(input, &c[2]));
+    // A mod can add a block with a class of the game: it is the one that was adding it.
+    let trace = &text[c.get(0)?.end()..];
+    let adding = class_owner(input, &c[3]).or_else(|| trace_owner(input, trace).flatten());
+    let second = name(&c[3], adding);
+    let d =
+        Diagnosis::new(
+            "block_id_conflict",
+            Category::ModConflict,
+            Severity::Critical,
+            90,
+            "Two blocks with the same number",
+            format!(
+                "{second} wants the block number {}, and {first} already uses it. Change that number in the file of one of the two inside config/.",
+                &c[1]
+            ),
+        )
+        .param("number", &c[1])
+        .param("mod", &second)
+        .param("other", &first);
+    Some(match adding {
+        Some(_) => d.culprit(&second),
+        None => d,
+    })
 }
 
 // `AbstractMethodError: a.b.C.method()V`; since Java 15 `Receiver class a.b.C does not define…`.

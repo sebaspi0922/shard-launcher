@@ -556,6 +556,20 @@ fn reserve_space(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     out.push(d);
 }
 
+// A list without end, the memory of the graphics card or the one that LWJGL keeps apart.
+re!(
+    NOT_THE_HEAP,
+    r"outofmemoryerror: (?:requested array size exceeds|out of stack space|failed to (?:allocate|resize))"
+);
+
+/// The graphics card or the memory of LWJGL ran out: whoever asked for it last is not to blame.
+pub(crate) fn no_graphics_memory(ctx: &Ctx) -> bool {
+    ctx.has_any(&[
+        "outofmemoryerror: failed to allocate",
+        "outofmemoryerror: failed to resize",
+    ])
+}
+
 fn out_of_memory(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let native = [
         "unable to create native thread",
@@ -588,7 +602,12 @@ fn out_of_memory(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             d = d.param("suggested", s).fix(FixAction::SetMemory { mb: s });
         }
         out.push(d);
-    } else if ctx.has_any(&generic) && !has_kind(out, &["reserve_space_failed"]) {
+    } else if ctx.has_any(&generic)
+        && !has_kind(out, &["reserve_space_failed"])
+        // What ran out was not the memory of the game: more of it does not help.
+        && (ctx.has_any(&["java heap space", "gc overhead limit"])
+            || !NOT_THE_HEAP.is_match(&ctx.all))
+    {
         let suggested = more_memory_mb(current, total);
         let mut d = Diagnosis::new(
             "out_of_memory",
@@ -1714,6 +1733,11 @@ re!(
     r"error in opening zip file\s+([^\n]+)|error analyzing \[(.+?)\]: "
 );
 
+re!(
+    EMPTY_MOD,
+    r"error analyzing \[[^\n]+\.jar\]: [^\n]*zip file is empty"
+);
+
 fn corrupted_archive(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let key = [
         "zip end header not found",
@@ -1723,7 +1747,9 @@ fn corrupted_archive(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         "not a valid zip file",
         "zip file closed",
     ];
-    let Some(pos) = key.iter().filter_map(|k| ctx.all.find(k)).min() else {
+    // The game goes on without an empty resource pack; not without an empty mod.
+    let empty = || EMPTY_MOD.find(&ctx.all).map(|m| m.start());
+    let Some(pos) = (key.iter().filter_map(|k| ctx.all.find(k)).min()).or_else(empty) else {
         return;
     };
     let w = window(&ctx.all, pos, 400, 400);

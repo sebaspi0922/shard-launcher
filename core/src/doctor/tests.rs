@@ -7,9 +7,11 @@ use crate::testutil::core;
 
 mod blame;
 mod forge_api;
+mod java_and_memory;
 mod libraries;
 mod loading;
 mod old_fabric;
+mod settings;
 
 fn m(name: &str) -> ModFile {
     ModFile {

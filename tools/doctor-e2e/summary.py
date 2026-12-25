@@ -32,6 +32,7 @@ MEANS = {
     "mod_code_crash": {"broken_mod", "mods_clash"},
     "verify_error": {"broken_mod", "mods_clash"},
     "incompatible_mods": {"mods_clash", "wrong_version"},
+    "block_id_conflict": {"mods_clash"},
     "duplicate_mods": {"duplicate"},
     "wrong_loader_mod": {"other_loader"},
     "corrupted_archive": {"damaged_mod_file"},

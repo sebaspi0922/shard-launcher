@@ -61,6 +61,7 @@ fn catalogo_del_doctor() {
         ("bad_jvm_flag", "flag"),
         ("world_tick_crash_known", "entity"),
         ("java_version_mismatch", "mod_file"),
+        ("java_version_mismatch", "required_by"),
         ("forge_dependency_version_mismatch", "dependency"),
     ] {
         params.entry(kind.into()).or_default().insert(name.into());
@@ -83,6 +84,7 @@ fn catalogo_del_doctor() {
             ("unknown_crash", ""),
             ("java_version_mismatch", ""),
             ("java_version_mismatch_required", "required"),
+            ("java_version_mismatch_required_by", "required required_by"),
             ("java_version_mismatch_tool", ""),
             ("java_version_mismatch_flag", "flag"),
             ("java_version_mismatch_mod", "mod_file required"),
@@ -139,6 +141,7 @@ fn catalogo_del_doctor() {
             ("incompatible_mods", "actual mod_file other other_file"),
             ("mod_code_crash", "mod_file"),
             ("mod_code_crash_settings", "mod_file"),
+            ("block_id_conflict", "mod number other"),
             ("resource_pack_missing", "pack"),
             ("resource_pack_incompatible", "pack"),
             ("shader_pack_missing", "pack"),
