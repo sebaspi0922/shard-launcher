@@ -256,7 +256,8 @@ Each engine stores content in two `com.mojang` folders:
   world, and a template if it is `.mctemplate` or its manifest is `world_template`. If
   not, each `manifest.json` is a pack: `resources` goes to `resource_packs`;
   `data`, `script` and `client_data` to `behavior_packs`; `skin_pack` to `skin_packs`. A
-  `.mcaddon` can contain `.mcpack` files (up to two levels).
+  `.mcaddon` can contain `.mcpack` files (up to two levels). Comments (`//`, `/* */`) in
+  `manifest.json` are ignored.
 - A pack is installed in `<nombre>_<8 primeros del uuid>`. If there is already one with the same
   uuid, a higher version replaces it and the same or lower one touches nothing («ya
   instalado», already installed). A world gets a new 12-character id.

@@ -290,9 +290,41 @@ fn parse_version(v: Option<&Value>) -> Option<Version> {
     Some(out)
 }
 
+/// JSON without its `//` and `/* */` comments: some real manifests have them.
+fn strip_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    let mut in_string = false;
+    while let Some(c) = chars.next() {
+        match (c, chars.peek()) {
+            ('\\', _) if in_string => {
+                out.push(c);
+                out.extend(chars.next());
+            }
+            ('/', Some('/')) if !in_string => {
+                chars.by_ref().find(|c| *c == '\n');
+                out.push('\n');
+            }
+            ('/', Some('*')) if !in_string => {
+                chars.next();
+                let mut last = ' ';
+                chars
+                    .by_ref()
+                    .find(|c| std::mem::replace(&mut last, *c) == '*' && *c == '/');
+                out.push(' ');
+            }
+            _ => {
+                in_string ^= c == '"';
+                out.push(c);
+            }
+        }
+    }
+    out
+}
+
 fn parse_manifest(bytes: &[u8]) -> std::result::Result<Manifest, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "not UTF-8".to_owned())?;
-    let v: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
+    let v: Value = serde_json::from_str(&strip_comments(text.trim_start_matches('\u{feff}')))
         .map_err(|e| format!("not JSON ({e})"))?;
     let header = v.get("header").ok_or("missing header")?;
     let uuid = header

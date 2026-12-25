@@ -1312,3 +1312,46 @@ fn a_pack_that_cannot_be_deleted_is_not_left_half_removed() {
     // And the same file installs again.
     assert_eq!(import(&e, &f, None).unwrap().installed.len(), 1);
 }
+
+/// Other Bedrock software reads comments in `manifest.json` because real packs have them.
+fn manifest_with_comments() -> String {
+    format!(
+        r#"{{
+    // My pack, see https://example.com/pack
+    "format_version": 2,
+    "header": {{"name": "Not // a \" /* comment */", "uuid": "{RP}", "version": [1, 0, 0]}},
+    /* textures
+       only */
+    "modules": [{{"type": "resources", "uuid": "{LIB}", "version": [1, 0, 0]}}]
+}} // end"#
+    )
+}
+
+#[test]
+fn a_manifest_with_comments_installs() {
+    let e = env();
+    let f = e.input(
+        "p.mcpack",
+        &zip_bytes(&[("manifest.json", manifest_with_comments().as_bytes())]),
+    );
+    let r = import(&e, &f, None).unwrap();
+    assert_eq!(
+        kinds(&r),
+        [(
+            ContentType::ResourcePack,
+            r#"Not // a " /* comment */"#.into()
+        )]
+    );
+}
+
+#[test]
+fn a_pack_with_comments_already_in_the_game_is_not_marketplace_and_can_be_removed() {
+    let e = env();
+    let dir = e.packs.join("resource_packs/FromTheGame");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("manifest.json"), manifest_with_comments()).unwrap();
+    let list = list_sync(&e.dirs).unwrap();
+    assert!(!list[0].marketplace, "{list:?}");
+    remove_sync(&e.dirs, "resource_packs/FromTheGame").unwrap();
+    assert!(!dir.exists());
+}
