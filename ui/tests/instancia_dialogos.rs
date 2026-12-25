@@ -826,6 +826,48 @@ fn the_tooltip_of_a_row_goes_away_with_the_trash() {
     );
 }
 
+/// The second click of a double click on a bin of the trash lands on «Borrar para siempre»: it
+/// does not answer a question that nobody has read. A later click does.
+fn a_double_click_does_not_purge_an_instance() {
+    let a = app("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    let mut list = Vec::new();
+    for i in 0..3 {
+        let mut t = fixtures::trash::sample_trash()[0].clone();
+        t.trash_id = format!("t{i}");
+        list.push(t);
+    }
+    a.trash.open();
+    a.trash.listed(Ok(list));
+    settle();
+    a.rec.take();
+    let st = a.ui.global::<TrashState>();
+    let bins: Vec<_> = by_id(&a.ui, "trash-purge").iter().map(edges).collect();
+    st.invoke_ask_purge("t0".into());
+    settle();
+    let confirm = edges(
+        &by_id(&a.ui, "confirm-purge")[0]
+            .query_descendants()
+            .match_accessible_label("Borrar para siempre")
+            .find_first()
+            .unwrap(),
+    );
+    st.invoke_cancel_confirm();
+    settle();
+    let point = bins
+        .iter()
+        .find_map(|b| shared_point(*b, confirm))
+        .unwrap_or_else(|| panic!("no bin under {confirm:?}: {bins:?}"));
+    double_click_at(&a.ui, point);
+    let asked = a.rec.take();
+    assert!(asked.is_empty(), "the second click deleted it: {asked:?}");
+    assert!(st.get_confirm_open(), "the question is still there");
+    click_at(&a.ui, point);
+    settle();
+    assert_eq!(a.rec.take().len(), 1, "a later click does delete it");
+}
+
 #[test]
 fn dialogos_de_instancias() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -847,4 +889,5 @@ fn dialogos_de_instancias() {
     papelera_de_las_tres_ediciones();
     the_tooltip_goes_away_with_its_dialog();
     the_tooltip_of_a_row_goes_away_with_the_trash();
+    a_double_click_does_not_purge_an_instance();
 }

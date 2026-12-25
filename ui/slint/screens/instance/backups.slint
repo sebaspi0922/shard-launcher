@@ -13,7 +13,7 @@ import { FocusRing } from "../../components/focus.slint";
 import { ListCell } from "../../components/list.slint";
 import { Txt, Icon, Spinner, InterMetrics } from "../../components/base.slint";
 import { FilledButton, TextButton } from "../../components/buttons.slint";
-import { EmptyState, ErrorNote, FormDialog, DialogActions, ConfirmDialog } from "../../components/feedback.slint";
+import { EmptyState, ErrorNote, FormDialog, DialogActions, ConfirmDialog, DoubleClick } from "../../components/feedback.slint";
 import { Panel } from "../../components/panels.slint";
 import { MetaLine, TipArea } from "../../components/common.slint";
 import { MenuPanel, MenuEntry } from "../../components/menu.slint";
@@ -270,7 +270,7 @@ component BackupRow inherits ListCell {
                 enabled: !BackupsState.locked;
                 tooltip: BackupsState.locked ? @tr("closeGameFirst") : "";
                 accessible-id: "restore";
-                clicked => { BackupsState.open-restore(root.item); }
+                clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); BackupsState.open-restore(root.item); }
             }
             Rectangle { width: 4px; }
             more := RowIconButton {
@@ -767,7 +767,7 @@ export component BackupsLayer inherits Rectangle {
                 icon: Icons.delete;
                 text: @tr("delete");
                 danger: true;
-                activated => { BackupsState.menu-open = false; BackupsState.delete-open = true; }
+                activated => { DoubleClick.hold(self.absolute-position, self.width, self.height); BackupsState.menu-open = false; BackupsState.delete-open = true; }
             }
         }
     }

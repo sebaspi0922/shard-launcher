@@ -7,7 +7,7 @@ import { Palette, Theme, Type } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
 import { Txt, Icon, Spinner } from "../../components/base.slint";
 import { TextButton } from "../../components/buttons.slint";
-import { EmptyState, ErrorNote, ConfirmDialog } from "../../components/feedback.slint";
+import { EmptyState, ErrorNote, ConfirmDialog, DoubleClick } from "../../components/feedback.slint";
 import { TipArea } from "../../components/common.slint";
 import { ModalScope } from "../../components/modal.slint";
 import { FocusRing } from "../../components/focus.slint";
@@ -214,7 +214,7 @@ component Viewer inherits ModalScope {
                 icon: Icons.delete;
                 tooltip: @tr("delete");
                 accessible-id: "viewer-delete";
-                clicked => { ScreenshotsState.confirm-delete = true; }
+                clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); ScreenshotsState.confirm-delete = true; }
             }
             ViewerButton {
                 icon: Icons.close;

@@ -5,7 +5,10 @@
 //! a new window.
 
 mod comun;
-use comun::{by_id, by_label, click_y_settle as click, mixta, settle, teclado, type_text};
+use comun::{
+    by_id, by_label, click_y_settle as click, double_click_at, edges, mixta, settle, shared_point,
+    teclado, type_text,
+};
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -23,8 +26,8 @@ use shard_ui::theme::Style;
 use shard_ui::window::{Shell, scale_changed};
 use shard_ui::{
     AccountsState, Backdrop, BackdropKind, ContentState, Fmt, HeroSun, HomeState, InstanceState,
-    InstancesState, LaunchPhase, LoadState, MainWindow, ModpackNotice, Notices, Palette, Route,
-    StopState, Theme, Tips, UpdatePhase, fixtures,
+    InstanceTab, InstancesState, LaunchPhase, LoadState, MainWindow, ModpackNotice, Notices,
+    Palette, Route, StopState, Theme, Tips, UpdatePhase, fixtures,
 };
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
@@ -2019,6 +2022,95 @@ fn resize_physical(ui: &MainWindow, w: f32, h: f32) {
     settle();
 }
 
+/// The library at 1280 × 720 and a point that a card, out of its button, shares with an element
+/// of the page it opens.
+fn card_over(id: &str, wanted: impl Fn(&ElementHandle) -> bool) -> (App, (f32, f32)) {
+    let a = app("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    let detail = InstanceDetail::new(
+        &a.ui,
+        a.ctl.clone(),
+        Box::new(fixtures::Recorder::default()),
+    );
+    settle();
+    let cards: Vec<_> = by_id(&a.ui, "card").iter().map(edges).collect();
+    let play: Vec<_> = by_id(&a.ui, "card-play").iter().map(edges).collect();
+    click(&by_id(&a.ui, "card")[0]);
+    let point = by_id(&a.ui, id)
+        .iter()
+        .filter(|e| wanted(e))
+        .find_map(|e| {
+            let under = |c: &[f32; 4]| shared_point(*c, edges(e));
+            let free = |p: &(f32, f32)| {
+                let here = [p.0 - 3.0, p.1 - 3.0, p.0 + 3.0, p.1 + 3.0];
+                !play.iter().any(|b| shared_point(*b, here).is_some())
+            };
+            cards.iter().filter_map(under).find(free)
+        })
+        .unwrap_or_else(|| panic!("no card over «{id}»"));
+    detail.close();
+    settle();
+    assert_eq!(by_id(&a.ui, "card").len(), cards.len());
+    a.log.0.borrow_mut().clear();
+    (a, point)
+}
+
+/// A double click on a card opens its instance, like a click: the second one does not choose the
+/// tab that appears under the pointer.
+fn a_double_click_on_a_card_does_not_change_the_tab() {
+    let other = |e: &ElementHandle| e.accessible_item_selected() == Some(false);
+    let (a, point) = card_over("tab", other);
+    double_click_at(&a.ui, point);
+    let st = a.ui.global::<InstanceState>();
+    assert_ne!(st.get_id(), "", "the instance opens");
+    assert_eq!(st.get_tab(), InstanceTab::Settings);
+}
+
+/// Nor does it start the game of the instance it opens.
+fn a_double_click_on_a_card_does_not_play() {
+    let (a, point) = card_over("header-play", |_| true);
+    double_click_at(&a.ui, point);
+    assert_ne!(a.ui.global::<InstanceState>().get_id(), "", "it opens");
+    let asked = a.log.0.borrow().clone();
+    assert!(
+        asked.is_empty(),
+        "the second click asked for this: {asked:?}"
+    );
+}
+
+/// A double click in «Cambiar instancia» chooses one, like a click: the second one does not open
+/// the recent instance that was behind the menu.
+fn a_double_click_in_the_picker_stays_on_home() {
+    let a = home_app("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    let _detail = InstanceDetail::new(
+        &a.ui,
+        a.ctl.clone(),
+        Box::new(fixtures::Recorder::default()),
+    );
+    settle();
+    let recent: Vec<_> = by_id(&a.ui, "recent").iter().map(edges).collect();
+    click(&by_id(&a.ui, "hero-picker-btn")[0]);
+    // The places inside a popup are relative to it, and it opens 6 px under its button.
+    let button = edges(&by_id(&a.ui, "hero-picker-btn")[0]);
+    let (x, y) = (button[0], button[3] + 6.0);
+    let point = by_id(&a.ui, "picker-item")
+        .iter()
+        .map(edges)
+        .map(|b| [b[0] + x, b[1] + y, b[2] + x, b[3] + y])
+        .find_map(|b| recent.iter().find_map(|r| shared_point(b, *r)))
+        .expect("an entry of the menu over a recent instance");
+    double_click_at(&a.ui, point);
+    assert_ne!(hero_id(&a.ui), "survival-amigos", "the first click chooses");
+    assert_eq!(
+        a.ui.get_route(),
+        Route::Home,
+        "the second click leaves Home"
+    );
+}
+
 #[test]
 fn interacciones() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2061,6 +2153,9 @@ fn interacciones() {
     la_franja_del_modpack();
     los_globos_no_tapan_su_aviso();
     entrar_a_un_servidor();
+    a_double_click_on_a_card_does_not_change_the_tab();
+    a_double_click_on_a_card_does_not_play();
+    a_double_click_in_the_picker_stays_on_home();
     jugar_visible_en_ventanas_bajas();
     sin_cuenta_una_linea();
     jugar_bedrock_y_horizon_desde_inicio();

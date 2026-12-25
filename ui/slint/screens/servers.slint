@@ -10,7 +10,7 @@ import { Icons } from "../icons.slint";
 import { Txt, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton } from "../components/buttons.slint";
 import { FieldLabel, LabeledField } from "../components/inputs.slint";
-import { EmptyState, ErrorNote, FormDialog, DialogActions, ConfirmDialog } from "../components/feedback.slint";
+import { EmptyState, ErrorNote, FormDialog, DialogActions, ConfirmDialog, DoubleClick } from "../components/feedback.slint";
 import { ModalScope } from "../components/modal.slint";
 import { TipArea } from "../components/common.slint";
 import { SelectButton, SelectOption } from "../components/select.slint";
@@ -661,6 +661,7 @@ export component ServersLayer inherits Rectangle {
                 danger: true;
                 accessible-id: "menu-remove";
                 activated => {
+                    DoubleClick.hold(self.absolute-position, self.width, self.height);
                     ServersState.confirm-id = ServersState.menu;
                     ServersState.confirm-name = ServersState.menu-name;
                     ServersState.menu = "";

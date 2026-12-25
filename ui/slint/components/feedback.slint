@@ -173,8 +173,8 @@ export component FormDialog inherits Rectangle {
     }
 }
 
-// Where the click was that opened or changed "New instance", which puts something else under the
-// pointer: `CreateInstanceLayer` ignores the second click of a double click there.
+// Where the click was that puts something else under the pointer, such as a question or another
+// page: for a moment `MainWindow` ignores the second click of a double click there.
 export global DoubleClick {
     in-out property <bool> held;
     out property <length> x;

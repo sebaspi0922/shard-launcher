@@ -727,12 +727,8 @@ component CreateInstanceDialog inherits FormDialog {
 }
 
 export component CreateInstanceLayer inherits Rectangle {
+    // The click that closes it ends the double click: the next page takes clicks at once.
+    property <bool> shown: CreateInstanceState.open;
+    changed shown => { if !self.shown { DoubleClick.held = false; } }
     if CreateInstanceState.open: CreateInstanceDialog { }
-    Timer { interval: 400ms; running: DoubleClick.held; triggered => { DoubleClick.held = false; } }
-    if CreateInstanceState.open && DoubleClick.held: TouchArea {
-        x: DoubleClick.x;
-        y: DoubleClick.y;
-        width: DoubleClick.width;
-        height: DoubleClick.height;
-    }
 }

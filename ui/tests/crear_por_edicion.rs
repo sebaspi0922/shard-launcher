@@ -6,7 +6,7 @@
 
 mod comun;
 use comun::teclado;
-use comun::{NoActions, by_id, by_label, click_y_settle as click};
+use comun::{NoActions, by_id, by_label, click_at, click_y_settle as click, double_click_at};
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -17,7 +17,6 @@ use shard_ui::create_instance::{
 };
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::{CreateInstanceState, MainWindow, Route, trash};
-use slint::platform::WindowEvent;
 use slint::{ComponentHandle, Model};
 
 /// Like the real app: it offers Horizon and Bedrock.
@@ -227,27 +226,6 @@ fn the_first_card_keeps_the_focus_when_the_answers_arrive() {
     }
 }
 
-/// Two clicks on the same point, 150 ms apart.
-fn double_click(ui: &MainWindow, x: f32, y: f32) {
-    for _ in 0..2 {
-        click_at(ui, x, y);
-        i_slint_backend_testing::testing_backend::mock_elapsed_time(150);
-    }
-    teclado::settle();
-}
-
-fn click_at(ui: &MainWindow, x: f32, y: f32) {
-    let position = slint::LogicalPosition::new(x, y);
-    let button = slint::platform::PointerEventButton::Left;
-    for event in [
-        WindowEvent::PointerMoved { position },
-        WindowEvent::PointerPressed { position, button },
-        WindowEvent::PointerReleased { position, button },
-    ] {
-        ui.window().dispatch_event(event);
-    }
-}
-
 /// The second click of a double click on «Nueva instancia» lands on the scrim and does not close
 /// the dialog it just opened; a later one does.
 fn a_double_click_on_new_instance_leaves_it_open() {
@@ -255,14 +233,14 @@ fn a_double_click_on_new_instance_leaves_it_open() {
     teclado::settle();
     let button = by_label(&a.ui, "Nueva instancia");
     let (p, size) = (button.absolute_position(), button.size());
-    double_click(&a.ui, p.x + size.width / 2.0, p.y + size.height / 2.0);
+    double_click_at(&a.ui, (p.x + size.width / 2.0, p.y + size.height / 2.0));
     assert_eq!(
         a.rec.take(),
         ["versions false", "bedrock-engines"],
         "the first click opens the dialog"
     );
     assert!(a.st().get_open(), "the second click closes the dialog");
-    click_at(&a.ui, 1200.0, 780.0);
+    click_at(&a.ui, (1200.0, 780.0));
     teclado::settle();
     assert!(!a.st().get_open(), "a later click on the scrim closes it");
     a.ui.hide().unwrap();
@@ -289,7 +267,7 @@ fn a_double_click_on_java_keeps_the_latest_version() {
 
     a.abrir(linux(Some("3.0.2")));
     teclado::settle();
-    double_click(&a.ui, x, y);
+    double_click_at(&a.ui, (x, y));
     assert_eq!(a.st().get_edition(), "java");
     assert!(!a.st().get_picking());
     let chosen = || {
@@ -302,7 +280,7 @@ fn a_double_click_on_java_keeps_the_latest_version() {
         "the second click chose another version"
     );
     // A click on purpose does choose.
-    click_at(&a.ui, x, y);
+    click_at(&a.ui, (x, y));
     teclado::settle();
     assert_ne!(chosen().0, "1.21.5");
     a.ui.hide().unwrap();

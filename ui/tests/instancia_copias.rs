@@ -12,6 +12,7 @@ use comun::{all_by_label as by_label, click_y_settle as click};
 
 use std::rc::Rc;
 
+use i_slint_backend_testing::AccessibleRole;
 use lcore::backup::BackupEntry;
 use lcore::instance::BackupSettings;
 use shard_ui::backups::{Backups, Step};
@@ -677,6 +678,75 @@ fn the_menu_of_the_last_copy_is_inside_the_window() {
     assert!(a.st().get_delete_open());
 }
 
+/// Seven backups in a window of 1280 × 720.
+fn seven_backups() -> App {
+    let a = app("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    let list = (0..7).map(|i| BackupEntry {
+        id: format!("b{i}"),
+        ..entry("backup-1", false, Some("Base"))
+    });
+    a.b.listed(ID, Ok(list.collect()));
+    settle();
+    a.rec.take();
+    a
+}
+
+/// The second click of a double click on «Restaurar» lands on «Restaurar todo»: it does not
+/// answer a dialog that nobody has read. A later click does.
+fn a_double_click_does_not_restore_a_backup() {
+    let a = seven_backups();
+    let rows: Vec<_> = by_id(&a.ui, "restore").iter().map(edges).collect();
+    click(&by_id(&a.ui, "restore")[0]);
+    let go = edges(&by_id(&a.ui, "filled-play")[0]);
+    click(&by_id(&a.ui, "cancel")[0]);
+    assert!(!a.st().get_restore_open());
+    let point = rows
+        .iter()
+        .find_map(|r| shared_point(*r, go))
+        .unwrap_or_else(|| panic!("no «Restaurar» under {go:?}: {rows:?}"));
+    double_click_at(&a.ui, point);
+    let asked = a.rec.take();
+    assert!(asked.is_empty(), "the second click restored it: {asked:?}");
+    assert!(a.st().get_restore_open(), "the dialog is still there");
+    click_at(&a.ui, point);
+    settle();
+    assert_eq!(a.rec.take().len(), 1, "a later click does restore it");
+}
+
+/// The same with «Eliminar» in the menu of a backup and the question it opens.
+fn a_double_click_does_not_delete_a_backup() {
+    let a = seven_backups();
+    let last = |label: &str| {
+        let mut all = by_label(&a.ui, label);
+        all.retain(|e| e.accessible_role() == Some(AccessibleRole::Button));
+        all.pop().unwrap()
+    };
+    let point = (0..3)
+        .find_map(|i| {
+            click(&by_id(&a.ui, "dots")[i]);
+            let entry = last("Eliminar");
+            let from = edges(&entry);
+            click(&entry);
+            assert!(a.st().get_delete_open());
+            let confirm = edges(&last("Eliminar"));
+            click(&last("Cancelar"));
+            assert!(!a.st().get_delete_open());
+            shared_point(from, confirm).map(|p| (i, p))
+        })
+        .expect("a menu whose «Eliminar» is under the button of the question");
+    assert!(a.rec.take().is_empty());
+    click(&by_id(&a.ui, "dots")[point.0]);
+    double_click_at(&a.ui, point.1);
+    let asked = a.rec.take();
+    assert!(asked.is_empty(), "the second click deleted it: {asked:?}");
+    assert!(a.st().get_delete_open(), "the question is still there");
+    click_at(&a.ui, point.1);
+    settle();
+    assert_eq!(a.rec.take().len(), 1, "a later click does delete it");
+}
+
 #[test]
 fn pestana_copias() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -699,4 +769,6 @@ fn pestana_copias() {
     los_ajustes_se_desplazan_en_la_ventana_minima();
     la_fila_no_restaura_y_el_pin_aparece();
     the_menu_of_the_last_copy_is_inside_the_window();
+    a_double_click_does_not_restore_a_backup();
+    a_double_click_does_not_delete_a_backup();
 }

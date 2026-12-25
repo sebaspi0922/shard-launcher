@@ -9,7 +9,7 @@ import { Icons } from "../../icons.slint";
 import { ListCell } from "../../components/list.slint";
 import { Txt, Spinner } from "../../components/base.slint";
 import { OutlinedButton } from "../../components/buttons.slint";
-import { EmptyState, ErrorNote, ConfirmDialog } from "../../components/feedback.slint";
+import { EmptyState, ErrorNote, ConfirmDialog, DoubleClick } from "../../components/feedback.slint";
 import { PillTabs, PillItem } from "../../components/pills.slint";
 import { MenuPanel, MenuEntry } from "../../components/menu.slint";
 import { TipArea } from "../../components/common.slint";
@@ -135,6 +135,7 @@ component Row inherits ListCell {
             accessible-id: "bedrock-remove";
             y: (parent.height - self.height) / 2;
             clicked => {
+                DoubleClick.hold(self.absolute-position, self.width, self.height);
                 BedrockContentState.remove-name = root.item.name;
                 BedrockContentState.remove-activable = root.item.activable;
                 BedrockContentState.remove-file = root.item.file;

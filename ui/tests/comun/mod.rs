@@ -163,6 +163,40 @@ pub fn click(e: &ElementHandle) {
     e.mock_single_click(PointerEventButton::Left);
 }
 
+/// Moves the pointer to (`x`, `y`) and clicks.
+pub fn click_at(ui: &MainWindow, (x, y): (f32, f32)) {
+    let position = slint::LogicalPosition::new(x, y);
+    let button = PointerEventButton::Left;
+    for event in [
+        WindowEvent::PointerMoved { position },
+        WindowEvent::PointerPressed { position, button },
+        WindowEvent::PointerReleased { position, button },
+    ] {
+        ui.window().dispatch_event(event);
+    }
+}
+
+/// Two clicks on the same point, 150 ms apart, and a [`settle`].
+pub fn double_click_at(ui: &MainWindow, point: (f32, f32)) {
+    click_at(ui, point);
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(150);
+    click_at(ui, point);
+    settle();
+}
+
+/// Left, top, right and bottom.
+pub fn edges(e: &ElementHandle) -> [f32; 4] {
+    let (p, s) = (e.absolute_position(), e.size());
+    [p.x, p.y, p.x + s.width, p.y + s.height]
+}
+
+/// The middle of what two boxes share.
+pub fn shared_point(a: [f32; 4], b: [f32; 4]) -> Option<(f32, f32)> {
+    let (x0, y0) = (a[0].max(b[0]), a[1].max(b[1]));
+    let (x1, y1) = (a[2].min(b[2]), a[3].min(b[3]));
+    (x1 - x0 > 4.0 && y1 - y0 > 4.0).then(|| ((x0 + x1) / 2.0, (y0 + y1) / 2.0))
+}
+
 /// Like [`click`], and lets a [`settle`] pass (what most of the tests' local `click`
 /// helpers did).
 pub fn click_y_settle(e: &ElementHandle) {

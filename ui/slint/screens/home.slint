@@ -99,7 +99,7 @@ component RecentRow inherits ListCell {
     accessible-label: item.name;
     accessible-description: line.text;
     accessible-action-default => { open(); }
-    ta := TipArea { tip: Fmt.dot(name.elided ? root.item.name : "", line.elided ? line.text : ""); mouse-cursor: pointer; clicked => { root.press(); } }
+    ta := TipArea { tip: Fmt.dot(name.elided ? root.item.name : "", line.elided ? line.text : ""); mouse-cursor: pointer; clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); root.press(); } }
     HorizontalLayout {
         padding-left: 8px;
         padding-right: 4px;
@@ -367,6 +367,8 @@ component HeroCard inherits HeroFrame {
                         y: 0;
                         current: root.item.id;
                         picked(id) => {
+                            // In a popup `absolute-position` starts at the popup.
+                            DoubleClick.hold({ x: picker-btn.absolute-position.x, y: picker-btn.absolute-position.y + picker-btn.height + 6px }, picker.width, picker.height);
                             menu.close();
                             HomeState.select(id);
                         }

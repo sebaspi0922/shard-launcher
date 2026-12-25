@@ -6,7 +6,7 @@ import { Icons } from "icons.slint";
 import { Fmt } from "fmt.slint";
 import { Txt, Para } from "components/base.slint";
 import { FilledButton, OutlinedButton, TextButton, Checkbox, LaunchState, LaunchPhase } from "components/buttons.slint";
-import { EmptyState, FormDialog, DialogActions, Snackbar } from "components/feedback.slint";
+import { EmptyState, FormDialog, DialogActions, Snackbar, DoubleClick } from "components/feedback.slint";
 import { Atmosphere, NavRail, TitleBar, Route, AccountChip, Activity } from "components/shell.slint";
 import { InstancesPage, InstancesState, InstanceItem, LoadState } from "screens/instances.slint";
 import { AccountsLayer, AccountsState, AccountItem, LoginPhase } from "screens/accounts.slint";
@@ -294,6 +294,13 @@ export component MainWindow inherits Window {
         error: root.toast-error;
         shown: root.toast-shown;
         accessible-id: "toast";
+    }
+    Timer { interval: 400ms; running: DoubleClick.held; triggered => { DoubleClick.held = false; } }
+    if DoubleClick.held: TouchArea {
+        x: DoubleClick.x;
+        y: DoubleClick.y;
+        width: DoubleClick.width;
+        height: DoubleClick.height;
     }
     if root.close-dialog-open: FormDialog {
         title: @tr("closeDialogTitle", "Shard");
