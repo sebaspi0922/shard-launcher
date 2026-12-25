@@ -184,6 +184,20 @@ impl Servers {
         self.refresh();
     }
 
+    /// The list could not be read: the page says why and can ask again.
+    pub fn load_failed(&self, e: &lcore::Error) {
+        self.pinging.set(false);
+        let f = Failure::new(&self.lang(), e);
+        if self.shell.servers().is_some() {
+            self.shell.toast(&f.message, true);
+        } else if let Some(ui) = self.ui.upgrade() {
+            let st = ui.global::<ServersState>();
+            st.set_error(f.message.into());
+            st.set_error_detail(f.detail.into());
+        }
+        self.refresh();
+    }
+
     /// Copies the address and notifies.
     fn copy(&self, id: &str) {
         let Some(s) = self.server(id) else { return };
@@ -447,6 +461,9 @@ impl Servers {
             self.pinging.set(false);
         }
         st.set_loaded(loaded.is_some());
+        if loaded.is_some() {
+            st.set_error("".into());
+        }
         st.set_subtitle(
             if list.is_empty() {
                 t("serversSubtitle")

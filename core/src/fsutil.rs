@@ -133,10 +133,16 @@ pub(crate) fn write_atomic_std(path: &Path, bytes: &[u8]) -> Result<()> {
     result
 }
 
+/// The folders that [`sync_tree`] was asked for.
+#[cfg(test)]
+pub(crate) static SYNCED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
 /// Waits until every file under `dir` is on the disk, with a few threads: one by one, thousands
 /// of small files take several times longer. It does not follow symbolic links. A file that
 /// cannot be opened (an antivirus has it) is left to the system: it is whole, only not flushed.
 pub(crate) fn sync_tree(dir: &Path) -> Result<()> {
+    #[cfg(test)]
+    SYNCED.lock().unwrap().push(dir.to_owned());
     let (mut files, mut dirs) = (Vec::new(), vec![dir.to_path_buf()]);
     while let Some(d) = dirs.pop() {
         for e in std::fs::read_dir(&d).map_err(|e| Error::io(&d, e))? {

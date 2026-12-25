@@ -508,6 +508,11 @@ pub fn post(f: impl FnOnce(&Console) + Send + 'static) {
     crate::slot::post_to(&CONSOLE, move |x| f(x));
 }
 
+/// The same, already on the UI thread.
+pub fn with(f: impl FnOnce(&Console)) {
+    crate::slot::with_slot(&CONSOLE, |x| f(x));
+}
+
 /// Controller of the Logs tab (UI thread). It requests nothing from the core: the lines
 /// reach it from `backend`'s event loop.
 pub struct Console {
@@ -593,6 +598,13 @@ impl Console {
     /// A batch of lines from `game_id`.
     pub fn lines(&self, game_id: u64, lines: Vec<RawLine>) {
         let c = self.hub.borrow_mut().lines(game_id, lines);
+        self.apply(c);
+    }
+
+    /// Another instance may take the id of a deleted one: its console is not for it.
+    pub fn instance_deleted(&self, id: &str) {
+        self.hub.borrow_mut().buffers.remove(id);
+        let c = self.hub.borrow_mut().refilter_if_shown(id);
         self.apply(c);
     }
 

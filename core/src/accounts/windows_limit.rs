@@ -50,15 +50,14 @@ async fn a_microsoft_session_fits_in_the_windows_keyring() {
     .await
     .unwrap();
     let manager = session().await;
-    core.store_sisu_session(ID, &manager).await.unwrap();
-
     let profile = Profile {
         id: ID.into(),
         name: "Steve".into(),
         skins: Vec::new(),
         capes: Vec::new(),
     };
-    let account = core.upsert_msa_account(&profile).await.unwrap();
+    let saved = msa::to_saved_json(&manager).await.unwrap();
+    let account = core.save_msa_sign_in(&profile, saved).await.unwrap();
     let (_, raw) = core.load_sisu_manager(&account).await.unwrap();
     assert_eq!(raw, msa::to_saved_json(&manager).await.unwrap());
 
