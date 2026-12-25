@@ -1355,7 +1355,8 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
         return mcp::serve(core).await;
     }
     out.vigilar_avisos(&core);
-    execute(&core, out, cli.command).await
+    // On Windows the main thread has 1 MB of stack: installing content nearly filled it.
+    Box::pin(execute(&core, out, cli.command)).await
 }
 
 /// Runs a command with the core already open. The CLI calls it from `run` and the MCP from
