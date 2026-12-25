@@ -162,6 +162,8 @@ struct Plan {
     skipped: Vec<SkippedItem>,
     warnings: Vec<String>,
     missing_dependencies: usize,
+    /// A dependency could not be installed or is disabled.
+    lacks: bool,
     /// Said by other updates of the run: `missing` does not repeat it.
     said: HashSet<String>,
     /// Dependencies that were already there, active: (name, file in `mods/`).
@@ -179,6 +181,8 @@ struct Run<'a> {
     said: Mutex<HashSet<String>>,
     /// Dependencies said not to fit: (mod that asks for it, its file).
     unfit_said: Mutex<Vec<(ModMeta, String)>>,
+    /// Mods whose update said that a dependency could not be installed or is disabled.
+    lack_said: Mutex<Vec<ModMeta>>,
     /// Mods installed: they were not there before.
     installed: Mutex<HashSet<String>>,
 }
@@ -198,6 +202,7 @@ impl Plan {
         if root {
             Err(Error::InvalidInput(msg))
         } else {
+            self.lacks = true;
             self.missing(msg);
             Ok(())
         }
@@ -493,10 +498,12 @@ async fn refused(
         own.any(|m| m.id == id || m.provides.iter().any(|(p, _)| p == id))
     };
     // What an update said and then failed does not count: its old mod is still there.
+    let is_there =
+        |by: &ModMeta| (mods.iter()).any(|m| (&m.id, &m.version) == (&by.id, &by.version));
     let unfit = run.unfit_said.lock().unwrap();
-    let unfit: Vec<_> = (unfit.iter())
-        .filter(|(by, _)| (mods.iter()).any(|m| (&m.id, &m.version) == (&by.id, &by.version)))
-        .collect();
+    let unfit: Vec<_> = (unfit.iter()).filter(|(by, _)| is_there(by)).collect();
+    let lack = run.lack_said.lock().unwrap();
+    let lack: Vec<_> = lack.iter().filter(|by| is_there(by)).collect();
     let installed = run.installed.lock().unwrap();
     let mut said = HashSet::new();
     // It is one dependency, however many mods refuse it.
@@ -516,7 +523,8 @@ async fn refused(
         let unknown = d.kind != "dependency_version_mismatch"
             && !is_new
             && !is_present(&before, &target, &id);
-        let already = (unfit.iter()).any(|(m, file)| m.id == by && gives(file, &id));
+        let already = (unfit.iter()).any(|(m, file)| m.id == by && gives(file, &id))
+            || d.kind == "missing_dependency" && lack.iter().any(|m| m.id == by);
         if unknown || already || old.contains(&(by.clone(), id)) || !said.insert((by, file)) {
             continue;
         }
@@ -971,6 +979,10 @@ impl Content {
                 &inst, &index, &game_dir, source, world, work, &mut queue, &mut plan,
             )
             .await?;
+        }
+        if plan.lacks {
+            let mut said = updating.run.lack_said.lock().unwrap();
+            said.extend(updating.mods.iter().cloned());
         }
 
         // Repeated destinations with different content: two projects that bring the same name.

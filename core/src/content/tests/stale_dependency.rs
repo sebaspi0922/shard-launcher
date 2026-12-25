@@ -436,6 +436,50 @@ async fn updating_a_library_says_which_mods_miss_what_it_no_longer_has() {
     }
 }
 
+/// A 1.0.0 carries LIB inside and A 2.0.0 needs it apart: what the site says of LIB is enough, and
+/// if the site says nothing, the Doctor does.
+#[tokio::test]
+async fn updating_a_mod_that_no_longer_carries_its_library_says_it_once() {
+    for (listed, game, said) in [
+        (true, "1.21.1", "is disabled"),
+        (true, "1.20.1", "has no version"),
+        (false, "1.20.1", "is not installed"),
+    ] {
+        let env = env().await;
+        let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+        let lib = lib_jar(RIGHT);
+        let mut v = Ver::new("lib-1", "LIB", "lib-1.jar", &lib);
+        v.game = game;
+        mount_project(&env.server, "LIB", "mod").await;
+        mount_versions(&env.server, "LIB", vec![v.json(&env.server)]).await;
+        mount_file(&env.server, "lib-1.jar", &lib).await;
+        let old = fabric_mod("a", "1.0.0", json!({"provides": ["lib"]}));
+        mount_mod(&env, "a", "1.0.0", &old).await;
+        let new = fabric_mod("a", "2.0.0", json!({"depends": {"lib": "*"}}));
+        let mut a = Ver::new("a-2", "A", "a-2.jar", &new);
+        a.number = "2.0.0";
+        if listed {
+            a.deps = vec![("LIB", "required")];
+        }
+        mount_file(&env.server, "a-2.jar", &new).await;
+        mount_updates(&env, json!({ sha1_hex(&old): a.json(&env.server) })).await;
+        let (content, id) = (&env.content, &inst.id);
+        let install = |project| content.install(id, Source::Modrinth, project, None, None);
+        install("A").await.unwrap();
+        if game == "1.21.1" {
+            install("LIB").await.unwrap();
+            content.set_enabled(id, "lib-1.jar", false).await.unwrap();
+        }
+        let report = content.apply_updates(id, false, &mut None).await.unwrap();
+        let warnings = report.warnings;
+        assert!(
+            warnings.len() == 1 && warnings[0].contains(said),
+            "{said}: {warnings:?}"
+        );
+        assert_eq!(report.applied[0].missing_dependencies, 1, "{said}");
+    }
+}
+
 /// Mounts a project with a single version, `id`-1, whose jar is `jar`.
 async fn mount_mod(env: &Env, id: &str, number: &str, jar: &[u8]) {
     let (project, file) = (id.to_uppercase(), format!("{id}-1.jar"));
