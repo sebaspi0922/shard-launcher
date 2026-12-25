@@ -2433,6 +2433,9 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
             for ids in lcore::instance::case_conflicts(&list) {
                 out.warn(lcore::instance::case_conflict_warning(&ids));
             }
+            for e in core.unreadable_instances().await? {
+                out.warn(e.to_string());
+            }
             if let Some(e) = edition {
                 list.retain(|i| i.game.loader.edition() == e);
             }
