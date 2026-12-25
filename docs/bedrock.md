@@ -165,6 +165,8 @@ signing in or opening the game).
   in `sparkle-public-key.txt`, which ships inside Shard. The signature covers the whole
   file, so the zip (~900 MB) is held in memory while it is checked. Then
   it opens it with `ditto` in `/Applications` (or `~/Applications`) and Sparkle updates it.
+  It extracts to `.Blockintosh.app.part` there and renames the app at the end: a failed
+  install leaves nothing.
 - **Launch** (handoff): `open -b dev.bedrockonmacos.launcher`. Blockintosh chooses the
   version and the account; it has no CLI or URL scheme, and its `launcher_service.py` is
   internal, so it is not used.

@@ -526,17 +526,16 @@ impl Core {
             tokio::fs::create_dir_all(&dir)
                 .await
                 .map_err(|e| Error::io(&dir, e))?;
-            let zip = dir.join(format!(
+            // Deleted also if the disk fills while it is written.
+            let zip = crate::fsutil::BorraAlSoltar(dir.join(format!(
                 "Blockintosh-{}-build{}.zip",
                 item.version, item.build
-            ));
-            tokio::fs::write(&zip, &data)
+            )));
+            tokio::fs::write(&zip.0, &data)
                 .await
-                .map_err(|e| Error::io(&zip, e))?;
+                .map_err(|e| Error::io(&zip.0, e))?;
             drop(data);
-            let r = blockintosh::unpack(host, &zip).await;
-            let _ = tokio::fs::remove_file(&zip).await;
-            r
+            blockintosh::unpack(host, &zip.0).await
         }
         .await;
         tarea.finish(&result);

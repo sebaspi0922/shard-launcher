@@ -141,7 +141,8 @@ pub fn verify(data: &[u8], signature_b64: &str, public_key_b64: &str) -> Result<
 }
 
 /// Opens the zip with `ditto` (it keeps the app's Apple signature) in `/Applications` or, if
-/// it cannot be written there, in `~/Applications`.
+/// it cannot be written there, in `~/Applications`. It extracts to a hidden folder there, and the
+/// app only gets its name once it is whole.
 pub async fn unpack(host: &Host, zip: &Path) -> Result<()> {
     if !cfg!(target_os = "macos") {
         return Err(Error::InvalidInput(
@@ -156,19 +157,29 @@ pub async fn unpack(host: &Host, zip: &Path) -> Result<()> {
                 dir.display()
             )));
         }
-        let _ = tokio::fs::create_dir_all(dir).await;
+        // Always the same name: what an install that was cut left there goes away here.
+        let tmp = dir.join(format!(".{APP}.part"));
+        let _ = tokio::fs::remove_dir_all(&tmp).await;
+        let _ = tokio::fs::create_dir_all(&tmp).await;
         let out = tokio::process::Command::new("ditto")
             .arg("-x")
             .arg("-k")
             .arg(zip)
-            .arg(dir)
+            .arg(&tmp)
             .output()
-            .await
-            .map_err(|e| Error::io("ditto", e))?;
-        if out.status.success() && dir.join(APP).is_dir() {
-            return Ok(());
+            .await;
+        let done = match out {
+            Ok(out) if out.status.success() => tokio::fs::rename(tmp.join(APP), dir.join(APP))
+                .await
+                .map_err(|e| e.to_string()),
+            Ok(out) => Err(String::from_utf8_lossy(&out.stderr).trim().to_owned()),
+            Err(e) => Err(format!("ditto: {e}")),
+        };
+        let _ = tokio::fs::remove_dir_all(&tmp).await;
+        match done {
+            Ok(()) => return Ok(()),
+            Err(e) => last = Some(e),
         }
-        last = Some(String::from_utf8_lossy(&out.stderr).trim().to_owned());
     }
     Err(Error::InvalidInput(format!(
         "could not open the Blockintosh zip: {}",
