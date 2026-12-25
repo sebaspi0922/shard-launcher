@@ -139,6 +139,37 @@ fn abrir_bedrock(ui: &MainWindow, ctl: &Controller, rec: &Recorder) {
     );
 }
 
+/// The Store, Blockintosh and mcpelauncher open the game on their own and Shard receives nothing
+/// of what it writes: Logs does not ask to launch the instance to see it.
+fn logs_do_not_promise_the_output_of_a_handoff() {
+    let ui = MainWindow::new().unwrap();
+    ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    ui.set_animate_background(false);
+    let rec = Recorder::default();
+    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(rec.clone()));
+    let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(rec.clone()));
+    let _console = shard_ui::console::Console::new(&ui, &detail);
+    ui.set_route(Route::Instances);
+    ui.show().unwrap();
+    let asks_to_launch = |engine: &str| {
+        let mut d = fixtures::detail::sample_detail("survival-amigos").unwrap();
+        d.instance.game = comun::game(lcore::instance::LoaderKind::Bedrock, "latest", Some(engine));
+        ctl.set_instances(vec![Record::from(d.instance.clone())]);
+        detail.open("survival-amigos", Some(InstanceTab::Logs));
+        detail.loaded("survival-amigos", Ok(d));
+        comun::settle();
+        !comun::all_by_label(&ui, &shard_ui::i18n::text("es", "consoleEmptyBody")).is_empty()
+    };
+    assert!(
+        asks_to_launch("bedrock_on_linux"),
+        "Shard does see what BedrockOnLinux writes"
+    );
+    for engine in ["windows_store", "blockintosh", "mcpelauncher"] {
+        assert!(!asks_to_launch(engine), "{engine}");
+    }
+    ui.hide().unwrap();
+}
+
 #[test]
 fn bedrock_en_crear_y_en_el_detalle() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -520,4 +551,5 @@ fn bedrock_en_crear_y_en_el_detalle() {
     ui.hide().unwrap();
 
     comun::la_partida_se_para(comun::mixta(), "survival-amigos");
+    logs_do_not_promise_the_output_of_a_handoff();
 }

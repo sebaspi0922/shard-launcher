@@ -256,6 +256,8 @@ export component LogsTab inherits Rectangle {
     in property <string> instance-id;
     // The game was opened by another process: nothing will arrive here.
     in property <bool> outside;
+    // Bedrock with an engine that Shard opens and does not follow: nothing will ever arrive.
+    in property <bool> handoff;
     property <[string]> labels: [@tr("logLevelError"), @tr("logLevelWarn"), @tr("logLevelInfo"), @tr("logLevelDebug")];
     property <[color]> tints: [Palette.danger, Palette.warning, Palette.text-secondary, Palette.text-muted];
     // The person scrolls down: on reaching the bottom, following resumes.
@@ -366,8 +368,8 @@ export component LogsTab inherits Rectangle {
                 clip: true;
                 if ConsoleState.total == 0: EmptyState {
                     icon: Icons.terminal;
-                    title: root.outside ? @tr("consoleOutsideTitle") : @tr("consoleEmptyTitle");
-                    body: root.outside ? @tr("consoleOutsideBody") : @tr("consoleEmptyBody");
+                    title: root.outside ? @tr("consoleOutsideTitle") : root.handoff ? @tr("consoleHandoffTitle") : @tr("consoleEmptyTitle");
+                    body: root.outside ? @tr("consoleOutsideBody") : root.handoff ? @tr("consoleHandoffBody") : @tr("consoleEmptyBody");
                 }
                 if ConsoleState.total > 0 && ConsoleState.shown == 0: Txt {
                     y: (parent.height - self.height) / 2;

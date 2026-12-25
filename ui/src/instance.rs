@@ -248,6 +248,7 @@ impl InstanceDetail {
                 ui.global::<InstanceState>().set_loader_version("".into());
                 ui.global::<InstanceState>().set_loader_update("".into());
                 ui.global::<InstanceState>().set_bedrock_worlds("".into());
+                ui.global::<InstanceState>().set_bedrock_handoff(false);
                 ui.global::<InstanceState>().set_xbox_signed_out(false);
             }
         }
@@ -336,6 +337,7 @@ impl InstanceDetail {
                         .map(|p| p.display().to_string())
                         .unwrap_or_default();
                     st.set_bedrock_worlds(worlds.into());
+                    st.set_bedrock_handoff(is_handoff(&d));
                     st.set_xbox_signed_out(d.xbox_signed_out && is_bol(&d));
                     st.set_xbox_signing_in(self.xbox_signing_in.get());
                 }
@@ -531,6 +533,12 @@ impl InstanceDetail {
 fn is_bol(d: &Detail) -> bool {
     lcore::bedrock::engine_of(&d.instance.game).ok()
         == Some(lcore::bedrock::EngineId::BedrockOnLinux)
+}
+
+/// A Bedrock instance whose engine opens the game on its own: Shard does not follow it.
+fn is_handoff(d: &Detail) -> bool {
+    lcore::bedrock::engine_of(&d.instance.game)
+        .is_ok_and(|e| e.launch_kind() == lcore::bedrock::LaunchKind::Handoff)
 }
 
 /// Name of the tab in the `timing` stamps.
