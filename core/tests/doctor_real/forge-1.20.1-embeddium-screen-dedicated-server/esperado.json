@@ -1,6 +1,8 @@
 {
   "kind": "client_mod_on_server",
-  "tambien": [],
+  "tambien": [
+    "mod_code_crash"
+  ],
   "kind_nuevo": true,
   "culpable": "embeddium",
   "tambien_culpable": [],

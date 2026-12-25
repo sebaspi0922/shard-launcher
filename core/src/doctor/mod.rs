@@ -11,6 +11,7 @@ mod ending;
 mod fabric_messages;
 mod fixes;
 pub mod identify;
+mod loading;
 pub mod metadata;
 mod next_step;
 mod resolve;
@@ -247,6 +248,13 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
     let before = found.len();
     found.retain(|d| !settled::finding(d, input));
     let mut settled = ctx.settled.get() || found.len() < before;
+    // A class of Forge that this build does not have looks like a broken install, or like OptiFine.
+    let lacks_it = |d: &Diagnosis| {
+        matches!(
+            d.kind.as_str(),
+            "loader_install_broken" | "optifine_incompatibility" | "forge_mod_resolution_failed"
+        )
+    };
     // «The world failed» does not say why: a mod named by the error is a better answer.
     // Nor is an animal of the game to blame if the error is in the code of a mod.
     let vague = |d: &Diagnosis| {
@@ -255,6 +263,17 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
             || d.kind == "verify_error" && d.culprit.is_none()
             || d.kind == "world_tick_crash_known" && !d.params.contains_key("mod_file")
     };
+    let explained = |found: &[Diagnosis]| {
+        (found.iter()).any(|d| d.severity == Severity::Critical && !vague(d) && !lacks_it(d))
+    };
+    if ctx.crashed
+        && !settled
+        && !explained(&found)
+        && let Some(d) = rules::forge_lacks(input)
+    {
+        found.retain(|f| !vague(f) && !lacks_it(f));
+        found.push(d);
+    }
     rules::damaged_configs(input, ctx.crashed, &mut found);
     found.extend(rules::damaged_worlds(input));
     if ctx.crashed
@@ -263,9 +282,12 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
         && !found
             .iter()
             .any(|d| d.severity == Severity::Critical && !vague(d))
+        && !rules::of_the_computer(input)
+        && !loading::platform_failed(input)
     {
         // No clear cause: does the error point to a specific mod?
-        if let Some(d) = rules::missing_library(input)
+        if let Some(d) = loading::diagnose(input)
+            .or_else(|| rules::missing_library(input))
             .or_else(|| rules::missing_class_of_installed_mod(input))
             .or_else(|| rules::mod_code_crash(input))
         {

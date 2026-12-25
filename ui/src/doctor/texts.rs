@@ -43,6 +43,8 @@ fn variant(d: &Diagnosis) -> &str {
         "dependency_version_mismatch" if has("expected") && has("actual") => {
             "dependency_version_mismatch_exact"
         }
+        "loader_too_old" if has("class") => "loader_too_old_class",
+        "mod_code_crash" if has("settings") => "mod_code_crash_settings",
         "duplicate_mods" if has("files") && has("mod_id") => "duplicate_mods_files",
         "corrupted_archive" if has("mod_file") => "corrupted_archive_mod",
         "bisect_culprit" if param(d, "files").is_some_and(|s| s.contains(", ")) => {
