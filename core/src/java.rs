@@ -172,6 +172,28 @@ fn exe_name() -> &'static str {
     if cfg!(windows) { "java.exe" } else { "java" }
 }
 
+/// Whether it is the headless Java 8 of a Linux distribution, which does not open the window of
+/// LWJGL 2: the one of Ubuntu names an accessibility class that it does not bring, and the one of
+/// RHEL has no `libawt_xawt.so`. In both, and in Arch, `libsplashscreen.so` comes only in the
+/// full package. Without `libawt.so` the layout is another one and nothing is known.
+fn is_headless_8(java: &Path) -> bool {
+    let Ok(java) = std::fs::canonicalize(java) else {
+        return false;
+    };
+    let Some(home) = java.parent().and_then(Path::parent) else {
+        return false;
+    };
+    // `lib/<arch>`, inside `jre/` in a JDK.
+    [home.join("jre/lib"), home.join("lib")]
+        .iter()
+        .filter_map(|lib| std::fs::read_dir(lib).ok())
+        .flat_map(|entries| entries.flatten())
+        .any(|e| {
+            let arch = e.path();
+            arch.join("libawt.so").is_file() && !arch.join("libsplashscreen.so").is_file()
+        })
+}
+
 /// `bin/java` de un directorio home de JDK, o `Contents/Home/bin/java` (macOS).
 fn java_in_home(home: &Path) -> Option<PathBuf> {
     [
@@ -383,8 +405,19 @@ impl Core {
         major: u32,
         search: &SystemSearch,
     ) -> Result<Option<JavaInstall>> {
+        self.find_java_for(major, search, false).await
+    }
+
+    /// With `game`, a headless Java 8 of the system does not count: a server runs with it, but
+    /// the game does not open.
+    async fn find_java_for(
+        &self,
+        major: u32,
+        search: &SystemSearch,
+        game: bool,
+    ) -> Result<Option<JavaInstall>> {
         let cache = self.probe_cache().await;
-        let found = self.find_java_cached(major, search, &cache).await;
+        let found = self.find_java_cached(major, search, game, &cache).await;
         cache.save().await;
         found
     }
@@ -398,6 +431,7 @@ impl Core {
         &self,
         major: u32,
         search: &SystemSearch,
+        game: bool,
         cache: &Arc<ProbeCache>,
     ) -> Result<Option<JavaInstall>> {
         // 1. Manual setting, only if it is exactly that version.
@@ -447,6 +481,7 @@ impl Core {
         )
         .await;
         system.retain(|j| !(cfg!(target_pointer_width = "64") && j.is_32_bit));
+        system.retain(|j| !(game && j.major == 8 && is_headless_8(&j.path)));
         if let Some(install) = system.iter().find(|j| j.major == major) {
             return Ok(Some(install.clone()));
         }
@@ -495,7 +530,7 @@ impl Core {
         major: u32,
     ) -> Result<JavaInstall> {
         let search = SystemSearch::from_env();
-        self.install_missing_java(owner, SOURCES, major, &search)
+        self.install_missing_java(owner, SOURCES, major, &search, false)
             .await
     }
 
@@ -506,9 +541,10 @@ impl Core {
         sources: &[Source<'_>],
         major: u32,
         search: &SystemSearch,
+        game: bool,
     ) -> Result<JavaInstall> {
         let _java = self.java_lock(major).await;
-        if let Some(java) = self.find_java_with(major, search).await?
+        if let Some(java) = self.find_java_for(major, search, game).await?
             && java.major == major
         {
             return Ok(java);
@@ -538,7 +574,7 @@ impl Core {
     /// Vanilla starts with a newer Java. A loader reads the classes of Java itself, so an old
     /// Forge breaks with one that came out after it: with mods it is the exact version, downloaded
     /// if it is missing. Without a network, or if the download fails, the newer one is tried, or a
-    /// 32-bit one of the system: with little memory it starts the game.
+    /// 32-bit one of the system, which starts the game with little memory, or a headless one.
     pub async fn java_for_game(
         &self,
         loader: LoaderKind,
@@ -558,7 +594,7 @@ impl Core {
         search: &SystemSearch,
         sources: &[Source<'_>],
     ) -> Result<JavaInstall> {
-        let found = self.find_java_with(major, search).await?;
+        let found = self.find_java_for(major, search, true).await?;
         if let Some(java) = &found
             && (java.major == major || loader == LoaderKind::Vanilla)
         {
@@ -568,7 +604,7 @@ impl Core {
             Error::JavaRequired { major }
         } else {
             match self
-                .install_missing_java(owner, sources, major, search)
+                .install_missing_java(owner, sources, major, search, true)
                 .await
             {
                 Ok(installed) => return Ok(installed),
@@ -577,7 +613,7 @@ impl Core {
         };
         let other = match found {
             Some(newer) => Some(newer),
-            // `find_java` only leaves out the 32-bit ones.
+            // Only the 32-bit and the headless ones were left out.
             None => {
                 let all = self.list_java_with(search).await?;
                 all.into_iter().find(|j| j.major == major)
@@ -1394,6 +1430,87 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(find(&[]).await, Some(java_32));
+    }
+
+    /// With the headless Java 8 of a distribution the window of LWJGL 2 does not open: the game
+    /// takes a full one, or Shard's own. A server does run with it.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_headless_java_8_of_the_system_does_not_start_the_game() {
+        let server = MockServer::start().await;
+        let bytes = fake_jre_tar_gz("1.8.0_412");
+        Mock::given(method("GET"))
+            .and(path("/v3/assets/latest/8/hotspot"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(asset_json(
+                &format!("{}/files/jre.tar.gz", server.uri()),
+                "OpenJDK8U-jre.tar.gz",
+                &bytes,
+            )))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/files/jre.tar.gz"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
+            .mount(&server)
+            .await;
+        // What each package brings of the desktop.
+        let ubuntu = ["libawt.so", "libawt_xawt.so", "libjawt.so"].as_slice();
+        let rhel = ["libawt.so"].as_slice();
+        let full = [ubuntu, &["libsplashscreen.so"]].concat();
+        for libs in [ubuntu, rhel] {
+            let f = Fixture::new().await;
+            let java_8 = |name: &str, libs: &[&str]| {
+                let arch = f.root.join(name).join("jre/lib/amd64");
+                std::fs::create_dir_all(&arch).unwrap();
+                for file in libs {
+                    std::fs::write(arch.join(file), "").unwrap();
+                }
+                f.system(&format!("{name}/jre"), "1.8.0_514")
+            };
+            let headless = java_8("headless", libs);
+            let full = java_8("full", &full);
+            let unknown = java_8("unknown", &[]);
+            // The PATH has a link to it, as in /usr/bin.
+            let bin = f.root.join("usr-bin");
+            std::fs::create_dir(&bin).unwrap();
+            std::os::unix::fs::symlink(&headless, bin.join("java")).unwrap();
+            for java in [&headless, &full, &unknown] {
+                assert_eq!(probe_retry(java).await.unwrap().major, 8);
+            }
+            let search = |others: &[&Path]| SystemSearch {
+                java_home: None,
+                path: std::env::join_paths([&[bin.as_path()], others].concat()).ok(),
+                roots: Vec::new(),
+            };
+            let game = async |others: &[&Path], api: &str| {
+                let sources = [Source::adoptium(api)];
+                f.core
+                    .java_for_game_with(LoaderKind::Vanilla, 8, None, &search(others), &sources)
+                    .await
+                    .unwrap()
+            };
+            let nowhere = "http://127.0.0.1:1";
+
+            for other in [&full, &unknown] {
+                let found = game(&[other.parent().unwrap()], nowhere).await;
+                assert_eq!(&found.path, other, "{libs:?}");
+            }
+            let for_server = f.core.find_java_with(8, &search(&[])).await.unwrap();
+            assert_eq!(for_server.unwrap().path, bin.join("java"));
+            // If its own cannot be downloaded, the headless one is better than nothing.
+            assert_eq!(game(&[], nowhere).await.path, bin.join("java"));
+
+            let mut java = game(&[], &server.uri()).await;
+            for _ in 0..20 {
+                if java.source == JavaSource::Managed {
+                    break;
+                }
+                // An ETXTBSY of the fake `java` of the download: again.
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                java = game(&[], &server.uri()).await;
+            }
+            assert_eq!(java.source, JavaSource::Managed, "{libs:?}: {java:?}");
+        }
     }
 
     #[cfg(unix)]
