@@ -13,6 +13,7 @@ const BASE: &str = "https://github.com/sebaspi0922/shard-launcher/releases/downl
 const FILES: &[&str] = &[
     "Shard-0.1.1-linux-x86_64.AppImage",
     "Shard-0.1.1-linux-x86_64.deb",
+    "Shard-0.1.1-linux-x86_64.rpm",
     "Shard-0.1.1-linux-x86_64.tar.gz",
     "Shard-0.1.1-macos-universal.dmg",
     "Shard-0.1.1-windows-x86_64-setup.exe",
@@ -98,6 +99,12 @@ fn la_app_lee_el_manifiesto_y_acepta_las_firmas() {
             "linux",
             "x86_64",
             "Shard-0.1.1-linux-x86_64.deb",
+        ),
+        (
+            Package::Rpm,
+            "linux",
+            "x86_64",
+            "Shard-0.1.1-linux-x86_64.rpm",
         ),
         (
             Package::MacApp,
