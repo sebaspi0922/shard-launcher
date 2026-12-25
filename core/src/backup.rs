@@ -3354,6 +3354,88 @@ mod tests {
 
     /// Killed before the swap ends, everything goes back as it was: neither the version nor the
     /// records are those of the backup.
+    /// `saves` is a link to another disk and Shard is killed between the two renames of a restore of
+    /// the worlds: the link that was set aside goes back.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn linked_worlds_set_aside_by_a_cut_restore_go_back() {
+        let (tmp, disk) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let core = core(tmp.path()).await;
+        let mode = RestoreMode::WorldsOnly;
+        let made = instance_to_restore(&core, mode).await;
+        let (saves, away) = (made.1.join("game/saves"), disk.path().join("saves"));
+        fs::rename(&saves, &away).unwrap();
+        std::os::unix::fs::symlink(&away, &saves).unwrap();
+        let game = made.1.join("game");
+        let check = async || {
+            let old = game.join(nombres(&game, "saves.old-").remove(0));
+            assert!(old.is_symlink(), "the restore sets the link itself aside");
+        };
+        let (killed, dir) = killed_before_writing(&core, &made, mode, "content.json", check).await;
+        // The copy follows links; and one step back, before the second rename.
+        let game = dir.join("game");
+        let old = game.join(nombres(&game, "saves.old-").remove(0));
+        fs::remove_dir_all(&old).unwrap();
+        let disk = disk.path().join("killed");
+        put(&disk.join("m/level.dat"), "hours of play");
+        std::os::unix::fs::symlink(&disk, &old).unwrap();
+        let new = old.to_string_lossy().replace(".old-", ".new-");
+        fs::rename(game.join("saves"), new).unwrap();
+
+        crate::testutil::core(killed.path()).await;
+        let level = fs::read_to_string(game.join("saves/m/level.dat"));
+        assert_eq!(
+            level.ok().as_deref(),
+            Some("hours of play"),
+            "{:?}",
+            nombres(&game, "saves")
+        );
+        assert!(game.join("saves").is_symlink());
+    }
+
+    /// The folder of the instance is on another disk, with a link in `instances/`: a restore works
+    /// there, and one that was killed is finished by the next start as anywhere else.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_restore_killed_in_a_linked_instance_is_finished_too() {
+        let mut wrong = Vec::new();
+        for (mode, file) in [
+            (RestoreMode::Full, "instance.json"),
+            (RestoreMode::ModsAndSettings, "instance.json"),
+            (RestoreMode::WorldsOnly, "content.json"),
+        ] {
+            let move_away = |dir: &Path, disk: &Path| {
+                fs::rename(dir, disk).unwrap();
+                std::os::unix::fs::symlink(disk, dir).unwrap();
+            };
+            let (tmp, disk) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let core = core(tmp.path()).await;
+            let made = instance_to_restore(&core, mode).await;
+            move_away(&made.1, &disk.path().join("live"));
+            let nothing = async || {};
+            let (killed, dir) = killed_before_writing(&core, &made, mode, file, nothing).await;
+            let restored = snapshot(&made.1);
+            move_away(&dir, &disk.path().join("killed"));
+
+            crate::testutil::core(killed.path()).await;
+            if in_place(&dir) != restored {
+                wrong.push((mode, nombres(&dir, ".restoring-")));
+            }
+        }
+        // And between the two renames: `game/` is only in `game.old-`.
+        let (tmp, disk) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        put(&disk.path().join("game.old-1700000000/options.txt"), "mine");
+        let dir = tmp.path().join("instances/linked");
+        fs::create_dir_all(dir.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(disk.path(), &dir).unwrap();
+        crate::testutil::core(tmp.path()).await;
+        let back = dir.join("game/options.txt").exists();
+        assert!(
+            wrong.is_empty() && back,
+            "not finished: {wrong:?}, game/ is back: {back}"
+        );
+    }
+
     #[tokio::test]
     async fn a_restore_killed_before_the_swap_ends_changes_nothing() {
         for (mode, target) in [

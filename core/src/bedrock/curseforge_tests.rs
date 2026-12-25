@@ -247,6 +247,43 @@ async fn sin_clave_da_curseforge_key_missing_sin_llamar_a_la_api() {
     );
 }
 
+/// `dir/.shard-import-<hex>`, as `Staging` leaves it if Shard is killed, untouched for years.
+#[cfg(unix)]
+fn killed_import(dir: PathBuf) -> PathBuf {
+    let left = dir.join(".shard-import-0badf00d");
+    std::fs::create_dir_all(&left).unwrap();
+    std::fs::write(left.join("armas.mcpack"), mcpack()).unwrap();
+    let old = std::process::Command::new("find")
+        .arg(&left)
+        .args(["-exec", "touch", "-t", "202001010000", "{}", "+"])
+        .status();
+    assert!(old.unwrap().success());
+    left
+}
+
+/// Shard is killed while it downloads from CurseForge or unpacks: a later start, or the next
+/// import, deletes what was left.
+#[cfg(unix)]
+#[tokio::test]
+async fn what_a_killed_import_left_is_deleted_later() {
+    let env = env().await;
+    env.core.set_curseforge_key("clave").await.unwrap();
+    env.account_with_world();
+    mount_project(&env, 78022).await;
+    let url = mount_download(&env, &mcpack()).await;
+    let f = file(9, "armas.mcpack", "2024-06-01", Some(url), &mcpack());
+    mount_files(&env, vec![f]).await;
+    let left = [
+        killed_import(env.tmp.path().join("datos/cache")),
+        killed_import(env.root().join("Users/Shared/games/com.mojang")),
+    ];
+    crate::testutil::core(&env.tmp.path().join("datos")).await;
+    env.install(&["42"], None).await.unwrap();
+    assert!(env.behavior_packs().join("Armas_11111111").is_dir());
+    let still: Vec<_> = left.iter().filter(|p| p.exists()).collect();
+    assert!(still.is_empty(), "{still:#?}");
+}
+
 #[tokio::test]
 async fn las_versiones_dejan_fuera_lo_no_disponible_y_las_extensiones_raras() {
     let env = env().await;
