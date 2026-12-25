@@ -825,6 +825,37 @@ fn a_double_click_on_the_dots_of_the_last_copy_chooses_nothing() {
     assert!(!st.get_delete_open(), "the second click asks to delete it");
 }
 
+/// The same with the menu used quickly: 350 ms from ⋮ to «Eliminar», and a double click there. The
+/// second click does not end with the time that ⋮ started.
+fn a_double_click_soon_after_the_dots_does_not_delete_a_backup() {
+    let a = seven_backups();
+    let last = |label: &str| {
+        let mut all = by_label(&a.ui, label);
+        all.retain(|e| e.accessible_role() == Some(AccessibleRole::Button));
+        all.pop().unwrap()
+    };
+    let (i, point) = (0..3)
+        .find_map(|i| {
+            click(&by_id(&a.ui, "dots")[i]);
+            let entry = last("Eliminar");
+            let from = edges(&entry);
+            click(&entry);
+            let confirm = edges(&last("Eliminar"));
+            click(&last("Cancelar"));
+            shared_point(from, confirm).map(|p| (i, p))
+        })
+        .expect("a menu whose «Eliminar» is under the button of the question");
+    settle();
+    a.rec.take();
+    let e = edges(&by_id(&a.ui, "dots")[i]);
+    click_at(&a.ui, ((e[0] + e[2]) / 2.0, (e[1] + e[3]) / 2.0));
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(350);
+    double_click_at(&a.ui, point);
+    let asked = a.rec.take();
+    assert!(asked.is_empty(), "the second click deleted it: {asked:?}");
+    assert!(a.st().get_delete_open(), "the question is still there");
+}
+
 #[test]
 fn pestana_copias() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -850,6 +881,7 @@ fn pestana_copias() {
     the_menu_of_the_last_copy_is_inside_the_window();
     a_double_click_does_not_restore_a_backup();
     a_double_click_does_not_delete_a_backup();
+    a_double_click_soon_after_the_dots_does_not_delete_a_backup();
     a_double_click_on_the_dots_of_the_last_copy_chooses_nothing();
     a_held_enter_does_not_create_the_backup();
     a_held_enter_does_not_close_the_rename_dialog();

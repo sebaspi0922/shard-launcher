@@ -181,12 +181,15 @@ export global DoubleClick {
     out property <length> y;
     out property <length> width;
     out property <length> height;
+    // One more with each click: the time starts again, also when one is still held.
+    out property <int> holds;
     public function hold(at: Point, width: length, height: length) {
         self.x = at.x;
         self.y = at.y;
         self.width = width;
         self.height = height;
         self.held = true;
+        self.holds += 1;
     }
 }
 
