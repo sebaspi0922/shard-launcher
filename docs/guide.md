@@ -22,6 +22,16 @@ It adds Shard to the applications menu and the `shard` command to the terminal. 
 
 To uninstall it, run `sudo apt remove shard-launcher`. Your instances, worlds and settings stay in `~/.local/share/shard`; delete that folder yourself if you don't want them any more.
 
+### Fedora
+
+On Fedora 44 or newer, download `Shard-<v>-linux-x86_64.rpm` and, in the folder where it is, run:
+
+```sh
+sudo dnf install ./Shard-<v>-linux-x86_64.rpm
+```
+
+The rest is as on Debian: the menu, the `shard` command, and the notice with its command when there is a new version. To uninstall it, run `sudo dnf remove shard-launcher`. Your instances, worlds and settings stay in `~/.local/share/shard`.
+
 ## Create your first instance
 
 1. In the setup assistant, pick the language and press **Get started**. If it finds another launcher and you'd rather start from scratch, press **Not now**.
@@ -54,7 +64,7 @@ In **New instance**, choose **Horizon** as the loader. Under **Build**, choose a
 
 ## Use the terminal and MCP
 
-All six packages include `shard`. Only the `.deb` adds it to the PATH: for the others, see [where the executable is](releases.md#the-cli). Once you have it on the PATH, try these commands with an instance named `Forest`.
+All seven packages include `shard`. Only the `.deb` and the `.rpm` add it to the PATH: for the others, see [where the executable is](releases.md#the-cli). Once you have it on the PATH, try these commands with an instance named `Forest`.
 
 ```sh
 shard --help
