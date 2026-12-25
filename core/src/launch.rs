@@ -253,9 +253,6 @@ pub fn build_args(input: &ArgsInput) -> Vec<String> {
             }
         }
         _ => {
-            if platform.os == crate::meta::rules::Os::Osx {
-                out.push("-XstartOnFirstThread".into());
-            }
             out.push(subst("-Djava.library.path=${natives_directory}"));
             out.push(subst("-Dminecraft.launcher.brand=${launcher_name}"));
             out.push(subst("-Dminecraft.launcher.version=${launcher_version}"));
@@ -1478,6 +1475,24 @@ mod tests {
     fn mac_pone_xstartonfirstthread() {
         let args = args_for(load("mojang/1.20.1.json"), &instance(), None, Os::Osx);
         assert!(args.contains(&"-XstartOnFirstThread".to_owned()));
+    }
+
+    /// Up to 1.12.2 the game uses LWJGL 2, which needs the AWT event loop on the first thread.
+    /// Only LWJGL 3 wants the game there, and its versions ask for it in their JSON.
+    #[test]
+    fn mac_does_not_start_lwjgl_2_on_the_first_thread() {
+        for version in ["1.8.9", "1.12.2"] {
+            let args = args_for(
+                load(&format!("mojang/{version}.json")),
+                &instance(),
+                None,
+                Os::Osx,
+            );
+            assert!(
+                !args.contains(&"-XstartOnFirstThread".to_owned()),
+                "{version}: {args:?}"
+            );
+        }
     }
 
     /// The game reads `--quickPlayMultiplayer` as `host:port`: an IPv6 address needs its brackets,
