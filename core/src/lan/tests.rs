@@ -14,7 +14,7 @@ use crate::instance::{Instance, NewInstance};
 use crate::net::RetryPolicy;
 use crate::proptest_util::config;
 use crate::secrets::MemoryStore;
-use crate::testutil::sha1_hex;
+use crate::testutil::{sha1_hex, zip_bytes};
 use crate::{Core, Options};
 
 const FABRIC_API: &str = "P7dR8mSH";
@@ -689,6 +689,94 @@ async fn con_la_misma_build_de_e4mc_cambia_la_fabric_api_vieja() {
     assert!(r.status.enabled);
     let otra = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
     assert!(!otra.changed);
+}
+
+/// The download of the new Fabric API fails after the old one was removed: the next try installs
+/// it, it does not say that e4mc is ready without it.
+#[tokio::test]
+async fn a_retry_after_a_failed_fabric_api_download_installs_it() {
+    let env = env_con(false).await;
+    modrinth(&env.server).await;
+    let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+    env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    cambiar_juego(&env, &inst, "1.21.11", LoaderKind::Fabric).await;
+    Mock::given(method("GET"))
+        .and(path("/files/fabric-api-0.141.0+1.21.11.jar"))
+        .respond_with(ResponseTemplate::new(404))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&env.server)
+        .await;
+    env.content
+        .lan_setup(&inst.id, todo(false))
+        .await
+        .unwrap_err();
+
+    let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    assert_eq!(
+        mods(&env, &inst),
+        ["e4mc-fabric-6.2.3.jar", "fabric-api-0.141.0+1.21.11.jar"],
+        "changed: {}, enabled: {}",
+        r.changed,
+        r.status.enabled
+    );
+}
+
+/// e4mc turned off and Fabric API deleted: preparing again brings back both.
+#[tokio::test]
+async fn preparing_again_brings_back_a_deleted_fabric_api() {
+    let env = env_con(false).await;
+    modrinth(&env.server).await;
+    let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+    env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    env.content.lan_off(&inst.id).await.unwrap();
+    env.content
+        .remove(&inst.id, "mod/fabric-api-0.119.2+1.21.4.jar")
+        .await
+        .unwrap();
+
+    let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    assert_eq!(
+        mods(&env, &inst),
+        ["e4mc-fabric-6.2.3.jar", "fabric-api-0.119.2+1.21.4.jar"],
+        "changed: {}, enabled: {}",
+        r.changed,
+        r.status.enabled
+    );
+}
+
+/// A Fabric API added by hand is enough: nothing else is installed.
+#[tokio::test]
+async fn a_fabric_api_added_by_hand_counts() {
+    let env = env_con(false).await;
+    modrinth(&env.server).await;
+    let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+    env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    env.content
+        .remove(&inst.id, "mod/fabric-api-0.119.2+1.21.4.jar")
+        .await
+        .unwrap();
+    let dir = env.core.instance_game_dir(&inst.id).unwrap().join("mods");
+    let jar = |meta: Value| zip_bytes(&[("fabric.mod.json", meta.to_string().as_bytes())]);
+    let e4mc = json!({
+        "schemaVersion": 1, "id": "e4mc_minecraft", "version": "6.2.3",
+        "depends": {"fabricloader": ">=0.15", "minecraft": ">=1.18", "fabric-api": "*"},
+    });
+    std::fs::write(dir.join("e4mc-fabric-6.2.3.jar"), jar(e4mc)).unwrap();
+    let by_hand = dir.join("my-fabric-api.jar");
+    let fabric_api = json!({"schemaVersion": 1, "id": "fabric-api", "version": "0.119.2"});
+    std::fs::write(&by_hand, jar(fabric_api)).unwrap();
+
+    let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    assert!(!r.changed);
+
+    std::fs::remove_file(by_hand).unwrap();
+    let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    assert!(r.changed && r.install.is_some());
+    assert_eq!(
+        mods(&env, &inst),
+        ["e4mc-fabric-6.2.3.jar", "fabric-api-0.119.2+1.21.4.jar"]
+    );
 }
 
 #[tokio::test]
