@@ -53,6 +53,7 @@ CREATE_OLD = ((".GuiSelectWorld", 3), (".GuiWorldSelection", 3), (".GuiCreateWor
 
 class Hands:
     """The mouse and the keyboard."""
+    done = []
 
     @staticmethod
     def box(game):
@@ -110,6 +111,8 @@ class Hands:
         else:
             subprocess.run(["xdotool", "mousemove", str(px), str(py), "sleep", "0.4", "mousedown", "1", "sleep", "0.15",
                             "mouseup", "1"], capture_output=True, timeout=15)
+        Hands.done.append({"button": w.get("key") or w.get("text"), "class": w["c"], "at": [w["x"], w["y"], w["w"], w["h"]], "size": [sw, sh],
+                           "window": list(box[:4]), "mouse": [px, py]})
         return True
 
     @staticmethod
@@ -218,6 +221,7 @@ class Player(marathon.Marathon):
         log = self.inst / "logs" / "latest.log"
         log.unlink(missing_ok=True)
         self.saves = {p.name for p in (self.inst / "game" / "saves").glob("*")}
+        Hands.done = []
         out = {"menu": None, "world": None}
         self.peak, self.cpu, self.idle_since = 0, {}, None
         started = time.time()
@@ -235,6 +239,7 @@ class Player(marathon.Marathon):
                     out["world_seconds"] = round(time.time() - entering)
                     screenshot(self.out / f"{tag}-world.jpg")
                 out["last_screen"] = short(self.see())
+                out["clicks"] = Hands.done[:20]
                 out["attach_error"] = None if self.attached else self.attach_error
                 if (out["menu"] in ("stuck", "error_screen") or out["world"] not in (None, "world", "world_closed")) and p.poll() is None:
                     self.threads(self.game(p.pid))
