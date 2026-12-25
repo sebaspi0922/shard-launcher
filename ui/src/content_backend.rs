@@ -261,7 +261,10 @@ impl ContentActions for CoreContent {
                         .collect();
                     content::post(move |c| c.releases_loaded(list));
                 }
-                Err(e) => tracing::warn!(error = %e, "no se pudo leer la lista de versiones"),
+                Err(e) => {
+                    tracing::warn!(error = %e, "no se pudo leer la lista de versiones");
+                    content::post(|c| c.releases_failed());
+                }
             }
         });
     }

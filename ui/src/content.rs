@@ -759,7 +759,8 @@ pub trait ContentActions {
     fn load_installed(&self, instance_id: &str);
     /// Mundos (carpeta, nombre) → [`Content::worlds_loaded`].
     fn load_worlds(&self, instance_id: &str);
-    /// Versiones de Minecraft (releases) → [`Content::releases_loaded`].
+    /// Versiones de Minecraft (releases) → [`Content::releases_loaded`] or
+    /// [`Content::releases_failed`].
     fn load_releases(&self);
     /// Icon already scaled to the window scale `scale` → [`Content::icon_scaled`] (or,
     /// unscaled, [`Content::icon_loaded`]).
@@ -1195,9 +1196,7 @@ impl Content {
     /// The page was opened: first search and Minecraft versions. The first time, without a
     /// target, it browses the edition that was chosen last time.
     pub fn shown(&self) {
-        if !self.releases_asked.replace(true) {
-            self.actions.load_releases();
-        }
+        self.ask_releases();
         if self.editions
             && !self.edition_restored.replace(true)
             && self.target.borrow().is_none()
@@ -1313,7 +1312,15 @@ impl Content {
         self.search.borrow().clone()
     }
 
+    /// Minecraft versions, unless they arrived or are on their way.
+    fn ask_releases(&self) {
+        if !self.releases_asked.replace(true) {
+            self.actions.load_releases();
+        }
+    }
+
     fn retry(&self) {
+        self.ask_releases();
         let g = self.search.borrow_mut().reload();
         self.fetch(g, 0);
         self.refresh();
@@ -1357,6 +1364,11 @@ impl Content {
     pub fn releases_loaded(&self, list: Vec<String>) {
         *self.releases.borrow_mut() = Some(list);
         self.refresh();
+    }
+
+    /// They did not arrive: «Reintentar» ("Retry") or opening the page asks for them again.
+    pub fn releases_failed(&self) {
+        self.releases_asked.set(false);
     }
 
     // --- Target (from an instance) ---

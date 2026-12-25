@@ -1156,6 +1156,25 @@ fn el_nombre_del_destino_antes_que_su_version() {
     assert!(text.size().width >= 267.0, "{}", text.size().width);
 }
 
+/// The versions of the filter that did not arrive are asked for again when coming back.
+fn versions_that_failed_are_asked_again() {
+    let a = app("es");
+    open_content(&a);
+    let come_back = || {
+        a.rec.take();
+        a.ui.set_route(Route::Home);
+        settle();
+        a.ui.set_route(Route::Content);
+        settle();
+        a.rec.take().contains(&"releases".to_owned())
+    };
+    assert!(!come_back(), "they are on their way");
+    a.content.releases_failed();
+    assert!(come_back());
+    a.content.releases_loaded(vec!["1.21.4".into()]);
+    assert!(!come_back());
+}
+
 /// A dropdown says what Rust has, also after a pick in it.
 fn los_controles_dicen_lo_que_se_busca() {
     let a = app("es");
@@ -2062,6 +2081,7 @@ fn contenido_y_servidores() {
     el_menu_del_destino_con_un_nombre_largo();
     el_nombre_del_destino_antes_que_su_version();
     sin_instancia_deja_el_foco_en_buscar();
+    versions_that_failed_are_asked_again();
     los_controles_dicen_lo_que_se_busca();
     explorar_en_960();
     curseforge_solo_con_clave();
