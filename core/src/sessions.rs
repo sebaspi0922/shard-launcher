@@ -1766,6 +1766,21 @@ pub(crate) mod tests {
         assert_eq!(lanzar(&core, &b).await, "game_already_running");
     }
 
+    /// The advice of `game_already_running` (allow several games) cannot open an instance that
+    /// is already open: that one gets its own error, with the setting on or off.
+    #[tokio::test]
+    async fn an_open_instance_is_not_reported_as_another_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = nueva_instancia(&core, "A").await;
+        let b = nueva_instancia(&core, "B").await;
+        assert!(!core.settings().await.allow_multiple_games);
+        en_memoria(&core, 1, &a).await;
+
+        assert_eq!(lanzar(&core, &b).await, "game_already_running");
+        assert_eq!(lanzar(&core, &a).await, "instance_running");
+    }
+
     #[derive(Debug, Clone)]
     enum Paso {
         /// La vigila este proceso.
