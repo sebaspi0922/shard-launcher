@@ -1655,3 +1655,45 @@ fn instance_set_mc_rejects_a_version_that_does_not_exist() {
     assert_eq!(after["game"]["mc"], "1.21.1");
     assert_eq!((r.code, &r.json["error"]), (3, &json!("version_not_found")));
 }
+
+/// `horizon import <relative folder> --dry-run` looks at the same folder as the import.
+#[cfg(unix)]
+#[test]
+fn horizon_import_dry_run_takes_a_relative_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = dir.path();
+    for (exe, answer) in [
+        (
+            "horizon-client",
+            include_str!("fixtures/horizon/client-launch-api.json"),
+        ),
+        (
+            "horizon-prepare",
+            include_str!("fixtures/horizon/prepare-launch-api.json"),
+        ),
+    ] {
+        let exe = tmp.join("hz").join(exe);
+        write(&exe, format!("#!/bin/sh\ncat <<'EOF'\n{answer}\nEOF\n"));
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let import = |folder: &Path| {
+        let out = Command::new(env!("CARGO_BIN_EXE_shard"))
+            .current_dir(tmp)
+            .arg("--data-dir")
+            .arg(tmp.join("data"))
+            .args(["--offline", "--json", "horizon", "import", "--dry-run"])
+            .arg(folder)
+            .env_remove("SHARD_DATA_DIR")
+            .env("RUST_LOG", "off")
+            .output()
+            .unwrap();
+        let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+        (out.status.code(), json)
+    };
+    for folder in [tmp.join("hz"), "hz".into()] {
+        let (code, json) = import(&folder);
+        assert_eq!(code, Some(0), "{}: {json}", folder.display());
+        assert_eq!(json["build"]["info"]["minecraft"], "26.3", "{json}");
+    }
+}

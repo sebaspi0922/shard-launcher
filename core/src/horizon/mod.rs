@@ -820,6 +820,8 @@ impl Core {
 
 /// `<exe> --launch-api` with a time limit; returns stdout.
 async fn run_launch_api(exe_path: &Path) -> Result<String> {
+    // It runs in its own folder, where a relative path would no longer be found.
+    let exe_path = &std::path::absolute(exe_path).map_err(|e| Error::io(exe_path, e))?;
     let dir = exe_path.parent().unwrap_or(Path::new("."));
     let mut cmd = Command::new(exe_path);
     cmd.arg("--launch-api")
