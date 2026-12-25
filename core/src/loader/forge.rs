@@ -583,7 +583,7 @@ async fn install_from_jar(
     }
 
     if !is_unfinished(installer).await
-        && matches!(missing_generated(core, &info.id).await?, Some(m) if m.is_empty())
+        && matches!(missing_files(core, &info).await?, Some(m) if m.is_empty())
     {
         return Ok(info.id);
     }
@@ -596,7 +596,7 @@ async fn install_from_jar(
         _ => {}
     }
 
-    match missing_generated(core, &info.id).await? {
+    match missing_files(core, &info).await? {
         None => Err(Error::InvalidInput(format!(
             "the {} installer finished but did not create version {} (check {})",
             src.flavor.name(),
@@ -701,6 +701,8 @@ struct InstallerInfo {
     /// Id of the version it is going to create.
     id: String,
     legacy: Option<Legacy>,
+    /// Path in `libraries/` of the Minecraft client that the installer patches.
+    patched: Option<String>,
 }
 
 /// Old installer: `install_profile.json` carries the profile (`versionInfo`) and
@@ -785,6 +787,7 @@ fn inspect_installer(archive: &Path) -> Result<InstallerInfo> {
                 file_path,
                 lib_path: coord.path(),
             }),
+            patched: None,
         });
     }
 
@@ -811,16 +814,32 @@ fn inspect_installer(archive: &Path) -> Result<InstallerInfo> {
                 archive.display()
             ))
         })?;
-    Ok(InstallerInfo { id, legacy: None })
+    let patched = profile
+        .as_ref()
+        .and_then(|p| p.pointer("/data/PATCHED/client"))
+        .and_then(Value::as_str)
+        .and_then(|v| v.strip_prefix('[')?.strip_suffix(']'))
+        .and_then(Coordinate::parse)
+        .map(|c| c.path());
+    Ok(InstallerInfo {
+        id,
+        legacy: None,
+        patched,
+    })
 }
 
-/// `missing_generated` and the universal jar of an old installer: the version JSON gives it as a
-/// download, but its Maven does not have it.
+/// `missing_generated` and the jar that the version JSON does not give as generated: the universal
+/// one of an old installer, which it gives as a download although its Maven does not have it, or
+/// the patched client, which most of the others do not name.
 async fn missing_files(core: &Core, info: &InstallerInfo) -> Result<Option<Vec<String>>> {
     let Some(mut missing) = missing_generated(core, &info.id).await? else {
         return Ok(None);
     };
-    if let Some(path) = info.legacy.as_ref().map(|l| &l.lib_path)
+    if let Some(path) = info
+        .legacy
+        .as_ref()
+        .map(|l| &l.lib_path)
+        .or(info.patched.as_ref())
         && !has_content(&safe_join(&core.paths().libraries_dir(), path)?).await
     {
         missing.push(path.clone());
@@ -2184,6 +2203,33 @@ cat "$5" "$7" > "$9"
         let path = absolute(&dir.path().join("installer.jar")).unwrap();
         assert!(path.is_absolute());
         assert!(!path.to_string_lossy().starts_with(r"\\?\"), "{path:?}");
+    }
+
+    /// The version JSON does not name the patched client. If it is gone (someone deletes
+    /// `libraries/`), the installer makes it again instead of starting a game without its client.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_lost_patched_client_is_made_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_un_intento(dir.path(), false).await;
+        let sha1 = sha1_hex(b"jar!parches");
+        let id = instala_sin_opcion(&core, dir.path(), &sha1).await.unwrap();
+        let patched = core
+            .paths()
+            .libraries_dir()
+            .join("net/minecraftforge/forge/1.20.1-47.2.0/forge-1.20.1-47.2.0-client.jar");
+        assert_eq!(std::fs::read(&patched).unwrap(), b"jar!parches");
+        let installed = async || {
+            installed_id(&core, Flavor::Forge, "1.20.1", "47.2.0")
+                .await
+                .unwrap()
+        };
+        assert_eq!(installed().await, Some(id));
+
+        std::fs::remove_dir_all(core.paths().libraries_dir()).unwrap();
+        assert_eq!(installed().await, None, "installed without its client");
+        instala_sin_opcion(&core, dir.path(), &sha1).await.unwrap();
+        assert_eq!(std::fs::read(&patched).unwrap(), b"jar!parches");
     }
 
     /// Real install with the system Java (Java 21 in the PATH). It downloads the client,
