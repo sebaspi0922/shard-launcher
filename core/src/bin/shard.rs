@@ -2923,6 +2923,12 @@ async fn horizon(core: &Core, out: &Out, cmd: HorizonCmd) -> Result<()> {
                         r.from.as_deref().unwrap_or("?")
                     ),
                 }
+                if let Some(mc) = r.mc_to.as_ref().filter(|mc| **mc != r.mc_from) {
+                    println!("Minecraft: {} -> {mc}.", r.mc_from);
+                }
+                if let Some(b) = &r.backup {
+                    println!("Backup made before: {}.", b.id);
+                }
             });
         }
     }

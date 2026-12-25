@@ -34,7 +34,8 @@ instances/<id>/game/         saves, options.txt, resourcepacks/, shaderpacks/, h
 ```
 
 `horizon update` does not delete the previous build: GitHub only has today's
-nightly and it is useful to be able to go back.
+nightly and it is useful to be able to go back. The newest build can be for another
+Minecraft, so a backup of the instance is made first.
 
 ## Origin of the builds
 

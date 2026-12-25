@@ -24,6 +24,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 
 use crate::auth::{AccountKind, AuthError};
+use crate::backup::{BackupEntry, BackupRequest};
 use crate::download::{DownloadTask, Sha256File, Verify};
 use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::file_lock::take_turn;
@@ -93,7 +94,13 @@ pub struct HorizonUpdate {
     pub dry_run: bool,
     pub from: Option<String>,
     pub to: String,
+    pub mc_from: String,
+    /// Minecraft of the new build. `None` = not known: with `dry_run` and the build not downloaded.
+    pub mc_to: Option<String>,
     pub updated: bool,
+    /// Backup made before changing it (only if it changed and without `dry_run`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backup: Option<BackupEntry>,
 }
 
 /// Name of an executable of the build on this platform.
@@ -503,7 +510,8 @@ impl Core {
     }
 
     /// Switches the instance to the newest build. The previous one stays on disk until it is
-    /// deleted by hand (in case the new one does not start).
+    /// deleted by hand (in case the new one does not start). It can be of another Minecraft: like
+    /// every version change, it makes a backup first.
     pub async fn update_horizon_instance(
         &self,
         instance_id: &str,
@@ -519,12 +527,22 @@ impl Core {
         let install = self.install_horizon_build("latest", dry_run).await?;
         let from = instance.game.loader_version.clone();
         let updated = from.as_deref() != Some(install.tag.as_str());
+        let mut backup = None;
         if updated && !dry_run {
             let b = install
                 .build
                 .as_ref()
                 .expect("without dry_run there is a build");
             let (tag, mc) = (b.tag.clone(), b.info.minecraft.clone());
+            let label = format!(
+                "antes de actualizar Horizon desde {}",
+                from.as_deref().unwrap_or("?")
+            );
+            let request = BackupRequest {
+                label: Some(label),
+                ..BackupRequest::default()
+            };
+            backup = Some(self.create_backup(&instance.id, request).await?);
             self.update_instance(&instance.id, |i| {
                 i.game.loader_version = Some(tag);
                 i.game.mc = mc;
@@ -536,7 +554,10 @@ impl Core {
             dry_run,
             from,
             to: install.tag,
+            mc_from: instance.game.mc,
+            mc_to: install.build.map(|b| b.info.minecraft),
             updated,
+            backup,
         })
     }
 

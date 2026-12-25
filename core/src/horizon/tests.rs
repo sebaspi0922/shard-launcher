@@ -935,3 +935,78 @@ async fn the_probe_waits_out_a_binary_still_open_for_writing() {
     release.join().unwrap();
     assert_eq!(out.unwrap().trim(), "launch-api");
 }
+
+/// The newest build can be of another Minecraft, and a world opened there does not go back: there
+/// is a backup from before, as in every other version change.
+#[tokio::test]
+async fn updating_horizon_makes_a_backup_first() {
+    let Some(archive) = release::platform_archive() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), false).await;
+    let (_, instance) = instancia_horizon(&core, dir.path()).await;
+    let game = core.instance_game_dir(&instance.id).unwrap();
+    std::fs::create_dir_all(game.join("saves/Aldea")).unwrap();
+    std::fs::write(game.join("saves/Aldea/level.dat"), "x").unwrap();
+    // The newest one is on disk, for another Minecraft: nothing to download.
+    let server = release_server(archive, b"not downloaded", None).await;
+    point_to(&core, &server).await;
+    let newest = dir.path().join("nightly-2026-12-04-abc1234");
+    fake_build(&newest);
+    for exe in ["horizon-client", "horizon-prepare"] {
+        let path = newest.join(exe);
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        write_exe(&path, &text.replace("\"26.3\"", "\"26.4\""));
+    }
+    core.import_horizon_build(&newest, None, false)
+        .await
+        .unwrap();
+
+    let plan = core
+        .update_horizon_instance(&instance.id, true)
+        .await
+        .unwrap();
+    assert!(plan.updated);
+    assert_eq!(
+        (plan.mc_from.as_str(), plan.mc_to.as_deref()),
+        ("26.3", Some("26.4"))
+    );
+    assert!(core.list_backups(&instance.id).await.unwrap().is_empty());
+
+    let done = core
+        .update_horizon_instance(&instance.id, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        core.get_instance(&instance.id).await.unwrap().game.mc,
+        "26.4"
+    );
+    let backups = core.list_backups(&instance.id).await.unwrap();
+    assert_eq!(backups.len(), 1, "{backups:?}");
+    assert_eq!(done.backup.unwrap().id, backups[0].id);
+    core.restore_backup(
+        &instance.id,
+        &backups[0].id,
+        crate::backup::RestoreMode::Full,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        core.get_instance(&instance.id).await.unwrap().game.mc,
+        "26.3"
+    );
+
+    // On the newest one already: nothing to do, no backup.
+    core.update_horizon_instance(&instance.id, false)
+        .await
+        .unwrap();
+    let before = core.list_backups(&instance.id).await.unwrap().len();
+    let again = core
+        .update_horizon_instance(&instance.id, false)
+        .await
+        .unwrap();
+    assert!(!again.updated);
+    assert_eq!(core.list_backups(&instance.id).await.unwrap().len(), before);
+}
