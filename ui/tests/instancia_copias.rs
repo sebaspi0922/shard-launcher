@@ -789,6 +789,22 @@ fn a_held_enter_does_not_close_the_rename_dialog() {
     assert!(a.st().get_rename_open());
 }
 
+/// «Restaurar copia» with the keyboard: Tab, the arrows and Enter choose «Solo los mundos».
+fn restore_only_worlds_with_keyboard() {
+    let a = app("es");
+    click(&by_id(&a.ui, "restore")[1]);
+    assert!(a.st().get_restore_open() && !a.st().get_restore_worlds());
+    teclado::tab_hasta(&a.ui, 10, |f| f.id == "mode").expect("Tab reaches the two options");
+    teclado::abajo(&a.ui, &[]);
+    teclado::enter(&a.ui);
+    assert_eq!(teclado::focused(&a.ui).unwrap().etiqueta, "Solo los mundos");
+    assert!(a.st().get_restore_worlds());
+    assert!(
+        a.st().get_restore_open(),
+        "Enter chooses, it does not restore"
+    );
+}
+
 #[test]
 fn pestana_copias() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -810,6 +826,7 @@ fn pestana_copias() {
     en_ingles();
     los_ajustes_se_desplazan_en_la_ventana_minima();
     la_fila_no_restaura_y_el_pin_aparece();
+    restore_only_worlds_with_keyboard();
     the_menu_of_the_last_copy_is_inside_the_window();
     a_double_click_does_not_restore_a_backup();
     a_double_click_does_not_delete_a_backup();
