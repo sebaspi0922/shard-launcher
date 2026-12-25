@@ -950,7 +950,7 @@ impl Content {
         // Loader filter: only mods (and modpacks). To Modrinth, a datapack is one more loader.
         let loader = kind.uses_loader().then_some(inst.game.loader);
         if let Some(l) = loader
-            && loader_names(l).is_empty()
+            && loader_names(l, &inst.game.mc).is_empty()
         {
             return plan.soft(
                 root,
@@ -963,7 +963,7 @@ impl Content {
         }
         let mc = inst.game.mc.as_str();
         let loaders: Vec<String> = match loader {
-            Some(l) => loader_names(l).into_iter().map(str::to_owned).collect(),
+            Some(l) => loader_names(l, mc).into_iter().map(str::to_owned).collect(),
             None if kind == ContentKind::Datapack && project.datapack => vec!["datapack".into()],
             None => Vec::new(),
         };
@@ -1161,7 +1161,7 @@ impl Content {
 
         let mc = vec![inst.game.mc.clone()];
         let mut found: Vec<(InstalledContent, String, ContentVersion)> = Vec::new();
-        let mod_loaders: Vec<String> = loader_names(inst.game.loader)
+        let mod_loaders: Vec<String> = loader_names(inst.game.loader, &inst.game.mc)
             .into_iter()
             .map(str::to_owned)
             .collect();

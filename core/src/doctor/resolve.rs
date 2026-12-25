@@ -326,7 +326,7 @@ impl Content {
         let jars = read_jars_for(&inst, &mods_dir, list_mods(&mods_dir).await?).await?;
         let ctx = Ctx {
             inst: &inst,
-            loaders: loader_names(inst.game.loader)
+            loaders: loader_names(inst.game.loader, &inst.game.mc)
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),

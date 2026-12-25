@@ -300,13 +300,15 @@ impl ContentVersion {
     }
 }
 
-/// Modrinth/CurseForge loader names that an instance accepts.
-/// Quilt also runs Fabric mods.
-pub fn loader_names(loader: LoaderKind) -> Vec<&'static str> {
+/// Modrinth/CurseForge loader names that an instance on Minecraft `mc` accepts.
+/// Quilt also runs Fabric mods, and NeoForge the Forge ones on 1.20.1, where it was still a
+/// fork of it.
+pub fn loader_names(loader: LoaderKind, mc: &str) -> Vec<&'static str> {
     match loader {
         LoaderKind::Fabric => vec!["fabric"],
         LoaderKind::Quilt => vec!["quilt", "fabric"],
         LoaderKind::Forge => vec!["forge"],
+        LoaderKind::NeoForge if mc == "1.20.1" => vec!["neoforge", "forge"],
         LoaderKind::NeoForge => vec!["neoforge"],
         _ => Vec::new(),
     }

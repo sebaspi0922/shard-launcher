@@ -226,7 +226,7 @@ pub fn facets(q: &ContentQuery) -> String {
     if q.kind.uses_loader()
         && let Some(loader) = q.loader
     {
-        let names = loader_names(loader);
+        let names = loader_names(loader, q.mc.as_deref().unwrap_or_default());
         if !names.is_empty() {
             groups.push(names.iter().map(|n| format!("categories:{n}")).collect());
         }

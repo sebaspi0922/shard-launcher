@@ -348,7 +348,7 @@ impl Content {
         }
         let loaders: Vec<String> = loader
             .map(|l| {
-                types::loader_names(l)
+                types::loader_names(l, mc.unwrap_or_default())
                     .into_iter()
                     .map(str::to_owned)
                     .collect()

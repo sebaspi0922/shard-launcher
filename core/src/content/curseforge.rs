@@ -197,7 +197,7 @@ impl CurseForge {
         if q.kind.uses_loader()
             && let Some(loader) = q.loader
         {
-            let types: Vec<u32> = loader_names(loader)
+            let types: Vec<u32> = loader_names(loader, q.mc.as_deref().unwrap_or_default())
                 .into_iter()
                 .filter_map(loader_type)
                 .collect();

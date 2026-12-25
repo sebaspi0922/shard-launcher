@@ -128,7 +128,7 @@ fn unsupported(loader: LoaderKind, mc: &str, dependency: Option<&str>) -> Error 
 fn lan_loader(game: &GameVersion) -> Result<LoaderKind> {
     match game.loader {
         LoaderKind::Vanilla => Ok(LoaderKind::Fabric),
-        l if !loader_names(l).is_empty() => Ok(l),
+        l if !loader_names(l, &game.mc).is_empty() => Ok(l),
         l => Err(unsupported(l, &game.mc, None)),
     }
 }
@@ -196,7 +196,7 @@ impl Content {
                 return Ok(true);
             }
             let build = self.version(Source::Modrinth, E4MC_PROJECT, id).await?;
-            let loaders: Vec<String> = loader_names(game.loader)
+            let loaders: Vec<String> = loader_names(game.loader, &game.mc)
                 .into_iter()
                 .map(str::to_owned)
                 .collect();
