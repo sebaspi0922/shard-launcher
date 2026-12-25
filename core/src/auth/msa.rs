@@ -1,13 +1,14 @@
 //! Adapter for the official launcher's SISU flow through `minecraft-auth`.
 //!
-//! The crate waits with the device code inside `login_device_code`. The login runs in a
+//! The crate waits with the device code inside `login_with_device_code_timeout`. The login runs in a
 //! task to keep the two steps of Shard's API.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use minecraft_auth::Error as SisuError;
 use minecraft_auth::java::JavaAuthManager;
-use minecraft_auth::msa::{MsaApplicationConfig, MsaDeviceCode};
+use minecraft_auth::msa::{MsaApplicationConfig, MsaDeviceCode, login_with_device_code_timeout};
 use tokio::sync::{Mutex, oneshot};
 use tokio::task::{AbortHandle, JoinHandle};
 
@@ -97,16 +98,25 @@ impl From<&MsaDeviceCode> for DeviceCodeDetails {
     }
 }
 
+/// Longer than any code lasts: the crate stops by itself when it expires, but without this limit it
+/// would stop after 5 minutes of the 15 that Microsoft gives and the app shows.
+const LOGIN_LIMIT: Duration = Duration::from_secs(3600);
+
 /// Starts the login with the official launcher's Win32 application and device. Returns as
 /// soon as Microsoft delivers the visible code.
 pub async fn begin_login(client: reqwest::Client) -> Result<DeviceCode> {
     let (code_tx, code_rx) = oneshot::channel();
     let task = tokio::spawn(async move {
-        JavaAuthManager::builder(client)
-            .login_device_code(|code| {
+        let token = login_with_device_code_timeout(
+            &client,
+            &MsaApplicationConfig::java_default(),
+            |code| {
                 let _ = code_tx.send(DeviceCodeDetails::from(code));
-            })
-            .await
+            },
+            LOGIN_LIMIT,
+        )
+        .await?;
+        Ok(JavaAuthManager::builder(client).login_msa_token(token))
     });
     let pending = Arc::new(PendingLogin::new(task));
 
@@ -233,8 +243,14 @@ fn now_ms() -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use base64::prelude::*;
     use minecraft_auth::msa::MsaToken;
     use reqwest::StatusCode;
+    use rustls::pki_types::PrivatePkcs8KeyDer;
 
     use super::*;
 
@@ -320,5 +336,90 @@ mod tests {
         for (error, kind) in cases {
             assert_eq!(map_error(error).kind(), kind);
         }
+    }
+
+    /// Self-signed certificate of `login.live.com` and its key, only for these tests.
+    const TEST_CERT: &str = "MIIBiTCCAS+gAwIBAgIUcGL45fzbG/XrTwATbuSD64Vev8owCgYIKoZIzj0EAwIwGTEXMBUGA1UEAwwObG9naW4ubGl2ZS5jb20wIBcNMjYxMjI1MDQ0MzEyWhgPMjEyNjEyMDEwNDQzMTJaMBkxFzAVBgNVBAMMDmxvZ2luLmxpdmUuY29tMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEyZHRtC2veXnFcFNylHUbVfHlrtv0GBdTKUVfZEzUtREYlrlRS3ZdAtd33a4A5snBLxd1/VAXWnx0wVLCBq6laaNTMFEwHQYDVR0OBBYEFB2HXdGxtDcNOpvYrxbutqkZMGFCMB8GA1UdIwQYMBaAFB2HXdGxtDcNOpvYrxbutqkZMGFCMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSAAwRQIhANbMfK0aQlyRizkJAj5eHJa95CnrC0w9ieCsFBPgDVKCAiB9A5DCfQDpCb9xn1QqNkOzgjs5bORcT/k/DatzrDVLGg==";
+    const TEST_KEY: &str = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg5YCr++Ks0BtTB/sZ1QQh6MmpMehjCdqbsM5haoIWkh+hRANCAATJkdG0La95ecVwU3KUdRtV8eWu2/QYF1MpRV9kTNS1ERiWuVFLdl0C13fdrgDmycEvF3X9UBdafHTBUsIGrqVp";
+
+    /// `login.live.com`: gives a code that lasts `expires_in` seconds, and the token at the
+    /// second time it is asked. Returns a client that goes to it and how many times it was asked.
+    fn microsoft(expires_in: u64) -> (reqwest::Client, Arc<AtomicUsize>) {
+        let der = |text: &str| BASE64_STANDARD.decode(text).unwrap();
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![der(TEST_CERT).into()],
+                PrivatePkcs8KeyDer::from(der(TEST_KEY)).into(),
+            )
+            .unwrap();
+        let config = Arc::new(config);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .tls_danger_accept_invalid_certs(true)
+            .resolve("login.live.com", listener.local_addr().unwrap())
+            .build()
+            .unwrap();
+        let polls = Arc::new(AtomicUsize::new(0));
+        let asked = polls.clone();
+        std::thread::spawn(move || {
+            for tcp in listener.incoming() {
+                let tls = rustls::ServerConnection::new(config.clone()).unwrap();
+                let mut stream = BufReader::new(rustls::StreamOwned::new(tls, tcp.unwrap()));
+                let (mut request, mut line, mut length) = (String::new(), String::new(), 0);
+                stream.read_line(&mut request).unwrap();
+                while line != "\r\n" {
+                    line.clear();
+                    stream.read_line(&mut line).unwrap();
+                    if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                        length = n.trim().parse().unwrap();
+                    }
+                }
+                stream.read_exact(&mut vec![0; length]).unwrap();
+                let body = if request.contains("oauth20_connect") {
+                    serde_json::json!({
+                        "expires_in": expires_in, "interval": 5, "device_code": "d",
+                        "user_code": "ABCD-EFGH", "verification_uri": "https://microsoft.com/link",
+                    })
+                } else if asked.fetch_add(1, Ordering::SeqCst) == 0 {
+                    serde_json::json!({
+                        "error": "authorization_pending", "error_description": "not yet",
+                    })
+                } else {
+                    serde_json::json!({
+                        "expires_in": 3600, "access_token": "a", "refresh_token": "r",
+                    })
+                }
+                .to_string();
+                let stream = stream.get_mut();
+                let head = "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length:";
+                write!(stream, "{head} {}\r\n\r\n{body}", body.len()).unwrap();
+                stream.conn.send_close_notify();
+                stream.flush().unwrap();
+            }
+        });
+        (client, polls)
+    }
+
+    /// Microsoft gives 15 minutes for the code, and the app shows them.
+    #[tokio::test]
+    async fn the_sign_in_waits_as_long_as_the_code_lasts() {
+        let (client, polls) = microsoft(900);
+        let code = begin_login(client).await.unwrap();
+        while polls.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        // The answer to the first question arrives, and the next one waits 5 seconds.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(360)).await;
+        tokio::time::resume();
+        assert!(code.expires_in > 840, "{code:?}");
+        let error = complete_login(&code).await.err().map(|e| e.kind());
+        assert_eq!(error, None, "after 6 minutes of {} s", code.expires_in);
     }
 }

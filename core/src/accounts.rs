@@ -98,7 +98,7 @@ impl Core {
             .unwrap_or_default())
     }
 
-    /// Looks up by exact local identifier, exact name or identifier prefix. The exact id wins
+    /// Looks up by exact local identifier, name or identifier prefix. The exact id wins
     /// over the name: the Shard server sets the names and one may match another account's id.
     pub async fn find_account(&self, query: &str) -> Result<Account> {
         let file = self.accounts().await?;
@@ -111,8 +111,19 @@ impl Core {
             .iter()
             .filter(|a| a.name.eq_ignore_ascii_case(query))
             .collect();
-        if by_name.len() == 1 {
-            return Ok(by_name[0].clone());
+        // `Steve` and `steve` are two offline accounts: how it is written tells them apart.
+        let exact: Vec<_> = by_name.iter().filter(|a| a.name == query).collect();
+        match (exact.as_slice(), by_name.as_slice()) {
+            ([one], _) => return Ok((**one).clone()),
+            (_, [one]) => return Ok((*one).clone()),
+            (_, []) => {}
+            (_, several) => {
+                let ids: Vec<_> = several.iter().map(|a| a.id.as_str()).collect();
+                return Err(Error::InvalidInput(format!(
+                    "there are several accounts named {query}; use the id of one: {}",
+                    ids.join(", ")
+                )));
+            }
         }
         let by_id: Vec<_> = file
             .accounts
@@ -231,7 +242,27 @@ impl Core {
         Ok(launch)
     }
 
+    /// The crate never asks again for the profile that it saved with the session, and the game opens
+    /// with the name in it.
+    async fn save_name_in_session(&self, profile: &Profile) -> Result<()> {
+        let _guard = self.inner.accounts_lock.lock().await;
+        let _turn = self.save_turn("accounts").await;
+        let (service, id) = (sisu_service(), profile.id.clone());
+        let Some(raw) = self.secret_get(service.clone(), id.clone()).await? else {
+            return Ok(());
+        };
+        let Ok(mut session) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            return Ok(());
+        };
+        match session.pointer_mut("/minecraft_profile/name") {
+            Some(name) if *name != profile.name => *name = profile.name.clone().into(),
+            _ => return Ok(()),
+        }
+        self.secret_set(service, id, session.to_string()).await
+    }
+
     async fn upsert_msa_account(&self, profile: &Profile) -> Result<Account> {
+        self.save_name_in_session(profile).await?;
         let skin_url = profile.active_skin().map(|s| s.url.clone());
         self.update_accounts(|file| {
             let now = now_secs();
