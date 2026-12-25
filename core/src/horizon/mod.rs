@@ -477,10 +477,22 @@ impl Core {
             blocking(move || sync_tree(&files)).await?;
             let info = self.probe_horizon(&root).await?;
             let dest = self.horizon_build_dir(tag)?;
-            let _ = tokio::fs::remove_dir_all(&dest).await;
-            tokio::fs::rename(&root, &dest)
-                .await
-                .map_err(|e| Error::io(&dest, e))?;
+            // The one there leaves whole and last: with a game open from it, Windows does not move
+            // it, and deleting it first would leave half a build.
+            let old = staging.with_file_name(format!(".{tag}.{:08x}.tmp", fastrand::u32(..)));
+            let there = tokio::fs::symlink_metadata(&dest).await.is_ok();
+            if there {
+                tokio::fs::rename(&dest, &old)
+                    .await
+                    .map_err(|e| Error::io(&dest, e))?;
+            }
+            if let Err(e) = tokio::fs::rename(&root, &dest).await {
+                if there {
+                    let _ = tokio::fs::rename(&old, &dest).await;
+                }
+                return Err(Error::io(&dest, e));
+            }
+            let _ = tokio::fs::remove_dir_all(&old).await;
             let build = InstalledBuild {
                 tag: tag.to_owned(),
                 source,
