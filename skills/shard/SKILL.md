@@ -95,7 +95,8 @@ exact action; without it nothing changes.
    any other change to an existing instance (installing or removing mods,
    `doctor --fix`, `instance set`) run
    `shard --json backup create <id> --label "<what you are about to do>"` and keep
-   the backup `id` so you can go back.
+   the backup `id` so you can go back. Bedrock has no backups (nor `world` or
+   `doctor`): its files live in the engine's folder. Tell the user before changing them.
 3. **Never delete for good.** Do not use `instance purge`, `world delete`,
    `backup delete` or `content remove` unless the user asks in those words. To
    get rid of a mod that gets in the way, prefer `content disable`.

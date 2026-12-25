@@ -810,6 +810,13 @@ check that the engine is installed: `launch` does that, and it gives
 `GameStarted` and `GameExited` (code 0, 0 s) one after the other and `launch
 --print` gives `invalid_input` (there is no command).
 
+### Commands that do not work on Bedrock
+
+`backup create`, `backup auto` (except `--disable`), `world *` and `doctor` give
+`invalid_input` with a Bedrock instance: they only look at the instance's `game/`
+folder, and Bedrock keeps its worlds and packs in the engine's folder. The worlds
+are in `content list`.
+
 ### `content import|list|enable|disable|remove` on Bedrock
 
 With a Bedrock instance (`game.loader: "bedrock"`), `content` uses the Bedrock
@@ -1088,7 +1095,7 @@ extension get the same guidance from the tools and `shard://skill/SKILL.md`.
 |---|---|---|
 | `list_instances` | instances, each with its `edition`; with `edition`, only those of that edition | read-only |
 | `instance_details` | settings, content and backups of an instance. On Bedrock, `content` is the engine's packs, worlds and templates (what `content list` gives); if they cannot be read, `content` is empty and the error is in `content_error` | read-only |
-| `diagnose` | doctor + last crash report + end of `latest.log`; if a bisection was left half-done, it undoes it first | destructive |
+| `diagnose` | doctor + last crash report + end of `latest.log`; if a bisection was left half-done, it undoes it first. On Bedrock, which the doctor does not check, `doctor` is `null` | destructive |
 | `search_content` | searches Modrinth by version and loader (or those of an instance); `source: "horizon"` searches the Horizon mod registry, the default source with a Horizon instance; with `edition: "bedrock"` or a Bedrock instance, add-ons, textures or worlds on CurseForge | read-only, network |
 | `check_updates` | available updates | read-only, network |
 | `create_instance` | creates an empty instance (validates the version). `edition` (`java`, `bedrock`, `horizon`), `engine` (Bedrock) and `build` (Bedrock, Horizon); `bedrock` still works as an alias of `edition: "bedrock"` with that engine, but no longer appears in the schema. With `horizon` it downloads the build if missing and adds `build` to the result | writes, not destructive |
@@ -1102,7 +1109,7 @@ extension get the same guidance from the tools and `shard://skill/SKILL.md`.
 | `set_content_enabled` | enables or disables a file (Bedrock: a pack in the `world` world) | backup first if something changes (not on Bedrock), destructive |
 | `remove_content` | deletes a content file (on Bedrock, packs and templates); asks for `confirm: true` | backup first (not on Bedrock), destructive |
 | `apply_fix` | applies the fix of a diagnosis; asks for `confirm: true` | backup first if it touches files, destructive |
-| `create_backup` | manual backup of an instance (optional `label`), like `backup create` | writes, not destructive |
+| `create_backup` | manual backup of an instance (optional `label`), like `backup create`; `invalid_input` on Bedrock | writes, not destructive |
 | `restore_backup` | goes back to a backup; asks for `confirm: true` | saves the current state first, destructive |
 | `read_logs` | end of `latest.log` of the running game or the last one (`lines`, 200 by default, up to 2000) or, with `crash`, of the most recent crash report; the same as `logs` (session tokens as `***`), without following the file | read-only |
 | `stop_instance` | closes the running game of an instance, whoever opened it (BedrockOnLinux: only if this server did; the other Bedrock engines: never); the same as `instance stop`; it can take 65 s (almost two minutes with BedrockOnLinux) and goes on even if the client times out; asks for `confirm: true` | destructive |
