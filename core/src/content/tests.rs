@@ -3985,6 +3985,28 @@ async fn con_el_juego_abierto_se_activa_y_se_desactiva_sin_backup() {
     sin_carpeta_de_backups(&env, &inst);
 }
 
+/// A datapack is in a world: while the game has it open it is not deleted, as in the Worlds tab
+/// (`Core::remove_datapack`). There is no backup or trash to get it back from.
+#[tokio::test]
+async fn a_datapack_of_an_open_world_is_not_deleted_from_content() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let packs = game_dir(&env, &inst).join("saves/w1/datapacks");
+    std::fs::create_dir_all(&packs).unwrap();
+    std::fs::write(packs.join("dp.zip"), b"pack").unwrap();
+    con_el_juego_abierto(&env, &inst);
+
+    let worlds = env.core.remove_datapack(&inst.id, "w1", "dp.zip").await;
+    assert_eq!(worlds.unwrap_err().kind(), "instance_running");
+    let content = env.content.remove(&inst.id, "w1/dp.zip").await;
+    assert_eq!(
+        content.err().map(|e| e.kind()),
+        Some("instance_running"),
+        "Worlds refuses it and Content deletes it"
+    );
+    assert_eq!(std::fs::read(packs.join("dp.zip")).unwrap(), b"pack");
+}
+
 /// The error for a modpack given to `content install` can be followed: `modpack install` reads the
 /// name of the project as a file, so it says that it takes a file or a URL (or gives the URL).
 #[tokio::test]
