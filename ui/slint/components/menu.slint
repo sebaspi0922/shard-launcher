@@ -88,8 +88,12 @@ export component MenuEntry inherits Rectangle {
             y: (parent.height - self.height) / 2;
         }
     }
-    property <int> seq;
-    init => { seq = MenuNav.take(); }
+    // Its place in the menu (from 1), for the arrows. Only a menu with a conditional entry has to
+    // give it: that entry is created the last one.
+    in property <int> place;
+    property <int> created;
+    property <int> seq: root.place > 0 ? root.place : root.created;
+    init => { created = MenuNav.take(); }
     property <int> nav: MenuNav.serial;
     changed nav => {
         if MenuNav.target == root.seq { fr.grab(); }

@@ -2149,6 +2149,41 @@ fn the_menu_with_a_long_loader_version_is_inside_the_window() {
     comun::assert_in_window(&a.ui, &menu, "the menu of the detail");
 }
 
+/// The arrows follow the order on screen also with «Actualizar loader» in the menu.
+fn menu_arrows_with_a_newer_loader() {
+    let a = app(Route::Instances);
+    let id = "survival-amigos";
+    a.detail.open(id, Some(InstanceTab::Settings));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    a.detail.loader_checked(id, "0.17.0");
+    settle();
+    a.ui.global::<InstanceState>().set_menu_open(true);
+    settle();
+    let entries: Vec<(f32, String)> = by_id(&a.ui, "menu")[0]
+        .query_descendants()
+        .match_accessible_role(AccessibleRole::Button)
+        .find_all()
+        .iter()
+        .map(|e| {
+            (
+                e.absolute_position().y,
+                e.accessible_label().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(entries.len(), 5, "{entries:?}");
+    assert!(entries.is_sorted_by(|a, b| a.0 < b.0), "{entries:?}");
+    teclado::tab(&a.ui);
+    let mut seen = vec![nombre_foco(&a.ui)];
+    for _ in 1..entries.len() {
+        teclado::abajo(&a.ui, &[]);
+        seen.push(nombre_foco(&a.ui));
+    }
+    let on_screen: Vec<String> = entries.into_iter().map(|e| e.1).collect();
+    assert_eq!(seen, on_screen, "the arrows against the order on screen");
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2192,5 +2227,6 @@ fn recorridos_con_tab() {
     cuentas_con_teclado();
     contenido_bedrock_con_teclado();
     the_menu_with_a_long_loader_version_is_inside_the_window();
+    menu_arrows_with_a_newer_loader();
     propiedades::todas();
 }

@@ -456,27 +456,32 @@ export component InstanceLayer inherits Rectangle {
             y: InstanceState.menu-y + 6px;
             accessible-id: "menu";
             MenuEntry {
+                place: 1;
                 icon: Icons.swap-vert;
                 text: @tr("instanceChangeVersion");
                 activated => { InstanceState.menu-open = false; InstanceState.change-version(); }
             }
             if InstanceState.loader-update != "": MenuEntry {
+                place: 2;
                 icon: Icons.upgrade;
                 text: @tr("instanceUpdateLoader", InstanceState.loader-update);
                 activated => { InstanceState.menu-open = false; InstanceState.update-loader(); }
             }
             MenuEntry {
+                place: InstanceState.loader-update != "" ? 3 : 2;
                 icon: Icons.stethoscope;
                 text: @tr("doctorDiagnose");
                 activated => { InstanceState.menu-open = false; InstanceState.diagnose(); }
             }
             MenuEntry {
+                place: InstanceState.loader-update != "" ? 4 : 3;
                 icon: Icons.folder-open;
                 text: @tr("instanceOpenFolder");
                 activated => { InstanceState.menu-open = false; InstanceState.open-folder(); }
             }
             MenuDivider { }
             MenuEntry {
+                place: InstanceState.loader-update != "" ? 5 : 4;
                 icon: Icons.delete;
                 text: @tr("instanceDelete");
                 danger: true;
