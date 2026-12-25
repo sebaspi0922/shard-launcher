@@ -473,7 +473,7 @@ async fn check_update(
         && active != off.is_some()
         && off.as_ref().unwrap_or(&new_active) == &new_disk
         && matches!(
-            check_dest(update.kind, &new_active, &new_file).await,
+            check_dest(update.kind, &new_active, new_file.sha1.as_deref()).await,
             Ok(DestState::Identical { .. })
         );
     if renamed && !cut && (active || off.is_some()) {
@@ -512,7 +512,7 @@ async fn kept_beside(game_dir: &Path, update: &UpdateAvailable) -> bool {
         return false;
     };
     matches!(
-        check_dest(update.kind, &dest, file).await,
+        check_dest(update.kind, &dest, file.sha1.as_deref()).await,
         Ok(DestState::Identical { disabled }) if disabled == update.enabled
     )
 }
@@ -628,22 +628,21 @@ pub(super) async fn orphan_entries(
     orphans
 }
 
-async fn check_dest(kind: ContentKind, dest: &Path, file: &VersionFile) -> Result<DestState> {
+async fn check_dest(
+    kind: ContentKind,
+    dest: &Path,
+    expected_sha1: Option<&str>,
+) -> Result<DestState> {
     let off = existing_off(kind, dest).map(|p| (p, true));
     for (path, disabled) in std::iter::once((dest.to_path_buf(), false)).chain(off) {
         if !tokio::fs::try_exists(&path).await.unwrap_or(false) {
             continue;
         }
-        // The Horizon registry only gives the SHA-256.
-        let identical = match (&file.sha1, &file.sha256) {
-            _ if !path.is_file() => false,
-            (Some(expected), _) => sha1_file(&path)
+        let identical = match expected_sha1 {
+            Some(expected) if path.is_file() => sha1_file(&path)
                 .await
                 .is_ok_and(|h| h.eq_ignore_ascii_case(expected)),
-            (None, Some(expected)) => super::horizon::sha256_of(&path)
-                .await
-                .is_ok_and(|h| h.eq_ignore_ascii_case(expected)),
-            (None, None) => false,
+            _ => false,
         };
         if identical {
             return Ok(DestState::Identical { disabled });
@@ -1148,7 +1147,7 @@ impl Content {
             None => file.filename.clone(),
         };
         let dest = content_path(game_dir, kind, &entry_file)?;
-        let state = match check_dest(kind, &dest, &file).await {
+        let state = match check_dest(kind, &dest, file.sha1.as_deref()).await {
             // Another build of the dependency, put by hand: it is left as it is.
             Err(Error::InvalidInput(_)) if !root => {
                 if !dest.exists() {
