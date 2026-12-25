@@ -490,7 +490,7 @@ component EditionTile inherits ListCell {
     accessible-description: root.info.line;
     accessible-id: "edition";
     accessible-action-default => { root.picked(); }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); DoubleClick.hold(self.absolute-position, self.width, self.height); } }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); DoubleClick.hold-spot(self.absolute-position, self.mouse-x, self.mouse-y); } }
     // La portada queda detrás del anillo sin cambiar el orden de Tab.
     Image {
         z: -1;

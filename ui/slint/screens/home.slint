@@ -99,7 +99,7 @@ component RecentRow inherits ListCell {
     accessible-label: item.name;
     accessible-description: line.text;
     accessible-action-default => { open(); }
-    ta := TipArea { tip: Fmt.dot(name.elided ? root.item.name : "", line.elided ? line.text : ""); mouse-cursor: pointer; clicked => { root.press(); DoubleClick.hold(self.absolute-position, self.width, self.height); } }
+    ta := TipArea { tip: Fmt.dot(name.elided ? root.item.name : "", line.elided ? line.text : ""); mouse-cursor: pointer; clicked => { root.press(); DoubleClick.hold-spot(self.absolute-position, self.mouse-x, self.mouse-y); } }
     HorizontalLayout {
         padding-left: 8px;
         padding-right: 4px;

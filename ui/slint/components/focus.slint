@@ -40,6 +40,11 @@ export global DoubleClick {
         self.held = true;
         self.holds += 1;
     }
+    // For something big, like a card: only around the click, which is `x`, `y` inside it. What opens
+    // can have other things to click where the rest of the card was.
+    public function hold-spot(at: Point, x: length, y: length) {
+        self.hold({ x: at.x + x - 12px, y: at.y + y - 12px }, 24px, 24px);
+    }
     public function end() { self.held = false; }
 }
 

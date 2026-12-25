@@ -284,6 +284,18 @@ fn a_double_click_on_java_keeps_the_latest_version() {
     click_at(&a.ui, (x, y));
     teclado::settle();
     assert_ne!(chosen().0, "1.21.5");
+    a.create.close();
+
+    // Also a quick one, when it is far from the click on the card.
+    a.abrir(linux(Some("3.0.2")));
+    teclado::settle();
+    let corner = (card.x + card_size.width - 20.0, card.y + 20.0);
+    assert!((corner.0 - x).hypot(corner.1 - y) > 60.0);
+    click_at(&a.ui, corner);
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(350);
+    click_at(&a.ui, (x, y));
+    teclado::settle();
+    assert_ne!(chosen().0, "1.21.5", "the click on the version was lost");
     a.ui.hide().unwrap();
 }
 
