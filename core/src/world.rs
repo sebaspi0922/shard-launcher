@@ -243,8 +243,11 @@ impl Core {
 
     /// Deletes the world for good (it does not go through the trash).
     pub async fn delete_world(&self, instance_id: &str, folder: &str) -> Result<()> {
+        // A backup under way would stay with half of the world, and as a good one.
+        let (instance, _turn) = self.copy_turn(instance_id).await?;
+        let instance_id = &instance.id;
         let dir = self.world_dir(instance_id, folder).await?;
-        self.ensure_instance_stopped(instance_id).await?;
+        self.ensure_worlds_free(instance_id).await?;
         let meta = tokio::fs::symlink_metadata(&dir)
             .await
             .map_err(|e| Error::io(&dir, e))?;
@@ -295,7 +298,7 @@ impl Core {
         enabled: bool,
     ) -> Result<()> {
         let packs = self.world_dir(instance_id, world).await?.join("datapacks");
-        self.ensure_instance_stopped(instance_id).await?;
+        self.ensure_worlds_free(instance_id).await?;
         let name = datapack_name(name)?;
         blocking(move || {
             let active = packs.join(&name);
@@ -335,7 +338,7 @@ impl Core {
     /// Borra un datapack (activo o desactivado).
     pub async fn remove_datapack(&self, instance_id: &str, world: &str, name: &str) -> Result<()> {
         let packs = self.world_dir(instance_id, world).await?.join("datapacks");
-        self.ensure_instance_stopped(instance_id).await?;
+        self.ensure_worlds_free(instance_id).await?;
         let name = datapack_name(name)?;
         blocking(move || {
             let off = datapack_off(&packs, name.as_ref());
@@ -363,7 +366,7 @@ impl Core {
         source: &Path,
     ) -> Result<DatapackInfo> {
         let packs = self.world_dir(instance_id, world).await?.join("datapacks");
-        self.ensure_instance_stopped(instance_id).await?;
+        self.ensure_worlds_free(instance_id).await?;
         let name = source
             .file_name()
             .and_then(|n| n.to_str())
@@ -493,7 +496,7 @@ impl Core {
         f: impl FnOnce(&mut HashMap<String, Value>) -> Result<()> + Send + 'static,
     ) -> Result<WorldInfo> {
         let dir = self.world_dir(instance_id, folder).await?;
-        self.ensure_instance_stopped(instance_id).await?;
+        self.ensure_worlds_free(instance_id).await?;
         let folder = folder.to_owned();
         blocking(move || {
             let path = dir.join(LEVEL_DAT);
@@ -923,7 +926,8 @@ fn no_datapack(name: &str) -> Error {
 
 fn is_image(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    [".png", ".jpg", ".jpeg"].iter().any(|e| lower.ends_with(e))
+    // macOS writes a `._` file next to each one on exFAT or a network disk.
+    !lower.starts_with("._") && [".png", ".jpg", ".jpeg"].iter().any(|e| lower.ends_with(e))
 }
 
 /// Total size of a directory without following symlinks.
@@ -1482,6 +1486,21 @@ mod tests {
         assert!(core.delete_screenshot(&id, "../x.png").await.is_err());
         assert!(core.delete_screenshot(&id, "notas.txt").await.is_err());
         assert!(dir.join("notas.txt").exists());
+    }
+
+    /// On exFAT and network disks, macOS keeps the attributes of `a.png` in `._a.png`.
+    #[tokio::test]
+    async fn the_companion_files_of_macos_are_not_screenshots() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let dir = core.instance_game_dir(&id).unwrap().join("screenshots");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.png"), "img").unwrap();
+        fs::write(dir.join("._a.png"), [0, 5, 0x16, 7, 0, 2, 0, 0]).unwrap();
+        let list = core.list_screenshots(&id).await.unwrap();
+        let names: Vec<_> = list.iter().map(|s| s.file.as_str()).collect();
+        assert_eq!(names, ["a.png"]);
     }
 
     #[test]

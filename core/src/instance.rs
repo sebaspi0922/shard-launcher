@@ -1024,7 +1024,7 @@ impl Core {
         // From here on, the real folder id: `id` may come with other case (Windows, macOS) and
         // would not match the one of the watched game.
         let id = instance.id.as_str();
-        self.ensure_instance_stopped(id).await?;
+        self.ensure_deletable(id).await?;
         let from = self.instance_dir(id)?;
         // A link in the trash cannot be recovered (relative, it is not even listed; absolute, it
         // fails on restore): it is rejected before touching anything. The original is not touched.
@@ -1105,6 +1105,22 @@ impl Core {
         })
     }
 
+    /// Its game is closed, and so are those of the instances that play its worlds by a link. If the
+    /// link is this one's, the worlds stay where they are.
+    async fn ensure_deletable(&self, id: &str) -> Result<()> {
+        let real = |path: PathBuf| std::fs::canonicalize(path).ok();
+        let dir = real(self.instance_dir(id)?);
+        let saves = real(self.instance_game_dir(id)?.join("saves"));
+        if dir
+            .zip(saves)
+            .is_some_and(|(dir, saves)| saves.starts_with(dir))
+        {
+            self.ensure_worlds_free(id).await
+        } else {
+            self.ensure_instance_stopped(id).await
+        }
+    }
+
     /// The rest of `delete_instance` when the instance or its `backups` cannot be moved to the
     /// trash because they are on another disk. Until the copy of both is whole in the trash as
     /// `to`, the originals are not touched.
@@ -1112,8 +1128,8 @@ impl Core {
         let from = self.instance_dir(id)?;
         // No backup is made or restored meanwhile: the copy would not have it.
         let _backup = self.copy_turn(id).await?;
-        let last_game = self.last_game_opened(id).await;
-        self.ensure_instance_stopped(id).await?;
+        let last_games = self.last_games_in_worlds(id).await;
+        self.ensure_deletable(id).await?;
         let trash = self.paths().trash_dir();
         let staged = self.staging_dir_in(&trash).await?;
         let copy = staged.join("instance");
@@ -1134,10 +1150,8 @@ impl Core {
             // It may be gone by now, and a game that opened meanwhile, even if it already ended,
             // may have been saving the worlds.
             self.get_instance(id).await?;
-            if self.last_game_opened(id).await != last_game {
-                return Err(Error::InstanceRunning(id.to_owned()));
-            }
-            self.ensure_instance_stopped(id).await?;
+            self.ensure_not_played_since(id, &last_games).await?;
+            self.ensure_deletable(id).await?;
             blocking(move || {
                 // What was saved in it during the copy.
                 let json = from.join("instance.json");
@@ -1494,7 +1508,7 @@ pub(crate) fn reservar_y_mover(from: &Path, to: &Path) -> std::io::Result<()> {
 /// Renames the folder `from` to `to`, which does not exist. On Windows, an antivirus or the indexer
 /// with a freshly copied file open make it fail for a moment: it is tried again, with a few short
 /// waits.
-fn rename_waiting(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn rename_waiting(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     for ms in [50, 100, 200, 400, 800] {
         match std::fs::rename(from, to) {
