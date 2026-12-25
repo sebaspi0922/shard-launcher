@@ -2585,6 +2585,24 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
                         .as_ref()
                         .map_or("global".into(), |a| a.join(" "))
                 );
+                if let Some(java) = &i.java.path {
+                    println!("  java:      {}", java.display());
+                }
+                let mut window = Vec::new();
+                if i.window.width.is_some() || i.window.height.is_some() {
+                    let size = |n: Option<u32>| n.map_or("default".into(), |n| n.to_string());
+                    let (width, height) = (size(i.window.width), size(i.window.height));
+                    window.push(format!("{width} x {height}"));
+                }
+                if i.window.fullscreen {
+                    window.push("fullscreen".into());
+                }
+                if !window.is_empty() {
+                    println!("  window:    {}", window.join(", "));
+                }
+                if i.dev_console {
+                    println!("  console:   on");
+                }
                 println!("  played:    {} min", i.playtime_seconds / 60);
                 if let Ok(dir) = core.instance_game_dir(&i.id) {
                     println!("  folder:    {}", dir.display());
