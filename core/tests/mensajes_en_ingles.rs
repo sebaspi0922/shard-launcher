@@ -94,6 +94,10 @@ fn muestras() -> Vec<Error> {
         },
         Error::VersionNotFound("1".into()),
         Error::JavaRequired { major: 21 },
+        Error::JavaDownloadFailed {
+            major: 21,
+            failures: vec![("Adoptium", "HTTP 403".into())],
+        },
         Error::GameAlreadyRunning,
         Error::InstanceRunning("a".into()),
         Error::InstanceNotFound("a".into()),
@@ -185,6 +189,7 @@ fn sin_variantes_olvidadas(e: &Error, a: &AuthError) {
         | Error::HashMismatch { .. }
         | Error::VersionNotFound(_)
         | Error::JavaRequired { .. }
+        | Error::JavaDownloadFailed { .. }
         | Error::GameAlreadyRunning
         | Error::InstanceRunning(_)
         | Error::InstanceNotFound(_)

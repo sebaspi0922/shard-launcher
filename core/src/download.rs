@@ -300,7 +300,7 @@ pub(crate) fn part_path(dest: &Path) -> PathBuf {
     dest.with_file_name(name)
 }
 
-/// File with a known SHA-256 (Adoptium Java, updates).
+/// File with a known SHA-256 (Java, updates).
 #[derive(Debug, Clone, Copy)]
 pub struct Sha256File<'a> {
     pub url: &'a str,
@@ -318,16 +318,28 @@ pub async fn download_sha256(
     progress: impl Fn(u64, u64),
 ) -> Result<()> {
     retrying(http, file.url, || {
-        stream_to_part::<sha2::Sha256>(
-            http,
-            file.url,
-            dest,
-            Some(file.sha256),
-            file.size,
-            file.size.unwrap_or(MAX_SIN_TAMANO),
-            &progress,
-        )
+        download_sha256_once(http, file, dest, &progress)
     })
+    .await
+}
+
+/// Like [`download_sha256`], without repeating it if it fails: for who has another place to
+/// download it from.
+pub(crate) async fn download_sha256_once(
+    http: &Http,
+    file: &Sha256File<'_>,
+    dest: &Path,
+    progress: impl Fn(u64, u64),
+) -> Result<()> {
+    stream_to_part::<sha2::Sha256>(
+        http,
+        file.url,
+        dest,
+        Some(file.sha256),
+        file.size,
+        file.size.unwrap_or(MAX_SIN_TAMANO),
+        progress,
+    )
     .await
 }
 

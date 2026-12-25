@@ -18,7 +18,7 @@ Goal: move the instances and downloaded content from Roxy to the new launcher wi
 | `game/assets/{indexes,objects}` | 990 MB | Hard link (objects addressed by hash) |
 | `game/assets/skins` | — | Ignored (cache) |
 | `game/versions/<id>/<id>.jar` | 38 MB | Hard link of the client jar. The JSON does not exist in Roxy: it is downloaded again to `versions/<id>/<id>.json` |
-| `game/java/25` | 192 MB | Copy to `java/25` (checked with `java -version`). Optional: if preferred, it is reinstalled from Adoptium with a checksum |
+| `game/java/25` | 192 MB | Copy to `java/25` (checked with `java -version`). Optional: if preferred, it is reinstalled from Adoptium, Azul or Corretto with a checksum |
 | `game/natives/` | 21 MB | Not migrated: regenerated on the first launch |
 | `game/installers/`, `tmp/`, `quickplay/`, `launcher_profiles.json` | — | Not migrated |
 | `game/accounts/<id>/instances/<slug>-<epoch>/` | 2.6 GB + 104 MB | See §3 |

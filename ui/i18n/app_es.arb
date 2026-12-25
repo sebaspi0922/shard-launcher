@@ -116,6 +116,7 @@
   "errNetwork": "No hay conexión o el servidor no responde.",
   "errOffline": "Sin conexión y sin copia guardada de lo que hace falta.",
   "errJavaRequired": "Falta la versión de Java que necesita esta instancia.",
+  "errJavaDownload": "No se pudo descargar Java: falló en todos los sitios de donde lo baja Shard. Vuelve a intentarlo en un rato, o instala esa versión de Java por tu cuenta y Shard la usará.",
   "errGameAlreadyRunning": "Ya hay una partida abierta. Activa «Permitir varias partidas» en Ajustes para abrir otra.",
   "errInstanceNotFound": "La instancia ya no existe.",
   "errAccountNotFound": "No hay ninguna cuenta para jugar. Añade una desde el avatar de abajo a la izquierda.",
@@ -1233,7 +1234,7 @@
   "javaRescan": "Volver a buscar",
   "javaNone": "No se encontró ninguna Java. Se instalará la necesaria al jugar.",
   "javaInstall": "Instalar Java",
-  "javaInstallDesc": "Descarga un JRE de Eclipse Adoptium a la carpeta de datos",
+  "javaInstallDesc": "Descarga Java a la carpeta de datos",
   "javaInstalling": "Instalando Java {major}…",
   "@javaInstalling": {
     "placeholders": {

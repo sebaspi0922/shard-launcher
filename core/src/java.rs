@@ -1,5 +1,5 @@
-//! Managed Java: detection of the installed ones, version probing and installation of
-//! Adoptium JREs in `<datos>/java/<major>/` (docs/arquitectura.md §4).
+//! Managed Java: detection of the installed ones, version probing and installation in
+//! `<datos>/java/<major>/` from the first source that works (`sources`; docs/arquitectura.md §4).
 
 use std::collections::HashSet;
 use std::ffi::OsString;
@@ -13,23 +13,21 @@ use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 use tokio::task::JoinSet;
 
-use crate::download::{Sha256File, download_sha256};
 use crate::events::{Event, ProgressUnit};
 use crate::fsutil::blocking;
 use crate::install::next_task_id;
 use crate::instance::LoaderKind;
 use crate::launcher::Core;
 use crate::meta::rules::{Arch, Os, Platform};
-use crate::net::{Http, check_status};
 use crate::paths::{safe_join, single_segment};
 use crate::{Error, Result};
 
 mod cache;
+mod sources;
 
 use cache::ProbeCache;
+use sources::{Failure, SOURCES, Source};
 
-/// API de Adoptium (Eclipse Temurin).
-const ADOPTIUM_API: &str = "https://api.adoptium.net";
 pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Maximum depth when searching for `bin/java` inside a managed Java (on macOS it lives in
 /// `Contents/Home/bin/java`).
@@ -463,7 +461,7 @@ impl Core {
         Ok(None)
     }
 
-    /// Instala un JRE de Adoptium en `<datos>/java/<major>/`.
+    /// Installs a JRE in `<datos>/java/<major>/`, from the first of [`SOURCES`] that works.
     pub async fn install_java(&self, major: u32) -> Result<JavaInstall> {
         self.install_java_task(major, next_task_id()).await
     }
@@ -472,7 +470,7 @@ impl Core {
     /// caller (from [`crate::install::next_task_id`]), so that an interface knows which progress
     /// belongs to this install and not to a launch that also downloads Java.
     pub async fn install_java_task(&self, major: u32, task_id: u64) -> Result<JavaInstall> {
-        self.install_java_from(ADOPTIUM_API, major, task_id).await
+        self.install_java_de(None, SOURCES, major, task_id).await
     }
 
     /// Installs the Java that a game needs and is missing, for the instance `owner`: the download
@@ -483,7 +481,7 @@ impl Core {
         major: u32,
     ) -> Result<JavaInstall> {
         let search = SystemSearch::from_env();
-        self.install_missing_java(owner, ADOPTIUM_API, major, &search)
+        self.install_missing_java(owner, SOURCES, major, &search)
             .await
     }
 
@@ -491,7 +489,7 @@ impl Core {
     async fn install_missing_java(
         &self,
         owner: Option<&str>,
-        api_base: &str,
+        sources: &[Source<'_>],
         major: u32,
         search: &SystemSearch,
     ) -> Result<JavaInstall> {
@@ -501,7 +499,7 @@ impl Core {
         {
             return Ok(java);
         }
-        self.install_java_locked(owner, api_base, major, next_task_id(), true)
+        self.install_java_locked(owner, sources, major, next_task_id(), true)
             .await
     }
 
@@ -533,7 +531,7 @@ impl Core {
         owner: Option<&str>,
     ) -> Result<JavaInstall> {
         let search = SystemSearch::from_env();
-        self.java_for_game_with(loader, major, owner, &search, ADOPTIUM_API)
+        self.java_for_game_with(loader, major, owner, &search, SOURCES)
             .await
     }
 
@@ -543,7 +541,7 @@ impl Core {
         major: u32,
         owner: Option<&str>,
         search: &SystemSearch,
-        api_base: &str,
+        sources: &[Source<'_>],
     ) -> Result<JavaInstall> {
         let found = self.find_java_with(major, search).await?;
         if let Some(java) = &found
@@ -555,7 +553,7 @@ impl Core {
             return found.ok_or(Error::JavaRequired { major });
         }
         let installed = self
-            .install_missing_java(owner, api_base, major, search)
+            .install_missing_java(owner, sources, major, search)
             .await;
         match (installed, found) {
             (Err(e), Some(newer)) => {
@@ -566,26 +564,29 @@ impl Core {
         }
     }
 
-    pub(crate) async fn install_java_from(
+    /// Tests: from a simulated Adoptium, without a second source.
+    #[cfg(test)]
+    async fn install_java_from(
         &self,
         api_base: &str,
         major: u32,
         task_id: u64,
     ) -> Result<JavaInstall> {
-        self.install_java_de(None, api_base, major, task_id).await
+        self.install_java_de(None, &[Source::adoptium(api_base)], major, task_id)
+            .await
     }
 
-    /// Like `install_java_from`, with the instance that asks for the Java: its `Progress`
+    /// Like [`Core::install_java_task`], with the instance that asks for the Java: its `Progress`
     /// events carry it in `owner`.
-    pub(crate) async fn install_java_de(
+    async fn install_java_de(
         &self,
         owner: Option<&str>,
-        api_base: &str,
+        sources: &[Source<'_>],
         major: u32,
         task_id: u64,
     ) -> Result<JavaInstall> {
         let _java = self.java_lock(major).await;
-        self.install_java_locked(owner, api_base, major, task_id, false)
+        self.install_java_locked(owner, sources, major, task_id, false)
             .await
     }
 
@@ -594,34 +595,19 @@ impl Core {
     async fn install_java_locked(
         &self,
         owner: Option<&str>,
-        api_base: &str,
+        sources: &[Source<'_>],
         major: u32,
         task_id: u64,
         missing: bool,
     ) -> Result<JavaInstall> {
-        let api_base = api_base.trim_end_matches('/');
-        let http = self.http();
-        if http.is_offline() {
+        if self.http().is_offline() {
             return Err(Error::Offline {
-                url: format!("{api_base}/v3/assets/latest/{major}/hotspot"),
+                url: sources.first().map(|s| s.api.into()).unwrap_or_default(),
             });
         }
         if major == 0 {
             return Err(Error::InvalidInput("the Java version cannot be 0".into()));
         }
-        let (os, arch) = adoptium_target(&Platform::current());
-        let package = fetch_package(http, api_base, major, os, arch).await?;
-        let name = single_segment(&package.name)?.to_owned();
-
-        let java_dir = self.paths().java_dir();
-        let tmp = java_dir.join(".tmp");
-        tokio::fs::create_dir_all(&tmp)
-            .await
-            .map_err(|e| Error::io(&tmp, e))?;
-        // Names of its own: another process may be installing the same one.
-        let unique = fastrand::u32(..);
-        let archive = tmp.join(format!("{unique:08x}-{name}"));
-        let extract = tmp.join(format!("extract-{unique:08x}"));
         let events = self.inner.events.clone();
         let owner = owner.map(str::to_owned);
         let progress = move |done: u64, total: u64| {
@@ -636,17 +622,61 @@ impl Core {
         };
 
         let result = async {
-            download_sha256(
-                http,
-                &Sha256File {
-                    url: &package.link,
-                    sha256: &package.checksum,
-                    size: package.size,
-                },
-                &archive,
-                progress,
-            )
-            .await?;
+            let mut failures = Vec::new();
+            for (i, source) in sources.iter().enumerate() {
+                let last = i + 1 == sources.len();
+                match self
+                    .install_from_source(source, last, major, missing, &progress)
+                    .await
+                {
+                    Ok(java) => return Ok(java),
+                    // The disk or running it, not the source: another one would fail the same.
+                    Err(Failure::Failed(e @ Error::Io { .. })) => return Err(e),
+                    Err(failure) => {
+                        tracing::warn!(major, source = source.name(), %failure, "no Java from it");
+                        failures.push((source.name(), failure));
+                    }
+                }
+            }
+            Err(sources::all_failed(major, failures))
+        }
+        .await;
+
+        self.inner.events.emit(Event::TaskFinished {
+            task_id,
+            ok: result.is_ok(),
+            message: result.as_ref().err().map(ToString::to_string),
+        });
+        result
+    }
+
+    /// Downloads the Java `major` of `source`, checks it and puts it in its place. `last`: there
+    /// is no other source to try, so it is worth being patient with this one.
+    async fn install_from_source(
+        &self,
+        source: &Source<'_>,
+        last: bool,
+        major: u32,
+        missing: bool,
+        progress: impl Fn(u64, u64),
+    ) -> std::result::Result<JavaInstall, Failure> {
+        let http = self.http();
+        let platform = sources::platform_for(major, Platform::current());
+        let package = source.find(http, major, &platform, last).await?;
+        let name = single_segment(&package.name)?.to_owned();
+
+        let java_dir = self.paths().java_dir();
+        let tmp = java_dir.join(".tmp");
+        tokio::fs::create_dir_all(&tmp)
+            .await
+            .map_err(|e| Error::io(&tmp, e))?;
+        // Names of its own: another process may be installing the same one.
+        let unique = fastrand::u32(..);
+        let archive = tmp.join(format!("{unique:08x}-{name}"));
+        let extract = tmp.join(format!("extract-{unique:08x}"));
+
+        let result = async {
+            package.download(http, &archive, last, progress).await?;
             tokio::fs::create_dir_all(&extract)
                 .await
                 .map_err(|e| Error::io(&extract, e))?;
@@ -663,17 +693,12 @@ impl Core {
                 }
                 replace_dir(&root, &target, &tmp).await?;
             }
-            probe_managed(&target, major).await
+            Ok(probe_managed(&target, major).await?)
         }
         .await;
 
         let _ = tokio::fs::remove_file(&archive).await;
         let _ = tokio::fs::remove_dir_all(&extract).await;
-        self.inner.events.emit(Event::TaskFinished {
-            task_id,
-            ok: result.is_ok(),
-            message: result.as_ref().err().map(ToString::to_string),
-        });
         result
     }
 }
@@ -699,86 +724,6 @@ async fn probe_managed(target: &Path, major: u32) -> Result<JavaInstall> {
     }
     install.source = JavaSource::Managed;
     Ok(install)
-}
-
-// ---------------------------------------------------------------------------
-// Adoptium
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Deserialize)]
-struct Asset {
-    binary: Binary,
-}
-
-#[derive(Debug, Deserialize)]
-struct Binary {
-    package: Package,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct Package {
-    link: String,
-    name: String,
-    /// SHA-256 en hexadecimal.
-    checksum: String,
-    #[serde(default)]
-    size: Option<u64>,
-}
-
-/// `(os, architecture)` in Adoptium's vocabulary.
-fn adoptium_target(platform: &Platform) -> (&'static str, &'static str) {
-    let os = match platform.os {
-        Os::Linux => "linux",
-        Os::Osx => "mac",
-        Os::Windows => "windows",
-    };
-    let arch = match platform.arch {
-        Arch::X86_64 => "x64",
-        Arch::Aarch64 => "aarch64",
-        Arch::X86 => "x32",
-    };
-    (os, arch)
-}
-
-/// Latest Temurin package for `major`: JRE and, if there is none, JDK.
-async fn fetch_package(
-    http: &Http,
-    api_base: &str,
-    major: u32,
-    os: &str,
-    arch: &str,
-) -> Result<Package> {
-    let base = format!("{api_base}/v3/assets/latest/{major}/hotspot");
-    let mut last = String::from("no results");
-    for image_type in ["jre", "jdk"] {
-        let url = url::Url::parse_with_params(
-            &base,
-            [
-                ("architecture", arch),
-                ("image_type", image_type),
-                ("os", os),
-                ("vendor", "eclipse"),
-            ],
-        )
-        .map_err(|e| Error::InvalidInput(format!("invalid Adoptium URL: {e}")))?;
-        let resp = http.send(|c| c.get(url.clone())).await?;
-        let status = resp.status();
-        if matches!(status.as_u16(), 400 | 404) {
-            last = format!("HTTP {}", status.as_u16());
-            continue;
-        }
-        let resp = check_status(resp)?;
-        let text = crate::net::leer_texto(resp).await?;
-        let assets: Vec<Asset> =
-            serde_json::from_str(&text).map_err(|e| Error::json(url.as_str(), e))?;
-        if let Some(asset) = assets.into_iter().next() {
-            return Ok(asset.binary.package);
-        }
-        last = "no results".into();
-    }
-    Err(Error::InvalidInput(format!(
-        "Java {major} is not available for this platform ({last})"
-    )))
 }
 
 // ---------------------------------------------------------------------------
@@ -1051,7 +996,7 @@ mod tests {
     use wiremock::matchers::{method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    async fn core(dir: &Path) -> Core {
+    pub(super) async fn core(dir: &Path) -> Core {
         Core::open(Options {
             data_dir: Some(dir.to_path_buf()),
             secrets: Some(Arc::new(MemoryStore::default())),
@@ -1665,7 +1610,7 @@ mod tests {
     // --- install against a simulated server ---
 
     #[cfg(unix)]
-    fn fake_jre_tar_gz(version: &str) -> Vec<u8> {
+    pub(super) fn fake_jre_tar_gz(version: &str) -> Vec<u8> {
         let script = format!(
             "#!/bin/sh\necho '    java.version = {version}' >&2\necho '    java.vendor = Eclipse Adoptium' >&2\n"
         );
@@ -1698,7 +1643,7 @@ mod tests {
         })
     }
 
-    fn asset_json(link: &str, name: &str, bytes: &[u8]) -> String {
+    pub(super) fn asset_json(link: &str, name: &str, bytes: &[u8]) -> String {
         serde_json::json!([{
             "binary": { "package": {
                 "link": link,
@@ -1736,7 +1681,12 @@ mod tests {
         let task = next_task_id();
         for _ in 0..20 {
             match core
-                .install_java_de(Some("survival"), &server.uri(), 21, task)
+                .install_java_de(
+                    Some("survival"),
+                    &[Source::adoptium(&server.uri())],
+                    21,
+                    task,
+                )
                 .await
             {
                 Err(Error::Io { source, .. }) if source.raw_os_error() == Some(26) => {
@@ -1801,8 +1751,9 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let core = core(dir.path()).await;
             let (search, uri) = (SystemSearch::default(), server.uri());
+            let only = [Source::adoptium(&uri)];
             let launch =
-                |who| core.java_for_game_with(LoaderKind::Fabric, 21, Some(who), &search, &uri);
+                |who| core.java_for_game_with(LoaderKind::Fabric, 21, Some(who), &search, &only);
             let (a, b) = tokio::join!(launch("survival"), launch("skyblock"));
             // ETXTBSY of the fake `java`: again.
             if is_etxtbsy(&a) || is_etxtbsy(&b) {
@@ -1831,10 +1782,11 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let (app, cli) = (core(dir.path()).await, core(dir.path()).await);
             let (search, uri) = (SystemSearch::default(), server.uri());
+            let only = [Source::adoptium(&uri)];
             let mark = dir.path().join("java/21/first");
             let launch = async |core: &Core| {
                 let java = core
-                    .java_for_game_with(LoaderKind::Fabric, 21, None, &search, &uri)
+                    .java_for_game_with(LoaderKind::Fabric, 21, None, &search, &only)
                     .await;
                 let kept = mark.exists();
                 if java.is_ok() {
@@ -1971,7 +1923,7 @@ mod tests {
         f.managed(25, "jdk-25-jre", "25.0.1");
         let java = async |loader, api: &str| {
             f.core
-                .java_for_game_with(loader, 17, None, &f.search(), api)
+                .java_for_game_with(loader, 17, None, &f.search(), &[Source::adoptium(api)])
                 .await
                 .unwrap()
                 .major
@@ -2014,7 +1966,7 @@ mod tests {
         .unwrap();
         let java = async || {
             offline
-                .java_for_game_with(LoaderKind::Forge, 17, None, &f.search(), ADOPTIUM_API)
+                .java_for_game_with(LoaderKind::Forge, 17, None, &f.search(), SOURCES)
                 .await
         };
         assert!(matches!(
@@ -2173,25 +2125,9 @@ mod tests {
         assert!(matches!(err, Error::Offline { .. }), "{err:?}");
     }
 
-    #[test]
-    fn destino_de_adoptium() {
-        assert_eq!(
-            adoptium_target(&Platform::new(Os::Linux, Arch::X86_64)),
-            ("linux", "x64")
-        );
-        assert_eq!(
-            adoptium_target(&Platform::new(Os::Osx, Arch::Aarch64)),
-            ("mac", "aarch64")
-        );
-        assert_eq!(
-            adoptium_target(&Platform::new(Os::Windows, Arch::X86)),
-            ("windows", "x32")
-        );
-    }
-
-    /// Really installs Java 21 from Adoptium (network). `cargo test -- --ignored`.
+    /// Really installs Java 21 (network). `cargo test -- --ignored`.
     #[tokio::test]
-    #[ignore = "descarga ~50 MB de Adoptium"]
+    #[ignore = "downloads ~50 MB"]
     async fn instala_java_21_real() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path()).await;

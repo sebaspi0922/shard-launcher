@@ -110,7 +110,7 @@ TLS and certificate errors are not retried: repeating does not fix them.
 | 2 | usage or invalid input | `invalid_input`, `invalid_path`, `invite_damaged`, `invite_not_e4mc`, `clap` errors |
 | 3 | does not exist | `instance_not_found`, `account_not_found`, `version_not_found`, `server_not_found` |
 | 4 | ambiguous | `ambiguous_instance` |
-| 5 | network or download | `network`, `http_status`, `offline`, `hash_mismatch`, `signature_invalid`, `invite_unreachable` |
+| 5 | network or download | `network`, `http_status`, `offline`, `hash_mismatch`, `java_download_failed`, `signature_invalid`, `invite_unreachable` |
 | 6 | account or credentials | `auth` errors (also `microsoft_required`), `curseforge_key_missing`, `secrets` |
 | 7 | requirement or state | `java_required`, `game_already_running`, `instance_running`, `horizon_incompatible`, `instance_id_case_conflict`, `import_running`, `lan_unsupported`, `invite_world_closed`, `invite_unknown_version`, `consent_required`, `server_running`, `server_not_running` |
 

@@ -448,7 +448,7 @@ enum JavaCmd {
         /// Java major version, e.g. 21.
         major: u32,
     },
-    /// Install an Adoptium JRE in the data directory.
+    /// Install a Java (JRE) in the data directory.
     Install {
         /// Java major version, e.g. 21.
         major: u32,
@@ -1304,6 +1304,7 @@ fn exit_code(e: &Error) -> u8 {
         | Error::HttpStatus { .. }
         | Error::Offline { .. }
         | Error::HashMismatch { .. }
+        | Error::JavaDownloadFailed { .. }
         | Error::SignatureInvalid { .. } => 5,
         Error::Invite(e) => match e {
             InviteError::Damaged | InviteError::NotE4mc(_) => 2,
@@ -5739,6 +5740,10 @@ mod codigos_de_salida {
             },
             Error::VersionNotFound("x".into()),
             Error::JavaRequired { major: 21 },
+            Error::JavaDownloadFailed {
+                major: 21,
+                failures: vec![("Adoptium", "HTTP 403".into())],
+            },
             Error::GameAlreadyRunning,
             Error::InstanceRunning("x".into()),
             Error::InstanceNotFound("x".into()),
@@ -5779,7 +5784,7 @@ mod codigos_de_salida {
     /// Number of `Error` variants. No wildcard: a new variant does not compile until it is
     /// added here, and then `VARIANTES` must be raised and the variant put in `errores()` (or
     /// in the `auth` test). Those of `Error::Invite` count one by one.
-    const VARIANTES: usize = 35;
+    const VARIANTES: usize = 36;
 
     fn numero(e: &Error) -> usize {
         match e {
@@ -5818,6 +5823,7 @@ mod codigos_de_salida {
             Error::Invite(InviteError::WorldClosed) => 32,
             Error::Invite(InviteError::Unreachable(_)) => 33,
             Error::Invite(InviteError::UnknownVersion(_)) => 34,
+            Error::JavaDownloadFailed { .. } => 35,
         }
     }
 
