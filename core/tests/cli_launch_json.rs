@@ -260,3 +260,78 @@ fn a_java_path_without_a_folder_is_looked_up_in_the_path() {
     assert_eq!(code, Some(0), "{json}");
     assert_eq!(json["code"], 0, "{json}");
 }
+
+/// The JSON that `shard args` prints.
+fn read(data: &Path, args: &[&str]) -> Value {
+    let out = shard(data).args(args).output().unwrap();
+    assert!(
+        out.status.success(),
+        "shard {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+/// A game of `id` that started `ago` seconds ago with `launch --detach` and was closed now, with
+/// no Shard open: its record still says that it is running.
+fn detached_game_that_ended(data: &Path, id: &str, ago: u64) {
+    let mut gone = Command::new("true").spawn().unwrap();
+    gone.wait().unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let dir = data.join("instances").join(id);
+    write(dir.join("game/logs/latest.log"), "Stopping!\n");
+    write(
+        dir.join(".last_launch.json"),
+        json!({"started_at": now - ago, "pid": gone.id(), "running": true, "ended_at": null})
+            .to_string(),
+    );
+}
+
+/// `launch --edition` opens the last one played, also when that game was detached and ended with
+/// no Shard open.
+#[test]
+fn launch_edition_counts_a_detached_game_that_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("datos");
+    instala_version_falsa(&data);
+    let java = dir.path().join("java");
+    write(&java, "#!/bin/sh\n");
+    std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let java = java.to_str().unwrap();
+    ok(&data, &["account", "add-offline", "Jugador"]);
+    for id in ["uno", "dos"] {
+        ok(&data, &["instance", "create", id, "--mc", "falso"]);
+        ok(&data, &["instance", "set", id, "java-path", java]);
+    }
+    // «uno» is played and followed until it closes; «dos», later and detached.
+    ok(&data, &["launch", "uno"]);
+    detached_game_that_ended(&data, "dos", 0);
+    let file = data.join("instances/uno/instance.json");
+    let mut uno: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let played = uno["last_played"].as_i64().expect("«uno» was played");
+    uno["last_played"] = json!(played - 3600);
+    write(&file, uno.to_string());
+
+    let cmd = read(&data, &["launch", "--edition", "java", "--print"]);
+    let cwd = cmd["cwd"].as_str().unwrap();
+    assert!(cwd.ends_with("instances/dos/game"), "it opens {cwd}");
+}
+
+/// `instance show` gives the same play time as `instance list`.
+#[test]
+fn instance_show_counts_a_detached_game_that_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("datos");
+    ok(&data, &["instance", "create", "uno", "--mc", "falso"]);
+    detached_game_that_ended(&data, "uno", 600);
+
+    let shown = read(&data, &["instance", "show", "uno"]);
+    let listed = read(&data, &["instance", "list"]);
+    assert!(listed[0]["playtime_seconds"].as_u64().unwrap() >= 600);
+    for field in ["playtime_seconds", "last_played"] {
+        assert_eq!(shown[field], listed[0][field], "{field}");
+    }
+}
