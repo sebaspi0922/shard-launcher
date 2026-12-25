@@ -103,6 +103,19 @@ jobs:
           icacls "$sys\opengl32.dll" /grant '*S-1-5-32-544:F' | Out-Null
           Move-Item "$sys\opengl32.dll" "$sys\opengl32.old.dll" -Force
           Copy-Item mesa\x64\*.dll $sys -Force -ErrorAction Continue
+          # Vulkan, which a graphics driver brings: the loader of Khronos, signed by LunarG, and the Mesa above.
+          try {
+            Invoke-WebRequest https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip -OutFile vk.zip
+            Expand-Archive vk.zip vk -Force
+            $dll = Get-ChildItem vk -Recurse -Filter vulkan-1.dll | Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1
+            $sig = Get-AuthenticodeSignature $dll.FullName
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'LunarG') { throw "signature: $($sig.Status)" }
+            Copy-Item $dll.FullName $sys -Force
+            $icd = (Get-ChildItem mesa\x64 -Filter 'lvp_icd*.json' | Select-Object -First 1).FullName
+            New-Item 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers' -Force | Out-Null
+            New-ItemProperty 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers' -Name $icd -Value 0 -PropertyType DWord -Force | Out-Null
+            Write-Host "Vulkan: $($dll.VersionInfo.FileVersion), $icd"
+          } catch { Write-Host "::warning::no Vulkan on this machine: $_" }
           New-Item -ItemType Directory -Force 'C:\Program Files\Java' | Out-Null
           foreach ($v in 8, 17, 21, 25) {
             $home_ = [Environment]::GetEnvironmentVariable("JAVA_HOME_${v}_X64")
