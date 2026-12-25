@@ -313,7 +313,13 @@ async fn quitar_puestas_a_mano(
 /// Says which of the dependencies that were already there are no good: for another loader or another
 /// Minecraft, or not the version that a mod of the plan or of `updating` asks for. They stay as
 /// they are.
-async fn warn_unfit(inst: &Instance, game_dir: &Path, updating: &Updating<'_>, plan: &mut Plan) {
+async fn warn_unfit(
+    inst: &Instance,
+    index: &super::ContentIndex,
+    game_dir: &Path,
+    updating: &Updating<'_>,
+    plan: &mut Plan,
+) {
     let mut kept = std::mem::take(&mut plan.kept);
     kept.retain(|(_, file)| {
         file != updating.file && !updating.files.contains(&format!("mod/{file}"))
@@ -340,9 +346,15 @@ async fn warn_unfit(inst: &Instance, game_dir: &Path, updating: &Updating<'_>, p
     let asking = only_loaded(asking, &target);
     for (title, file) in kept {
         if does_not_serve(&jars, &target, &file, &asking) {
+            // Only the files of Modrinth are checked for updates.
+            let entry = index.find(ContentKind::Mod.as_str(), &file);
+            let how = if entry.is_some_and(|e| e.source == Source::Modrinth.as_str()) {
+                "change its version (`shard content updates`)"
+            } else {
+                "remove it (`shard content remove`) and install the project again"
+            };
             plan.missing(format!(
-                "'{title}' is required and the installed {file} does not fit: change its version \
-                 (`shard content updates`)"
+                "'{title}' is required and the installed {file} does not fit: {how}"
             ));
         }
     }
@@ -840,7 +852,7 @@ impl Content {
         }
         if result.is_ok() {
             quitar_puestas_a_mano(&inst, &game_dir, updating, &mut plan).await;
-            warn_unfit(&inst, &game_dir, updating, &mut plan).await;
+            warn_unfit(&inst, &index, &game_dir, updating, &mut plan).await;
         }
         let recorded = match result {
             Ok(_) => {

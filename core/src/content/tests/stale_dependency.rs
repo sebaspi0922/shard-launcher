@@ -179,3 +179,51 @@ async fn updating_everything_does_not_complain_of_a_library_about_to_be_updated(
         assert!(mods.join(RIGHT.1).is_file() && !mods.join(OLD_MC.1).exists());
     }
 }
+
+/// `content updates` only looks at the files of Modrinth (and Horizon): for any other, the warning
+/// says something that works.
+#[tokio::test]
+async fn the_warning_about_a_curseforge_library_does_not_send_to_the_updates() {
+    let env = env().await;
+    env.core.set_curseforge_key("k").await.unwrap();
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let lib = fabric_mod("lib", "1.0.0", json!({}));
+    let a = fabric_mod("a", "1.0.0", json!({"depends": {"lib": ">=2.0.0"}}));
+    for (id, name, data, deps) in [
+        (1, "lib.jar", &lib, json!([])),
+        (2, "a.jar", &a, json!([{"modId": 1, "relationType": 3}])),
+    ] {
+        let project = json!({"id": id, "slug": name, "name": name, "summary": "", "classId": 6});
+        let url = format!("{}/files/{name}", env.server.uri());
+        let mut file = cf_file(id, id, name, Some(url), data);
+        file["dependencies"] = deps;
+        let page = json!({"index": 0, "pageSize": 50, "resultCount": 1, "totalCount": 1});
+        for (path_, body) in [
+            (format!("/cf/v1/mods/{id}"), json!({ "data": project })),
+            (
+                format!("/cf/v1/mods/{id}/files"),
+                json!({"data": [file], "pagination": page}),
+            ),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(path_))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(&env.server)
+                .await;
+        }
+        mount_file(&env.server, name, data).await;
+    }
+    let install = |id| {
+        env.content
+            .install(&inst.id, Source::CurseForge, id, None, None)
+    };
+    install("1").await.unwrap();
+    let warnings = install("2").await.unwrap().warnings;
+    assert!(
+        warnings.len() == 1
+            && warnings[0].contains("lib.jar")
+            && warnings[0].contains("content remove")
+            && !warnings[0].contains("content updates"),
+        "{warnings:?}"
+    );
+}
