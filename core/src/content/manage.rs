@@ -572,8 +572,19 @@ impl Content {
         }
         let from = source.to_path_buf();
         blocking(move || copy_whole(&from, &dest).map_err(|e| Error::io(&from, e))).await?;
+        self.forget(&inst.id, kind, &name).await?;
         let list = self.list(&inst.id).await?;
         Ok(resolve_one(&list, &format!("{}/{name}", kind.as_str()))?.clone())
+    }
+
+    /// Removes the `content.json` entry that a deleted file left behind: another file added by
+    /// hand with its name is not that project.
+    pub(crate) async fn forget(&self, instance: &str, kind: ContentKind, file: &str) -> Result<()> {
+        update_index(self, instance, |idx| {
+            idx.remove(kind.as_str(), file);
+            Ok(())
+        })
+        .await
     }
 
     /// Enables or disables a file (`<f>` ↔ `<f>.disabled`). In Horizon, a shader is chosen in

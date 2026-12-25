@@ -16,6 +16,7 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use serde::Serialize;
 
+use crate::content::ContentKind;
 use crate::fsutil::{blocking, copy_whole, make_link, mtime_secs};
 use crate::launcher::Core;
 use crate::notice::{self, Notice};
@@ -375,7 +376,7 @@ impl Core {
             )));
         }
         let source = source.to_path_buf();
-        blocking(move || {
+        let added = blocking(move || {
             if !source.is_file() {
                 return Err(Error::InvalidInput(format!(
                     "file {} does not exist",
@@ -397,7 +398,15 @@ impl Core {
                 size_bytes,
             })
         })
-        .await
+        .await?;
+        self.content()
+            .forget(
+                instance_id,
+                ContentKind::Datapack,
+                &format!("{world}/{}", added.name),
+            )
+            .await?;
+        Ok(added)
     }
 
     /// Screenshots from `screenshots/`, newest first.
