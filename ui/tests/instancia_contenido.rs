@@ -11,6 +11,7 @@ use comun::{all_by_label as by_label, click_y_settle as click};
 
 use std::rc::Rc;
 
+use i_slint_backend_testing::AccessibleRole;
 use shard_ui::controller::Controller;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder, inst_content as fx};
@@ -343,6 +344,26 @@ fn filtros_texto_y_anadir() {
     assert_eq!(names(&a).len(), 9);
 }
 
+/// Pressing the tab that is already open does not leave a text in the box that the list ignores.
+fn pressing_the_open_tab_keeps_box_and_list_together() {
+    let a = loaded("es");
+    click(&by_id(&a.ui, "content-search")[0]);
+    type_text(&a.ui, "sodium");
+    assert_eq!(names(&a), ["Sodium"]);
+    let tab = by_label(&a.ui, "Contenido")
+        .into_iter()
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Tab))
+        .expect("the Content tab");
+    click(&tab);
+    fx::deliver(&a.content, ID);
+    settle();
+    let text = by_id(&a.ui, "content-search")[0]
+        .accessible_value()
+        .unwrap_or_default();
+    let expected = if text.is_empty() { 9 } else { 1 };
+    assert_eq!(names(&a).len(), expected, "the box says «{text}»");
+}
+
 /// The file is not in the row: it is in the tooltip of the name and in the description. What
 /// can be identified says so in its own text.
 fn archivo_en_el_globo_y_origen_desconocido() {
@@ -633,4 +654,5 @@ fn pestana_contenido() {
     actualizar_uno_y_todos();
     identificar_desconocidos();
     vacio_error_e_ingles();
+    pressing_the_open_tab_keeps_box_and_list_together();
 }
