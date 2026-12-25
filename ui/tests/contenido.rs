@@ -2136,6 +2136,45 @@ fn the_server_dialog_shows_what_applies_when_its_instance_or_account_is_gone() {
     );
 }
 
+/// A link to an instance or an account that is gone stays while nobody touches it, and choosing
+/// the option shown in its place takes it away.
+fn a_server_link_that_is_gone_can_be_taken_away() {
+    let a = app("en");
+    let mut list = fixtures::sample_servers();
+    list.truncate(1);
+    list[0].instance_id = Some("deleted".into());
+    list[0].account_id = Some("removed".into());
+    open_servers(&a);
+    a.ctl.set_servers(list);
+    settle();
+    let st = a.ui.global::<ServersState>();
+    let id = st.get_items().row_data(0).unwrap().id;
+    let save = || {
+        a.rec.take();
+        click(by_id(&a.ui, "filled").last().unwrap());
+        a.rec.take().concat()
+    };
+    st.invoke_edit(id.clone());
+    settle();
+    let untouched = save();
+    assert!(
+        untouched.ends_with(r#" Some("deleted") Some("removed")"#),
+        "{untouched}"
+    );
+    st.invoke_dialog_close();
+    st.invoke_edit(id);
+    settle();
+    for (select, first) in [(0, "None"), (1, "Active account")] {
+        click(&by_id(&a.ui, "select")[select]);
+        let option = &by_id(&a.ui, "select-option")[0];
+        let label = option.accessible_label().unwrap();
+        assert!(label.starts_with(first), "{label}");
+        click(option);
+    }
+    let chosen = save();
+    assert!(chosen.ends_with(" None None"), "{chosen}");
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2182,4 +2221,5 @@ fn contenido_y_servidores() {
     servidores_dialogo();
     servidores_menu_importar_y_orden();
     the_server_dialog_shows_what_applies_when_its_instance_or_account_is_gone();
+    a_server_link_that_is_gone_can_be_taken_away();
 }

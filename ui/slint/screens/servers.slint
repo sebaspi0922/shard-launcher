@@ -576,6 +576,7 @@ component ServerDialog inherits Rectangle {
         SelectButton {
             options: ServersState.dialog-instance-options;
             value: ServersState.dialog-instance;
+            report-same: true;
             enabled: !ServersState.dialog-busy;
             menu-min-width: 432px;
             accessible-label: @tr("serverInstance");
@@ -588,6 +589,7 @@ component ServerDialog inherits Rectangle {
         SelectButton {
             options: ServersState.dialog-account-options;
             value: ServersState.dialog-account;
+            report-same: true;
             enabled: !ServersState.dialog-busy;
             menu-min-width: 432px;
             accessible-label: @tr("serverAccount");
