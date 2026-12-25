@@ -1981,6 +1981,30 @@ mod tests {
         assert_eq!(server.received_requests().await.unwrap().len(), before);
     }
 
+    /// The Java that an older Shard downloaded from Adoptium still serves: it is not downloaded
+    /// again from the source that is now the first.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_installed_java_is_kept_whoever_it_came_from() {
+        let server = MockServer::start().await;
+        let f = Fixture::new().await;
+        let home = f.data.join("java/21/jdk-21.0.5+11-jre");
+        let bin = fake_java(&home, "21.0.5", Some("Eclipse Adoptium"));
+        // Waits out an ETXTBSY of the fake `java`.
+        f.find(21).await;
+        let uri = server.uri();
+        for loader in [LoaderKind::Vanilla, LoaderKind::Fabric] {
+            let java = f
+                .core
+                .java_for_game_with(loader, 21, None, &f.search(), &[Source::azul(&uri)])
+                .await
+                .unwrap();
+            assert_eq!(java.path, bin);
+            assert_eq!(java.vendor.as_deref(), Some("Eclipse Adoptium"));
+        }
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
     /// Without a network a newer Java is used, as before.
     #[cfg(unix)]
     #[tokio::test]
