@@ -30,7 +30,9 @@ use crate::paths::{safe_join, single_segment};
 use crate::{Error, Result};
 
 const LIST_TTL: Duration = Duration::from_secs(30 * 60);
-const INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// Only for an installer that hangs: it downloads its libraries on its own, and with a slow connection
+/// they take long.
+const INSTALL_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
 const FORGE_MAVEN: &str = "https://maven.minecraftforge.net";
 const FORGE_PROMOTIONS: &str =
@@ -2026,6 +2028,78 @@ mod tests {
             "{a:?} {b:?}"
         );
         assert!(!core.paths().root().join("second").exists(), "it ran twice");
+    }
+
+    /// On a slow connection the installer takes 11 minutes, with a new library every 30 s: it is
+    /// left to finish. The clock is simulated: it moves 30 s for each line of the installer.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_installer_that_keeps_downloading_is_not_stopped() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core_un_intento(dir.path(), false).await;
+        let write = |path: PathBuf, bytes: &[u8]| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        let src = Source::new(Flavor::NeoForge, "1.21.1").unwrap();
+        let installer = core
+            .paths()
+            .installers_dir()
+            .join(src.installer_name("21.1.77"));
+        let id = "neoforge-21.1.77";
+        let version = format!(r#"{{"id":"{id}","inheritsFrom":"1.21.1","libraries":[]}}"#);
+        write(
+            installer.clone(),
+            &zip_bytes(&[("version.json", version.as_bytes())]),
+        );
+        let vanilla = core.paths().versions_dir().join("1.21.1");
+        write(
+            vanilla.join("1.21.1.json"),
+            br#"{"id":"1.21.1","downloads":{"client":{"url":"http://no-network.invalid/c.jar","size":4}}}"#,
+        );
+        write(vanilla.join("1.21.1.jar"), b"jar!");
+        let manifest = serde_json::json!({
+            "latest": {"release": "1.21.1", "snapshot": "1.21.1"},
+            "versions": [{"id": "1.21.1", "type": "release", "url": "http://no-network.invalid/v"}],
+        });
+        core.http()
+            .seed_cache(crate::meta::MANIFEST_URL, &manifest.to_string())
+            .await;
+        const LIBRARIES: u32 = 22;
+        let java = dir.path().join("java");
+        write(
+            java.clone(),
+            format!(
+                "#!/bin/sh\ncd \"$4\" || exit 1\nmkdir -p libraries versions/{id}\ni=1\n\
+                 while test $i -le {LIBRARIES}; do\n\
+                 echo \"Downloading library $i\"\necho lib > libraries/$i.jar\n\
+                 while ! test -e next-$i; do sleep 0.01; done\ni=$((i+1))\ndone\n\
+                 echo '{version}' > versions/{id}/{id}.json\n"
+            )
+            .as_bytes(),
+        );
+        std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let _clock = crate::testutil::clock_by_hand();
+        let root = core.paths().root().to_path_buf();
+        let install = install_from_jar(&core, &src, "21.1.77", &installer, &java);
+        let network = async {
+            for i in 1..=LIBRARIES {
+                while !root.join(format!("libraries/{i}.jar")).exists() {
+                    std::thread::sleep(Duration::from_millis(2));
+                    tokio::task::yield_now().await;
+                }
+                tokio::time::advance(Duration::from_secs(30)).await;
+                std::fs::write(root.join(format!("next-{i}")), b"").unwrap();
+            }
+            std::future::pending::<()>().await;
+        };
+        let r = tokio::select! {
+            r = install => r,
+            () = network => unreachable!(),
+        };
+        assert_eq!(r.unwrap(), id);
     }
 
     /// The last step of the official installer reads `launcher_profiles.json` and writes it over,
