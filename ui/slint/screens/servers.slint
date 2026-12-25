@@ -479,13 +479,14 @@ export component ServersPage inherits Rectangle {
 }
 
 // A menu entry (MenuItemButton).
-component MenuRow inherits Rectangle {
+component MenuRow inherits ListCell {
     in property <string> icon;
     in property <string> text;
     in property <bool> danger;
     in property <InstanceItem> instance;
     in property <bool> has-instance;
     callback activated;
+    activate => { root.activated(); }
     height: 40px;
     min-width: 180px;
     preferred-width: lay.preferred-width;
@@ -504,7 +505,7 @@ component MenuRow inherits Rectangle {
         if !root.has-instance: Icon { glyph: root.icon; size: 18px; color: root.danger ? Palette.danger : Palette.text-secondary; y: (parent.height - self.height) / 2; }
         Txt { text: root.text; style: Type.body-medium; color: root.danger ? Palette.danger : Palette.text; y: (parent.height - self.height) / 2; }
     }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.activated(); } }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
 }
 
 // Panel of an open menu.
@@ -617,6 +618,7 @@ component ServerDialog inherits Rectangle {
 
 // What goes above the whole window: menus, confirmation and dialog.
 export component ServersLayer inherits Rectangle {
+    property <int> destination: -1;
     if ServersState.menu != "": ModalScope {
         dismissed => { ServersState.menu = ""; }
         TouchArea { clicked => { ServersState.menu = ""; } }
@@ -625,7 +627,10 @@ export component ServersLayer inherits Rectangle {
             y: max(8px, min(ServersState.menu-y + 6px, parent.height - self.height - 8px));
             limit: parent.height - 16px;
             accessible-id: "import-menu";
-            for m in ServersState.import-items: MenuRow {
+            for m[i] in ServersState.import-items: MenuRow {
+                index: i;
+                total: ServersState.import-items.length;
+                destination <=> root.destination;
                 text: m.label;
                 instance: m.instance;
                 has-instance: true;
@@ -640,6 +645,9 @@ export component ServersLayer inherits Rectangle {
             y: min(ServersState.menu-y, parent.height - self.height - 8px);
             accessible-id: "server-menu";
             MenuRow {
+                index: 0;
+                total: 3;
+                destination <=> root.destination;
                 icon: Icons.edit;
                 text: @tr("serverEdit");
                 accessible-id: "menu-edit";
@@ -649,6 +657,9 @@ export component ServersLayer inherits Rectangle {
                 }
             }
             MenuRow {
+                index: 1;
+                total: 3;
+                destination <=> root.destination;
                 icon: Icons.content-copy;
                 text: @tr("serverCopyAddress");
                 accessible-id: "menu-copy";
@@ -658,6 +669,9 @@ export component ServersLayer inherits Rectangle {
                 }
             }
             MenuRow {
+                index: 2;
+                total: 3;
+                destination <=> root.destination;
                 icon: Icons.delete;
                 text: @tr("remove");
                 danger: true;

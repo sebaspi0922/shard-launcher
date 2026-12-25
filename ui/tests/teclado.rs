@@ -2340,6 +2340,44 @@ fn backup_before_change_with_keyboard() {
     assert!(!st.get_backup());
 }
 
+/// The menu of a server opens with Enter, and its entries work like the ones of an instance.
+fn server_menu_with_keyboard() {
+    let a = app(Route::Servers);
+    a.ctl.set_servers(fixtures::sample_servers());
+    settle();
+    let st = a.ui.global::<ServersState>();
+    tab_hasta(&a.ui, 40, |f| f.id == "server").expect("Tab reaches a server");
+    teclado::enter(&a.ui);
+    let server = st.get_menu();
+    assert_ne!(server, "", "Enter opens the menu");
+    tab_hasta(&a.ui, 6, |f| f.id == "menu-edit").expect("Tab reaches the first entry");
+    for id in ["menu-copy", "menu-remove"] {
+        teclado::abajo(&a.ui, &[]);
+        assert_eq!(teclado::focused(&a.ui).unwrap().id, id);
+        assert_eq!(anillos(&a.ui), 1);
+    }
+    teclado::enter(&a.ui);
+    assert_eq!(st.get_menu(), "");
+    assert_eq!(st.get_confirm_id(), server);
+}
+
+/// The menu of «Importar» in Servidores: the keyboard reaches its instances.
+fn server_import_menu_with_keyboard() {
+    let a = app(Route::Servers);
+    a.ctl.set_servers(fixtures::sample_servers());
+    settle();
+    let st = a.ui.global::<ServersState>();
+    tab_hasta(&a.ui, 40, |f| f.id == "import").expect("Tab reaches «Importar»");
+    teclado::enter(&a.ui);
+    assert_eq!(st.get_menu(), "import");
+    let name = st.get_import_items().row_data(0).unwrap().label;
+    tab_hasta(&a.ui, 6, |f| f.etiqueta == name.as_str()).expect("Tab reaches the first instance");
+    a.rec.take();
+    teclado::enter(&a.ui);
+    assert_eq!(st.get_menu(), "");
+    assert_eq!(a.rec.take().len(), 1, "it asks for that import");
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2380,6 +2418,8 @@ fn recorridos_con_tab() {
     searched_version_with_keyboard();
     snapshots_switch_with_keyboard();
     backup_before_change_with_keyboard();
+    server_menu_with_keyboard();
+    server_import_menu_with_keyboard();
     ajustes_de_instancia_con_teclado();
     intro_confirma();
     tarjetas_y_filas();
