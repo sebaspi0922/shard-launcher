@@ -1049,7 +1049,10 @@ impl CreateInstance {
         });
         if let Some(e) = engine {
             if e.install == EngineInstall::Verified {
-                self.update(|s| s.picker.installing = Some(e.id.clone()));
+                self.update(|s| {
+                    s.picker.installing = Some(e.id.clone());
+                    s.error = None;
+                });
             }
             self.actions.engine_action(&e);
         }

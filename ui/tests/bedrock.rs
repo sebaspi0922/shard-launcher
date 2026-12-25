@@ -198,6 +198,23 @@ fn bedrock_en_crear_y_en_el_detalle() {
     assert_eq!(fila(1).status, "Instalando y comprobando…");
     assert_eq!(fila(1).action, "");
     snap(&ui, &out.join("1b-crear-bedrock-instalando.png"));
+    // The download fails: the dialog says so, and «Instalar» is there again.
+    create_instance::with(|d| {
+        d.engine_installed(Err(shard_ui::errors::Failure {
+            kind: "network".into(),
+            cause: None,
+            message: "Sin conexión".into(),
+            detail: "network: x".into(),
+        }));
+        d.engines_loaded(Ok(linux(None)));
+    });
+    assert_eq!(st.get_error(), "Sin conexión");
+    assert_eq!(fila(1).action, "Instalar");
+    // Trying again clears the error of the first try, like «Crear» does.
+    st.invoke_engine_action("bedrock_on_linux".into());
+    assert_eq!(rec.take(), ["engine-action bedrock_on_linux"]);
+    assert_eq!(fila(1).status, "Instalando y comprobando…");
+    assert_eq!(st.get_error(), "", "while retrying");
     create_instance::with(|d| {
         d.engine_installed(Ok(()));
         d.engines_loaded(Ok(linux(Some("3.0.2"))));
@@ -207,6 +224,7 @@ fn bedrock_en_crear_y_en_el_detalle() {
         Some("bedrock_on_linux"),
         "recién instalado, queda elegido"
     );
+    assert_eq!(st.get_error(), "", "once installed");
     create.close();
 
     // 2. Linux with BedrockOnLinux: it is chosen by itself and requests its versions.
