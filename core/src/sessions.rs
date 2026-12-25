@@ -701,9 +701,9 @@ impl Core {
                 Err(e) if self.get_instance(&id).await.is_ok() => return Err(e),
                 Err(_) => continue,
             }
-            if self.get_instance(&id).await.is_err() {
+            let Ok(inst) = self.get_instance(&id).await else {
                 continue;
-            }
+            };
             // It may have changed since the read above (where there are no turns).
             #[cfg(test)]
             tests::pausa_antes_de_releer(&self.instance_dir(&id)?).await;
@@ -726,6 +726,14 @@ impl Core {
             {
                 continue;
             }
+            // The `play` of BedrockOnLinux does not carry the game folder: it is known by its start.
+            if is_bol(&inst)
+                && record
+                    .pid
+                    .is_some_and(|pid| started_around(pid, record.started_at))
+            {
+                continue;
+            }
             let game_dir = self.instance_game_dir(&id)?;
             if record
                 .pid
@@ -733,8 +741,10 @@ impl Core {
             {
                 continue;
             }
+            let shards_log = self.instance_dir(&id)?.join("logs").join("latest.log");
             let ended_at = log_mtime(&game_dir.join("logs").join("latest.log"))
                 .await
+                .max(log_mtime(&shards_log).await)
                 .filter(|t| *t >= record.started_at)
                 .unwrap_or(record.started_at);
             let seconds = estimated_seconds(record.started_at, ended_at);
@@ -825,6 +835,23 @@ fn process_alive(pid: u32, game_dir: &Path, started_at: i64) -> bool {
 
 /// Seconds that may pass between opening the game and stamping its record.
 const MARGEN_ARRANQUE: i64 = 60;
+
+/// `true` if the process lives and started around `at`, in Unix seconds: another one that got the
+/// same pid did not. The clock may have been set since, so it is not exact.
+fn started_around(pid: u32, at: i64) -> bool {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
+    let pid = Pid::from_u32(pid);
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    sys.process(pid).is_some_and(|p| {
+        p.status() != ProcessStatus::Zombie
+            && at.abs_diff(p.start_time() as i64) <= MARGEN_ARRANQUE as u64
+    })
+}
 
 #[cfg(test)]
 thread_local! {
@@ -1463,6 +1490,45 @@ pub(crate) mod tests {
             core.get_instance(&id).await.unwrap().playtime_seconds,
             after.playtime_seconds
         );
+    }
+
+    /// BedrockOnLinux writes nothing in the game folder and does not carry it in its arguments: the
+    /// game that nobody watches is not closed while its `play` is alive, and its time comes from
+    /// the log that Shard keeps.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_bedrock_on_linux_game_nobody_watches_counts_its_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = core
+            .create_bedrock_instance("Roca", EngineId::BedrockOnLinux, None)
+            .await
+            .unwrap()
+            .id;
+        let mut play = Hijo(
+            std::process::Command::new("sleep")
+                .arg("600")
+                .spawn()
+                .unwrap(),
+        );
+        core.write_launch_record(&id, &abierta(now_secs(), Some(play.0.id())))
+            .await
+            .unwrap();
+        assert_eq!(core.reconcile_sessions().await.unwrap(), 0);
+        assert!(core.last_launch(&id).await.unwrap().unwrap().running);
+
+        // The same pid, of a process that started long after that game.
+        let started = now_secs() - 600;
+        core.write_launch_record(&id, &abierta(started, Some(play.0.id())))
+            .await
+            .unwrap();
+        let logs = core.instance_dir(&id).unwrap().join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("latest.log"), "x").unwrap();
+        assert_eq!(core.reconcile_sessions().await.unwrap(), 1);
+        let played = core.get_instance(&id).await.unwrap().playtime_seconds;
+        assert!((590..=700).contains(&played), "{played}");
+        play.0.kill().unwrap();
     }
 
     #[tokio::test]
