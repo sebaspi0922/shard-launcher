@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use lcore::events::Event;
 use lcore::instance::LoaderKind;
-use lcore::lan::LanSetupOptions;
+use lcore::lan::{LanLogLine, LanSetupOptions};
 use slint::ComponentHandle;
 
 use crate::backend::Backend;
@@ -97,8 +97,8 @@ pub trait FriendsActions {
     fn setup(&self, instance: &str, switch_to_fabric: bool, backup_label: &str);
     /// «Desactivar e4mc» (`lan_off`) → [`Friends::turned_off`].
     fn turn_off(&self, instance: &str);
-    /// Link of the open game, read from its log (`lan_domain`) → [`Friends::link_read`] with the
-    /// same `epoch` ([`Friends::epoch`] when requesting it).
+    /// Link of the open game, read from its log (`lan_log`) → [`Friends::link_read`] with the
+    /// same `epoch` ([`Friends::epoch`] when requesting it), unless the log does not say.
     fn read_link(&self, instance: &str, epoch: u64);
     /// The code for the friend: `domain` and, if they need mods, which ones (`lan_invite`) →
     /// [`Friends::invited`].
@@ -593,7 +593,12 @@ impl FriendsActions for CoreFriends {
     fn read_link(&self, instance: &str, epoch: u64) {
         let (core, id) = (self.0.core.clone(), instance.to_owned());
         self.0.rt.spawn(async move {
-            let r = core.lan_domain(&id).await;
+            let r = match core.lan_log(&id).await {
+                Ok(Some(LanLogLine::Link(domain))) => Ok(Some(domain)),
+                Ok(Some(LanLogLine::Ended)) => Ok(None),
+                Ok(None) => return,
+                Err(e) => Err(e),
+            };
             post(move |f| f.link_read(&id, epoch, r.map_err(|e| fail(f, &e))));
         });
     }
