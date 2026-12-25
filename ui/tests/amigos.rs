@@ -282,7 +282,7 @@ fn fabric(lang: &'static str) {
     let invitar = format!("lan-invite {FABRIC} {DOMINIO}");
     for code in [Ok(DOMINIO.to_owned()), Err(fail("io", "No se pudo leer"))] {
         click(&a.one("friends-action"));
-        assert_eq!(a.rec.take(), [invitar.clone()]);
+        assert_eq!(a.rec.take(), std::slice::from_ref(&invitar));
         a.friends.invited(DOMINIO, code);
         assert_eq!(a.rec.take(), [format!("copy {DOMINIO}")]);
         assert_eq!(a.toast(), a.t("friendsCopied"));
