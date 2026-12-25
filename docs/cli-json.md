@@ -418,7 +418,8 @@ For Java, it checks the version against Mojang's manifest (cached): if it does
 not exist, `version_not_found` (3). Without a network or a cache it creates
 the instance anyway with a warning. With `--offline` and the manifest from the
 cache, a version later than the last one it knows is also created with a
-warning (the manifest may be old).
+warning (the manifest may be old). `instance set mc` makes the same check,
+except on a Bedrock instance.
 
 The loader has to be compatible with the Minecraft version, otherwise
 `invalid_input` comes out and nothing is saved: vanilla takes no

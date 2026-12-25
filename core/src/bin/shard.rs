@@ -2605,6 +2605,9 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
                 )));
             }
             let apply = parse_instance_setting(key, &value)?;
+            if !bedrock && matches!(key, InstanceKey::Mc) {
+                check_mc_version(core, out, value.trim()).await?;
+            }
             let i = core.update_instance(&i.id, apply).await?;
             out.value(&i, || println!("Saved."));
         }

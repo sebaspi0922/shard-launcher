@@ -1638,3 +1638,20 @@ fn a_bedrock_instance_cannot_be_given_a_java_loader() {
         assert_eq!(r.json["error"], "invalid_input");
     }
 }
+
+/// `instance set mc` checks the version against the manifest, like `instance create`.
+#[test]
+fn instance_set_mc_rejects_a_version_that_does_not_exist() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let r = shard(data, &["instance", "create", "Pack", "--mc", "1.21.1"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let r = shard(data, &["instance", "create", "Otra", "--mc", "1.7.99"]);
+    assert_eq!((r.code, &r.json["error"]), (3, &json!("version_not_found")));
+
+    let r = shard(data, &["instance", "set", "pack", "mc", "1.7.99"]);
+    let after = shard(data, &["instance", "show", "pack"]).json;
+    assert_eq!(after["game"]["mc"], "1.21.1");
+    assert_eq!((r.code, &r.json["error"]), (3, &json!("version_not_found")));
+}
