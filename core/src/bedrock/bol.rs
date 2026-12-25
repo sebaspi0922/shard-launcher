@@ -472,21 +472,28 @@ fn major(v: &str) -> Option<u32> {
         .ok()
 }
 
-/// The engine's data folder (BoL's `docs/files.md`).
+/// The engine's data folder (BoL's `docs/files.md`): the one that `install_location` names, if
+/// the person moved it in its Settings > Advanced > Storage, or the default one.
 fn data_dir(host: &Host, d: Option<&Detected>) -> Option<PathBuf> {
     let home = host.home.as_ref()?;
-    if d.is_some_and(|d| d.via == Via::Flatpak) {
-        return Some(
-            home.join(".var/app")
-                .join(FLATPAK_ID)
-                .join("data/bedrock-on-linux"),
-        );
-    }
-    let xdg = host
-        .xdg_data_home
-        .clone()
-        .unwrap_or_else(|| home.join(".local/share"));
-    Some(xdg.join("bedrock-on-linux"))
+    let (config, data) = if d.is_some_and(|d| d.via == Via::Flatpak) {
+        let app = home.join(".var/app").join(FLATPAK_ID);
+        (app.join("config"), app.join("data"))
+    } else {
+        let or_home = |xdg: &Option<PathBuf>, default| match xdg {
+            Some(dir) => dir.clone(),
+            None => home.join(default),
+        };
+        (
+            or_home(&host.xdg_config_home, ".config"),
+            or_home(&host.xdg_data_home, ".local/share"),
+        )
+    };
+    let moved = std::fs::read_to_string(config.join("bedrock-on-linux/install_location"))
+        .map(|s| PathBuf::from(s.trim()))
+        .ok()
+        .filter(|p| p.is_absolute());
+    Some(moved.unwrap_or_else(|| data.join("bedrock-on-linux")))
 }
 
 /// Worlds are in `compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock`, or

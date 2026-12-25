@@ -49,6 +49,8 @@ pub struct Host {
     pub home: Option<PathBuf>,
     /// `$XDG_DATA_HOME` (Linux); `None` = `~/.local/share`.
     pub xdg_data_home: Option<PathBuf>,
+    /// `$XDG_CONFIG_HOME` (Linux); `None` = `~/.config`.
+    pub xdg_config_home: Option<PathBuf>,
     /// Folders where macOS apps are looked up (`/Applications`, `~/Applications`).
     pub applications: Vec<PathBuf>,
     /// `%APPDATA%` (Windows).
@@ -67,6 +69,9 @@ impl Host {
             path: std::env::var_os("PATH"),
             home: home.clone(),
             xdg_data_home: std::env::var_os("XDG_DATA_HOME")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from),
+            xdg_config_home: std::env::var_os("XDG_CONFIG_HOME")
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
             appdata: std::env::var_os("APPDATA").map(PathBuf::from),

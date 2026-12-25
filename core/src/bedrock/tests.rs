@@ -16,6 +16,7 @@ pub(super) fn host(os: Os, dir: &std::path::Path) -> Host {
         path: Some(dir.join("bin").into_os_string()),
         home: Some(dir.join("home")),
         xdg_data_home: None,
+        xdg_config_home: None,
         appdata: Some(dir.join("appdata")),
         applications: vec![dir.join("Applications")],
         data: dir.join("bedrock"),
@@ -805,6 +806,49 @@ async fn bol_como_flatpak() {
     );
     std::fs::create_dir_all(&w).unwrap();
     assert_eq!(bol::worlds_dir(&h, Some(&d), &i).await, Some(w));
+}
+
+/// BoL moves its data (worlds too) in Settings > Advanced > Storage and writes where it went in
+/// `install_location`, in its settings folder.
+#[cfg(unix)]
+#[tokio::test]
+async fn bol_with_its_data_moved_to_another_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let default = host(Os::Linux, dir.path());
+    let own_config = Host {
+        xdg_config_home: Some(dir.path().join("config")),
+        ..default.clone()
+    };
+    let flatpak = format!("home/.var/app/{}/config", bol::FLATPAK_ID);
+    for (name, via, h, config) in [
+        ("path", Via::Path, &default, "home/.config"),
+        ("xdg", Via::Path, &own_config, "config"),
+        ("flatpak", Via::Flatpak, &own_config, flatpak.as_str()),
+    ] {
+        let moved = dir.path().join("other-disk").join(name);
+        let worlds =
+            moved.join("compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock");
+        std::fs::create_dir_all(&worlds).unwrap();
+        let config = dir.path().join(config).join("bedrock-on-linux");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(
+            config.join("install_location"),
+            format!("{}\n", moved.display()),
+        )
+        .unwrap();
+        let d = Detected {
+            path: bol::EXE.into(),
+            version: Some("3.0.3".into()),
+            via,
+            preview_version: None,
+        };
+        let i = instancia(EngineId::BedrockOnLinux, LATEST);
+        assert_eq!(
+            bol::worlds_dir(h, Some(&d), &i).await,
+            Some(worlds),
+            "{name}"
+        );
+    }
 }
 
 /// A fake `bedrock-on-linux` of version `version` whose `login` does `login` (shell builtins

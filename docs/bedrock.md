@@ -153,6 +153,9 @@ signing in or opening the game).
   comes out signed out gets a toast that points to the instance's page.
 - **Worlds**: `<datos>/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock`
   (`~/.local/share/bedrock-on-linux`, or `~/.var/app/<id>/data/bedrock-on-linux` in Flatpak).
+  If the person moved it in BoL's Settings > Advanced > Storage, `<datos>` is the folder written
+  in `~/.config/bedrock-on-linux/install_location` (Flatpak:
+  `~/.var/app/<id>/config/bedrock-on-linux/install_location`).
   Preview, or a build of its channel according to `versions`, uses `Minecraft Bedrock Preview`
   next to it.
 - **Never** calls `inject`, `betterrtx` or LeviLamina.

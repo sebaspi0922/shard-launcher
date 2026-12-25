@@ -45,6 +45,7 @@ impl Env {
             .env_remove("SHARD_DATA_DIR")
             .env("HOME", self.home())
             .env("XDG_DATA_HOME", self.home().join(".local/share"))
+            .env("XDG_CONFIG_HOME", self.home().join(".config"))
             .env("PATH", self.dir.path().join("sin-programas"))
             .env("RUST_LOG", "off")
             .output()
