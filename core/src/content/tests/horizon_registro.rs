@@ -1039,3 +1039,37 @@ async fn a_failed_registry_install_keeps_the_mod_that_another_install_recorded()
         "the failed install deleted the mod that the other one installed"
     );
 }
+
+/// The installed version is no longer in the index: what the registry still has is an update
+/// only if its number is higher.
+#[tokio::test]
+async fn an_older_version_is_not_an_update_when_the_installed_one_left_the_registry() {
+    for (installed, left, file, expected) in [
+        ("1.1.0", "1.0.0", 1, None),
+        ("1.0.0", "1.1.0", 0, Some("1.1.0")),
+    ] {
+        let r = registro().await;
+        r.install_con(&["lights"], Some(installed), None)
+            .await
+            .unwrap();
+        let server = &r.env.server;
+        let index = json!({"schema": 1, "projects": [
+            project("lights", "mod", vec![version(left, "0.2", &r.archivos[file], server)]),
+        ]});
+        Mock::given(method("GET"))
+            .and(path("/later.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(index))
+            .mount(server)
+            .await;
+        let url = format!("{}/later.json", server.uri());
+        r.env
+            .core
+            .update_settings(|s| s.horizon_mods_index_url = Some(url))
+            .await
+            .unwrap();
+
+        let updates = r.env.content.check_updates(&r.inst.id).await.unwrap();
+        let offered = updates.first().map(|u| u.latest.version_number.as_str());
+        assert_eq!(offered, expected, "with {installed} installed");
+    }
+}

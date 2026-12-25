@@ -32,6 +32,7 @@ use super::types::{
     VersionFile,
 };
 use super::{Content, ContentFile, load_index, update_index};
+use crate::doctor::version::maven_cmp;
 use crate::download::{Sha256File, download_sha256};
 use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::fsutil::{blocking, write_atomic};
@@ -1146,14 +1147,15 @@ impl Content {
                 continue;
             };
             let pos = |want: &str| p.versions.iter().position(|v| v.version == want);
-            let current = item.version_number.as_deref();
-            if current == Some(newest.version.as_str()) {
-                continue;
-            }
-            // Newest first: the installed one cannot go before the offered one.
-            if let (Some(old), Some(new)) = (current.and_then(pos), pos(&newest.version))
-                && old <= new
-            {
+            // Newest first: the installed one has to go after the offered one. If the registry no
+            // longer lists it, their numbers decide.
+            let newer = item.version_number.as_deref().is_none_or(|current| {
+                match (pos(current), pos(&newest.version)) {
+                    (Some(old), Some(new)) => old > new,
+                    _ => maven_cmp(&newest.version, current).is_gt(),
+                }
+            });
+            if !newer {
                 continue;
             }
             out.push(UpdateAvailable {
