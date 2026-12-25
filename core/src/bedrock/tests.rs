@@ -1908,6 +1908,83 @@ esac
     }
 }
 
+/// The errors of a `setup` that fails (BedrockOnLinux 3.0.4). Only a lost connection is told as one.
+#[test]
+fn only_a_lost_connection_of_bol_is_taken_as_one() {
+    for (out, expected) in [
+        (
+            "error  Could not read the list of Minecraft builds (<urlopen error [Errno -3] Temporary failure in name resolution>).",
+            true,
+        ),
+        // The text of the system, in its language.
+        (
+            "error  Could not read the list of Minecraft builds (<urlopen error [Errno 104] Förbindelse borttagen av partnern>).",
+            true,
+        ),
+        // In two lines.
+        (
+            "error  Download failed after 5 attempts: https://github.com/x/engine.tar.xz\n\
+             <urlopen error timed out>",
+            true,
+        ),
+        // The download of the game.
+        (
+            "warn   The Minecraft for Windows download failed: the connection to assets1.xboxlive.com was cut. Retrying from another Microsoft mirror …\n\
+             error  The Minecraft for Windows download failed: the connection to assets1.xboxlive.com and assets2.xboxlive.com was cut. Each of Microsoft's download servers was tried again after a pause, and the connection failed every time: it was too unsteady at that moment, or a firewall, VPN or proxy on the way cuts it.",
+            true,
+        ),
+        // It went on with another server, and the disk filled up later.
+        (
+            "warn   The Minecraft for Windows download failed: the connection to assets1.xboxlive.com was cut. Retrying from another Microsoft mirror …\n\
+             error  Not enough free space.",
+            false,
+        ),
+        (
+            "error  Could not read the list of Minecraft builds (HTTP Error 404: Not Found).",
+            false,
+        ),
+        (
+            "error  The prefix could not be prepared: wineboot timed out after 300 seconds.",
+            false,
+        ),
+        ("", false),
+    ] {
+        assert_eq!(bol::lost_connection(out), expected, "{out}");
+    }
+}
+
+/// Without a connection, the list of builds fails because of it. Any other failure stays as it was.
+#[cfg(unix)]
+#[tokio::test]
+async fn bol_versions_without_a_connection_say_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(Os::Linux, dir.path());
+    for (why, kind) in [
+        (
+            "This computer has no network connection, so raw.githubusercontent.com could not be reached.",
+            "network",
+        ),
+        (
+            "The list of Minecraft builds has no 'release' section.",
+            "invalid_input",
+        ),
+    ] {
+        fake(
+            dir.path(),
+            bol::EXE,
+            &format!(
+                "[ \"$1\" = --version ] && echo 'BedrockOnLinux 3.0.4' && exit 0\n\
+                 echo 'Minecraft for Windows  (--mc release)'\n\
+                 echo \"warn   Minecraft for Windows: the builds could not be listed. {why}\"\n\
+                 echo 'info   Builds are downloaded from Microsoft.'\nexit 1"
+            ),
+        );
+        let d = bol::detect(&h).await.unwrap();
+        let err = bol::versions(&h, &d).await.unwrap_err();
+        assert_eq!(err.kind(), kind, "{err}");
+    }
+}
+
 /// A BedrockOnLinux that Shard has just installed has no Minecraft: `play` never downloads the
 /// first one (3.0.2 to 3.0.4 say `No game — choose a Minecraft version first.` and end with 1);
 /// `setup` does. The dialog's default (`latest`) opens too, and downloads only once.

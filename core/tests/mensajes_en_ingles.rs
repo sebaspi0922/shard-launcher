@@ -84,6 +84,7 @@ fn muestras() -> Vec<Error> {
             context: "x.json".into(),
             source: json,
         },
+        Error::ProgramNetwork("n".into()),
         Error::Offline { url: "u".into() },
         Error::InvalidPath("p".into()),
         Error::Secrets("s".into()),
@@ -181,6 +182,7 @@ fn sin_variantes_olvidadas(e: &Error, a: &AuthError) {
         Error::Io { .. }
         | Error::Json { .. }
         | Error::Network(_)
+        | Error::ProgramNetwork(_)
         | Error::HttpStatus { .. }
         | Error::Offline { .. }
         | Error::InvalidPath(_)

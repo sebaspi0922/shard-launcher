@@ -121,10 +121,15 @@ async fn run_setup(program: &Path, args: &[String], cwd: &Path, data: &Path) -> 
         }
         reason.push_str(" · From Shard: shard bedrock login");
     }
-    Err(Error::InvalidInput(format!(
+    let message = format!(
         "the engine could not prepare the version ({}): {reason}",
         out.status
-    )))
+    );
+    Err(if bol::lost_connection(&text) {
+        Error::ProgramNetwork(message)
+    } else {
+        Error::InvalidInput(message)
+    })
 }
 
 /// What comes out of preparing a launch.

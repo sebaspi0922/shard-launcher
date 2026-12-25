@@ -812,7 +812,8 @@ Not on the MCP server: signing in to an account is the user's
 
 `[{"id": "1.21.130.4", "channel": "release", "installed": true}]`. Empty if
 the engine does not let you choose (Store, Blockintosh, mcpelauncher). Unknown
-engine: `invalid_input`.
+engine: `invalid_input`. If BedrockOnLinux had no connection: `network`, cause
+`interrupted` (5).
 
 ### `instance create <name> --edition bedrock [--engine <engine>] [--build B]`
 
@@ -822,7 +823,9 @@ engine: `invalid_input`.
 downloads the newest release), `preview` or the build. Only an engine
 that lets you choose accepts a build (`invalid_input` otherwise). It does not
 check that the engine is installed: `launch` does that, and it gives
-`invalid_input` with how to install it. With a handoff engine, `launch` emits
+`invalid_input` with how to install it. If BedrockOnLinux loses the
+connection while it downloads the game, `launch` gives `network`, cause
+`interrupted` (5). With a handoff engine, `launch` emits
 `GameStarted` and `GameExited` (code 0, 0 s) one after the other and `launch
 --print` gives `invalid_input` (there is no command).
 

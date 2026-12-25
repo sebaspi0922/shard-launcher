@@ -14,8 +14,10 @@
 //! Shard never calls `inject`, `betterrtx` or anything from LeviLamina.
 
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::Duration;
 
+use regex::Regex;
 use serde::Deserialize;
 
 use super::host::{Host, engine_command, is_executable};
@@ -139,13 +141,22 @@ pub async fn versions(host: &Host, d: &Detected) -> Result<Vec<GameBuild>> {
     let (program, mut args) = command(host, d);
     args.extend(["versions".into(), "--beta".into()]);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let out = host.output(&program, &args).await.ok_or_else(|| {
-        Error::InvalidInput(
-            "BedrockOnLinux could not list the versions (no network? try `bedrock-on-linux versions`)"
-                .into(),
-        )
-    })?;
-    Ok(parse_versions(&out))
+    let out = host.run(&program, &args).await;
+    let text = out
+        .as_ref()
+        .map(|o| String::from_utf8_lossy(&o.stdout))
+        .unwrap_or_default();
+    if out.as_ref().is_some_and(|o| o.status.success()) {
+        return Ok(parse_versions(&text));
+    }
+    let message =
+        "BedrockOnLinux could not list the versions (no network? try `bedrock-on-linux versions`)"
+            .into();
+    Err(if LOST_CONNECTION.is_match(&text) {
+        Error::ProgramNetwork(message)
+    } else {
+        Error::InvalidInput(message)
+    })
 }
 
 /// What `versions --installed` prints.
@@ -308,6 +319,32 @@ pub fn asks_download_account(line: &str) -> bool {
         .is_some_and(|rest| rest.split_whitespace().last() == Some("store-login"))
 }
 
+/// What BoL (3.0.2 to 3.0.4) says when it gives up because of the connection: the errors of Python
+/// (by number: their text comes in the language of the system), its own words for them, and how the
+/// download of the game ends after trying every server.
+static LOST_CONNECTION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"\[Errno (-2|-3|-5|100|101|103|104|110|111|113)\]",
+        r"|(urlopen error|read operation|connection to .+) timed out",
+        r"|connection to .+ was cut|did not answer in time|refused the connection",
+        r"|looks offline|no network connection|network is unreachable",
+        r"|The lookup failed in this computer's DNS|had no route to the internet",
+        r"|the connection failed every time|Nothing came from any of Microsoft's download servers",
+        r"|licensing service could not be reached",
+    ))
+    .unwrap()
+});
+
+/// Whether `setup` failed because of the connection. Only its last error decides: the warnings
+/// before it may be of a server that BoL did without.
+pub fn lost_connection(out: &str) -> bool {
+    let mut lines = LoginOutput::default();
+    out.lines().for_each(|l| lines.push(l, true));
+    lines
+        .last_error
+        .is_some_and(|e| LOST_CONNECTION.is_match(&e))
+}
+
 /// Marker in `bedrock/` (Shard's engine data): the last `play` said Xbox Live is signed out, or
 /// the last `setup` had no account to download the game with. Engine-wide, like BoL's account.
 const MARKER: &str = "bol-xbox-signed-out";
@@ -348,7 +385,7 @@ pub const LOGIN_FAILED: &str = "sign-in did not finish: ";
 /// (3.0.2 and 3.0.3: auth.py for Xbox Live, xodus.py for the download account): a cancel.
 pub const LOGIN_WINDOW_CLOSED: &str = "The Microsoft sign-in window was closed";
 
-/// What `login` printed, for its result.
+/// What `login` or a failed `setup` printed, for its result.
 #[derive(Debug, Default)]
 pub(super) struct LoginOutput {
     already_linked: bool,

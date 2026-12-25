@@ -103,17 +103,22 @@ impl Host {
     /// exist, fails or takes too long: for detection, an engine that does not answer is not
     /// there.
     pub async fn output(&self, program: &Path, args: &[&str]) -> Option<String> {
+        let out = self.run(program, args).await?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    /// Like [`Self::output`], also with what a program that fails printed.
+    pub(super) async fn run(&self, program: &Path, args: &[&str]) -> Option<std::process::Output> {
         let mut cmd = tokio::process::Command::from(engine_command(program));
         cmd.args(args)
             .stdin(std::process::Stdio::null())
             .kill_on_drop(true);
-        let out = tokio::time::timeout(PROBE_TIMEOUT, cmd.output())
+        tokio::time::timeout(PROBE_TIMEOUT, cmd.output())
             .await
             .ok()?
-            .ok()?;
-        out.status
-            .success()
-            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+            .ok()
     }
 }
 

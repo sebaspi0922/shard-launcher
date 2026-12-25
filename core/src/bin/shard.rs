@@ -1301,6 +1301,7 @@ fn exit_code(e: &Error) -> u8 {
         Error::AmbiguousInstance { .. } => 4,
         Error::HorizonPrepareFailed(_) => 1,
         Error::Network(_)
+        | Error::ProgramNetwork(_)
         | Error::HttpStatus { .. }
         | Error::Offline { .. }
         | Error::HashMismatch { .. }
@@ -5279,6 +5280,7 @@ mod tests {
                 source: serde_json::from_str::<u8>("x").unwrap_err(),
             },
             Error::Network(net),
+            Error::ProgramNetwork("n".into()),
             Error::HttpStatus {
                 status: 500,
                 url: "u".into(),
@@ -5759,6 +5761,7 @@ mod codigos_de_salida {
                 source: serde_json::from_str::<u8>("x").unwrap_err(),
             },
             Error::Network(un_error_de_red()),
+            Error::ProgramNetwork("x".into()),
             Error::HttpStatus {
                 status: 500,
                 url: "x".into(),
@@ -5817,7 +5820,7 @@ mod codigos_de_salida {
     /// Number of `Error` variants. No wildcard: a new variant does not compile until it is
     /// added here, and then `VARIANTES` must be raised and the variant put in `errores()` (or
     /// in the `auth` test). Those of `Error::Invite` count one by one.
-    const VARIANTES: usize = 36;
+    const VARIANTES: usize = 37;
 
     fn numero(e: &Error) -> usize {
         match e {
@@ -5857,6 +5860,7 @@ mod codigos_de_salida {
             Error::Invite(InviteError::Unreachable(_)) => 33,
             Error::Invite(InviteError::UnknownVersion(_)) => 34,
             Error::JavaDownloadFailed { .. } => 35,
+            Error::ProgramNetwork(_) => 36,
         }
     }
 
