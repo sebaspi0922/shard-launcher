@@ -1690,6 +1690,36 @@ fn an_invitation_without_an_address_says_who_can_reach_the_server() {
     assert!(said.contains("this computer"), "{said}");
 }
 
+/// A server that closed by itself is not one that the person stopped: `host status` says so and
+/// where to look.
+#[cfg(unix)]
+#[test]
+fn a_server_that_closed_by_itself_is_not_one_that_was_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let mut supervisor = supervised_server(data, OBEDIENT_SERVER);
+    wait_until_ready(data);
+    let r = shard(data, &["host", "stop", "con-amigos"]);
+    supervisor.wait().unwrap();
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    let status = ["host", "status", "con-amigos"];
+    let stopped = plain(data, &status, &[]);
+    assert!(!stopped.contains("host logs"), "{stopped}");
+
+    let other = tempfile::tempdir().unwrap();
+    let data = other.path();
+    let mut supervisor = supervised_server(data, "echo 'Incompatible mods found!'; exit 1");
+    supervisor.wait().unwrap();
+    let record = std::fs::read(data.join("hosting/con-amigos/.run.json")).unwrap();
+    let record: Value = serde_json::from_slice(&record).unwrap();
+    assert_eq!(record["exit_code"], 1, "{record}");
+    let crashed = plain(data, &status, &[]);
+    assert_ne!(crashed, stopped, "a crash and a stop say the same");
+    assert!(crashed.contains("shard host logs con-amigos"), "{crashed}");
+    let json = shard(data, &status).json;
+    assert_eq!(json["exit_code"], 1, "{json}");
+}
+
 /// Only the open app makes the automatic backups: turning them on says so, like the app does
 /// under its switch.
 #[test]

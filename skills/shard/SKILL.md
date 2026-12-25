@@ -233,7 +233,8 @@ change between versions.
    terminal. You cannot do it for them; `start` fails with `consent_required`
    until they do.
 3. `shard --json host start <server>` (ask the user first), then `host status
-   <server>` until `ready`.
+   <server>` until `ready`. If it gives `ended_at`, the server closed by itself:
+   `host logs <server>` shows why.
 4. `shard --json host invite <server> <player>` adds a friend to the allowlist.
    For now the server listens on this computer only (127.0.0.1).
 5. `host stop <server>` when they are done.

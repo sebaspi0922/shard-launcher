@@ -3352,6 +3352,14 @@ async fn host(core: &Core, out: &Out, cmd: HostCmd) -> Result<()> {
             out.value(&v, || {
                 let ready = if st.ready { "ready" } else { "starting" };
                 match st.state {
+                    HostState::Stopped if st.ended_at.is_some() => {
+                        let code = st.exit_code.map(|c| format!(" (code {c})"));
+                        println!(
+                            "{id} closed by itself{}: `shard host logs {id}` shows why.",
+                            code.unwrap_or_default(),
+                            id = st.server_id,
+                        );
+                    }
                     HostState::Stopped => println!("{} is off.", st.server_id),
                     HostState::Stopping => println!("{} is stopping.", st.server_id),
                     HostState::Running => println!("{} is on ({ready}).", st.server_id),

@@ -580,6 +580,9 @@ between versions without notice.
   and Java, writes Shard's keys in `server.properties` (`online-mode=true`, the
   allowlist on, `server-ip=127.0.0.1`, the port) and returns the state as soon as the
   process is open; `host status` says `ready`. A taken port moves to the next free one.
+- `host status <server>`: if the server closed by itself, `state` is `stopped` and
+  `ended_at` says when, with its `exit_code` if it had one; `host logs` shows why. Both are
+  `null` while it is on and after `host stop`.
 - `host stop <server>` sends `stop` and closes it by force after 60 s (`forced`).
 - `host invite <server> <player>` adds the player to the allowlist of the running server
   (`server_not_running` when off); `added` is `false` if they were already there.
@@ -588,7 +591,7 @@ between versions without notice.
 
 ```json
 {"server_id": "con-amigos", "state": "running", "ready": true, "pid": 4242,
- "started_at": 1766250000, "supervised": true,
+ "started_at": 1766250000, "supervised": true, "ended_at": null, "exit_code": null,
  "players": {"online": 1, "max": 20, "names": ["Ana"]}}
 ```
 
