@@ -172,6 +172,16 @@ pub(crate) fn sync_tree(dir: &Path) -> Result<()> {
     })
 }
 
+/// Waits until what was created or renamed in `dir` is on the disk: each disk saves on its own, and
+/// after a power cut the deletion on one could be there without the move on the other. Not every
+/// system can do it.
+pub(crate) fn sync_dir(dir: &Path) {
+    #[cfg(unix)]
+    let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
 fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
     // `sync_all` also empties the disk's own cache on macOS, too slow for every file: the
     // `instance.json` that is written last does it for all of them.

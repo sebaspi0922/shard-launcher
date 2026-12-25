@@ -234,7 +234,10 @@ impl Core {
     /// The instance, with the turn to copy or replace its files: a backup made while another one is
     /// restored would mix two states. The turns of the index and of `instance.json` are taken after
     /// this one, never before; and the safety copy leaves it before its restore begins.
-    async fn copy_turn(&self, instance_id: &str) -> Result<(Instance, Option<fs::File>)> {
+    pub(crate) async fn copy_turn(
+        &self,
+        instance_id: &str,
+    ) -> Result<(Instance, Option<fs::File>)> {
         let id = self.get_instance(instance_id).await?.id;
         let name = format!("backup-{id}");
         let turn = match take_turn(self.paths().root(), &name, Some(COPY_WAIT)).await {
