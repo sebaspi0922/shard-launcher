@@ -1002,6 +1002,10 @@ impl InstContent {
         st.set_updating_all(self.updating_all.get());
         st.set_identifying(self.identifying.get());
         st.set_horizon(self.id().is_some_and(|id| self.is_horizon(&id)));
+        st.set_loads_mods(self.id().is_none_or(|id| {
+            let list = self.ctl.model.borrow();
+            list.by_id(&id).is_none_or(crate::content::loads_mods)
+        }));
         match &*self.load.borrow() {
             Load::Loading => st.set_load(LoadState::Loading),
             Load::Ready => st.set_load(LoadState::Ready),

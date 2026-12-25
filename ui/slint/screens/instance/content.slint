@@ -61,6 +61,8 @@ export global InstContentState {
     in property <bool> identifying;
     // Horizon instance: "Añadir archivo" and a single active shader.
     in property <bool> horizon;
+    // Vanilla loads none.
+    in property <bool> loads-mods: true;
     // Confirmation of "Quitar" (key "" = closed).
     in-out property <string> remove-key;
     in-out property <string> remove-name;
@@ -474,7 +476,8 @@ export component ContentTab inherits Rectangle {
                 quiet: true;
                 icon: Icons.extension;
                 title: @tr("contentEmptyTitle");
-                body: InstContentState.horizon ? @tr("contentEmptyBodyHorizon") : @tr("contentEmptyBody");
+                body: InstContentState.horizon ? @tr("contentEmptyBodyHorizon")
+                    : InstContentState.loads-mods ? @tr("contentEmptyBody") : @tr("contentEmptyBodyVanilla");
                 action: @tr("contentBrowse");
                 action-icon: Icons.travel-explore;
                 accessible-id: "content-empty";

@@ -93,7 +93,7 @@ fn for_instance(f: &mut Filters, r: &Record) {
 }
 
 /// Whether it loads mods: in Java, only with one of the loaders that have them.
-fn loads_mods(r: &Record) -> bool {
+pub(crate) fn loads_mods(r: &Record) -> bool {
     record_edition(r) != Edition::Java || FILTER_LOADERS.contains(&r.loader.as_str())
 }
 
@@ -2622,6 +2622,7 @@ impl Content {
                     ..instance_option(lang, r)
                 }),
         );
+        let none_fits = opts.iter().all(|o| o.value.is_empty());
         st.set_sheet_instance_options(ModelRc::from(Rc::new(VecModel::from(opts))));
         st.set_sheet_instance(instance.unwrap_or_default().into());
         let used = chosen.map(|r| (r.mc.clone(), r.loader.clone()));
@@ -2717,6 +2718,7 @@ impl Content {
         st.set_sheet_empty_text(
             match s.edition {
                 Edition::Bedrock => t("versionsNoneBedrock"),
+                _ if !has_instance && !pack && none_fits => t("noInstanceFits"),
                 _ if !has_instance && !pack => t("chooseInstanceFirst"),
                 Edition::Horizon => t("versionsNoneHorizon"),
                 Edition::Java => t("versionsNoneCompatible"),
