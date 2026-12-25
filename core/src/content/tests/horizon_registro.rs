@@ -864,3 +864,16 @@ fn horizon_mods_txt_se_edita_sin_tocar_lo_ajeno() {
         "a"
     ));
 }
+
+/// Cut at its first `Progress`, the task of an install from the registry closes too.
+#[tokio::test]
+async fn a_dropped_install_from_the_registry_closes_its_task() {
+    use crate::testutil::{closes, drop_at_first_progress, vaciar};
+    let r = registro().await;
+    let events = drop_at_first_progress(&r.env.core, r.install(&["lights"])).await;
+    assert_eq!(closes(&events), [(false, None)]);
+
+    let mut rx = r.env.core.subscribe();
+    r.install(&["lights"]).await.unwrap();
+    assert_eq!(closes(&vaciar(&mut rx)), [(true, None)]);
+}

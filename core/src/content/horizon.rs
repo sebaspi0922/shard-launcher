@@ -33,7 +33,7 @@ use super::types::{
 };
 use super::{Content, ContentFile, load_index, update_index};
 use crate::download::{Sha256File, download_sha256};
-use crate::events::{Event, ProgressUnit};
+use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::fsutil::{blocking, write_atomic};
 use crate::horizon::BuildContent;
 use crate::install::next_task_id;
@@ -1026,6 +1026,7 @@ impl Content {
         }
 
         let task_id = next_task_id();
+        let task = TaskGuard::new(&self.core.inner.events, task_id);
         let events = self.core.inner.events.clone();
         let total = planned.iter().filter(|p| !p.present).count() as u64;
         let mut fresh: Vec<PathBuf> = Vec::new();
@@ -1091,25 +1092,16 @@ impl Content {
             .await
         }
         .await;
-        if let Err(e) = outcome {
+        if outcome.is_err() {
             for path in &fresh {
                 let _ = tokio::fs::remove_file(path).await;
             }
             if let Some(before) = mods_before {
                 restore_mod_list(&self.core, &game_dir, before).await;
             }
-            events.emit(Event::TaskFinished {
-                task_id,
-                ok: false,
-                message: Some(e.to_string()),
-            });
-            return Err(e);
         }
-        events.emit(Event::TaskFinished {
-            task_id,
-            ok: true,
-            message: None,
-        });
+        task.finish(&outcome);
+        outcome?;
         Ok(result(false, &planned, skipped, warnings))
     }
 

@@ -4064,6 +4064,44 @@ async fn un_arreglo_de_contenido_que_no_se_puede_resolver_no_deja_backup() {
     assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
 }
 
+/// The task of an install ends once: cut halfway, on failure and on success.
+#[tokio::test]
+async fn a_content_install_closes_its_task_once() {
+    use crate::testutil::{closes, drop_at_first_progress, vaciar};
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    mount_simple(&env.server, "LIB", "mod", "lib.jar", b"lib").await;
+    mount_project(&env.server, "X", "mod").await;
+    let mut v = Ver::new("v-X", "X", "x.jar", b"x");
+    v.deps = vec![("LIB", "required")];
+    mount_versions(&env.server, "X", vec![v.json(&env.server)]).await;
+    let slow = Mock::given(method("GET"))
+        .and(path("/files/x.jar"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_bytes(b"x")
+                .set_delay(Duration::from_secs(60)),
+        )
+        .mount_as_scoped(&env.server)
+        .await;
+    let install = || {
+        env.content
+            .install(&inst.id, Source::Modrinth, "X", None, None)
+    };
+
+    let events = drop_at_first_progress(&env.core, install()).await;
+    assert_eq!(closes(&events), [(false, None)]);
+
+    drop(slow);
+    let mut rx = env.core.subscribe();
+    let error = install().await.unwrap_err().to_string();
+    assert_eq!(closes(&vaciar(&mut rx)), [(false, Some(error))]);
+
+    mount_file(&env.server, "x.jar", b"x").await;
+    install().await.unwrap();
+    assert_eq!(closes(&vaciar(&mut rx)), [(true, None)]);
+}
+
 mod actualizar_cortado;
 mod curseforge_opcionales;
 mod dependencia_puesta_a_mano;
