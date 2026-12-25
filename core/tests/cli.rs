@@ -1774,3 +1774,28 @@ fn horizon_create_dry_run_checks_the_name() {
     assert_eq!(dry.json["error"], "invalid_input", "{}", dry.json);
     assert_eq!(dry.code, real.code);
 }
+
+/// Files that did not come from Modrinth or Horizon are not checked: with only those,
+/// `content updates` does not say that everything is up to date (the app does not either).
+#[test]
+fn content_updates_does_not_vouch_for_files_it_does_not_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let made = shard(data, &["instance", "create", "Mods", "--mc", "1.21.1"]);
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let mods = data.join("instances/mods/game/mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(mods.join("byhand.jar"), b"jar").unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_shard"))
+        .arg("--data-dir")
+        .arg(data)
+        .args(["--offline", "content", "updates", "mods"])
+        .env_remove("SHARD_DATA_DIR")
+        .env("RUST_LOG", "off")
+        .output()
+        .expect("runs shard");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(stdout, "These files are not checked for updates.\n");
+}
