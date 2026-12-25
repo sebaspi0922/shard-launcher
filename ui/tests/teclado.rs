@@ -295,7 +295,7 @@ fn ajustes_cargados() {
             "Elegir imagen…",
             "Modo rendimiento",
             "Memoria por defecto",
-            "-XX:+UseG1GC",
+            "Argumentos de JVM por defecto",
             "Volver a buscar",
             "Java 8",
             "Java 17",
@@ -385,7 +385,7 @@ fn indice_de_ajustes() {
     assert_eq!(nombre_foco(&b.ui), "Volver a buscar");
     assert_eq!(anillos(&b.ui), 1);
     teclado::shift_tab(&b.ui);
-    assert_eq!(nombre_foco(&b.ui), "-XX:+UseG1GC");
+    assert_eq!(nombre_foco(&b.ui), "Argumentos de JVM por defecto");
 
     let c = nuevo();
     bajar_a(&c, "Descargas");
@@ -1053,12 +1053,13 @@ fn ajustes_interruptor() {
         assert_eq!(anillos(&a.ui), 1, "anillo tras Tab en {esperado}");
     }
     // A click does not take the focus away from a text field.
-    tab_hasta(&a.ui, 10, |f| f.nombre() == "-XX:+UseG1GC").expect("Tab llega al campo");
+    tab_hasta(&a.ui, 10, |f| f.nombre() == "Argumentos de JVM por defecto")
+        .expect("Tab llega al campo");
     switches[1].mock_single_click(PointerEventButton::Left);
     settle();
     assert_eq!(
         nombre_foco(&a.ui),
-        "-XX:+UseG1GC",
+        "Argumentos de JVM por defecto",
         "el campo conserva el foco"
     );
 }
