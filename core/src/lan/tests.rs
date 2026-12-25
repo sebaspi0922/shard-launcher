@@ -1000,6 +1000,45 @@ async fn an_e4mc_added_by_hand_that_does_not_work_here_is_not_ready() {
     }
 }
 
+/// The same e4mc added by hand twice, active and `.disabled`: it can be turned off, and preparing
+/// works. If they are different files none is lost, and preparing says so before it downloads.
+#[tokio::test]
+async fn an_e4mc_added_by_hand_both_active_and_disabled_is_turned_off() {
+    let env = env_con(false).await;
+    modrinth(&env.server).await;
+    let jar = |version: &str| {
+        let meta = json!({"schemaVersion": 1, "id": "e4mc_minecraft", "version": version});
+        zip_bytes(&[("fabric.mod.json", meta.to_string().as_bytes())])
+    };
+    let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+    let dir = env.core.instance_game_dir(&inst.id).unwrap().join("mods");
+    std::fs::create_dir_all(&dir).unwrap();
+    let put = |file: &str, version: &str| std::fs::write(dir.join(file), jar(version)).unwrap();
+    put("e4mc-mine.jar", "6.2.3");
+    put("e4mc-mine.jar.disabled", "6.2.2");
+    let both = mods(&env, &inst);
+    env.content.lan_off(&inst.id).await.unwrap_err();
+    let setup = env.content.lan_setup(&inst.id, todo(false)).await;
+    assert_eq!(setup.unwrap_err().kind(), "invalid_input");
+    assert_eq!(mods(&env, &inst), both);
+
+    put("e4mc-mine.jar", "6.2.2");
+    let off = env.content.lan_off(&inst.id).await.unwrap();
+    assert!(off.installed && !off.enabled, "{off:?}");
+    assert_eq!(mods(&env, &inst), ["e4mc-mine.jar.disabled"]);
+
+    put("e4mc-mine.jar", "6.2.2");
+    env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    assert_eq!(
+        mods(&env, &inst),
+        [
+            "e4mc-fabric-6.2.3.jar",
+            "e4mc-mine.jar.disabled",
+            "fabric-api-0.119.2+1.21.4.jar"
+        ]
+    );
+}
+
 #[tokio::test]
 async fn con_un_loader_sin_build_no_esta_listo_aunque_lo_tenga() {
     let env = env_con(false).await;

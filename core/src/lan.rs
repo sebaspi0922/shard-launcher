@@ -25,6 +25,7 @@ use crate::content::{
 };
 use crate::doctor::metadata::{Target, has_dependencies, is_present};
 use crate::doctor::{JarMeta, ModFile, list_mods, read_jars};
+use crate::download::sha1_file;
 use crate::fsutil::blocking;
 use crate::instance::{GameVersion, Instance, LoaderKind};
 use crate::logs::{LogSource, strip_ansi};
@@ -506,6 +507,11 @@ impl Content {
         deps: &Dependencies,
         good: Option<&InstalledContent>,
     ) -> Result<Option<InstallOutcome>> {
+        for c in self.lan_files(instance_id).await? {
+            if c.enabled && !is_e4mc(&c) {
+                self.clear_off_copy(instance_id, &c).await?;
+            }
+        }
         for c in stale.iter().chain(&deps.stale) {
             self.remove(instance_id, &format!("mod/{}", c.file)).await?;
         }
@@ -646,12 +652,32 @@ impl Content {
         read_jars(&dir, list_mods(&dir).await?).await
     }
 
+    /// An active e4mc cannot be disabled if its `.disabled` is already there: that copy is deleted
+    /// if it is the same file. If it is another one, an error.
+    async fn clear_off_copy(&self, instance_id: &str, c: &InstalledContent) -> Result<()> {
+        let dir = self.core.instance_game_dir(instance_id)?.join("mods");
+        let (on, off) = (dir.join(&c.file), dir.join(format!("{}.disabled", c.file)));
+        if off.symlink_metadata().is_err() {
+            return Ok(());
+        }
+        if sha1_file(&on).await? != sha1_file(&off).await? {
+            return Err(Error::InvalidInput(format!(
+                "cannot disable {}: {} already exists and is a different file",
+                c.file,
+                off.display()
+            )));
+        }
+        let removed = tokio::fs::remove_file(&off).await;
+        removed.map_err(|e| Error::io(&off, e))
+    }
+
     /// "Quitar e4mc" (remove e4mc): disables it (`.disabled`) without deleting it, wherever it
     /// came from. Without e4mc it does nothing.
     pub async fn lan_off(&self, instance: &str) -> Result<LanStatus> {
         let inst = self.core.find_instance(instance).await?;
         for c in self.lan_files(&inst.id).await? {
             if c.enabled {
+                self.clear_off_copy(&inst.id, &c).await?;
                 self.set_enabled(&inst.id, &format!("mod/{}", c.file), false)
                     .await?;
             }
