@@ -3076,6 +3076,9 @@ async fn lan(core: &Core, out: &Out, cmd: LanCmd) -> Result<()> {
                 if r.switched_to_fabric {
                     let moved = say("would move", "moved");
                     println!("{id} {moved} from Vanilla to Fabric.");
+                    if r.dry_run {
+                        println!("A backup would be made first.");
+                    }
                 }
                 if let Some(b) = &r.backup {
                     println!("Backup {} made first.", b.id);
@@ -3090,6 +3093,9 @@ async fn lan(core: &Core, out: &Out, cmd: LanCmd) -> Result<()> {
                 }
                 if let Some(o) = &r.install {
                     print_outcome(o);
+                } else if r.dry_run && (r.switched_to_fabric || !r.removed.is_empty()) {
+                    // Here the core gives no plan of the install (see `LanSetup::install`).
+                    println!("e4mc and the mods it needs would be installed, if they are missing.");
                 }
                 if !r.changed {
                     println!("e4mc is already ready in {id}.");

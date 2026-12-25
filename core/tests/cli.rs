@@ -1718,6 +1718,31 @@ fn lan_setup_dry_run_names_what_it_would_install() {
     assert!(said.contains("e4mc"), "nothing said: {said:?}");
 }
 
+/// The dry run also names the e4mc it would install when it first removes an old one, or moves a
+/// Vanilla instance to Fabric: if not, it reads as if it only removed the mod.
+#[test]
+fn lan_setup_dry_run_names_the_new_e4mc_when_it_replaces_or_switches() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_e4mc(data);
+    let inst = data.join("instances/humo");
+    write(inst.join("game/mods/e4mc-old.jar"), b"jar");
+    let index = json!({"schema": 1, "files": [{
+        "type": "mod", "file": "e4mc-old.jar", "enabled": true, "source": "modrinth",
+        "project_id": "qANg5Jrr", "version_id": "OLDOLD00", "version_number": "5",
+    }]});
+    write(inst.join("content.json"), index.to_string().as_bytes());
+    let replaced = plain(data, &["lan", "setup", "humo", "--dry-run"], &[]);
+    let made = shard(data, &["instance", "create", "Vani", "--mc", "1.21.1"]);
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    let args = ["lan", "setup", "vani", "--switch-to-fabric", "--dry-run"];
+    let switched = plain(data, &args, &[]);
+    let install = "e4mc and the mods it needs would be installed";
+    assert!(replaced.contains(install), "{replaced}");
+    assert!(switched.contains(install), "{switched}");
+    assert!(switched.contains("backup"), "{switched}");
+}
+
 /// `lan setup` says what it did in whole sentences.
 #[test]
 fn lan_setup_says_that_e4mc_was_enabled() {
