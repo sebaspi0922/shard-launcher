@@ -19,9 +19,10 @@ use serde_json::{Value, json};
 
 use super::host::{self, Host};
 use super::{EngineId, engine_of};
-use crate::fsutil::{blocking, write_json_std};
+use crate::backup::remove_any;
+use crate::fsutil::{blocking, mtime_secs, now_secs, write_json_std};
 use crate::install::{ZipBudget, extract_zip_capped};
-use crate::instance::Instance;
+use crate::instance::{IMPORT_STAGING_LOCK, Instance, is_stale_staging};
 use crate::launcher::Core;
 use crate::paths::single_segment;
 use crate::{Error, Result};
@@ -695,20 +696,47 @@ fn activate(packs: &Path, world: &Path, uuids: &[String]) -> Result<Vec<String>>
 // Importar
 // ---------------------------------------------------------------------------------------------
 
-/// Temporary folder next to the destination; it deletes itself.
-pub(super) struct Staging(pub(super) PathBuf);
+const STAGING: &str = ".shard-import-";
+
+/// Temporary folder next to the destination; it deletes itself. The folder that holds it has a
+/// locked file, which tells the sweep that it is in use.
+pub(super) struct Staging(pub(super) PathBuf, Option<std::fs::File>);
 
 impl Staging {
     pub(super) fn new(root: &Path) -> Result<Self> {
-        let path = root.join(format!(".shard-import-{:08x}", fastrand::u32(..)));
+        sweep_imports(root);
+        let outer = root.join(format!("{STAGING}{:08x}", fastrand::u32(..)));
+        // Apart from the locked file: Windows does not move a folder with an open file inside.
+        let path = outer.join("in");
         std::fs::create_dir_all(&path).map_err(|e| Error::io(&path, e))?;
-        Ok(Self(path))
+        let lock = outer.join(IMPORT_STAGING_LOCK);
+        let file = std::fs::File::create(&lock).map_err(|e| Error::io(&lock, e))?;
+        // On a disk without locks the sweep cannot take it either, and leaves the folder.
+        if let Err(e) = file.try_lock() {
+            tracing::warn!(error = %e, "could not lock the staging folder");
+        }
+        Ok(Self(path, Some(file)))
+    }
+}
+
+/// Deletes from `root` what an import that was killed more than a day ago left.
+pub(crate) fn sweep_imports(root: &Path) {
+    for e in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let created = e.metadata().ok().and_then(|m| mtime_secs(&m));
+        if e.file_name().to_string_lossy().starts_with(STAGING)
+            && created.is_some_and(|t| is_stale_staging(&e.path(), t, now_secs()))
+        {
+            let _ = remove_any(&e.path());
+        }
     }
 }
 
 impl Drop for Staging {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        if let Some(file) = self.1.take() {
+            let _ = file.unlock();
+        }
+        let _ = std::fs::remove_dir_all(self.0.parent().unwrap_or(&self.0));
     }
 }
 

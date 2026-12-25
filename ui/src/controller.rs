@@ -493,6 +493,19 @@ impl Controller {
         }
     }
 
+    /// Another instance may take the id of a deleted one: neither its error nor its unexpected-exit
+    /// notice are for it.
+    pub fn instance_deleted(&self, id: &str) {
+        self.model.borrow_mut().launches.dismiss(id);
+        let mut crashes = self.crashes.borrow_mut();
+        if crashes.notice.as_ref().is_some_and(|n| n.instance_id == id) {
+            crashes.dismiss();
+        }
+        drop(crashes);
+        self.refresh();
+        self.refresh_notices();
+    }
+
     /// Closes the unexpected-exit notice and returns its instance.
     fn take_crash(&self) -> Option<String> {
         let id = self
@@ -848,7 +861,7 @@ impl Controller {
         let others: Vec<&String> = running.iter().filter(|id| !outside(id)).collect();
         if self.model.borrow_mut().launches.sync_external(running) {
             for id in others.into_iter().filter(outside) {
-                crate::console::with(|k| k.outside(id));
+                crate::console::with(|k| k.forget(id));
             }
             self.refresh();
         }

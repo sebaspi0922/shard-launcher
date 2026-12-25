@@ -222,6 +222,7 @@ impl Backend {
                 Ok(l) => l,
                 Err(e) => {
                     tracing::warn!(error = %e, "no se pudieron leer los servidores");
+                    crate::servers::post(move |s| s.load_failed(&e));
                     return;
                 }
             };

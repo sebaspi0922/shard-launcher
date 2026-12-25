@@ -519,7 +519,7 @@ pub fn post(f: impl FnOnce(&Console) + Send + 'static) {
     crate::slot::post_to(&CONSOLE, move |x| f(x));
 }
 
-/// Runs `f` with the console, already on the UI thread.
+/// The same, already on the UI thread.
 pub fn with(f: impl FnOnce(&Console)) {
     crate::slot::with_slot(&CONSOLE, |x| f(x));
 }
@@ -612,13 +612,13 @@ impl Console {
         self.apply(c);
     }
 
-    /// A game of `instance_id` opened outside this Shard: its lines do not arrive here, and those
-    /// of the previous game are not its own.
-    pub fn outside(&self, instance_id: &str) {
+    /// Forgets the lines of `id`: it was deleted and another instance may take its id, or its game
+    /// was opened outside this Shard, and the lines of the previous one are not its own.
+    pub fn forget(&self, id: &str) {
         let c = {
             let mut h = self.hub.borrow_mut();
-            h.buffers.remove(instance_id);
-            h.refilter_if_shown(instance_id)
+            h.buffers.remove(id);
+            h.refilter_if_shown(id)
         };
         self.apply(c);
     }

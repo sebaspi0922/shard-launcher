@@ -16,7 +16,7 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use serde::Serialize;
 
-use crate::fsutil::{blocking, copy_whole, make_link, mtime_secs};
+use crate::fsutil::{blocking, copy_whole, make_link, mtime_secs, write_atomic_std};
 use crate::launcher::Core;
 use crate::notice::{self, Notice};
 use crate::paths::single_segment;
@@ -243,15 +243,19 @@ impl Core {
 
     /// Deletes the world for good (it does not go through the trash).
     pub async fn delete_world(&self, instance_id: &str, folder: &str) -> Result<()> {
+        // A backup under way would stay with half of the world, and as a good one.
+        let (instance, _turn) = self.copy_turn(instance_id).await?;
+        let instance_id = &instance.id;
         let dir = self.world_dir(instance_id, folder).await?;
-        self.ensure_instance_stopped(instance_id).await?;
         let meta = tokio::fs::symlink_metadata(&dir)
             .await
             .map_err(|e| Error::io(&dir, e))?;
-        if meta.file_type().is_symlink() {
-            tokio::fs::remove_file(&dir)
-                .await
-                .map_err(|e| Error::io(&dir, e))
+        let is_link = meta.file_type().is_symlink();
+        // Of a link, only the link goes.
+        let worlds = if is_link { vec![] } else { vec![dir.clone()] };
+        self.ensure_worlds_free(instance_id, &worlds).await?;
+        if is_link {
+            remove_link(&dir).map_err(|e| Error::io(&dir, e))
         } else {
             tokio::fs::remove_dir_all(&dir)
                 .await
@@ -294,8 +298,9 @@ impl Core {
         name: &str,
         enabled: bool,
     ) -> Result<()> {
-        let packs = self.world_dir(instance_id, world).await?.join("datapacks");
-        self.ensure_instance_stopped(instance_id).await?;
+        let world = self.world_dir(instance_id, world).await?;
+        let packs = world.join("datapacks");
+        self.ensure_worlds_free(instance_id, &[world]).await?;
         let name = datapack_name(name)?;
         blocking(move || {
             let active = packs.join(&name);
@@ -334,13 +339,19 @@ impl Core {
 
     /// Borra un datapack (activo o desactivado).
     pub async fn remove_datapack(&self, instance_id: &str, world: &str, name: &str) -> Result<()> {
-        let packs = self.world_dir(instance_id, world).await?.join("datapacks");
-        self.ensure_instance_stopped(instance_id).await?;
+        let world = self.world_dir(instance_id, world).await?;
+        let packs = world.join("datapacks");
+        self.ensure_worlds_free(instance_id, &[world]).await?;
         let name = datapack_name(name)?;
         blocking(move || {
             let off = datapack_off(&packs, name.as_ref());
-            for path in std::iter::once(packs.join(&name)).chain(off) {
+            // On a disk that ignores case, `pack.zip` disabled would find `Pack.zip` active.
+            let active = (off.is_none() || has_entry(&packs, &name)).then(|| packs.join(&name));
+            for path in active.into_iter().chain(off) {
                 match fs::symlink_metadata(&path) {
+                    Ok(m) if m.is_symlink() => {
+                        return remove_link(&path).map_err(|e| Error::io(&path, e));
+                    }
                     Ok(m) if m.is_dir() => {
                         return fs::remove_dir_all(&path).map_err(|e| Error::io(&path, e));
                     }
@@ -362,8 +373,9 @@ impl Core {
         world: &str,
         source: &Path,
     ) -> Result<DatapackInfo> {
-        let packs = self.world_dir(instance_id, world).await?.join("datapacks");
-        self.ensure_instance_stopped(instance_id).await?;
+        let world = self.world_dir(instance_id, world).await?;
+        let packs = world.join("datapacks");
+        self.ensure_worlds_free(instance_id, &[world]).await?;
         let name = source
             .file_name()
             .and_then(|n| n.to_str())
@@ -493,17 +505,22 @@ impl Core {
         f: impl FnOnce(&mut HashMap<String, Value>) -> Result<()> + Send + 'static,
     ) -> Result<WorldInfo> {
         let dir = self.world_dir(instance_id, folder).await?;
-        self.ensure_instance_stopped(instance_id).await?;
+        self.ensure_worlds_free(instance_id, std::slice::from_ref(&dir))
+            .await?;
         let folder = folder.to_owned();
+        // Two changes at once, here or from another Shard, would each save without the other's.
+        let turn = self.save_turn("worlds").await;
         blocking(move || {
+            let _turn = turn;
             let path = dir.join(LEVEL_DAT);
-            if !path.is_file() {
+            let source = level_to_read(&dir);
+            if !source.is_file() {
                 return Err(Error::InvalidInput(format!(
                     "{folder} is not a world (level.dat is missing)"
                 )));
             }
-            let mut root = read_level(&path)?;
-            f(data_mut(&mut root, &path)?)?;
+            let mut root = read_level(&source)?;
+            f(data_mut(&mut root, &source)?)?;
             write_level(&path, &root)?;
             Ok(world_info(&folder, &dir, true))
         })
@@ -598,7 +615,9 @@ pub fn write_level(path: &Path, value: &Value) -> Result<()> {
     }
     if path.exists() {
         let old = dir.join(format!("{LEVEL_DAT}_old"));
-        fs::copy(path, &old).map_err(|e| Error::io(&old, e))?;
+        let bytes = fs::read(path).map_err(|e| Error::io(path, e))?;
+        // Not `fs::copy`: a read-only `level.dat` would leave one that cannot be replaced next time.
+        write_atomic_std(&old, &bytes)?;
     }
     let tmp = dir.join(format!(".{LEVEL_DAT}.{:08x}.tmp", fastrand::u32(..)));
     let result = (|| {
@@ -724,7 +743,10 @@ fn apply_patch(data: &mut HashMap<String, Value>, patch: &WorldPatch) {
 fn scan_worlds(saves: &Path, with_size: bool) -> Result<Vec<WorldInfo>> {
     let rd = match fs::read_dir(saves) {
         Ok(rd) => rd,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        // A link whose disk is not there is not an empty folder.
+        Err(e) if e.kind() == io::ErrorKind::NotFound && !saves.is_symlink() => {
+            return Ok(Vec::new());
+        }
         Err(e) => return Err(Error::io(saves, e)),
     };
     let mut dirs = Vec::new();
@@ -734,7 +756,7 @@ fn scan_worlds(saves: &Path, with_size: bool) -> Result<Vec<WorldInfo>> {
             continue;
         };
         let dir = entry.path();
-        if dir.is_dir() && dir.join(LEVEL_DAT).is_file() {
+        if dir.is_dir() && level_to_read(&dir).is_file() {
             dirs.push((folder, dir));
         }
     }
@@ -778,6 +800,18 @@ fn scan_worlds(saves: &Path, with_size: bool) -> Result<Vec<WorldInfo>> {
     Ok(out)
 }
 
+/// `level.dat`, or the previous one if the game was cut between setting it aside and putting the
+/// new one: it still opens that world.
+fn level_to_read(dir: &Path) -> PathBuf {
+    let path = dir.join(LEVEL_DAT);
+    let old = dir.join("level.dat_old");
+    if !path.exists() && old.is_file() {
+        old
+    } else {
+        path
+    }
+}
+
 fn world_info(folder: &str, dir: &Path, with_size: bool) -> WorldInfo {
     let icon = dir.join("icon.png");
     let mut info = WorldInfo {
@@ -795,7 +829,7 @@ fn world_info(folder: &str, dir: &Path, with_size: bool) -> WorldInfo {
         error: None,
         error_notice: None,
     };
-    let root = match read_level(&dir.join(LEVEL_DAT)) {
+    let root = match read_level(&level_to_read(dir)) {
         Ok(root) => root,
         Err(e) => {
             let detail = e.to_string();
@@ -889,17 +923,22 @@ pub(crate) fn move_datapack(from: &Path, to: &Path) -> io::Result<()> {
             Err(_) => Path::new(DISABLED_DIR).join(target),
         }
     };
-    let remove = |link: &Path| {
-        if cfg!(windows) && meta.is_dir() {
-            fs::remove_dir(link)
-        } else {
-            fs::remove_file(link)
-        }
-    };
     make_link(&target, to, meta.is_dir())?;
-    remove(from).inspect_err(|_| {
-        let _ = remove(to);
+    remove_link(from).inspect_err(|_| {
+        let _ = remove_link(to);
     })
+}
+
+/// Deletes a link and leaves what it leads to. On Windows, one to a folder counts as a folder.
+fn remove_link(link: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTypeExt;
+        if fs::symlink_metadata(link)?.file_type().is_symlink_dir() {
+            return fs::remove_dir(link);
+        }
+    }
+    fs::remove_file(link)
 }
 
 /// Is there an entry in `dir` named exactly `name`? (`exists` does not distinguish case on
@@ -923,7 +962,8 @@ fn no_datapack(name: &str) -> Error {
 
 fn is_image(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    [".png", ".jpg", ".jpeg"].iter().any(|e| lower.ends_with(e))
+    // macOS writes a `._` file next to each one on exFAT or a network disk.
+    !lower.starts_with("._") && [".png", ".jpg", ".jpeg"].iter().any(|e| lower.ends_with(e))
 }
 
 /// Total size of a directory without following symlinks.
@@ -1135,6 +1175,28 @@ mod tests {
         let vacio = &list[4];
         assert_eq!(vacio.name, "vacio");
         assert!(vacio.game_mode.is_none() && vacio.difficulty.is_none() && vacio.error.is_none());
+    }
+
+    /// A world copied with its read-only files (a CD, a shared folder) is edited more than once:
+    /// `level.dat_old` does not stay read-only.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_world_with_a_read_only_level_dat_is_edited_twice() {
+        use std::os::unix::fs::PermissionsExt;
+        // root skips permissions.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let dir = core.instance_game_dir(&id).unwrap().join("saves/m");
+        put_level(&dir, &classic_level("Original", 42));
+        fs::set_permissions(dir.join(LEVEL_DAT), fs::Permissions::from_mode(0o444)).unwrap();
+
+        core.rename_world(&id, "m", "Uno").await.unwrap();
+        let info = core.rename_world(&id, "m", "Dos").await.unwrap();
+        assert_eq!(info.name, "Dos");
     }
 
     #[tokio::test]
@@ -1484,6 +1546,21 @@ mod tests {
         assert!(dir.join("notas.txt").exists());
     }
 
+    /// On exFAT and network disks, macOS keeps the attributes of `a.png` in `._a.png`.
+    #[tokio::test]
+    async fn the_companion_files_of_macos_are_not_screenshots() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let dir = core.instance_game_dir(&id).unwrap().join("screenshots");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.png"), "img").unwrap();
+        fs::write(dir.join("._a.png"), [0, 5, 0x16, 7, 0, 2, 0, 0]).unwrap();
+        let list = core.list_screenshots(&id).await.unwrap();
+        let names: Vec<_> = list.iter().map(|s| s.file.as_str()).collect();
+        assert_eq!(names, ["a.png"]);
+    }
+
     #[test]
     fn nbt_ida_y_vuelta_directa() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1823,5 +1900,171 @@ mod tests {
             write_level(&path, &leido).unwrap();
             assert_eq!(read_level(&path).unwrap(), leido);
         }
+    }
+
+    /// Two changes to one world at once (two clicks, or the app and the CLI) both stay.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn two_changes_to_a_world_at_once_both_stay() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = core(tmp.path()).await;
+        let id = instance(&app, "Pruebas").await;
+        let cli = core(tmp.path()).await;
+        let path = app
+            .instance_game_dir(&id)
+            .unwrap()
+            .join("saves/m/level.dat");
+        // Big, so that saving takes long enough for the two to overlap.
+        let mut level = classic_level("M", 1);
+        let noise = (0..150_000).map(|_| fastrand::i64(..)).collect();
+        data_mut(&mut level, &path)
+            .unwrap()
+            .insert("Noise".into(), Value::LongArray(LongArray::new(noise)));
+        for other in [&app, &cli] {
+            put_level(path.parent().unwrap(), &level);
+            let mode = WorldPatch {
+                game_mode: Some(GameMode::Creative),
+                ..WorldPatch::default()
+            };
+            let cheats = WorldPatch {
+                allow_commands: Some(true),
+                ..WorldPatch::default()
+            };
+            let (a, b) = tokio::join!(
+                app.update_world(&id, "m", mode),
+                other.update_world(&id, "m", cheats)
+            );
+            a.unwrap();
+            b.unwrap();
+            let world = app.list_worlds(&id).await.unwrap().remove(0);
+            assert_eq!(
+                (world.game_mode, world.cheats),
+                (Some(GameMode::Creative), Some(true))
+            );
+        }
+    }
+
+    /// The game renames `level.dat` to `level.dat_old` before putting the new one: cut in between,
+    /// only the old one is left. The game still lists that world, and so does Shard.
+    #[tokio::test]
+    async fn a_world_with_only_the_previous_level_dat_is_listed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let dir = core.instance_game_dir(&id).unwrap().join("saves/m");
+        put_level(&dir, &classic_level("M", 1));
+        fs::rename(dir.join(LEVEL_DAT), dir.join("level.dat_old")).unwrap();
+
+        let list = core.list_worlds(&id).await.unwrap();
+        let names: Vec<_> = list.iter().map(|w| (&*w.folder, &*w.name)).collect();
+        assert_eq!(names, [("m", "M")]);
+        // And what the panel offers for it works.
+        assert_eq!(core.rename_world(&id, "m", "N").await.unwrap().name, "N");
+    }
+
+    /// On a disk that ignores case (macOS, Windows) `Pack.zip` active and `pack.zip` disabled are
+    /// two rows: removing the disabled one leaves the active one.
+    #[tokio::test]
+    async fn removing_a_disabled_datapack_keeps_the_active_one_with_other_case() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("case"), "").unwrap();
+        if !tmp.path().join("CASE").exists() {
+            // This disk tells them apart: nothing to test.
+            return;
+        }
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let world = core.instance_game_dir(&id).unwrap().join("saves/m");
+        put_level(&world, &classic_level("M", 1));
+        let packs = world.join("datapacks");
+        fs::create_dir_all(packs.join(DISABLED_DIR)).unwrap();
+        fs::write(packs.join("Pack.zip"), "new").unwrap();
+        fs::write(packs.join(DISABLED_DIR).join("pack.zip"), "old").unwrap();
+        let rows = |list: Vec<DatapackInfo>| -> Vec<_> {
+            list.into_iter().map(|p| (p.name, p.enabled)).collect()
+        };
+        let list = rows(core.list_datapacks(&id, "m").await.unwrap());
+        assert_eq!(
+            list,
+            [("Pack.zip".into(), true), ("pack.zip".into(), false)]
+        );
+
+        core.remove_datapack(&id, "m", "pack.zip").await.unwrap();
+
+        let list = rows(core.list_datapacks(&id, "m").await.unwrap());
+        assert_eq!(list, [("Pack.zip".into(), true)]);
+    }
+
+    /// A junction `link` to the folder `target`, which needs no permission.
+    #[cfg(windows)]
+    fn junction(target: &Path, link: &Path) {
+        let out = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            // `cmd` takes a `/` in a path for an option.
+            .args([link, target].map(|p| p.components().collect::<PathBuf>()))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+
+    /// `saves/` is a link to a disk that is not connected: that is not having no worlds.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_unplugged_worlds_disk_is_not_an_empty_list() {
+        let (tmp, disk) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        put_level(&disk.path().join("mounted/m"), &classic_level("M", 1));
+        let game = core.instance_game_dir(&id).unwrap();
+        fs::create_dir_all(&game).unwrap();
+        std::os::unix::fs::symlink(disk.path().join("mounted"), game.join("saves")).unwrap();
+        assert_eq!(core.list_worlds(&id).await.unwrap().len(), 1);
+
+        fs::rename(disk.path().join("mounted"), disk.path().join("away")).unwrap();
+        core.list_worlds(&id).await.unwrap_err();
+    }
+
+    /// A world or a datapack that is a link to a folder elsewhere: deleting it removes the link
+    /// and leaves the folder. On Windows that needs `remove_dir`.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn deleting_a_linked_world_removes_only_the_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let saves = core.instance_game_dir(&id).unwrap().join("saves");
+        fs::create_dir_all(&saves).unwrap();
+        put_level(&outside.path().join("m"), &classic_level("M", 1));
+        junction(&outside.path().join("m"), &saves.join("m"));
+        assert_eq!(core.list_worlds(&id).await.unwrap().len(), 1);
+
+        core.delete_world(&id, "m").await.unwrap();
+
+        assert!(fs::symlink_metadata(saves.join("m")).is_err());
+        assert!(outside.path().join("m/level.dat").is_file());
+    }
+
+    /// See [`deleting_a_linked_world_removes_only_the_link`].
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn removing_a_linked_datapack_removes_only_the_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let world = core.instance_game_dir(&id).unwrap().join("saves/m");
+        put_level(&world, &classic_level("M", 1));
+        let pack = outside.path().join("pack");
+        fs::create_dir_all(pack.join("data")).unwrap();
+        fs::write(pack.join("pack.mcmeta"), "{}").unwrap();
+        fs::create_dir_all(world.join("datapacks")).unwrap();
+        let link = world.join("datapacks/pack");
+        junction(&pack, &link);
+        assert_eq!(core.list_datapacks(&id, "m").await.unwrap().len(), 1);
+
+        core.remove_datapack(&id, "m", "pack").await.unwrap();
+
+        assert!(fs::symlink_metadata(&link).is_err());
+        assert!(pack.join("pack.mcmeta").is_file());
     }
 }
