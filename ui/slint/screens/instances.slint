@@ -376,7 +376,7 @@ export component InstancesPage inherits Rectangle {
                 text: @tr("instancesNew");
                 icon: Icons.add;
                 accessible-id: "new";
-                clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); InstancesState.new-instance(); }
+                clicked => { InstancesState.new-instance(); }
             }
         }
     }

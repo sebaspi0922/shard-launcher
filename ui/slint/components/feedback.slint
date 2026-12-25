@@ -39,7 +39,7 @@ export component EmptyState inherits VerticalLayout {
             if root.action != "": HorizontalLayout {
                 alignment: center;
                 padding-top: 20px;
-                if !root.quiet: FilledButton { text: root.action; icon: root.action-icon; icon-size: root.action-icon-size; accessible-id: "empty-action"; clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); root.act(); } }
+                if !root.quiet: FilledButton { text: root.action; icon: root.action-icon; icon-size: root.action-icon-size; accessible-id: "empty-action"; clicked => { root.act(); } }
                 if root.quiet: OutlinedButton { text: root.action; icon: root.action-icon; accessible-id: "empty-action"; clicked => { root.act(); } }
             }
         }
@@ -140,7 +140,7 @@ export component FormDialog inherits Rectangle {
     public function take-focus() { scope.focus(); }
     background: Palette.scrim;
     accessible-role: none;
-    Veil { clicked => { DoubleClick.end(); if root.dismissible { root.dismissed(); } } }
+    Veil { clicked => { if root.dismissible { root.dismissed(); } } }
     panel := Rectangle {
         width: min(root.panel-width, root.width - 48px);
         height: body.preferred-height;

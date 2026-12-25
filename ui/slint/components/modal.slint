@@ -5,6 +5,7 @@ import { DoubleClick } from "focus.slint";
 // takes the wheel first. It paints nothing.
 export component Veil inherits TouchArea {
     scroll-event => { accept }
+    pointer-event(e) => { if e.kind == PointerEventKind.down { DoubleClick.end(); } }
 }
 
 // «Close Shard?» goes above any other layer: `MainWindow` says here when it is open.
@@ -51,6 +52,8 @@ export component ModalScope inherits FocusScope {
             self.focus();
             root.opened();
         }
+        // It has opened under the pointer.
+        DoubleClick.hold();
     }
     key-pressed(e) => {
         if e.text == Key.Escape {

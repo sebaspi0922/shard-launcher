@@ -8,7 +8,7 @@ import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Txt, Para, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton } from "../components/buttons.slint";
-import { FormDialog, DialogActions, ConfirmDialog, ErrorNote, DoubleClick } from "../components/feedback.slint";
+import { FormDialog, DialogActions, ConfirmDialog, ErrorNote } from "../components/feedback.slint";
 import { FocusRing } from "../components/focus.slint";
 import { ModalScope, Veil } from "../components/modal.slint";
 import { LabeledField } from "../components/inputs.slint";
@@ -143,7 +143,7 @@ component AccountTile inherits Rectangle {
                     ring-height: 36px;
                     activated => { root.ask-remove(); }
                 }
-                del := TouchArea { mouse-cursor: pointer; clicked => { del-ring.clicked(); DoubleClick.hold(self.absolute-position, self.width, self.height); root.ask-remove(); } }
+                del := TouchArea { mouse-cursor: pointer; clicked => { del-ring.clicked(); root.ask-remove(); } }
             }
             // There in every row, so that the «Quitar» line up.
             Rectangle {

@@ -10,7 +10,7 @@ import { Icons } from "../../icons.slint";
 import { Fmt } from "../../fmt.slint";
 import { Txt, Para, Icon, Spinner } from "../../components/base.slint";
 import { TextButton, FilledButton } from "../../components/buttons.slint";
-import { EmptyState, ErrorNote, FormDialog, DialogActions, ConfirmDialog, DoubleClick } from "../../components/feedback.slint";
+import { EmptyState, ErrorNote, FormDialog, DialogActions, ConfirmDialog } from "../../components/feedback.slint";
 import { MetaLine, TipArea } from "../../components/common.slint";
 import { Switch, SegmentedButton, Divider } from "../../components/controls.slint";
 import { LabeledField } from "../../components/inputs.slint";
@@ -329,7 +329,7 @@ component DatapackRow inherits Rectangle {
                 icon-size: 18px;
                 tooltip: @tr("remove");
                 enabled: root.editable;
-                clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); WorldsState.remove-pack = root.pack.name; }
+                clicked => { WorldsState.remove-pack = root.pack.name; }
             }
         }
     }
@@ -524,7 +524,7 @@ component WorldDetail inherits Rectangle {
                         enabled: !WorldsState.running;
                         accessible-id: "delete-world";
                         y: (parent.height - self.height) / 2;
-                        clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); WorldsState.delete-open = true; }
+                        clicked => { WorldsState.delete-open = true; }
                     }
                 }
             }

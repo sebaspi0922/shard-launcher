@@ -14,7 +14,7 @@ import { GroupItem } from "../../components/group.slint";
 import { ListCell } from "../../components/list.slint";
 import { Txt, Icon, Spinner, InterMetrics } from "../../components/base.slint";
 import { FilledButton, TextButton } from "../../components/buttons.slint";
-import { EmptyState, ErrorNote, FormDialog, DialogActions, ConfirmDialog, DoubleClick } from "../../components/feedback.slint";
+import { EmptyState, ErrorNote, FormDialog, DialogActions, ConfirmDialog } from "../../components/feedback.slint";
 import { Panel } from "../../components/panels.slint";
 import { MetaLine, TipArea } from "../../components/common.slint";
 import { MenuPanel, MenuEntry } from "../../components/menu.slint";
@@ -271,7 +271,7 @@ component BackupRow inherits ListCell {
                 enabled: !BackupsState.locked;
                 tooltip: BackupsState.locked ? @tr("closeGameFirst") : "";
                 accessible-id: "restore";
-                clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); BackupsState.open-restore(root.item); }
+                clicked => { BackupsState.open-restore(root.item); }
             }
             Rectangle { width: 4px; }
             more := RowIconButton {
@@ -280,7 +280,6 @@ component BackupRow inherits ListCell {
                 tooltip: @tr("instanceMore");
                 accessible-id: "dots";
                 clicked => {
-                    DoubleClick.hold(self.absolute-position, self.width, self.height);
                     // MenuAnchor con alignmentOffset (-140, 4).
                     BackupsState.menu-item = root.item;
                     BackupsState.menu-x = self.absolute-position.x - 140px;
@@ -764,7 +763,7 @@ component RenameBackupDialog inherits FormDialog {
 export component BackupsLayer inherits Rectangle {
     if BackupsState.menu-open: ModalScope {
         dismissed => { BackupsState.menu-open = false; }
-        Veil { clicked => { DoubleClick.end(); BackupsState.menu-open = false; } }
+        Veil { clicked => { BackupsState.menu-open = false; } }
         MenuPanel {
             x: BackupsState.menu-x;
             y: min(BackupsState.menu-y, parent.height - self.height - 8px);
@@ -778,7 +777,7 @@ export component BackupsLayer inherits Rectangle {
                 icon: Icons.delete;
                 text: @tr("delete");
                 danger: true;
-                activated => { DoubleClick.hold(self.absolute-position, self.width, self.height); BackupsState.menu-open = false; BackupsState.delete-open = true; }
+                activated => { BackupsState.menu-open = false; BackupsState.delete-open = true; }
             }
         }
     }

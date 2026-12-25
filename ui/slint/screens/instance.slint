@@ -12,7 +12,7 @@ import { FocusRing } from "../components/focus.slint";
 import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
 import { PlayButton, OutlinedButton, TextButton, LaunchPhase } from "../components/buttons.slint";
 import { StopState } from "../components/stop.slint";
-import { EmptyState, LaunchFailureNote, LaunchFailure, ConfirmDialog, DoubleClick } from "../components/feedback.slint";
+import { EmptyState, LaunchFailureNote, LaunchFailure, ConfirmDialog } from "../components/feedback.slint";
 import { MetaLine, TipArea } from "../components/common.slint";
 import { MenuPanel, MenuEntry, MenuDivider } from "../components/menu.slint";
 import { ModalScope, Veil } from "../components/modal.slint";
@@ -486,7 +486,7 @@ export component InstanceLayer inherits Rectangle {
                 icon: Icons.delete;
                 text: @tr("instanceDelete");
                 danger: true;
-                activated => { DoubleClick.hold(self.absolute-position, self.width, self.height); InstanceState.menu-open = false; InstanceState.confirm-delete = true; }
+                activated => { InstanceState.menu-open = false; InstanceState.confirm-delete = true; }
             }
         }
         // Bedrock: without change version or Doctor (separate entries: the ↑/↓ order comes
@@ -505,7 +505,7 @@ export component InstanceLayer inherits Rectangle {
                 icon: Icons.delete;
                 text: @tr("instanceDelete");
                 danger: true;
-                activated => { DoubleClick.hold(self.absolute-position, self.width, self.height); InstanceState.menu-open = false; InstanceState.confirm-delete = true; }
+                activated => { InstanceState.menu-open = false; InstanceState.confirm-delete = true; }
             }
         }
     }

@@ -298,15 +298,6 @@ export component MainWindow inherits Window {
         // Gone from the screen, gone for a screen reader too.
         visible: self.opacity > 0;
     }
-    property <int> holds: DoubleClick.holds;
-    changed holds => { guard.restart(); }
-    guard := Timer { interval: 500ms; running: DoubleClick.held; triggered => { DoubleClick.end(); } }
-    if DoubleClick.held: TouchArea {
-        x: DoubleClick.x;
-        y: DoubleClick.y;
-        width: DoubleClick.width;
-        height: DoubleClick.height;
-    }
     if root.close-dialog-open: FormDialog {
         close-question: true;
         title: @tr("closeDialogTitle", "Shard");
@@ -346,6 +337,15 @@ export component MainWindow inherits Window {
                 }
             }
         }
+    }
+    property <int> clicks: DoubleClick.clicks;
+    changed clicks => { guard.restart(); }
+    guard := Timer { interval: 500ms; running: DoubleClick.recent; triggered => { DoubleClick.end(); } }
+    if DoubleClick.held: TouchArea {
+        x: DoubleClick.x;
+        y: DoubleClick.y;
+        width: DoubleClick.width;
+        height: DoubleClick.height;
     }
     // Menu of an open SelectButton (above dialogs and panels).
     SelectMenuLayer { }

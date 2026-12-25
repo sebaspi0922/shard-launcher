@@ -2446,6 +2446,72 @@ fn a_pasted_line_break_does_not_split_a_one_line_field() {
     assert_eq!(search, "a1 2zb");
 }
 
+/// Without a target, a click on «Instalar» or on a card of Explore opens the page of the project,
+/// where the instance is chosen. The second click of a double click neither installs there nor
+/// closes it.
+fn a_double_click_in_explore_leaves_the_page_open() {
+    let explore = || {
+        let a = app("es");
+        a.ui.window()
+            .set_size(slint::LogicalSize::new(1280.0, 720.0));
+        open_content(&a);
+        a
+    };
+    let versions = |a: &App| {
+        let list = fixtures::sample_versions("sodium", Some("1.21.4"), Some("fabric"));
+        a.content
+            .versions_loaded(a.content.versions_seq(), Ok(list));
+    };
+    let double = |a: &App, point: (f32, f32)| {
+        comun::click_at(&a.ui, point);
+        // The versions seen a moment ago come at once.
+        versions(a);
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(450);
+        comun::click_at(&a.ui, point);
+        settle();
+    };
+    let mut wrong = Vec::new();
+
+    let a = explore();
+    let plays: Vec<_> = by_id(&a.ui, "card-play").iter().map(comun::edges).collect();
+    let card = comun::edges(&by_id(&a.ui, "card")[0]);
+    a.content.open_sheet("sodium");
+    versions(&a);
+    settle();
+    let point = ["latest-play", "version-play"]
+        .iter()
+        .flat_map(|id| by_id(&a.ui, id))
+        .find_map(|b| {
+            let b = comun::edges(&b);
+            plays.iter().find_map(|p| comun::shared_point(*p, b))
+        })
+        .expect("an «Instalar» of the page over the one of a card");
+    a.ui.global::<ContentState>().invoke_sheet_close();
+    settle();
+    a.rec.take();
+    double(&a, point);
+    let asked = installs(&a.rec);
+    if !asked.is_empty() {
+        wrong.push(format!("the second click asked for this: {asked:?}"));
+    }
+
+    let a = explore();
+    double(&a, (card[0] + 30.0, card[3] - 20.0));
+    if !a.content.sheet_open() {
+        wrong.push("the second click closed the page".into());
+    }
+
+    let a = explore();
+    comun::click_at(&a.ui, (card[0] + 30.0, card[3] - 20.0));
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(150);
+    comun::click_at(&a.ui, (card[0] + 90.0, card[3] - 20.0));
+    settle();
+    if a.content.sheet_open() {
+        wrong.push("a quick click outside the page was lost".into());
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2500,4 +2566,5 @@ fn contenido_y_servidores() {
     the_wheel_does_not_move_what_is_behind_a_menu_a_dialog_or_a_page();
     a_click_on_the_edge_of_a_field_puts_the_cursor_in_it();
     a_pasted_line_break_does_not_split_a_one_line_field();
+    a_double_click_in_explore_leaves_the_page_open();
 }

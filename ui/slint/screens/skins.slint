@@ -9,7 +9,7 @@ import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton } from "../components/buttons.slint";
-import { EmptyState, ErrorNote, ConfirmDialog, DoubleClick } from "../components/feedback.slint";
+import { EmptyState, ErrorNote, ConfirmDialog } from "../components/feedback.slint";
 import { TextField } from "../components/inputs.slint";
 import { SectionTitle } from "../components/panels.slint";
 import { Tag, TipArea } from "../components/common.slint";
@@ -370,7 +370,7 @@ component ChangeSkin inherits VerticalLayout {
             icon: Icons.restart-alt;
             enabled: !SkinsState.busy;
             accessible-id: "reset";
-            clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); SkinsState.reset-confirm = true; }
+            clicked => { SkinsState.reset-confirm = true; }
         }
         Rectangle { horizontal-stretch: 1; }
         FilledButton {
