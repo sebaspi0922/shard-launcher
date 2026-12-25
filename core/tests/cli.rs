@@ -1712,3 +1712,14 @@ fn without_an_account_the_error_says_how_to_add_one() {
         );
     }
 }
+
+/// `purge` and `restore` give the same error for an id that is not in the trash.
+#[test]
+fn purge_of_an_id_that_is_not_in_the_trash_says_it_does_not_exist() {
+    let dir = tempfile::tempdir().unwrap();
+    for cmd in ["restore", "purge"] {
+        let r = shard(dir.path(), &["instance", cmd, "gone__1"]);
+        assert_eq!(r.json["error"], "instance_not_found", "{cmd}: {}", r.json);
+        assert_eq!(r.code, 3, "{cmd}");
+    }
+}
