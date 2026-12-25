@@ -613,6 +613,42 @@ fn vacio_error_e_ingles() {
     assert_eq!(toast(&a), "1 file updated");
 }
 
+/// What is being updated is not turned off or removed at the same time; the other rows are.
+fn a_file_being_updated_is_left_alone() {
+    let a = loaded("es");
+    let on = |id: &str| -> Vec<bool> {
+        by_id(&a.ui, id)
+            .iter()
+            .map(|b| b.accessible_enabled().unwrap())
+            .collect()
+    };
+    let in_view = on("content-remove").len();
+    let without = |names: &[&str]| -> Vec<bool> {
+        let rows = st(&a).get_rows();
+        // Only the ones in view are in the accessibility tree.
+        rows.iter()
+            .take(in_view)
+            .map(|r| !names.contains(&&*r.name))
+            .collect()
+    };
+    click(&by_label(&a.ui, "Actualizar a 0.6.14+mc1.21.4")[0]);
+    assert_eq!(on("content-switch"), without(&["Sodium"]));
+    assert_eq!(on("content-remove"), without(&["Sodium"]));
+    a.content.updated(
+        ID,
+        "mod/sodium-fabric-0.6.13+mc1.21.4.jar",
+        "Sodium",
+        Ok(None),
+    );
+    settle();
+    assert_eq!(on("content-switch"), vec![true; in_view]);
+    click(&by_id(&a.ui, "update-all-play")[0]);
+    assert_eq!(
+        on("content-switch"),
+        without(&["Sodium", "Fresh Animations"])
+    );
+}
+
 #[test]
 fn pestana_contenido() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -633,4 +669,5 @@ fn pestana_contenido() {
     actualizar_uno_y_todos();
     identificar_desconocidos();
     vacio_error_e_ingles();
+    a_file_being_updated_is_left_alone();
 }

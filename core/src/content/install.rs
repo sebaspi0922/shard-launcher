@@ -1175,6 +1175,8 @@ impl Content {
         );
         report.backup = Some(made.clone());
         for u in &report.updates {
+            // The one before can take minutes to download: the game may have opened.
+            self.core.ensure_instance_stopped(&inst.id).await?;
             report.applied.push(self.apply_update(&inst.id, u).await?);
         }
         Ok(report)
@@ -1213,7 +1215,19 @@ impl Content {
             };
             download_one(self.core.http(), &task).await
         };
-        if let Err(e) = downloaded {
+        // The download can take minutes: if the person removed the file or turned it on or off
+        // meanwhile, that is not undone.
+        let ready = match downloaded {
+            Err(e) => Err(e),
+            Ok(_) if tokio::fs::symlink_metadata(&old_disk).await.is_err() => {
+                Err(Error::InvalidInput(format!(
+                    "cannot update {}: it was removed or turned on or off during the download",
+                    update.file
+                )))
+            }
+            Ok(_) => Ok(()),
+        };
+        if let Err(e) = ready {
             let _ = tokio::fs::remove_file(&tmp).await;
             self.core.forget_recreated(&inst.id).await;
             return Err(e);
