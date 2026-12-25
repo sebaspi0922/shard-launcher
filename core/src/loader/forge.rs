@@ -32,6 +32,8 @@ const LIST_TTL: Duration = Duration::from_secs(30 * 60);
 /// Only for an installer that hangs: it downloads its libraries on its own, and with a slow connection
 /// they take long.
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+/// What an installer that a killed Shard left running has to end. Nobody stops one that hangs.
+const LEFT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 const FORGE_MAVEN: &str = "https://maven.minecraftforge.net";
 const FORGE_PROMOTIONS: &str =
@@ -585,7 +587,14 @@ async fn install_from_jar(
 ) -> Result<String> {
     // Between processes too, the second waits: the installer writes the version JSON and the client
     // again, and whoever reads them meanwhile finds them half-written.
-    let turn = take_turn(core.paths().root(), "loader", None).await;
+    let root = core.paths().root();
+    let _shard = take_turn(root, "loader-shard", None).await;
+    // The installer keeps this one too. With the turn above, only one whose Shard was killed can
+    // have it.
+    let turn = take_turn(root, "loader", Some(LEFT_TIMEOUT)).await;
+    if turn.is_err() {
+        tracing::warn!("the installer of a killed Shard does not end; going on without it");
+    }
     let turn = turn.ok().flatten();
     let jar = installer.to_path_buf();
     let info = blocking(move || inspect_installer(&jar)).await?;
@@ -2277,6 +2286,35 @@ mod tests {
 
         let again = install_from_jar(&core, &src, "21.1.77", &installer, &java).await;
         assert_eq!(again.as_deref().ok(), Some(id), "{again:?}");
+    }
+
+    /// The installer of a killed Shard is stuck and never ends. The next installs wait for a while
+    /// and go on without it. For a Shard that is still open they wait as long as it takes: it stops
+    /// its installer itself. The clock is simulated.
+    #[tokio::test(start_paused = true)]
+    async fn an_installer_left_stuck_does_not_block_the_next_installs() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let jar = dir.path().join("installer.jar");
+        let zip = zip_bytes(&[
+            ("install_profile.json", LEGACY_PROFILE.as_bytes()),
+            ("forge-1.7.10-10.13.4.1614-1.7.10-universal.jar", b"jar"),
+        ]);
+        std::fs::write(&jar, zip).unwrap();
+        let src = Source::new(Flavor::Forge, "1.7.10").unwrap();
+        let full = "1.7.10-10.13.4.1614-1.7.10";
+        let _stuck = take_turn(core.paths().root(), "loader", None)
+            .await
+            .unwrap();
+        let install = async || {
+            let install = install_from_jar(&core, &src, full, &jar, Path::new("/no/java"));
+            tokio::time::timeout(Duration::from_secs(10 * 60), install).await
+        };
+        let open = take_turn(core.paths().root(), "loader-shard", None).await;
+        assert!(install().await.is_err(), "it did not wait for the other");
+        drop(open);
+        let installed = install().await.expect("it waits for ever");
+        assert_eq!(installed.unwrap(), OLD_ID);
     }
 
     /// On a slow connection the installer takes 11 minutes, with a new library every 30 s: it is
