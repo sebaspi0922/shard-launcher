@@ -2271,6 +2271,46 @@ fn a_new_try_that_ends_well_does_not_lose_a_waiting_notice() {
     assert!(shown >= 4, "on screen {shown} half seconds");
 }
 
+/// Two installs fail at once and the second is tried again: while it downloads, the notice of its
+/// first try does not come up.
+fn a_new_try_drops_the_waiting_notice_of_the_one_before() {
+    for from_page in [false, true] {
+        let a = anadir_a_survival();
+        let id = "survival-amigos";
+        a.content
+            .install_done(&pedido(id, "lithium", "Lithium"), Err(fail()));
+        a.content
+            .install_done(&pedido(id, "sodium", "Sodium"), Err(fail()));
+        settle();
+        if from_page {
+            a.content.open_sheet("sodium");
+            sodium_versions(&a);
+            assert_eq!(press_the_sheet(&a).len(), 1);
+        } else {
+            click(&by_id(&a.ui, "card-play")[0]);
+            assert_eq!(installs(&a.rec).len(), 1);
+        }
+        let shown = half_seconds_shown(&a, "Sodium");
+        assert_eq!(shown, 0, "said during the new try (page: {from_page})");
+    }
+}
+
+/// The last good install is said even if another one fails while its notice waits.
+fn a_failure_does_not_lose_a_good_notice_that_waits() {
+    let a = anadir_a_survival();
+    let id = "survival-amigos";
+    a.content
+        .install_done(&pedido(id, "lithium", "Lithium"), Err(fail()));
+    a.content
+        .install_done(&pedido(id, "sodium", "Sodium"), Ok(Outcome::default()));
+    settle();
+    a.content
+        .install_done(&pedido(id, "iris", "Iris"), Err(fail()));
+    let shown = half_seconds_shown(&a, "Sodium");
+    assert!(shown >= 4, "on screen {shown} half seconds");
+    assert!(half_seconds_shown(&a, "Iris") >= 4);
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2324,4 +2364,6 @@ fn contenido_y_servidores() {
     two_notices_that_wait_are_both_read();
     an_install_with_something_missing_can_be_read();
     a_new_try_that_ends_well_does_not_lose_a_waiting_notice();
+    a_failure_does_not_lose_a_good_notice_that_waits();
+    a_new_try_drops_the_waiting_notice_of_the_one_before();
 }
