@@ -2645,6 +2645,73 @@ fn quick_clicks_open_close_and_open_a_menu() {
     }
 }
 
+/// «Close Shard?» closes an open dropdown, which would be on top of it, and has the keyboard until it
+/// is cancelled. Then the dialog under it has it, with what was typed.
+fn the_close_question_closes_an_open_dropdown() {
+    let a = app(Route::Servers);
+    a.servers.open_dialog(None);
+    settle();
+    comun::type_text(&a.ui, "Casa");
+    click(&by_id(&a.ui, "select")[0]);
+    let menu = || a.ui.global::<SelectMenu>().get_open();
+    assert!(menu());
+    a.ui.set_close_dialog_open(true);
+    settle();
+    assert!(!menu(), "the dropdown is on top of the question");
+    teclado::esc(&a.ui);
+    assert!(!a.ui.get_close_dialog_open() && a.servers.dialog_open());
+    assert_eq!(a.ui.global::<ServersState>().get_dialog_address(), "Casa");
+    teclado::esc(&a.ui);
+    assert!(!a.servers.dialog_open(), "Esc no longer closes the dialog");
+}
+
+/// The plan of the Doctor gets the keyboard back from «Close Shard?», and does not take it when it
+/// arrives under the question.
+fn the_close_question_over_the_plan_of_the_doctor() {
+    use shard_ui::doctor::{Plan, PlanAction};
+    for arrives_under in [false, true] {
+        let a = app(Route::Instances);
+        a.doctor.open("survival-amigos");
+        a.doctor.report(1, Ok(fixtures::sample_report()));
+        settle();
+        click(&by_id(&a.ui, "auto-fix")[0]);
+        let ask = || {
+            a.ui.set_close_dialog_open(true);
+            settle();
+        };
+        if arrives_under {
+            ask();
+        }
+        let action = PlanAction {
+            title: "Falta fabric-api".into(),
+            description: "Instalar".into(),
+            error: None,
+            result: None,
+        };
+        let plan = Plan {
+            actions: vec![action],
+            ..Default::default()
+        };
+        a.doctor.planned(2, Ok(plan));
+        settle();
+        let st = a.ui.global::<DoctorState>();
+        assert_eq!(st.get_auto_stage(), 2);
+        if !arrives_under {
+            ask();
+        }
+        teclado::esc(&a.ui);
+        assert!(
+            !a.ui.get_close_dialog_open() && st.get_open(),
+            "Esc is of the question (the plan arrives under it: {arrives_under})"
+        );
+        teclado::esc(&a.ui);
+        assert!(
+            !st.get_open(),
+            "Esc no longer closes the plan (it arrives under the question: {arrives_under})"
+        );
+    }
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2705,4 +2772,6 @@ fn recorridos_con_tab() {
     propiedades::todas();
     a_double_click_does_not_close_what_it_opens();
     quick_clicks_open_close_and_open_a_menu();
+    the_close_question_closes_an_open_dropdown();
+    the_close_question_over_the_plan_of_the_doctor();
 }

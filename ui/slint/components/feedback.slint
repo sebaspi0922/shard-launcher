@@ -5,7 +5,7 @@ import { Txt, Para, Wrapped, Icon } from "base.slint";
 import { FilledButton, OutlinedButton, TextButton } from "buttons.slint";
 import { TipArea } from "common.slint";
 import { FocusRing, DoubleClick } from "focus.slint";
-import { ModalScope, Veil } from "modal.slint";
+import { CloseQuestion, ModalScope, Veil } from "modal.slint";
 export { DoubleClick }
 
 // Nothing to show: a quiet icon, a title, one line and, if there is one, the way out.
@@ -136,8 +136,9 @@ export component FormDialog inherits Rectangle {
     callback enter;
     // Al abrir, ya con el foco dentro: aquí se enfoca el primer campo.
     callback opened;
-    // For when the button with the focus goes away: without it Esc and Tab are lost.
-    public function take-focus() { scope.focus(); }
+    // For when the button with the focus goes away: without it Esc and Tab are lost. Under
+    // «Close Shard?» it waits: ModalScope takes it when that question closes.
+    public function take-focus() { if !CloseQuestion.open { scope.focus(); } }
     background: Palette.scrim;
     accessible-role: none;
     Veil { clicked => { if root.dismissible { root.dismissed(); } } }
