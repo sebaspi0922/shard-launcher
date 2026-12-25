@@ -1509,7 +1509,8 @@ mod tests {
             let nowhere = "http://127.0.0.1:1";
 
             // Minecraft 1.13 and newer (LWJGL 3) do open with it: nothing is downloaded.
-            let sources = [Source::adoptium(&server.uri())];
+            let uri = server.uri();
+            let sources = [Source::adoptium(&uri)];
             let newer = f
                 .core
                 .java_for_game_with(
