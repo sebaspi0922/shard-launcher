@@ -152,7 +152,9 @@ pub enum Error {
 
     /// Turning on an own server without the EULA accepted by the person in Shard. Neither the
     /// CLI without a terminal nor the MCP can accept it: the person is asked.
-    #[error("The user must accept the Minecraft EULA in Shard before server {0} can start")]
+    #[error(
+        "The user must accept the Minecraft EULA in Shard before server {0} can start: they run `shard host eula {0}` in a terminal"
+    )]
     ConsentRequired(String),
 
     #[error("server {0} is already running")]

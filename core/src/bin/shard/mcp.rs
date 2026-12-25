@@ -2031,7 +2031,7 @@ impl ServerHandler for Shard {
              the code they sent, `lan join` through run_command. For \
              the rest of the CLI (instance settings, worlds, datapacks, backups, servers, \
              the user's own servers for friends (experimental), imports, Java, trash) use find_command, then \
-             run_command; the person accepts a server's Minecraft EULA in Shard, never you. Calls that delete, \
+             run_command; the person accepts a server's Minecraft EULA with `shard host eula` in a terminal, never you. Calls that delete, \
              replace or install something (remove_content, restore_backup, stop_instance, \
              import_content, install_content, update_content, apply_fix and the catalog \
              commands with confirm_required) need `confirm: true`, given only after the user \

@@ -230,8 +230,8 @@ change between versions.
 1. `shard --json host create <instance> --dry-run`, then without `--dry-run`
    (`--world <folder>` to copy one of the instance's worlds).
 2. The person accepts the Minecraft EULA: `shard host eula <server>` in their
-   terminal, or in Shard. You cannot do it for them; `start` fails with
-   `consent_required` until they do.
+   terminal. You cannot do it for them; `start` fails with `consent_required`
+   until they do.
 3. `shard --json host start <server>` (ask the user first), then `host status
    <server>` until `ready`.
 4. `shard --json host invite <server> <player>` adds a friend to the allowlist.

@@ -1572,6 +1572,23 @@ fn host_makes_a_server_that_waits_for_the_eula() {
     assert_eq!(shard(data, &["host", "list"]).json, json!([]));
 }
 
+/// The error of a server without the EULA names the way to accept it: the app has no screen for
+/// it.
+#[test]
+fn the_eula_error_says_how_to_accept_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let made = shard(data, &["instance", "create", "Humo", "--mc", "1.21.1"]);
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    let r = shard(data, &["host", "create", "humo", "--name", "Con amigos"]);
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    let r = shard(data, &["host", "start", "con-amigos"]);
+    assert_eq!(r.json["error"], "consent_required", "{}", r.json);
+    let message = r.json["message"].as_str().unwrap();
+    assert!(message.contains("shard host eula con-amigos"), "{message}");
+}
+
 /// Only the open app makes the automatic backups: turning them on says so, like the app does
 /// under its switch.
 #[test]

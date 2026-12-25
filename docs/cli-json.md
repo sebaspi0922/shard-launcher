@@ -1211,7 +1211,7 @@ Left out on purpose, with the reason:
 | `backup run-scheduler` | one pass of the scheduler, for a system timer; for a backup now, `create_backup` |
 | `update --install` | installing a new version replaces the running program; checking is allowed |
 | `doctor --bisect` (and `--timeout`) | it launches the game over and over for minutes: run it in a terminal |
-| `host eula` | the person has to read and accept the Minecraft EULA, in Shard or in a terminal |
+| `host eula` | the person has to read and accept the Minecraft EULA in a terminal |
 | `lan link --wait` | it can block for as long as it is asked: `lan_link` has `wait_seconds`, up to 120 |
 | `horizon import` | the local build has no verified signature and becomes the program Horizon launches; `horizon install` downloads a signed one |
 | `instance set java-path` | it points the instance to a program that is later run: the user changes it in a terminal |
