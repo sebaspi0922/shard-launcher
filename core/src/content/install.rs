@@ -20,12 +20,11 @@ use super::{
 };
 use crate::backup::{BackupEntry, BackupRequest};
 use crate::doctor::metadata::{
-    JarMeta, ModMeta, Target, does_not_serve, only_loaded, own_provides, read_jar,
+    JarMeta, ModMeta, Target, check, does_not_serve, only_loaded, own_provides,
 };
 use crate::doctor::{ModFile, list_mods, read_jars, read_jars_for};
 use crate::download::{DownloadTask, Verify, download_all, download_one, part_path, sha1_file};
 use crate::events::{Event, ProgressUnit, TaskGuard};
-use crate::fsutil::blocking;
 use crate::install::next_task_id;
 use crate::instance::Instance;
 use crate::paths::single_segment;
@@ -338,7 +337,7 @@ async fn quitar_puestas_a_mano(
 
 /// Says which of the dependencies that were already there are no good: for another loader or another
 /// Minecraft, or not the version that a mod of the plan or of `updating` asks for. They stay as
-/// they are.
+/// they are, and so does the loader, if one of those mods asks for a newer build of it.
 async fn warn_unfit(
     inst: &Instance,
     index: &super::ContentIndex,
@@ -350,10 +349,33 @@ async fn warn_unfit(
     kept.retain(|(_, file)| {
         file != updating.file && !updating.files.contains(&format!("mod/{file}"))
     });
+    let dir = game_dir.join("mods");
+    let target = target(inst);
+    let new = (plan.planned.iter())
+        .filter(|p| p.kind == ContentKind::Mod)
+        .filter(|p| !matches!(p.state, DestState::Identical { disabled: true }))
+        .map(|p| ModFile {
+            file_name: p.entry_file.clone(),
+            enabled: true,
+        })
+        .collect();
+    let Ok(mut asking) = read_jars_for(inst, &dir, new).await else {
+        return;
+    };
+    asking.push(JarMeta::Mods {
+        mods: updating.mods.clone(),
+        packages: Vec::new(),
+    });
+    // It is a single loader: one mod that asks for it is enough.
+    let old_loader = check(&asking, &target, &[])
+        .into_iter()
+        .find(|d| d.kind == "loader_too_old");
+    if let Some(d) = old_loader {
+        plan.missing(d.explanation);
+    }
     if kept.is_empty() {
         return;
     }
-    let dir = game_dir.join("mods");
     let Ok(mut listed) = list_mods(&dir).await else {
         return;
     };
@@ -361,15 +383,7 @@ async fn warn_unfit(
     let Ok(jars) = read_jars_for(inst, &dir, listed).await else {
         return;
     };
-    let target = target(inst);
-    let is_new = |m: &ModMeta| {
-        let mut planned = plan.planned.iter();
-        planned.any(|p| p.kind == ContentKind::Mod && p.entry_file == m.file)
-    };
-    let mut asking = mods_de(jars.clone()).concat();
-    asking.retain(is_new);
-    asking.extend_from_slice(&updating.mods);
-    let asking = only_loaded(asking, &target);
+    let asking = only_loaded(mods_de(asking).concat(), &target);
     for (title, file) in kept {
         if does_not_serve(&jars, &target, &file, &asking) {
             // Only the files of Modrinth are checked for updates.
@@ -1611,15 +1625,21 @@ impl Content {
                 depth: 1,
             })
             .collect();
-        if deps.is_empty() {
+        // A mod without them may still ask for a newer loader.
+        if deps.is_empty() && update.kind != ContentKind::Mod {
             return Ok(None);
         }
         let world = update.file.split_once('/').map(|(world, _)| world);
         let source = update.latest.source;
-        let (new, file) = (new.to_path_buf(), update.file.clone());
-        let asking = blocking(move || Ok(read_jar(&new, &file, true))).await?;
+        // It is read where it is, for the changes that a pack makes to what its mods ask for.
+        let dir = new.parent().unwrap_or(new);
+        let file_name = new.file_name().unwrap_or_default().to_string_lossy();
+        let new = ModFile {
+            file_name: file_name.into_owned(),
+            enabled: true,
+        };
         let updating = Updating {
-            mods: mods_de(vec![asking]).concat(),
+            mods: mods_de(read_jars_for(inst, dir, vec![new]).await?).concat(),
             file: &update.file,
             files,
         };

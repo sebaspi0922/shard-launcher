@@ -30,6 +30,8 @@ description: Add, update, turn off or remove mods, resource packs, shaders and B
 that is `beta` or `alpha`. `update_content` applies all of them: `dry_run: true` first, then
 `confirm: true`. It backs up the instance before changing anything; `restore_backup` undoes it.
 The libraries that a new version needs and were missing come with it (`dependencies`).
+If `warnings` says that the loader is too old for a mod, tell the user: it does not move on its
+own (`instance update-loader`, through `run_command`).
 
 ## Turning something off or removing it
 

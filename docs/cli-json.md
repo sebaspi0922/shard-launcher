@@ -307,7 +307,9 @@ only works with one project. A required dependency that could not be installed
 disabled, does not stop the rest: `warnings` says so. A disabled one stays that
 way: `content enable` turns it on. Neither does one that is there but is for
 another Minecraft or loader, or is not the version that the new mod asks for: it
-stays too, and `warnings` says it. `--dry-run` does not look at this last one.
+stays too, and `warnings` says it. The same goes for the loader, if a mod asks for
+a newer build than the one the instance has: it does not move on its own
+(`instance update-loader` moves it). `--dry-run` does not look at these last two.
 
 A datapack needs `--world`. A Modrinth project can be both a mod and a datapack:
 with `--world` its datapack is installed (skipped if the mod is there), and
@@ -345,7 +347,8 @@ stops before the next one with `instance_running` (7). With `--dry-run` it only 
 The required dependencies that a new version needs and are missing are
 installed before it, unless the file is disabled; `dependencies` lists them
 (with the shape of `installed` above) and `warnings` says which could not be
-installed, are disabled or do not fit. `--dry-run` does not look for them.
+installed, are disabled or do not fit, and if a new version asks for a newer
+loader than the instance has. `--dry-run` does not look for any of this.
 A file is not in the list if its new version is already next to it and only one
 of the two is enabled: the other one is a copy kept to go back. Neither is a
 disabled file if the update of an enabled one is the same file.

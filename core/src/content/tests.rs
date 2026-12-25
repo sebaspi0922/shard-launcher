@@ -4633,6 +4633,7 @@ mod no_bajar_canal;
 mod non_utf8_names;
 mod old_copy_kept;
 mod old_jar_held_open;
+mod old_loader;
 mod origen;
 mod props;
 mod props_backups;
