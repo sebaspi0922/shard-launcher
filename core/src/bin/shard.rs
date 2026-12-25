@@ -1353,6 +1353,12 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
     .await?;
     // The MCP uses stdout and has nowhere to print task warnings.
     if let Command::Mcp = cli.command {
+        // An answer to a client that is gone fails instead of killing the calls still running.
+        #[cfg(unix)]
+        // SAFETY: it only ignores the signal; `Command` restores it in the programs it starts.
+        unsafe {
+            libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+        }
         return mcp::serve(core).await;
     }
     out.vigilar_avisos(&core);

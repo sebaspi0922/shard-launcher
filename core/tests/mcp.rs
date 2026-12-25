@@ -1667,6 +1667,59 @@ proptest! {
     }
 }
 
+/// If the client dies (its two ends of the pipes go away, not only stdin), the answer that
+/// nobody reads does not cut the other call: the server finishes both and exits normally.
+#[test]
+fn an_answer_to_a_dead_client_does_not_cut_the_other_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let backups = |id: &str| dir.path().join("backups").join(id);
+    let calls = [("large", 25_000_000), ("small", 4_000_000)];
+    for (id, bytes) in calls {
+        assert!(instancia_a_mano(dir.path(), id));
+        let mods = dir.path().join("instances").join(id).join("game/mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        let data: Vec<u8> = std::iter::repeat_with(|| fastrand::u8(..))
+            .take(bytes)
+            .collect();
+        std::fs::write(mods.join("m.jar"), data).unwrap();
+    }
+    let mut c = Client::start(dir.path());
+    c.call(
+        1,
+        "initialize",
+        json!({"protocolVersion": "2025-06-18", "capabilities": {},
+               "clientInfo": {"name": "test", "version": "0"}}),
+    );
+    c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    for (n, (id, _)) in calls.into_iter().enumerate() {
+        c.send(json!({
+            "jsonrpc": "2.0", "id": 900 + n, "method": "tools/call",
+            "params": {"name": "create_backup", "arguments": {"instance": id}},
+        }));
+    }
+    // Both are already working: each one has its half-made zip.
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while calls.iter().any(|(id, _)| !backups(id).is_dir()) {
+        assert!(std::time::Instant::now() < limit, "they did not start");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let Client {
+        mut child,
+        stdin,
+        stdout,
+    } = c;
+    drop((stdin, stdout));
+
+    let status = child.wait().unwrap();
+    for (id, _) in calls {
+        assert!(
+            backups(id).join("backups.json").is_file(),
+            "the backup of {id} was cut halfway ({status})"
+        );
+    }
+    assert!(status.success(), "{status}");
+}
+
 /// `instance.json` made by hand in `instances/<folder>`; `false` if the folder already
 /// exists (on a case-insensitive disk, another variant of the name).
 fn instancia_a_mano(data: &std::path::Path, carpeta: &str) -> bool {
