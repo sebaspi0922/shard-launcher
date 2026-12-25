@@ -10,18 +10,18 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use super::{HostState, HostStatus, HostedServer, ServerKind, ServerLaunch, WORK_DIR};
 use crate::doctor::metadata::{FabricSide, JarMeta, fabric_side, read_jar};
-use crate::download::{DownloadTask, Verify, download_all, maven_sha1};
+use crate::download::{DownloadTask, Verify, download_all, is_valid, maven_sha1};
 use crate::fsutil::blocking;
 use crate::instance::LoaderKind;
 use crate::launcher::Core;
 use crate::meta::library::Library;
 use crate::meta::rules::{Features, Platform};
-use crate::net::check_status;
 use crate::{Error, Result};
 
 #[cfg(test)]
@@ -290,8 +290,12 @@ impl Core {
                     .collect();
                 let mut lib_tasks = self.library_downloads(&libs)?;
                 // The profile gives the sha1 of most libraries; the loader's and
-                // intermediary's come from the Maven (`.sha1`). Nothing goes unchecked.
+                // intermediary's come from the Maven (`.sha1`). Nothing is downloaded unchecked;
+                // what is already there needs no Maven, as in the client.
                 for task in lib_tasks.iter_mut().filter(|t| t.sha1.is_none()) {
+                    if is_valid(task, Verify::Size).await {
+                        continue;
+                    }
                     task.sha1 =
                         Some(maven_sha1(self.http(), &task.url).await?.ok_or_else(|| {
                             Error::InvalidInput(format!(
@@ -351,21 +355,17 @@ impl Core {
             urlencode(&server.mc),
             urlencode(&loader)
         );
-        if self.http().is_offline() {
-            return Err(Error::Offline { url });
-        }
-        let resp = self.http().send(|c| c.get(&url)).await?;
-        if matches!(
-            resp.status(),
-            reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::BAD_REQUEST
-        ) {
-            return Err(Error::VersionNotFound(format!(
+        // Asked for once, like the client's: with it on disk, the server starts without Fabric's
+        // site.
+        match self.http().get_json_cached(&url, Duration::MAX).await {
+            Err(Error::HttpStatus {
+                status: 400 | 404, ..
+            }) => Err(Error::VersionNotFound(format!(
                 "Fabric {loader} server for {}",
                 server.mc
-            )));
+            ))),
+            profile => profile,
         }
-        let bytes = crate::net::leer_cuerpo(check_status(resp)?).await?;
-        serde_json::from_slice(&bytes).map_err(|e| Error::json("Fabric server profile", e))
     }
 
     /// Saves the next free port when the server's own is taken (by another program, or

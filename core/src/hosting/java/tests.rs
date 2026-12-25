@@ -641,3 +641,35 @@ async fn every_e4mc_is_left_out() {
         })
     );
 }
+
+/// With everything already downloaded and checked, a server starts without its sites: Fabric's
+/// like Vanilla's.
+#[tokio::test]
+async fn a_server_that_is_all_on_disk_does_not_need_the_network() {
+    for kind in [ServerKind::Vanilla, ServerKind::Fabric] {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_un_intento(dir.path(), false).await;
+        let mock = MockServer::start().await;
+        mojang(&core, &mock, &sha1_hex(b"servidor")).await;
+        fabric(&mock, Some(&sha1_hex(b"cargador"))).await;
+        let server = hosted(&core, kind, None).await;
+        let meta = format!("{}/v2", mock.uri());
+        let first = core.java_server_files(&server, &meta).await.unwrap();
+        core.http().esperar_escrituras().await;
+
+        // The sites are down.
+        mock.reset().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&mock)
+            .await;
+        let down = core.java_server_files(&server, &meta).await;
+        assert!(down.is_ok(), "{kind:?}, sites down: {down:?}");
+        assert_eq!(down.unwrap(), first);
+
+        let offline = core_un_intento(dir.path(), true).await;
+        let files = offline.java_server_files(&server, &meta).await;
+        assert!(files.is_ok(), "{kind:?}, --offline: {files:?}");
+        assert_eq!(files.unwrap(), first);
+    }
+}

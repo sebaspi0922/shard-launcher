@@ -564,6 +564,7 @@ between versions without notice.
   and Java, writes Shard's keys in `server.properties` (`online-mode=true`, the
   allowlist on, `server-ip=127.0.0.1`, the port) and returns the state as soon as the
   process is open; `host status` says `ready`. A taken port moves to the next free one.
+  Once downloaded, it starts without the network.
 - `host stop <server>` sends `stop` and closes it by force after 60 s (`forced`).
 - `host invite <server> <player>` adds the player to the allowlist of the running server
   (`server_not_running` when off); `added` is `false` if they were already there.
