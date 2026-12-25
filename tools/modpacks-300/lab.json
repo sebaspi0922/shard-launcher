@@ -2,19 +2,15 @@
  "parallel": 7,
  "runs": [
   {
-   "tag": "mini2",
-   "ref": "cf8fae94789509ffe87dcd1a7dc2ab2c51613e4f",
+   "tag": "last",
+   "ref": "0fed961cefe433b3c2db341f4d29ac197ecd8e7f",
    "os": [
     "linux"
    ],
    "per_job": 1,
    "packs": [
-    "dunqol",
-    "my-biome-is-so-beautiful",
-    "wynncraft",
-    "spacecraft",
-    "gensokyo-reimagined-qol",
-    "rl-craft",
+    "hope-and-despair",
+    "dominated-by-fear",
     "elysium-days"
    ]
   }
