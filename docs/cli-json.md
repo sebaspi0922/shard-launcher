@@ -881,7 +881,10 @@ Instances of the [Horizon](https://github.com/horizon-rust/horizon) client
 (Rust, Minecraft 26.3) through its Launch API. Details in
 [horizon.md](horizon.md). `version_not_found` (3) if the build is not installed
 or no release fits. A build with an empty `horizon-client` or `horizon-prepare` (a
-power cut) counts as not installed.
+power cut) counts as not installed. One whose programs do not run on this
+computer (the data folder came from another system, or lost the execute
+permission on the way) is still listed, but `install`, `import` and `create`
+put it in place again.
 
 ### `horizon install [latest|<tag>] [--dry-run]`
 

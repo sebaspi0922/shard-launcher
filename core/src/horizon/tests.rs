@@ -1118,6 +1118,51 @@ async fn a_build_left_empty_by_a_power_cut_is_installed_again() {
     }
 }
 
+/// The data folder came from another computer: through a disk that keeps no execute permission, or
+/// from another system. Its build does not run here: installing or importing it again replaces it.
+#[tokio::test]
+async fn a_build_that_does_not_run_on_this_computer_is_installed_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let server = release_server(ARCHIVE, &fake_archive(ARCHIVE), None).await;
+    let (_, public) = test_key();
+    let core = core(dir.path(), false).await;
+    point_to(&core, &server).await;
+    let install = async |wanted| {
+        core.install_horizon_build_with(wanted, false, Some(ARCHIVE), &[&public])
+            .await
+            .unwrap()
+    };
+    let build = install("latest").await.build.unwrap();
+    let tag = build.tag.as_str();
+    let local = tempfile::tempdir().unwrap();
+    fake_build(local.path());
+    let import = || core.import_horizon_build(local.path(), Some(tag.into()), false);
+
+    for case in ["no execute permission", "another system"] {
+        let break_it = |program: &str| {
+            let path = build.dir.join(program);
+            if case == "another system" {
+                // Neither Linux nor macOS runs a program that starts like this one.
+                std::fs::write(path, [0x7f, 0, 0, 0].repeat(1024)).unwrap();
+            } else {
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+            }
+        };
+        for (program, wanted) in [("horizon-client", "latest"), ("horizon-prepare", tag)] {
+            break_it(program);
+            let again = install(wanted).await;
+            assert!(!again.already_installed, "{case}, {program}");
+            core.probe_horizon(&build.dir).await.unwrap();
+            assert!(install(wanted).await.already_installed, "{case}, {program}");
+        }
+        break_it("horizon-client");
+        import().await.unwrap();
+        core.probe_horizon(&build.dir).await.unwrap();
+        assert_eq!(import().await.unwrap_err().kind(), "invalid_input");
+    }
+}
+
 /// An instance played on a build for Minecraft 26.3, with a world, when the latest nightly is
 /// already for 26.4.1 (installed with `horizon install`, so `latest` only asks for the list).
 async fn played_before_a_new_minecraft(core: &Core, dir: &Path) -> (Instance, MockServer) {

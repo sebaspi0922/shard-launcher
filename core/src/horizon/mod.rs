@@ -179,6 +179,23 @@ impl Core {
         Ok(build)
     }
 
+    /// The build `tag`, if it is installed and its programs run on this computer. The data folder
+    /// can come from another system, or through a disk that keeps no execute permission.
+    async fn horizon_build_that_runs(&self, tag: &str) -> Option<InstalledBuild> {
+        let build = self.horizon_build(tag).await.ok()?;
+        for program in ["horizon-client", "horizon-prepare"] {
+            let out = launch_api_output(&build.dir.join(exe(program)))
+                .await
+                .ok()?;
+            // On macOS, a program of another system starts (`sh` tries to read it) and fails. One
+            // that takes too long does run: a busy computer is no reason to replace it.
+            if out.is_some_and(|o| !o.status.success()) {
+                return None;
+            }
+        }
+        Some(build)
+    }
+
     /// Asks the build which Launch API it speaks, which Minecraft and which Java it needs.
     pub async fn probe_horizon(&self, dir: &Path) -> Result<BuildInfo> {
         let client = run_launch_api(&dir.join(exe("horizon-client"))).await?;
@@ -206,7 +223,7 @@ impl Core {
         keys: &[&str],
     ) -> Result<BuildInstall> {
         if wanted != "latest"
-            && let Ok(build) = self.horizon_build(wanted).await
+            && let Some(build) = self.horizon_build_that_runs(wanted).await
         {
             return Ok(BuildInstall {
                 tag: build.tag.clone(),
@@ -244,7 +261,7 @@ impl Core {
         } else {
             self.horizon_build_turn(&tag).await
         };
-        if let Ok(build) = self.horizon_build(&tag).await {
+        if let Some(build) = self.horizon_build_that_runs(&tag).await {
             return Ok(BuildInstall {
                 tag,
                 dry_run,
@@ -370,7 +387,7 @@ impl Core {
         } else {
             self.horizon_build_turn(&tag).await
         };
-        if self.horizon_build(&tag).await.is_ok() {
+        if self.horizon_build_that_runs(&tag).await.is_some() {
             return Err(Error::InvalidInput(format!(
                 "Horizon build {tag} already exists; pick another tag with --tag"
             )));
@@ -843,6 +860,24 @@ impl Core {
 
 /// `<exe> --launch-api` with a time limit; returns stdout.
 async fn run_launch_api(exe_path: &Path) -> Result<String> {
+    let out = launch_api_output(exe_path).await?.ok_or_else(|| {
+        Error::HorizonIncompatible(format!(
+            "{} --launch-api did not answer (build without Launch API?)",
+            exe_path.display()
+        ))
+    })?;
+    if !out.status.success() {
+        return Err(Error::HorizonIncompatible(format!(
+            "{} --launch-api exited with {}",
+            exe_path.display(),
+            out.status
+        )));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Runs `<exe> --launch-api`; `None` if it does not end in time.
+async fn launch_api_output(exe_path: &Path) -> Result<Option<std::process::Output>> {
     let dir = exe_path.parent().unwrap_or(Path::new("."));
     let mut cmd = Command::new(exe_path);
     cmd.arg("--launch-api")
@@ -866,23 +901,10 @@ async fn run_launch_api(exe_path: &Path) -> Result<String> {
             r => break r.map_err(|e| Error::io(exe_path, e))?,
         }
     };
-    let out = tokio::time::timeout(PROBE_TIMEOUT, child.wait_with_output())
-        .await
-        .map_err(|_| {
-            Error::HorizonIncompatible(format!(
-                "{} --launch-api did not answer (build without Launch API?)",
-                exe_path.display()
-            ))
-        })?
-        .map_err(|e| Error::io(exe_path, e))?;
-    if !out.status.success() {
-        return Err(Error::HorizonIncompatible(format!(
-            "{} --launch-api exited with {}",
-            exe_path.display(),
-            out.status
-        )));
+    match tokio::time::timeout(PROBE_TIMEOUT, child.wait_with_output()).await {
+        Ok(out) => out.map(Some).map_err(|e| Error::io(exe_path, e)),
+        Err(_) => Ok(None),
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// Default label when importing: the name of the folder or the file.
