@@ -384,3 +384,75 @@ async fn a_line_that_is_not_utf8_reaches_the_console_and_the_log() {
     );
     assert!(log.contains("Crash report saved to"), "log: {log:?}");
 }
+
+/// Shard closes with the game open and the game goes on: `shard logs` reads what
+/// the game wrote after that, not a log cut at the moment Shard closed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_log_of_a_game_that_outlives_shard_reaches_its_end() {
+    use std::process::{Command, Stdio};
+
+    async fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
+        let limit = std::time::Instant::now() + Duration::from_secs(60);
+        while !ready() {
+            assert!(std::time::Instant::now() < limit, "never happened: {what}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let (go_on, done) = (dir.path().join("go-on"), dir.path().join("done"));
+    // Like Minecraft: each line goes to its output and to its own `logs/latest.log`, and a
+    // closed output does not kill it (the JVM ignores SIGPIPE).
+    let (core, id) = instancia_con(
+        dir.path(),
+        &format!(
+            "trap '' PIPE\nmkdir -p logs\n: > logs/latest.log\n\
+             say() {{ echo \"$1\" >> logs/latest.log; echo \"$1\" 2>/dev/null; }}\n\
+             say '[12:00:00] [main/INFO]: start'\n\
+             until [ -e '{}' ]; do sleep 0.05; done\n\
+             say 'java.lang.OutOfMemoryError: Java heap space'\n: > '{}'\nexit 1",
+            go_on.display(),
+            done.display()
+        ),
+    )
+    .await;
+    let shard = || {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_shard"));
+        c.arg("--data-dir")
+            .arg(dir.path())
+            .args(["--offline", "--json"])
+            .env_remove("SHARD_DATA_DIR")
+            .env("RUST_LOG", "off");
+        c
+    };
+    let mut launcher = shard()
+        .args(["launch", &id])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let copy = core.instance_dir(&id).unwrap().join("logs/latest.log");
+    wait_for("the game starts", || {
+        std::fs::read_to_string(&copy).is_ok_and(|t| t.contains("start"))
+    })
+    .await;
+    launcher.kill().unwrap();
+    launcher.wait().unwrap();
+    // Shard closed a minute ago.
+    std::fs::File::options()
+        .write(true)
+        .open(&copy)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
+        .unwrap();
+    write(&go_on, "");
+    wait_for("the game ends", || done.exists()).await;
+
+    let out = shard().args(["logs", &id]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains("OutOfMemoryError"),
+        "`shard logs` says: {text}"
+    );
+}

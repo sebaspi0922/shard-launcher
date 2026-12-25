@@ -2,8 +2,9 @@
 //! reads the end of `latest.log` or of the last crash report.
 
 use std::borrow::Cow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use regex::Regex;
 use serde::Serialize;
@@ -101,6 +102,24 @@ pub fn crash_report_path(line: &str) -> Option<PathBuf> {
     (!path.is_empty() && !path.contains('\u{FFFD}')).then(|| PathBuf::from(path))
 }
 
+/// With Shard open, its copy of the log and the game's own are written almost at once. The margin
+/// also covers file systems that round the time (FAT, 2 s).
+const SAME_TIME: Duration = Duration::from_secs(2);
+
+/// The `latest.log` of the last game: Shard's copy, or the game's own if there is no copy or if
+/// the game went on writing after Shard closed and its copy stopped.
+async fn latest_log(instance_dir: &Path, game_dir: &Path) -> Option<PathBuf> {
+    let modified = async |p: &Path| tokio::fs::metadata(p).await.and_then(|m| m.modified()).ok();
+    let copy = instance_dir.join("logs").join("latest.log");
+    let own = game_dir.join("logs").join("latest.log");
+    match (modified(&copy).await, modified(&own).await) {
+        (Some(c), Some(o)) if o.duration_since(c).is_ok_and(|d| d > SAME_TIME) => Some(own),
+        (Some(_), _) => Some(copy),
+        (None, Some(_)) => Some(own),
+        (None, None) => None,
+    }
+}
+
 /// The most that `Core::read_log` reads from the end of a file.
 const READ_LOG_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -137,19 +156,7 @@ impl Core {
         let instance_dir = self.instance_dir(instance_id)?;
         let game_dir = self.instance_game_dir(instance_id)?;
         let path = match source {
-            LogSource::Latest => {
-                let mut found = None;
-                for candidate in [
-                    instance_dir.join("logs").join("latest.log"),
-                    game_dir.join("logs").join("latest.log"),
-                ] {
-                    if tokio::fs::try_exists(&candidate).await.unwrap_or(false) {
-                        found = Some(candidate);
-                        break;
-                    }
-                }
-                found
-            }
+            LogSource::Latest => latest_log(&instance_dir, &game_dir).await,
             LogSource::Crash => {
                 newest_file(&game_dir.join("crash-reports"), None, |n| {
                     n.to_lowercase().ends_with(".txt")
@@ -436,6 +443,32 @@ mod tests {
             crash_report_path("Crash report saved to: C:/Users/Jos\u{FFFD}/crash.txt"),
             None
         );
+    }
+
+    /// While Shard is open both logs grow at once: its copy, which also has what the game only
+    /// says on its output, is the one read.
+    #[tokio::test]
+    async fn the_games_own_log_is_read_only_if_shards_copy_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let (instance, game) = (dir.path().join("a"), dir.path().join("a/game"));
+        assert_eq!(latest_log(&instance, &game).await, None);
+        let write = |folder: &Path, secs: u64| {
+            std::fs::create_dir_all(folder.join("logs")).unwrap();
+            let path = folder.join("logs/latest.log");
+            let time = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(secs);
+            std::fs::File::create(&path)
+                .unwrap()
+                .set_modified(time)
+                .unwrap();
+            path
+        };
+        let own = write(&game, 1_000);
+        assert_eq!(latest_log(&instance, &game).await, Some(own.clone()));
+        for (secs, reads_own) in [(900, true), (998, false), (1_000, false), (1_100, false)] {
+            let copy = write(&instance, secs);
+            let expected = if reads_own { own.clone() } else { copy };
+            assert_eq!(latest_log(&instance, &game).await, Some(expected), "{secs}");
+        }
     }
 
     #[tokio::test]

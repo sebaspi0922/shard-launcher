@@ -386,9 +386,11 @@ none.
 
 The end of `latest.log` (200 lines by default; `--tail 0` = all, up to
 4 MiB) or, with `--crash`, the most recent crash report. A missing file is not
-an error: `path` is `null` and there is a warning. The session tokens the game
-writes to its log (Minecraft 1.7 prints `Session ID is token:…`; also
-`--accessToken …`, `accessToken: …` and Microsoft JWTs) come out as `***`.
+an error: `path` is `null` and there is a warning. `latest.log` is Shard's copy
+of what the game writes, or the game's own if the game went on after Shard
+closed; `path` says which. The session tokens the game writes to its log
+(Minecraft 1.7 prints `Session ID is token:…`; also `--accessToken …`,
+`accessToken: …` and Microsoft JWTs) come out as `***`.
 
 ```json
 {
