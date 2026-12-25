@@ -29,7 +29,7 @@ use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::file_lock::take_turn;
 use crate::fsutil::{BorraAlSoltar, blocking, now_secs, read_json, write_json};
 use crate::install::next_task_id;
-use crate::instance::{GameVersion, Instance, LoaderKind, NewInstance};
+use crate::instance::{GameVersion, Instance, LoaderKind, NewInstance, one_line_name};
 use crate::launcher::Core;
 use crate::paths::single_segment;
 use crate::{Error, Result};
@@ -475,6 +475,12 @@ impl Core {
         build: &str,
         dry_run: bool,
     ) -> Result<(Option<Instance>, BuildInstall)> {
+        // What `create_instance` checks, before downloading anything.
+        let clean = one_line_name(name);
+        if clean.is_empty() {
+            return Err(Error::InvalidInput("the name cannot be empty".into()));
+        }
+        self.unique_instance_id(&clean).await?;
         let install = self.install_horizon_build(build, dry_run).await?;
         let Some(b) = &install.build else {
             return Ok((None, install));
