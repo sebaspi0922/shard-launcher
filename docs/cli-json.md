@@ -491,6 +491,12 @@ waited for. On Bedrock only the record is copied: the packs and
 worlds are in the engine's folder, which they share. It returns the new
 instance, like `instance show`.
 
+### `world delete <inst> <world> --yes`
+
+Deletes the world for good: it does not go through the trash. With the game open,
+`instance_running` (7); a backup or a restore of the instance that is under way is waited for,
+so no backup is left with half of the world.
+
 ### `lan setup|status|link|off <inst>`, `lan join <code>`
 
 Play with friends over e4mc (`docs/jugar-con-amigos.md`): e4mc publishes a world opened
@@ -1084,7 +1090,7 @@ extension get the same guidance from the tools and `shard://skill/SKILL.md`.
 | Tool | What it does | Annotations |
 |---|---|---|
 | `list_instances` | instances, each with its `edition`; with `edition`, only those of that edition | read-only |
-| `instance_details` | settings, content and backups of an instance. On Bedrock, `content` is the engine's packs, worlds and templates (what `content list` gives); if they cannot be read, `content` is empty and the error is in `content_error` | read-only |
+| `instance_details` | settings, content and backups of an instance. On Bedrock, `content` is the engine's packs, worlds and templates (what `content list` gives); if they cannot be read, `content` is empty and the error is in `content_error`. The same with `backups` and `backups_error` | read-only |
 | `diagnose` | doctor + last crash report + end of `latest.log`; if a bisection was left half-done, it undoes it first | destructive |
 | `search_content` | searches Modrinth by version and loader (or those of an instance); `source: "horizon"` searches the Horizon mod registry, the default source with a Horizon instance; with `edition: "bedrock"` or a Bedrock instance, add-ons, textures or worlds on CurseForge | read-only, network |
 | `check_updates` | available updates | read-only, network |
