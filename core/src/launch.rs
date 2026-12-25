@@ -10,6 +10,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
 use crate::auth::Session;
+use crate::bedrock::host::engine_command;
 use crate::download::Verify;
 use crate::events::{Event, LogStream};
 use crate::install::{Installed, next_task_id};
@@ -88,7 +89,7 @@ impl std::fmt::Debug for LaunchCommand {
 /// downloads the game.
 async fn run_setup(program: &Path, args: &[String], cwd: &Path) -> Result<()> {
     tracing::info!(program = %program.display(), ?args, "preparing Bedrock");
-    let out = Command::new(program)
+    let out = Command::from(engine_command(program))
         .args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -668,7 +669,7 @@ impl Core {
         let logs_dir = self.instance_dir(&instance.id)?.join("logs");
         let mut log_file = open_new_log(&logs_dir).await?;
 
-        let mut command = Command::new(&cmd.program);
+        let mut command = Command::from(engine_command(&cmd.program));
         command
             .args(&cmd.args)
             .current_dir(&cmd.cwd)

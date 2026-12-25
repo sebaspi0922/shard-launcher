@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use super::host::Host;
+use super::host::{Host, engine_command};
 use super::{Channel, Detected, GameBuild, LATEST, Launch, PREVIEW, Via};
 use crate::instance::Instance;
 use crate::{Error, Result};
@@ -381,7 +381,7 @@ pub async fn login(
     use tokio::io::AsyncBufReadExt;
     let (program, mut args) = command(host, d);
     args.push("login".into());
-    let mut child = tokio::process::Command::new(&program)
+    let mut child = tokio::process::Command::from(engine_command(&program))
         .args(&args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -480,7 +480,7 @@ pub(crate) async fn close(d: &Detected) -> bool {
     if d.via == Via::Flatpak {
         return false;
     }
-    let mut cmd = tokio::process::Command::new(&d.path);
+    let mut cmd = tokio::process::Command::from(engine_command(&d.path));
     cmd.args(["instances", "close", "default"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

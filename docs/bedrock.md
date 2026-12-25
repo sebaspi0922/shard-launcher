@@ -124,6 +124,8 @@ signing in or opening the game).
   log. With `preview` or a build, `setup --mc <release|preview>
   [--version <build>]` first, which leaves it selected (it may download it: it needs the account linked
   in BoL). In a Flatpak, `flatpak run io.github.wyze3306.BedrockOnLinux …`.
+  Shard starts every engine without `APPIMAGE`, `APPDIR`, `ARGV0` and `OWD`: BoL would take
+  the `APPIMAGE` of Shard for its own and point its shortcuts at it.
 - **Profile**: BoL's Default, with its account and its worlds. One profile per
   instance (`--profile`) requires creating it and signing in again: left for later.
 - **Xbox Live**: BoL 3.0.2 signs everyone out once ("Signed out by this update…"), and

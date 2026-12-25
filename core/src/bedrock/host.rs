@@ -98,7 +98,7 @@ impl Host {
     /// exist, fails or takes too long: for detection, an engine that does not answer is not
     /// there.
     pub async fn output(&self, program: &Path, args: &[&str]) -> Option<String> {
-        let mut cmd = tokio::process::Command::new(program);
+        let mut cmd = tokio::process::Command::from(engine_command(program));
         cmd.args(args)
             .stdin(std::process::Stdio::null())
             .kill_on_drop(true);
@@ -110,6 +110,17 @@ impl Host {
             .success()
             .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
     }
+}
+
+/// Command that runs an engine or a game, without the variables that the AppImage of Shard has in
+/// its environment: BedrockOnLinux would take `APPIMAGE` for its own file and point its shortcuts
+/// at Shard.
+pub(crate) fn engine_command(program: &Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    for var in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
+        cmd.env_remove(var);
+    }
+    cmd
 }
 
 fn is_executable(p: &Path) -> bool {
@@ -313,7 +324,7 @@ pub(crate) async fn open(handoff: &Handoff) -> Result<()> {
 /// A program that keeps going on its own (Linux): Shard does not wait for it.
 #[cfg(not(windows))]
 fn spawn_detached(p: &Path, args: &[String]) -> Result<()> {
-    std::process::Command::new(p)
+    engine_command(p)
         .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
