@@ -252,6 +252,32 @@ async fn quitar_puestas_a_mano(game_dir: &Path, plan: &mut Plan) {
     }
 }
 
+/// Removes (from the plan and from disk) what another install recorded in `index` while this one
+/// was downloading, with another file name: two versions of a mod do not start.
+fn drop_installed_meanwhile(
+    game_dir: &Path,
+    index: &super::ContentIndex,
+    source: Source,
+    plan: &mut Plan,
+) {
+    let (planned, skipped) = (&mut plan.planned, &mut plan.skipped);
+    planned.retain(|p| {
+        let other = index
+            .files_of(source.as_str(), &p.project.id)
+            .any(|e| e.file != p.entry_file && entry_on_disk(game_dir, e));
+        let dropped =
+            other && matches!(p.state, DestState::Free) && std::fs::remove_file(&p.dest).is_ok();
+        if dropped {
+            skipped.push(SkippedItem {
+                project_id: p.project.id.clone(),
+                project_name: Some(p.project.title.clone()),
+                reason: "already installed".into(),
+            });
+        }
+        !dropped
+    });
+}
+
 /// File name suitable to write into a content folder.
 fn validate_filename(name: &str) -> Result<()> {
     single_segment(name)?;
@@ -377,7 +403,7 @@ fn enabled_now(game_dir: &Path, update: &UpdateAvailable) -> Result<bool> {
 }
 
 /// Is the entry's file on disk, active or `.disabled`?
-async fn entry_on_disk(game_dir: &Path, entry: &ContentFile) -> bool {
+fn entry_on_disk(game_dir: &Path, entry: &ContentFile) -> bool {
     let Some(kind) = ContentKind::parse(&entry.kind) else {
         return false;
     };
@@ -385,7 +411,7 @@ async fn entry_on_disk(game_dir: &Path, entry: &ContentFile) -> bool {
         return false;
     };
     // A disabled datapack may be in `.disabled/` or as `<n>.disabled`.
-    tokio::fs::try_exists(&path).await.unwrap_or(false) || existing_off(kind, &path).is_some()
+    path.exists() || existing_off(kind, &path).is_some()
 }
 
 /// Is the project really installed? The `content.json` entry is not enough: its file (active
@@ -398,7 +424,7 @@ pub(super) async fn installed_on_disk(
     project_id: &str,
 ) -> bool {
     for entry in index.files_of(source, project_id) {
-        if entry_on_disk(game_dir, entry).await {
+        if entry_on_disk(game_dir, entry) {
             return true;
         }
     }
@@ -433,7 +459,7 @@ pub(super) async fn orphan_entries(
 ) -> Vec<(String, String)> {
     let mut orphans = Vec::new();
     for entry in index.files_of(source, project_id) {
-        if !entry_on_disk(game_dir, entry).await {
+        if !entry_on_disk(game_dir, entry) {
             orphans.push((entry.kind.clone(), entry.file.clone()));
         }
     }
@@ -671,21 +697,6 @@ impl Content {
         }
         let recorded = match result {
             Ok(_) => {
-                let entries: Vec<ContentFile> = plan
-                    .planned
-                    .iter()
-                    .map(|p| {
-                        let enabled = !matches!(p.state, DestState::Identical { disabled: true });
-                        entry_for(
-                            p.kind,
-                            &p.project,
-                            &p.version,
-                            &p.file,
-                            &p.entry_file,
-                            enabled,
-                        )
-                    })
-                    .collect();
                 // The orphan entries of those projects (another file name than the new version) are
                 // removed; `upsert` only replaces by name.
                 let mut orphans = Vec::new();
@@ -698,8 +709,17 @@ impl Content {
                     for (kind, file) in &orphans {
                         idx.remove(kind, file);
                     }
-                    for e in entries {
-                        idx.upsert(e);
+                    drop_installed_meanwhile(&game_dir, idx, source, &mut plan);
+                    for p in &plan.planned {
+                        let enabled = !matches!(p.state, DestState::Identical { disabled: true });
+                        idx.upsert(entry_for(
+                            p.kind,
+                            &p.project,
+                            &p.version,
+                            &p.file,
+                            &p.entry_file,
+                            enabled,
+                        ));
                     }
                     Ok(())
                 })
