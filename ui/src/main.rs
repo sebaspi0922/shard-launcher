@@ -464,6 +464,7 @@ fn main() {
     match &backend {
         Some(b) => {
             b.load();
+            b.warn_damaged_settings();
             b.pump_events();
             b.schedule_update_checks();
             b.schedule_maintenance();
