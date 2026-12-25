@@ -876,6 +876,45 @@ fn signing_in_again_takes_the_expired_note_away() {
     }
 }
 
+/// Choosing another account takes away the note of the one whose session expired: Play uses the
+/// new one.
+fn choosing_another_account_takes_the_expired_note_away() {
+    use lcore::auth::AuthError;
+    for e in [AuthError::SessionExpired, AuthError::RefreshTokenMissing] {
+        let ui = MainWindow::new().unwrap();
+        let ctl = Controller::new(&ui, "en", Box::new(|| fixtures::NOW), Box::new(NoActions));
+        ctl.set_instances(fixtures::sample_instances());
+        let rec = Recorder::default();
+        let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec), Box::new(|| 0));
+        let mut list = fixtures::sample_accounts();
+        acc.set_accounts(Ok(list.clone()));
+        let id = "survival-amigos";
+        assert!(ctl.model.borrow_mut().launches.begin(id));
+        let failure = shard_ui::launch::Failure::from_error(&lcore::Error::Auth(e));
+        ctl.launch_done(id, Err(failure));
+        let note = || ctl.launch_failure(id).present;
+        acc.set_accounts(Ok(list.clone()));
+        assert!(note(), "the same account still plays");
+        let unread =
+            shard_ui::errors::Failure::new("en", &lcore::Error::Offline { url: "x".into() });
+        acc.set_accounts(Err(unread));
+        acc.set_accounts(Ok(list.clone()));
+        assert!(note(), "a list that could not be read changes no account");
+
+        for a in &mut list {
+            a.active = a.id == "a2";
+        }
+        acc.activated(Ok(()));
+        acc.set_accounts(Ok(list));
+        settle();
+        assert!(
+            !note(),
+            "with Pruebas_01 it still says: «{}»",
+            ctl.launch_failure(id).detail
+        );
+    }
+}
+
 #[test]
 fn cuentas_y_skins() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -898,4 +937,5 @@ fn cuentas_y_skins() {
     an_account_takes_the_no_account_note_away();
     signing_in_again_takes_the_expired_note_away();
     el_escenario_es_neutro();
+    choosing_another_account_takes_the_expired_note_away();
 }

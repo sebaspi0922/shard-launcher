@@ -310,6 +310,7 @@ impl Accounts {
 
     /// List from the core (or the error from reading it: no accounts, like Flutter).
     pub fn set_accounts(&self, list: Result<Vec<Account>, Failure>) {
+        let read = list.is_ok();
         let list = list.unwrap_or_else(|f| {
             tracing::warn!(detail = %f.detail, "no se pudieron leer las cuentas");
             Vec::new()
@@ -320,12 +321,17 @@ impl Accounts {
                 self.actions.load_face(&url);
             }
         }
-        let playable = active(&list).is_some();
-        *self.list.borrow_mut() = list;
+        let playing = |list: &[Account]| active(list).map(|a| a.id.clone());
+        let now = playing(&list);
+        let before = playing(&self.list.replace(list));
         self.loaded.set(true);
         self.refresh();
-        if playable {
+        if now.is_some() {
             self.shell.account_available();
+        }
+        // Another account plays now, or none: the one that had to sign in again is not it.
+        if read && before.is_some() && before != now {
+            self.shell.account_signed_in();
         }
     }
 
