@@ -863,7 +863,7 @@ async fn srv_with(resolver: &TokioResolver, host: &str) -> Option<(String, u16)>
             priority: srv.priority,
             weight: srv.weight,
             port: srv.port,
-            target: srv.target.to_utf8(),
+            target: srv.target.to_ascii(),
         }),
         _ => None,
     });
@@ -1109,7 +1109,12 @@ mod tests {
                 } else {
                     reply[7] = 2; // two answers
                     reply.extend(dns_srv(20, 1, 1, "backup.example.com"));
-                    reply.extend(dns_srv(10, 5, 25570, "mc-eu.example.com"));
+                    let target = if qname.contains("xn--") {
+                        "xn--mller-kva.example"
+                    } else {
+                        "mc-eu.example.com"
+                    };
+                    reply.extend(dns_srv(10, 5, 25570, target));
                 }
                 let _ = socket.send_to(&reply, peer).await;
             }
@@ -1141,6 +1146,11 @@ mod tests {
             Some(("mc-eu.example.com".to_owned(), 25570))
         );
         assert_eq!(srv_with(&resolver, "missing.example.com").await, None);
+        // An international name stays in the ASCII form that every system resolves.
+        assert_eq!(
+            srv_with(&resolver, "xn--mller-kva.example").await,
+            Some(("xn--mller-kva.example".to_owned(), 25570))
+        );
     }
 
     /// Up to 1.16.5 the game connects to `--server` and `--port` as they are: Join has to give it
