@@ -46,16 +46,20 @@ async fn mount_updates(env: &Env, latest: Value) {
 /// LIB in its versions `old` and right, and A 2.0.0 (1.21.1, Fabric), which asks for LIB 0.110 or
 /// newer. Returns that version of A.
 async fn mount(env: &Env, old: Lib) -> Value {
+    mount_jars(env, old, [&lib_jar(old), &lib_jar(RIGHT)]).await
+}
+
+/// `mount` with the jars of the old version and the right one.
+async fn mount_jars(env: &Env, old: Lib, [old_jar, right_jar]: [&[u8]; 2]) -> Value {
     mount_project(&env.server, "LIB", "mod").await;
     let mut versions = Vec::new();
-    for lib in [RIGHT, old] {
+    for (lib, jar) in [(RIGHT, right_jar), (old, old_jar)] {
         let (id, file, game, loader, number) = lib;
-        let jar = lib_jar(lib);
-        let mut v = Ver::new(id, "LIB", file, &jar);
+        let mut v = Ver::new(id, "LIB", file, jar);
         (v.game, v.loader, v.number) = (game, loader, number);
         let v = v.json(&env.server);
         mount_version(env, id, &v).await;
-        mount_file(&env.server, file, &jar).await;
+        mount_file(&env.server, file, jar).await;
         versions.push(v);
     }
     mount_versions(&env.server, "LIB", versions).await;
@@ -244,14 +248,22 @@ type Other<'a> = (&'a str, &'a [u8], Option<&'a [u8]>);
 /// LIB 0.92.2, which has 0.116.0, installed with `mods`. Updates it and returns the warnings, if
 /// they can be seen, and the count of the window.
 async fn update_lib(how: How, mods: &[Other<'_>]) -> (Vec<String>, usize) {
+    update_lib_jars(how, [&lib_jar(OLDER), &lib_jar(RIGHT)], mods).await
+}
+
+/// `update_lib` with the jars of 0.92.2 and 0.116.0.
+async fn update_lib_jars(
+    how: How,
+    [old, new]: [&[u8]; 2],
+    mods: &[Other<'_>],
+) -> (Vec<String>, usize) {
     let env = env().await;
-    mount(&env, OLDER).await;
+    mount_jars(&env, OLDER, [old, new]).await;
     let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
-    let new = lib_jar(RIGHT);
-    let mut lib = Ver::new(RIGHT.0, "LIB", RIGHT.1, &new);
+    let mut lib = Ver::new(RIGHT.0, "LIB", RIGHT.1, new);
     lib.number = RIGHT.4;
     let mut latest = serde_json::Map::new();
-    latest.insert(sha1_hex(&lib_jar(OLDER)), lib.json(&env.server));
+    latest.insert(sha1_hex(old), lib.json(&env.server));
     let mut files = vec![format!("mod/{}", OLDER.1)];
     let mut install = vec![("LIB".to_owned(), OLDER.0.to_owned())];
     for (id, old, new) in mods {
@@ -355,4 +367,49 @@ async fn updating_everything_judges_the_other_mods_by_their_new_version() {
     // Its update fails: the old one is still there.
     let mods = [("z", &z[..], Some(&b""[..]))];
     assert_eq!(update_lib(AllInWindow, &mods).await.1, 1);
+}
+
+/// The other way round: it is the new version that does not accept a mod that was there.
+#[tokio::test]
+async fn updating_says_which_mods_the_new_version_does_not_accept() {
+    let b = fabric_mod("b", "1.0.0", json!({}));
+    let picky = fabric_mod("b", "1.0.0", json!({"depends": {"lib": "<0.110.0"}}));
+    let lib = |version, rules: &Value| fabric_mod("lib", version, rules.clone());
+    let none = json!({});
+    for (old, new, b, said) in [
+        (&none, json!({"breaks": {"b": "<2"}}), &b, 1),
+        (&none, json!({"depends": {"b": ">=2"}}), &b, 1),
+        (&none, json!({"breaks": {"b": ">=2"}}), &b, 0),
+        // It was already wrong.
+        (
+            &json!({"breaks": {"b": "*"}}),
+            json!({"breaks": {"b": "<2"}}),
+            &b,
+            0,
+        ),
+        // Neither accepts the other.
+        (&none, json!({"breaks": {"b": "<2"}}), &picky, 2),
+    ] {
+        let jars = [lib(OLDER.4, old), lib(RIGHT.4, &new)];
+        for how in [One, Version, All, AllInWindow] {
+            let jars = [&jars[0][..], &jars[1][..]];
+            let (warnings, missing) = update_lib_jars(how, jars, &[("b", b, None)]).await;
+            assert_eq!(missing, said, "{how:?} {new}");
+            if how == All {
+                assert_eq!(warnings.len(), said, "{new}: {warnings:?}");
+            }
+        }
+    }
+}
+
+/// AA carries an older copy of LIB, and its file goes before in the list: B used the real one.
+#[tokio::test]
+async fn updating_a_library_that_another_jar_also_has_says_which_mods_no_longer_accept_it() {
+    let aa = fabric_mod("aa", "1.0.0", json!({"provides": ["lib"]}));
+    let b = fabric_mod("b", "1.0.0", json!({"depends": {"lib": "~0.92.0"}}));
+    for how in [One, Version, All, AllInWindow] {
+        let (warnings, missing) = update_lib(how, &[("aa", &aa, None), ("b", &b, None)]).await;
+        assert_eq!(missing, 1, "{how:?}");
+        assert_eq!(warnings.len(), usize::from(how == All), "{warnings:?}");
+    }
 }

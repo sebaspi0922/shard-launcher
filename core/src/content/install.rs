@@ -90,7 +90,7 @@ pub struct UpdatedContent {
     pub from_version: Option<String>,
     pub to_version: String,
     /// Required dependencies of the new version that could not be installed, are disabled or do not
-    /// fit, and one more if it is itself what another mod no longer accepts.
+    /// fit. The first one of a run also counts the mods that others no longer accept.
     #[serde(skip)]
     pub missing_dependencies: usize,
 }
@@ -431,20 +431,20 @@ async fn warn_unfit(
     }
 }
 
-/// Once the updates of `run` are `done`: says which mods do not accept them, by the rules of the
-/// Doctor, and counts it in each one. What was already wrong with the jars `before` is not theirs.
+/// Once the updates of `run` are `done`: says which mods no longer accept another one, by the rules
+/// of the Doctor. What was already wrong with the jars `before` is not theirs. It is counted in the
+/// first one: only the sum is shown.
 async fn warn_refused<'a>(
     inst: &Instance,
     game_dir: &Path,
     before: Option<Vec<JarMeta>>,
     run: &Run<'_>,
-    done: impl Iterator<Item = &'a mut UpdatedContent>,
+    mut done: impl Iterator<Item = &'a mut UpdatedContent>,
 ) -> Vec<String> {
     let mut warnings = Vec::new();
-    let done: Vec<_> = done.filter(|u| u.kind == ContentKind::Mod).collect();
-    if done.is_empty() {
+    let Some(first) = done.find(|u| u.kind == ContentKind::Mod) else {
         return warnings;
-    }
+    };
     let (Some(before), Some(after)) = (before, active_jars(inst, game_dir).await) else {
         return warnings;
     };
@@ -465,36 +465,33 @@ async fn warn_refused<'a>(
     let old: Vec<_> = (check(&before, &target, &[]).iter())
         .filter_map(pair)
         .collect();
-    // (the mod that complains, the file that it complains about, what it says)
-    let refused: Vec<_> = check(&after, &target, &[])
-        .into_iter()
-        .filter_map(|d| {
-            let pair = pair(&d)?;
-            // Of an incompatible mod that could not be read before, `old` says nothing.
-            let unknown = d.kind == "incompatible_mods" && !is_present(&before, &target, &pair.1);
-            let file = d.params.get("other_file").or(d.params.get("mod_file"))?;
-            (!unknown && !old.contains(&pair)).then(|| (pair.0, file.clone(), d.explanation))
-        })
-        .collect();
+    let found = check(&after, &target, &[]);
     let mods = mods_de(after).concat();
-    let is_there =
-        |by: &ModMeta| (mods.iter()).any(|m| (&m.id, &m.version) == (&by.id, &by.version));
+    let gives = |file: &str, id: &str| {
+        let mut own = mods.iter().filter(|m| m.file == file);
+        own.any(|m| m.id == id || m.provides.iter().any(|(p, _)| p == id))
+    };
+    // What an update said and then failed does not count: its old mod is still there.
     let unfit = run.unfit_said.lock().unwrap();
-    for u in done {
-        // What an update said and then failed does not count: its old mod is still there.
-        let mut said: HashSet<&str> = (unfit.iter())
-            .filter(|(by, file)| *file == u.file && is_there(by))
-            .map(|(by, _)| by.id.as_str())
-            .collect();
-        // It is one dependency, however many mods refuse it.
-        let mut counted = !said.is_empty();
-        for (by, _, why) in refused.iter().filter(|(_, file, _)| *file == u.file) {
-            if said.insert(by) {
-                warnings.push(why.clone());
-                u.missing_dependencies += usize::from(!counted);
-                counted = true;
-            }
+    let unfit: Vec<_> = (unfit.iter())
+        .filter(|(by, _)| (mods.iter()).any(|m| (&m.id, &m.version) == (&by.id, &by.version)))
+        .collect();
+    let mut said = HashSet::new();
+    // It is one dependency, however many mods refuse it.
+    let mut counted: HashSet<&str> = unfit.iter().map(|(_, file)| file.as_str()).collect();
+    for d in &found {
+        let Some((by, id)) = pair(d) else { continue };
+        let Some(file) = d.params.get("other_file").or(d.params.get("mod_file")) else {
+            continue;
+        };
+        // Of an incompatible mod that could not be read before, `old` says nothing.
+        let unknown = d.kind == "incompatible_mods" && !is_present(&before, &target, &id);
+        let already = (unfit.iter()).any(|(m, file)| m.id == by && gives(file, &id));
+        if unknown || already || old.contains(&(by.clone(), id)) || !said.insert((by, file)) {
+            continue;
         }
+        warnings.push(d.explanation.clone());
+        first.missing_dependencies += usize::from(counted.insert(file));
     }
     warnings
 }
@@ -1523,11 +1520,10 @@ impl Content {
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let jars = active_jars(&inst, &game_dir).await;
         let mut backup = None;
-        let mut done = self
-            .update_with_backup(&inst.id, file, &[], &mut backup)
-            .await;
+        let run = Run::default();
+        let mut done = self.update_in(&inst.id, file, &run, &mut backup).await;
         if let Ok(Some(u)) = &mut done {
-            warn_refused(&inst, &game_dir, jars, &Run::default(), [u].into_iter()).await;
+            warn_refused(&inst, &game_dir, jars, &run, [u].into_iter()).await;
         }
         if let (Err(_), Some(made)) = (&done, backup) {
             self.drop_unused_backup(&inst.id, &before, &made).await;
@@ -1564,14 +1560,24 @@ impl Content {
         files: &[String],
         backup: &mut Option<BackupEntry>,
     ) -> Result<Option<UpdatedContent>> {
-        let Some((inst, u)) = self.applicable_update(instance, file).await? else {
-            return Ok(None);
-        };
         let run = Run {
             files,
             ..Run::default()
         };
-        self.apply_with_backup(&inst, &u, &run, backup)
+        self.update_in(instance, file, &run, backup).await
+    }
+
+    async fn update_in(
+        &self,
+        instance: &str,
+        file: &str,
+        run: &Run<'_>,
+        backup: &mut Option<BackupEntry>,
+    ) -> Result<Option<UpdatedContent>> {
+        let Some((inst, u)) = self.applicable_update(instance, file).await? else {
+            return Ok(None);
+        };
+        self.apply_with_backup(&inst, &u, run, backup)
             .await
             .map(Some)
     }
