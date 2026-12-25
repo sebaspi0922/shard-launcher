@@ -2553,3 +2553,18 @@ fn hosted_servers_go_through_run_command_and_wait_for_the_eula() {
     assert!(!err, "{r}");
     assert_eq!(run("host list", json!({})).1, json!([]));
 }
+
+/// Without network, the example that `find_command` gives for `engines install` fails because of
+/// that, not because of its arguments.
+#[test]
+fn the_engines_install_example_is_accepted() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Servidor::nuevo(dir.path());
+    let (err, f) = s.herramienta("find_command", json!({"query": "engines install"}));
+    assert!(!err, "{f}");
+    let found = f["commands"].as_array().unwrap();
+    let install = found.iter().find(|c| c["command"] == "engines install");
+    let example = install.unwrap_or_else(|| panic!("{f}"))["example"].clone();
+    let (_, r) = s.herramienta("run_command", example.clone());
+    assert_eq!(r["error"], "offline", "{example} -> {r}");
+}
