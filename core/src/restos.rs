@@ -2,7 +2,8 @@
 //! of downloads and copies that nobody finished, and what a restore cut between its
 //! renames left set aside in `game.old-N` (the whole `game/`, or its mods and settings),
 //! and what one cut while extracting left in `game.new-N` or `saves.new-N`. A restore cut after its
-//! renames is finished (see `RestorePlan`).
+//! renames is finished (see `RestorePlan`), and so is one from the trash that left the backups inside
+//! the instance.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,7 +14,8 @@ use serde::{Deserialize, Serialize};
 use crate::backup::{RestoreMode, is_settings_entry, remove_any, swap_paths};
 use crate::file_lock::take_turn;
 use crate::fsutil::{now_secs, write_json_std};
-use crate::instance::{GameVersion, JavaSettings};
+use crate::horizon::release::version_of_download;
+use crate::instance::{GameVersion, JavaSettings, TRASH_BACKUPS, colocar_backups};
 use crate::launcher::Core;
 use crate::paths::Paths;
 use crate::{Error, Result};
@@ -21,6 +23,10 @@ use crate::{Error, Result};
 /// A `.part` not written to during this time belongs to a dead process. With less, it
 /// is left alone: it may be the download of another window or of the CLI.
 const PART_EDAD_MIN: Duration = Duration::from_secs(3600);
+
+/// The same for a folder where something is unpacked: its date does not change while its inner
+/// folders fill up.
+const STAGING_MIN_AGE: Duration = Duration::from_secs(24 * 3600);
 
 /// `game/` folders that content is downloaded into (`.part` next to each file). Datapacks
 /// go into `saves/<world>/datapacks`.
@@ -155,7 +161,9 @@ enum Owner {
 
 impl Owner {
     fn of(instance_dir: &Path, epoch: i64) -> Self {
-        let Ok(file) = fs::File::open(marker_path(instance_dir, epoch)) else {
+        // For writing: NFS does not lock a file that is only open for reading.
+        let marker = marker_path(instance_dir, epoch);
+        let Ok(file) = fs::File::options().write(true).open(marker) else {
             return Owner::Unknown;
         };
         match file.try_lock() {
@@ -192,6 +200,54 @@ impl Core {
         }
         let paths = self.paths().clone();
         let _ = tokio::task::spawn_blocking(move || barrer(&paths)).await;
+        for dir in instance_dirs(self.paths()) {
+            if let Err(e) = self.take_out_backups(&dir).await {
+                tracing::warn!(error = %e, "the backups are still inside the instance");
+            }
+        }
+        self.sweep_horizon().await;
+    }
+
+    /// The archives of the Horizon builds, which are deleted once installed, and what was being
+    /// unpacked. With the turn of whoever installs that version: a computer can sleep for days
+    /// halfway through an install.
+    async fn sweep_horizon(&self) {
+        let root = self.paths().root();
+        for sub in ["downloads", "builds"] {
+            let dir = root.join("horizon").join(sub);
+            for name in names_in(&dir) {
+                let (path, name) = (dir.join(&name), name.to_string_lossy());
+                let version = if sub == "downloads" {
+                    version_of_download(&name)
+                } else {
+                    unpacked_version(&name)
+                };
+                let Some(version) = version.filter(|_| is_old_staging(&path)) else {
+                    continue;
+                };
+                let turn = format!("horizon-{version}");
+                // On a disk without locks nobody can tell, and it stays.
+                if let Ok(Some(_turn)) = take_turn(root, &turn, Some(Duration::ZERO)).await
+                    && is_old_staging(&path)
+                {
+                    let _ = tokio::task::spawn_blocking(move || remove_any(&path)).await;
+                }
+            }
+        }
+    }
+
+    /// Shard was killed while it restored the instance from the trash, before taking its backups
+    /// out: they go to where they are looked for, with those made since then.
+    async fn take_out_backups(&self, instance: &Path) -> Result<()> {
+        let inside = instance.join(TRASH_BACKUPS);
+        let Some(id) = instance.file_name().and_then(|n| n.to_str()) else {
+            return Ok(());
+        };
+        let backups = self.paths().backups_dir().join(id);
+        if inside.is_dir() && backups.exists() {
+            return self.merge_backups(id, &inside).await;
+        }
+        colocar_backups(&inside, &backups)
     }
 
     /// Finishes a restore whose Shard was killed after swapping the files, so that they do not stay
@@ -242,6 +298,11 @@ fn barrer(paths: &Paths) {
     for sub in ["downloads", "server"] {
         barrer_part(&paths.root().join("horizon").join(sub), false);
     }
+    crate::bedrock::content::sweep_imports(&paths.root().join("cache"));
+    barrer_part(&paths.root().join("bedrock/engines/bol"), false);
+    for server in read_dir_dirs(&paths.hosting_dir()) {
+        barrer_part(&server.join("server"), false);
+    }
 
     for e in read_dir_dirs(&paths.backups_dir()) {
         barrer_part(&e, false);
@@ -264,9 +325,18 @@ fn barrer(paths: &Paths) {
     }
 }
 
-/// The folders of the instances, without the hidden ones of a half-done import.
+/// The folders of the instances, also those on another disk with a link here, without the hidden
+/// ones of a half-done import.
 fn instance_dirs(paths: &Paths) -> Vec<PathBuf> {
-    let mut dirs = read_dir_dirs(&paths.instances_dir());
+    let instances = paths.instances_dir();
+    let mut dirs = read_dir_dirs(&instances);
+    // Not a link to another instance: what is in it is of the one with that id.
+    let root = fs::canonicalize(&instances).unwrap_or_else(|_| instances.clone());
+    dirs.extend(names_in(&instances).into_iter().filter_map(|name| {
+        let link = instances.join(name);
+        let elsewhere = |to: PathBuf| to.is_dir() && !to.starts_with(&root);
+        (link.is_symlink() && fs::canonicalize(&link).is_ok_and(elsewhere)).then_some(link)
+    }));
     dirs.retain(|d| {
         d.file_name()
             .is_some_and(|n| !n.to_string_lossy().starts_with('.'))
@@ -313,11 +383,32 @@ fn barrer_viejos(dir: &Path, recursivo: bool, es_resto: &dyn Fn(&str) -> bool) {
             }
         } else if tipo.is_file()
             && es_resto(&e.file_name().to_string_lossy())
-            && e.metadata().and_then(|m| m.modified()).is_ok_and(es_viejo)
+            && last_written(&e.path()).is_ok_and(es_viejo)
         {
             let _ = fs::remove_file(e.path());
         }
     }
+}
+
+/// Whether nobody has touched `path` for a day.
+fn is_old_staging(path: &Path) -> bool {
+    let old = |t: SystemTime| t.elapsed().is_ok_and(|age| age >= STAGING_MIN_AGE);
+    last_written(path).is_ok_and(old)
+}
+
+/// The version of a folder where a Horizon build is unpacked (`.<version>.<hex>.tmp`).
+fn unpacked_version(name: &str) -> Option<&str> {
+    let (version, hex) = name
+        .strip_prefix('.')?
+        .strip_suffix(".tmp")?
+        .rsplit_once('.')?;
+    (is_random(hex) && !version.is_empty()).then_some(version)
+}
+
+/// Not `DirEntry::metadata`: on Windows it gives what the folder has noted, which does not change
+/// while a file is still open for writing.
+fn last_written(path: &Path) -> std::io::Result<SystemTime> {
+    fs::symlink_metadata(path)?.modified()
 }
 
 fn es_viejo(modificado: SystemTime) -> bool {
@@ -337,11 +428,13 @@ fn es_part_del_nucleo(nombre: &str) -> bool {
     {
         return !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
     }
-    base.rsplit_once('.').is_some_and(|(antes, hex)| {
-        !antes.is_empty()
-            && hex.len() == 8
-            && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    })
+    base.rsplit_once('.')
+        .is_some_and(|(antes, hex)| !antes.is_empty() && is_random(hex))
+}
+
+/// The eight hexadecimal digits that Shard puts in the names of its temporary files.
+fn is_random(hex: &str) -> bool {
+    hex.len() == 8 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// If `carpeta/nombre` is missing and there is any `carpeta/nombre.old-<epoch>[-<n>]`
@@ -358,7 +451,8 @@ fn devolver_apartada(instancia: &Path, carpeta: &Path, nombre: &str) {
     let prefijo = format!("{nombre}.old-");
     let mejor = entradas
         .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        // Or a link to a folder on another disk, also while that disk is not there.
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir() || t.is_symlink()))
         .filter_map(|e| {
             let n = e.file_name().to_string_lossy().into_owned();
             let sufijo = n.strip_prefix(&prefijo)?.to_owned();
@@ -560,6 +654,37 @@ mod tests {
         for p in &restos {
             assert!(!p.exists(), "sigue ahí: {}", p.display());
         }
+    }
+
+    /// The other downloads of the core: the Bedrock engine and the server.jar of an own server.
+    #[tokio::test]
+    async fn the_old_parts_of_the_bedrock_engine_and_of_own_servers_go_too() {
+        let tmp = tempfile::tempdir().unwrap();
+        let r = tmp.path();
+        let host = testutil::core(r).await.bedrock_host();
+        let left = [
+            crate::download::part_path(&host.data.join(crate::bedrock::bol::APPIMAGE)),
+            crate::download::part_path(&r.join("hosting/mi/server/server.jar")),
+        ];
+        for p in &left {
+            viejo(p, 2);
+        }
+        testutil::core(r).await;
+        let still: Vec<_> = left.iter().filter(|p| p.exists()).collect();
+        assert!(still.is_empty(), "{still:?}");
+    }
+
+    /// A backup or a download that takes more than an hour, and another Shard opens meanwhile.
+    #[tokio::test]
+    async fn a_part_that_is_still_being_written_stays() {
+        use std::io::Write;
+        let tmp = tempfile::tempdir().unwrap();
+        let part = tmp.path().join("backups/mi/backup-1700000000.zip.part");
+        viejo(&part, 2);
+        let mut writing = fs::File::options().append(true).open(&part).unwrap();
+        writing.write_all(b"more").unwrap();
+        testutil::core(tmp.path()).await;
+        assert!(part.exists());
     }
 
     #[tokio::test]
