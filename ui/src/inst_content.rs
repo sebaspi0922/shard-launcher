@@ -366,9 +366,11 @@ pub struct InstContent {
     /// State changes in flight, per (instance, file): the latest thing the user wants. A file
     /// does not have two at once, so the core sees them in the order of the clicks.
     toggles: RefCell<HashMap<(String, String), bool>>,
-    /// Rows being updated one by one.
-    updating: RefCell<HashSet<String>>,
-    updating_all: Cell<bool>,
+    /// Files being updated one by one, per (instance, file). Like `updating_all`, it outlives the
+    /// tab: only the result ends it.
+    updating: RefCell<HashSet<(String, String)>>,
+    /// Instances with «Actualizar todo» ("Update all") running.
+    updating_all: RefCell<HashSet<String>>,
     identifying: Cell<bool>,
     /// Times the whole view was rebuilt (`refresh`). Only for benches and tests.
     refreshes: Cell<u64>,
@@ -404,7 +406,7 @@ impl InstContent {
             list_pending: Cell::new(false),
             toggles: RefCell::default(),
             updating: RefCell::default(),
-            updating_all: Cell::new(false),
+            updating_all: RefCell::default(),
             identifying: Cell::new(false),
             refreshes: Cell::new(0),
             rows: Rc::new(VecModel::default()),
@@ -506,8 +508,6 @@ impl InstContent {
         self.updates_failed.set(false);
         self.filter.set(Filter::All);
         self.query.borrow_mut().clear();
-        self.updating.borrow_mut().clear();
-        self.updating_all.set(false);
         self.identifying.set(false);
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<InstContentState>().set_remove_key("".into());
@@ -754,7 +754,9 @@ impl InstContent {
         name: &str,
         result: Result<Option<String>, Failure>,
     ) {
-        self.updating.borrow_mut().remove(key);
+        self.updating
+            .borrow_mut()
+            .remove(&(id.to_owned(), key.to_owned()));
         match result {
             Ok(v) => {
                 if let Some(v) = v {
@@ -775,7 +777,7 @@ impl InstContent {
 
     /// Result of [`ContentActions::update_all`]: how many were updated and how many failed.
     pub fn updated_all(&self, id: &str, ok: usize, failed: usize) {
-        self.updating_all.set(false);
+        self.updating_all.borrow_mut().remove(id);
         let lang = self.lang();
         if failed == 0 {
             self.ctl
@@ -852,7 +854,8 @@ impl InstContent {
 
     fn update(&self, key: &str) {
         let Some(id) = self.id() else { return };
-        if self.updating_all.get() || self.updating.borrow().contains(key) {
+        let slot = (id.clone(), key.to_owned());
+        if self.updating_all.borrow().contains(&id) || self.updating.borrow().contains(&slot) {
             return;
         }
         let Some(u) = self
@@ -864,7 +867,7 @@ impl InstContent {
         else {
             return;
         };
-        self.updating.borrow_mut().insert(key.to_owned());
+        self.updating.borrow_mut().insert(slot);
         let name = u.project_name.unwrap_or(u.file);
         self.actions.update(&id, key, &name);
         self.refresh();
@@ -885,10 +888,10 @@ impl InstContent {
     fn update_all(&self) {
         let Some(id) = self.id() else { return };
         let keys = self.updatable();
-        if self.updating_all.get() || keys.is_empty() {
+        if self.updating_all.borrow().contains(&id) || keys.is_empty() {
             return;
         }
-        self.updating_all.set(true);
+        self.updating_all.borrow_mut().insert(id.clone());
         self.actions.update_all(&id, &keys);
         self.refresh();
     }
@@ -935,6 +938,8 @@ impl InstContent {
             .iter()
             .map(|u| (u.key(), u.latest.as_str()))
             .collect();
+        let id = self.id().unwrap_or_default();
+        let updating_all = self.updating_all.borrow().contains(&id);
         let updating = self.updating.borrow();
         let usual = usual_source(&items);
         let rows: Vec<ContentRow> = items
@@ -956,7 +961,7 @@ impl InstContent {
                     icon: image.unwrap_or_default(),
                     update: new.into(),
                     update_label: short_version(c.version_number.as_deref(), new).into(),
-                    updating: updating.contains(&k) || self.updating_all.get(),
+                    updating: updating_all || updating.contains(&(id.clone(), k)),
                 }
             })
             .collect();
@@ -1001,7 +1006,7 @@ impl InstContent {
                 .map_or_else(String::new, |k| i18n::text(&lang, k))
                 .into(),
         );
-        st.set_updating_all(self.updating_all.get());
+        st.set_updating_all(updating_all);
         st.set_identifying(self.identifying.get());
         st.set_horizon(self.id().is_some_and(|id| self.is_horizon(&id)));
         match &*self.load.borrow() {

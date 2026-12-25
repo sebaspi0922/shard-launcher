@@ -559,6 +559,34 @@ fn actualizar_uno_y_todos() {
     assert!(a.ui.get_toast_error());
 }
 
+/// «Actualizar todo» takes as long as the backup and the downloads: looking at another tab
+/// meanwhile and coming back neither hides that it is running nor lets it start twice.
+fn actualizar_todo_sigue_al_cambiar_de_pestana() {
+    let a = loaded("es");
+    click(&by_id(&a.ui, "update-all-play")[0]);
+    let asked = a.rec.take();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(asked[0].starts_with("content-update-all "), "{asked:?}");
+
+    a.detail.select_tab(InstanceTab::Worlds);
+    settle();
+    a.detail.select_tab(InstanceTab::Content);
+    fx::deliver(&a.content, ID);
+    settle();
+    a.rec.take();
+    click(&by_id(&a.ui, "update-all-play")[0]);
+    assert!(a.rec.take().is_empty(), "a second update was started");
+    assert!(st(&a).get_updating_all());
+
+    // The result of another instance does not end this one.
+    a.content.updated_all("create-aeronautica", 1, 0);
+    settle();
+    assert!(st(&a).get_updating_all());
+    a.content.updated_all(ID, 2, 0);
+    settle();
+    assert!(!st(&a).get_updating_all());
+}
+
 fn identificar_desconocidos() {
     let a = loaded("es");
     click(&by_id(&a.ui, "identify-play")[0]);
@@ -673,6 +701,7 @@ fn pestana_contenido() {
     quitar_con_confirmacion();
     removing_a_mod_takes_its_update_away();
     actualizar_uno_y_todos();
+    actualizar_todo_sigue_al_cambiar_de_pestana();
     identificar_desconocidos();
     vacio_error_e_ingles();
 }
