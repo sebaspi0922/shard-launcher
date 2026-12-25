@@ -157,8 +157,18 @@ async fn a_loader_that_the_pack_no_longer_asks_for_is_not_too_old() {
     }
 }
 
-/// A, B and C installed, and their 2.0.0, which ask for a newer loader than the one there is.
-async fn mount_three() -> (Env, Instance) {
+/// What the 2.0.0 of A, B and C ask for: a newer loader than the one there is, or LIB, which has no
+/// update and is disabled or too old.
+#[derive(Clone, Copy, Debug)]
+enum Asks {
+    Loader,
+    DisabledLib,
+    OldLib,
+}
+const ASKS: [Asks; 3] = [Asks::Loader, Asks::DisabledLib, Asks::OldLib];
+
+/// A, B and C installed, and their 2.0.0.
+async fn mount_three(asks: Asks) -> (Env, Instance) {
     let env = env().await;
     let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
     env.core
@@ -167,6 +177,24 @@ async fn mount_three() -> (Env, Instance) {
         })
         .await
         .unwrap();
+    let (depends, deps) = match asks {
+        Asks::Loader => (json!({"fabricloader": ">=0.17.2"}), vec![]),
+        Asks::DisabledLib => (json!({"lib": "*"}), vec![("LIB", "required")]),
+        Asks::OldLib => (json!({"lib": ">=2"}), vec![("LIB", "required")]),
+    };
+    if !deps.is_empty() {
+        let lib = fabric_mod("lib", "1.0.0", json!({}));
+        mount_simple(&env.server, "LIB", "mod", "lib.jar", &lib).await;
+        env.content
+            .install(&inst.id, Source::Modrinth, "LIB", None, None)
+            .await
+            .unwrap();
+        let on = !matches!(asks, Asks::DisabledLib);
+        env.content
+            .set_enabled(&inst.id, "lib.jar", on)
+            .await
+            .unwrap();
+    }
     let mut updates = serde_json::Map::new();
     for id in ["A", "B", "C"] {
         mount_simple(
@@ -181,11 +209,11 @@ async fn mount_three() -> (Env, Instance) {
             .install(&inst.id, Source::Modrinth, id, None, None)
             .await
             .unwrap();
-        let depends = json!({"depends": {"fabricloader": ">=0.17.2"}});
-        let new = fabric_mod(&id.to_lowercase(), "2.0.0", depends);
+        let new = fabric_mod(&id.to_lowercase(), "2.0.0", json!({"depends": depends}));
         let (vid, file) = (format!("{id}-2"), format!("{id}-2.jar"));
-        let v = Ver::new(&vid, id, &file, &new).json(&env.server);
-        updates.insert(sha1_hex(id.as_bytes()), v);
+        let mut v = Ver::new(&vid, id, &file, &new);
+        v.deps = deps.clone();
+        updates.insert(sha1_hex(id.as_bytes()), v.json(&env.server));
         // Time for a test to touch the old file.
         let slow = ResponseTemplate::new(200).set_delay(Duration::from_millis(300));
         Mock::given(method("GET"))
@@ -204,34 +232,38 @@ async fn mount_three() -> (Env, Instance) {
 
 /// It is one problem, not one for each mod.
 #[tokio::test]
-async fn several_updates_that_need_a_newer_loader_say_it_once() {
-    let (env, inst) = mount_three().await;
-    let report = env.content.apply_updates(&inst.id, false, &mut None).await;
-    let report = report.unwrap();
-    assert_eq!(report.applied.len(), 3);
-    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+async fn several_updates_that_need_the_same_say_it_once() {
+    for asks in ASKS {
+        let (env, inst) = mount_three(asks).await;
+        let report = env.content.apply_updates(&inst.id, false, &mut None).await;
+        let report = report.unwrap();
+        assert_eq!(report.applied.len(), 3);
+        assert_eq!(report.warnings.len(), 1, "{asks:?}: {:?}", report.warnings);
+    }
 }
 
 /// The first one fails, because its old file cannot be deleted, and its count is lost.
 #[tokio::test]
-async fn the_window_counts_the_old_loader_once_in_the_first_update_that_is_done() {
-    let (env, inst) = mount_three().await;
-    let files = ["A", "B", "C"].map(|id| format!("mod/{id}-1.jar"));
-    let old = game_dir(&env, &inst).join("mods/A-1.jar");
-    let (done, ()) = tokio::join!(env.content.update_files(&inst.id, &files), async {
-        loop {
-            let asked = env.server.received_requests().await.unwrap();
-            if asked.iter().any(|r| r.url.path() == "/files/A-2.jar") {
-                break;
+async fn the_window_counts_the_same_problem_once_in_the_first_update_that_is_done() {
+    for asks in ASKS {
+        let (env, inst) = mount_three(asks).await;
+        let files = ["A", "B", "C"].map(|id| format!("mod/{id}-1.jar"));
+        let old = game_dir(&env, &inst).join("mods/A-1.jar");
+        let (done, ()) = tokio::join!(env.content.update_files(&inst.id, &files), async {
+            loop {
+                let asked = env.server.received_requests().await.unwrap();
+                if asked.iter().any(|r| r.url.path() == "/files/A-2.jar") {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        std::fs::remove_file(&old).unwrap();
-        std::fs::create_dir(&old).unwrap();
-        std::fs::write(old.join("held"), "").unwrap();
-    });
-    let missing: Vec<_> = (done.unwrap().into_iter())
-        .map(|d| d.ok().map(|d| d.unwrap().missing_dependencies))
-        .collect();
-    assert_eq!(missing, [None, Some(1), Some(0)]);
+            std::fs::remove_file(&old).unwrap();
+            std::fs::create_dir(&old).unwrap();
+            std::fs::write(old.join("held"), "").unwrap();
+        });
+        let missing: Vec<_> = (done.unwrap().into_iter())
+            .map(|d| d.ok().map(|d| d.unwrap().missing_dependencies))
+            .collect();
+        assert_eq!(missing, [None, Some(1), Some(0)], "{asks:?}");
+    }
 }

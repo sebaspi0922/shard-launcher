@@ -162,6 +162,8 @@ struct Plan {
     skipped: Vec<SkippedItem>,
     warnings: Vec<String>,
     missing_dependencies: usize,
+    /// Said by other updates of the run: `missing` does not repeat it.
+    said: HashSet<String>,
     /// Dependencies that were already there, active: (name, file in `mods/`).
     kept: Vec<(String, String)>,
 }
@@ -173,6 +175,8 @@ struct Run<'a> {
     files: &'a [String],
     /// It is a single loader: the first one that asks for a newer build says it for all.
     old_loader_said: AtomicBool,
+    /// Warnings of the updates already done: the next ones may need the same dependency.
+    said: Mutex<HashSet<String>>,
     /// Dependencies said not to fit: (mod that asks for it, its file).
     unfit_said: Mutex<Vec<(ModMeta, String)>>,
 }
@@ -198,8 +202,10 @@ impl Plan {
     }
 
     fn missing(&mut self, msg: String) {
-        self.warnings.push(msg);
-        self.missing_dependencies += 1;
+        if !self.said.contains(&msg) {
+            self.warnings.push(msg);
+            self.missing_dependencies += 1;
+        }
     }
 
     /// The game does not load a disabled dependency. It stays off, as the person left it, but
@@ -921,7 +927,10 @@ impl Content {
         let index_path = self.index_path(&inst.id)?;
         let index = load_index(&index_path).await?;
 
-        let mut plan = Plan::default();
+        let mut plan = Plan {
+            said: updating.run.said.lock().unwrap().clone(),
+            ..Plan::default()
+        };
         while let Some(work) = queue.pop_front() {
             self.plan_one(
                 &inst, &index, &game_dir, source, world, work, &mut queue, &mut plan,
@@ -2012,6 +2021,9 @@ impl Content {
             follow_pack_choice(&game_dir, update.kind, &update.file, &new_entry_file).await?;
             self.follow_horizon_shader(inst, update.kind, &update.file, Some(&new_entry_file))
                 .await?;
+        }
+        if let (Some(run), Some(added)) = (dependencies, &added) {
+            run.said.lock().unwrap().extend(added.warnings.clone());
         }
         let done = UpdatedContent {
             kind: update.kind,
