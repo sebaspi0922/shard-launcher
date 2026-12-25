@@ -47,7 +47,9 @@ impl Actions for Act {
 struct Keys(Recorder);
 
 impl KeyActions for Keys {
-    fn check(&self) {}
+    fn check(&self) {
+        self.0.0.borrow_mut().push("cf-check".into());
+    }
     fn set(&self, _: &str) {
         self.0.0.borrow_mut().push("cf-set".into());
     }
@@ -143,7 +145,7 @@ fn open_settings(a: &App) {
     a.ui.invoke_route_changed(Route::Settings);
     settle();
     let asked = a.rec.take();
-    for want in ["settings", "autostart?", "java"] {
+    for want in ["settings", "autostart?", "java", "cf-check"] {
         assert!(
             asked.iter().any(|x| x == want),
             "al entrar se pide {want}: {asked:?}"

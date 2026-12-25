@@ -873,6 +873,29 @@ fn el_final_de_la_partida_vuelve_a_leer_bedrock(a: &App) {
     assert!(ended(HORIZON).is_empty());
 }
 
+/// A CurseForge key saved with `shard` while the app is open: Explore notices when it opens, and
+/// Bedrock can be searched.
+fn la_clave_guardada_desde_fuera_llega_a_explorar() {
+    let a = montar("es");
+    a.keys.state(false);
+    ir_a_contenido(&a);
+    a.ui.global::<ContentState>()
+        .invoke_edition_changed("bedrock".into());
+    settle();
+    assert!(a.st().get_needs_key());
+    a.ui.set_route(Route::Home);
+    a.ui.invoke_route_changed(Route::Home);
+    settle();
+    a.rec.take();
+    ir_a_contenido(&a);
+    assert!(a.rec.take().contains(&"check-key".to_owned()));
+    a.keys.state(true);
+    settle();
+    assert!(!a.st().get_needs_key());
+    assert_eq!(a.busquedas().len(), 1);
+    a.ui.hide().unwrap();
+}
+
 /// Horizon: the `.hmod` files with their switch (writes `horizon-mods.txt` through the core)
 /// and Settings without memory or JVM.
 fn contenido_horizon(a: &App, out: &Path, lang: &str) {
@@ -989,6 +1012,8 @@ fn contenido_por_edicion() {
         descarga_bloqueada_sin_su_ficha(&a);
         a.ui.hide().unwrap();
     }
+
+    la_clave_guardada_desde_fuera_llega_a_explorar();
 
     // On opening, without a destination, the edition chosen last time is explored.
     let a = montar("es");
