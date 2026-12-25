@@ -249,6 +249,12 @@ public class Probe {
                 Files.delete(cmd);
                 openWorlds(mc, screen);
             }
+            Path press = Paths.get(dir, "press");
+            if (Files.exists(press)) {
+                String[] at = new String(Files.readAllBytes(press), StandardCharsets.UTF_8).trim().split(" ");
+                Files.delete(press);
+                if (screen != null) press(mc, screen, Double.parseDouble(at[0]), Double.parseDouble(at[1]));
+            }
             if (screen == null) b.append(",\"screen\":null");
             else {
                 List<String> line = new ArrayList<>();
@@ -333,15 +339,78 @@ public class Probe {
                     }
                 }
             };
-            if (mc instanceof java.util.concurrent.Executor) ((java.util.concurrent.Executor) mc).execute(r);
-            else for (Method m : mcClass.getMethods())
-                if (m.getParameterTypes().length == 1 && m.getParameterTypes()[0] == Runnable.class) {
-                    m.invoke(mc, r);
-                    break;
-                }
+            onGame(mc, r);
         } catch (Throwable e) {
             note = "worlds: " + e;
         }
+    }
+
+    static final List<String> CLICKED = Arrays.asList("mouseClicked", "method_25402", "m_6375_", "func_231044_a_", "func_73864_a");
+
+    /** For when the mouse of the virtual screen does not reach the game: the same click, given to the screen. */
+    static void press(Object mc, final Object screen, final double x, final double y) {
+        for (Class<?> c = screen.getClass(); c != null; c = c.getSuperclass()) {
+            List<Class<?>> where = new ArrayList<>(Arrays.asList(c.getInterfaces()));
+            where.add(0, c);
+            for (Class<?> w : where) for (final Method m : w.getDeclaredMethods()) {
+                if (!CLICKED.contains(m.getName()) || Modifier.isAbstract(m.getModifiers()) || Modifier.isStatic(m.getModifiers())) continue;
+                Class<?>[] t = m.getParameterTypes();
+                final Object[] with;
+                try {
+                    if (t.length == 3 && t[0] == double.class && t[2] == int.class) with = new Object[] {x, y, 0};
+                    else if (t.length == 3 && t[0] == int.class) with = new Object[] {(int) x, (int) y, 0};
+                    else if (t.length == 2 && t[1] == boolean.class) with = new Object[] {event(t[0], x, y), false};
+                    else continue;
+                    m.setAccessible(true);
+                } catch (Throwable e) {
+                    note = "press: " + e;
+                    continue;
+                }
+                onGame(mc, new Runnable() {
+                    public void run() {
+                        try {
+                            m.invoke(screen, with);
+                        } catch (Throwable e) {
+                            e.printStackTrace();
+                        }
+                    }
+                });
+                return;
+            }
+        }
+        note = "no way to press";
+    }
+
+    /** Since 1.21.9 a click is an object: (x, y, (button, modifiers)). */
+    static Object event(Class<?> type, double x, double y) throws Exception {
+        for (Constructor<?> k : type.getDeclaredConstructors()) {
+            Class<?>[] t = k.getParameterTypes();
+            if (t.length == 3 && t[0] == double.class && t[1] == double.class)
+                for (Constructor<?> in : t[2].getDeclaredConstructors())
+                    if (in.getParameterTypes().length == 2 && in.getParameterTypes()[0] == int.class) {
+                        k.setAccessible(true);
+                        in.setAccessible(true);
+                        return k.newInstance(x, y, in.newInstance(0, 0));
+                    }
+        }
+        throw new IllegalArgumentException(type.getName());
+    }
+
+    static boolean onGame(Object mc, Runnable r) {
+        try {
+            if (mc instanceof java.util.concurrent.Executor) {
+                ((java.util.concurrent.Executor) mc).execute(r);
+                return true;
+            }
+            for (Method m : mcClass.getMethods())
+                if (m.getParameterTypes().length == 1 && m.getParameterTypes()[0] == Runnable.class) {
+                    m.invoke(mc, r);
+                    return true;
+                }
+        } catch (Throwable e) {
+            note = "game: " + e;
+        }
+        return false;
     }
 
     static volatile long asked, answered = 1;
@@ -355,21 +424,8 @@ public class Probe {
                 answered = System.currentTimeMillis();
             }
         };
-        try {
-            asked = now;
-            if (mc instanceof java.util.concurrent.Executor) ((java.util.concurrent.Executor) mc).execute(r);
-            else {
-                for (Method m : mcClass.getMethods())
-                    if (m.getParameterTypes().length == 1 && m.getParameterTypes()[0] == Runnable.class) {
-                        m.invoke(mc, r);
-                        return 0;
-                    }
-                answered = now;
-            }
-        } catch (Throwable e) {
-            answered = now;
-            note = "ping: " + e;
-        }
+        asked = now;
+        if (!onGame(mc, r)) answered = now;
         return 0;
     }
 

@@ -203,6 +203,17 @@ class Player(marathon.Marathon):
                 return w
         return None
 
+    def tap(self, game, state, w):
+        """With the mouse. If the same button of the same screen did not answer twice, the click is given to the
+        screen from inside, and `pressed_inside` says so: it is the mouse of the lab, not the pack."""
+        what = (state["screen"][0], w.get("key") or w.get("text"))
+        self.taps[what] = self.taps.get(what, 0) + 1
+        if self.taps[what] <= 2 and Hands.click(game, state, w):
+            return True
+        (self.eyes / "press").write_text(f"{w['x'] + w['w'] / 2} {w['y'] + w['h'] / 2}")
+        self.inside.append(what)
+        return True
+
     def threads(self, game):
         """What the game was doing when it did not go on."""
         for p in game:
@@ -221,7 +232,7 @@ class Player(marathon.Marathon):
         log = self.inst / "logs" / "latest.log"
         log.unlink(missing_ok=True)
         self.saves = {p.name for p in (self.inst / "game" / "saves").glob("*")}
-        Hands.done = []
+        Hands.done, self.taps, self.inside = [], {}, []
         out = {"menu": None, "world": None}
         self.peak, self.cpu, self.idle_since = 0, {}, None
         started = time.time()
@@ -239,7 +250,7 @@ class Player(marathon.Marathon):
                     out["world_seconds"] = round(time.time() - entering)
                     screenshot(self.out / f"{tag}-world.jpg")
                 out["last_screen"] = short(self.see())
-                out["clicks"] = Hands.done[:20]
+                out["clicks"], out["pressed_inside"] = Hands.done[:20], self.inside[:20]
                 out["attach_error"] = None if self.attached else self.attach_error
                 if (out["menu"] in ("stuck", "error_screen") or out["world"] not in (None, "world", "world_closed")) and p.poll() is None:
                     self.threads(self.game(p.pid))
@@ -301,7 +312,7 @@ class Player(marathon.Marathon):
                         out["loader_screen"] = short(state)
                         if not go or notices > 3:
                             return "error_screen"
-                        notices += Hands.click(game, state, go)
+                        notices += self.tap(game, state, go)
                     elif marker and now - marker > 20 and (quiet > 15 or now - marker > 120):
                         # Another first screen: the notices are answered in `to_world`.
                         if not still_loading(game) or now - marker > 120:
@@ -325,7 +336,7 @@ class Player(marathon.Marathon):
         came. `lab_lost`: the lab did not find how to ask for it, which says nothing about the pack."""
         started, steps, path = time.time(), out.setdefault("path", []), []
         asked = entered = arrived = None
-        clicks, last, last_change, singles, helped, escapes = {}, None, time.time(), 0, 0, 0
+        clicks, last, last_change, helped, escapes = {}, None, time.time(), 0, 0
         while time.time() - started < WORLD_LIMIT:
             time.sleep(2)
             if p.poll() is not None:
@@ -371,17 +382,17 @@ class Player(marathon.Marathon):
             create = self.button(s, (CREATE,), NEW_WORLD, CREATE_OLD)
             single = self.button(s, (SINGLE,), None, SINGLE_OLD) or self.button(s, (), PLAY)
             if create and clicks.get(name, 0) < 6:
-                if still > 2 and now - clicks.get("at", 0) > 8 and Hands.click(game, s, create):
+                if still > 2 and now - clicks.get("at", 0) > 8 and self.tap(game, s, create):
                     clicks[name], clicks["at"] = clicks.get(name, 0) + 1, now
                     # The same words are in the list of worlds and in the page that creates it.
                     asked = now
-            elif single and not asked and singles < 4:
-                if still > 3 and now - clicks.get("at", 0) > 8 and Hands.click(game, s, single):
-                    singles, clicks["at"] = singles + 1, now
+            elif single and not asked and clicks.get(name, 0) < 5:
+                if still > 3 and now - clicks.get("at", 0) > 8 and self.tap(game, s, single):
+                    clicks[name], clicks["at"] = clicks.get(name, 0) + 1, now
             elif still > 6 and now - clicks.get("at", 0) > 6:
                 order = ((GO_KEYS, GO), (LEAVE_KEYS, LEAVE)) if asked else ((LEAVE_KEYS, LEAVE), (GO_KEYS, GO))
                 b = next((b for k, t in order if (b := self.button(s, k, t))), None)
-                if b and clicks.get(name, 0) < 5 and Hands.click(game, s, b):
+                if b and clicks.get(name, 0) < 5 and self.tap(game, s, b):
                     clicks[name], clicks["at"] = clicks.get(name, 0) + 1, now
                     steps.append([round(now - started), "click", b.get("key") or b.get("text")])
                 elif not asked and still > 25 and escapes < 3:
