@@ -2598,9 +2598,10 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
         } => {
             let i = core.find_instance(&instance).await?;
             let apply = parse_instance_setting(key, &value)?;
-            let other_mc = matches!(key, InstanceKey::Mc) && value != i.game.mc;
+            let mc = value.trim();
+            let other_mc = matches!(key, InstanceKey::Mc) && mc != i.game.mc;
             if other_mc && i.game.loader.edition() == Edition::Java {
-                check_mc_version(core, out, &value).await?;
+                check_mc_version(core, out, mc).await?;
             }
             let i = core.update_instance(&i.id, apply).await?;
             out.value(&i, || println!("Saved."));

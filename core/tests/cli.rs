@@ -227,6 +227,12 @@ fn instance_set_mc_checks_that_the_version_exists() {
         shard(data, &["instance", "show", "pack"]).json["game"],
         json!({"mc": "1.21.1", "loader": "fabric", "loader_version": "0.16.1"})
     );
+    // The spaces around it do not count, neither for its own version nor for another one.
+    for (typed, mc) in [(" 1.21.1 ", "1.21.1"), (" 1.21.4 ", "1.21.4")] {
+        let r = shard(data, &["instance", "set", "pack", "mc", typed]);
+        assert_eq!(r.code, 0, "{typed:?}: {} {}", r.json, r.stderr);
+        assert_eq!(r.json["game"]["mc"], mc, "{typed:?}");
+    }
 }
 
 #[test]
