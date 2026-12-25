@@ -414,7 +414,7 @@ struct FetchedPack {
     cached: Option<CachedPack>,
     /// It was checked against a known SHA-1 (the one the API gives).
     verified: bool,
-    /// Name of the URL's file (the cache one carries its own prefix).
+    /// Name of the URL's file (the cache one has its own extension).
     name: String,
 }
 
@@ -552,10 +552,11 @@ impl Content {
                 .map_err(|e| Error::io(&dir, e))?;
             prune_pack_cache(&dir).await;
             let key = hex::encode(&Sha1::digest(source.as_bytes())[..8]);
+            // Only the extension is internal: a pack without a name gives its file's to the instance.
             // Cut to fit in the 255 bytes a file name can have: `key` already makes it unique.
-            let dest = dir.join(format!("{key}-{name:.100}"));
-            // Only the extension changes: a pack without a name gives its file's to the instance.
-            let path = dest.with_extension(format!("{:08x}", fastrand::u32(..)));
+            let stem = name.rsplit_once('.').map_or(&*name, |(stem, _)| stem);
+            let dest = dir.join(format!("{stem:.100}.{key}"));
+            let path = dest.with_extension(format!("{key}-{:08x}", fastrand::u32(..)));
             let own = BorraAlSoltar(path.clone());
             let sha1 = sha1.map(str::trim).filter(|h| !h.is_empty());
             let mut reused = std::fs::rename(&dest, &path).is_ok();

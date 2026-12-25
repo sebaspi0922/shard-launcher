@@ -1654,6 +1654,29 @@ async fn a_mrpack_file_is_downloaded_from_its_second_address() {
     assert_eq!(b.project_id.as_deref(), Some("AANobbMI"));
 }
 
+/// A pack without a name gives its file's to the instance, also from a URL: the key of the
+/// cache is internal.
+#[tokio::test]
+async fn a_nameless_modpack_from_a_url_is_named_like_its_file() {
+    let env = env().await;
+    let manifest = serde_json::to_vec(&json!({
+        "minecraft": {"version": "1.21.1", "modLoaders": []},
+        "manifestType": "minecraftModpack", "manifestVersion": 1,
+        "overrides": "overrides", "files": [],
+    }))
+    .unwrap();
+    let zip = build_zip(&[("manifest.json", &manifest)]);
+    let local = env.dir.path().join("MyPack.zip");
+    std::fs::write(&local, &zip).unwrap();
+    let local = local.to_str().unwrap();
+    let from_file = env.content.install_modpack(local, None).await.unwrap();
+    assert_eq!(from_file.instance.name, "MyPack");
+
+    let url = serve_pack(&env, "MyPack.zip", zip).await;
+    let from_url = env.content.install_modpack(&url, None).await.unwrap();
+    assert_eq!(from_url.instance.name, "MyPack");
+}
+
 /// A URL does not publish the pack's hash: whoever downloads it sees that in the
 /// warnings (installation and preview); a local file does not warn.
 #[tokio::test]
