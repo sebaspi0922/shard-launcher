@@ -176,10 +176,11 @@ pub fn click_at(ui: &MainWindow, (x, y): (f32, f32)) {
     }
 }
 
-/// Two clicks on the same point, 150 ms apart, and a [`settle`].
+/// Two clicks on the same point, 450 ms apart, and a [`settle`]: a slow double click, that Windows
+/// still counts as one (up to 500 ms).
 pub fn double_click_at(ui: &MainWindow, point: (f32, f32)) {
     click_at(ui, point);
-    i_slint_backend_testing::testing_backend::mock_elapsed_time(150);
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(450);
     click_at(ui, point);
     settle();
 }

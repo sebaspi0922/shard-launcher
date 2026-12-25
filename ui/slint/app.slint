@@ -297,7 +297,7 @@ export component MainWindow inherits Window {
         // Gone from the screen, gone for a screen reader too.
         visible: self.opacity > 0;
     }
-    Timer { interval: 400ms; running: DoubleClick.held; triggered => { DoubleClick.held = false; } }
+    Timer { interval: 500ms; running: DoubleClick.held; triggered => { DoubleClick.held = false; } }
     if DoubleClick.held: TouchArea {
         x: DoubleClick.x;
         y: DoubleClick.y;
