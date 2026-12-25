@@ -1495,3 +1495,60 @@ async fn a_minecraft_without_fabric_or_quilt_is_a_version_not_found() {
         assert_eq!(err.kind(), kind, "{mc}: {err}");
     }
 }
+
+/// Without the promotions (their server is not the one of the build list) nobody knows which Forge
+/// is the stable one: "Update loader" does not move an instance to the newest build, and a launch
+/// uses it without pinning it.
+#[tokio::test]
+async fn without_promotions_the_newest_forge_is_not_the_stable_one() {
+    const PROMOTIONS: &str =
+        "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json";
+    for with_promotions in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let core = abrir(dir.path()).await;
+        super::forge::sembrar_cache(&core, &["1.20.1-47.3.0", "1.20.1-47.4.9"]).await;
+        if with_promotions {
+            let promotions =
+                r#"{"promos":{"1.20.1-recommended":"47.3.0","1.20.1-latest":"47.4.9"}}"#;
+            core.http().seed_cache(PROMOTIONS, promotions).await;
+        }
+        let new = |loader_version: Option<&str>| NewInstance {
+            name: "pack".into(),
+            game: GameVersion {
+                loader_version: loader_version.map(str::to_owned),
+                ..forge("1.20.1", "")
+            },
+        };
+        let saved = async |id: &str| core.get_instance(id).await.unwrap().game.loader_version;
+
+        let i = core.create_instance(new(Some("47.3.0"))).await.unwrap();
+        let update = core.update_loader(&i.id, false, None).await;
+        match update {
+            Ok(u) => assert!(with_promotions && !u.updated, "{u:?}"),
+            Err(e) => assert!(!with_promotions && e.kind() == "offline", "{e}"),
+        }
+        assert_eq!(saved(&i.id).await.as_deref(), Some("47.3.0"));
+
+        // Both builds are installed.
+        for v in ["47.3.0", "47.4.9"] {
+            let json = format!(r#"{{"id":"forge-{v}","inheritsFrom":"1.20.1","libraries":[]}}"#);
+            core.save_version_json(json.as_bytes()).await.unwrap();
+            let installers = core.paths().installers_dir();
+            std::fs::create_dir_all(&installers).unwrap();
+            let jar = crate::testutil::zip_bytes(&[("version.json", json.as_bytes())]);
+            std::fs::write(
+                installers.join(format!("forge-1.20.1-{v}-installer.jar")),
+                jar,
+            )
+            .unwrap();
+        }
+        let mut i = core.create_instance(new(None)).await.unwrap();
+        let launched = core.prepare_instance_loader(&mut i).await.unwrap();
+        let expected = if with_promotions {
+            ("forge-47.3.0", Some("47.3.0"))
+        } else {
+            ("forge-47.4.9", None)
+        };
+        assert_eq!((launched.as_str(), saved(&i.id).await.as_deref()), expected);
+    }
+}

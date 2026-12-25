@@ -79,14 +79,19 @@ impl Core {
     /// `loader_version`, also an `instance.json` from before this field), it is pinned to
     /// the one resolved now and saved: a new stable does not reach it by itself, only
     /// through `update_loader`. If it cannot be saved, it launches anyway and warns in
-    /// the log.
+    /// the log. Without the promotions of Forge, it launches the newest and does not pin it.
     pub(crate) async fn prepare_instance_loader(&self, instance: &mut Instance) -> Result<String> {
         let antes = instance.game.clone();
+        let mut unknown = None;
         if antes.loader_version.is_none() && con_lista(antes.loader) {
-            instance.game.loader_version = Some(self.latest_loader(&antes).await?);
+            let (version, why) = self.latest_loader(&antes).await?;
+            instance.game.loader_version = Some(version);
+            unknown = why;
         }
         let id = self.prepare_loader(&instance.game).await?;
-        if instance.game != antes {
+        if let Some(e) = unknown {
+            tracing::warn!(instance = %instance.id, error = %e, "no Forge promotions; the loader is not pinned");
+        } else if instance.game != antes {
             let fijada = instance.game.loader_version.clone();
             // Only if nobody changed the game in the meantime.
             let r = self
@@ -103,11 +108,13 @@ impl Core {
         Ok(id)
     }
 
-    /// Latest stable of the loader of `game` for its Minecraft version.
-    async fn latest_loader(&self, game: &GameVersion) -> Result<String> {
+    /// Latest stable of the loader of `game` for its Minecraft version. With an error next to it,
+    /// it is only a guess (see `forge::latest_stable`).
+    async fn latest_loader(&self, game: &GameVersion) -> Result<(String, Option<Error>)> {
         match game.loader {
             LoaderKind::Fabric | LoaderKind::Quilt => {
-                fabric::latest_stable(self, fabric::Flavor::from(game.loader), &game.mc).await
+                let flavor = fabric::Flavor::from(game.loader);
+                Ok((fabric::latest_stable(self, flavor, &game.mc).await?, None))
             }
             LoaderKind::Forge | LoaderKind::NeoForge => {
                 forge::latest_stable(self, forge::Flavor::from(game.loader), &game.mc).await
@@ -146,7 +153,10 @@ impl Core {
                 ),
             }));
         }
-        let to = self.latest_loader(game).await?;
+        let (to, unknown) = self.latest_loader(game).await?;
+        if let Some(e) = unknown {
+            return Err(e);
+        }
         let from = game.loader_version.clone();
         let updated = match from.as_deref() {
             None => true,
@@ -285,7 +295,7 @@ impl Core {
                 let flavor = forge::Flavor::from(game.loader);
                 let version = match &game.loader_version {
                     Some(v) => v.clone(),
-                    None => forge::latest_stable(self, flavor, &game.mc).await?,
+                    None => forge::latest_stable(self, flavor, &game.mc).await?.0,
                 };
                 if let Some(id) = forge::installed_id(self, flavor, &game.mc, &version).await? {
                     return Ok(id);

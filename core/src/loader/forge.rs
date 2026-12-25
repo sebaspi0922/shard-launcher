@@ -274,8 +274,9 @@ fn is_stable(flavor: Flavor, version: &str, promos: &Promos) -> bool {
     }
 }
 
-/// List (newest first) and promotions of the loader. Error if there is no version at all.
-async fn load(core: &Core, src: &Source) -> Result<(Vec<String>, Promos)> {
+/// List (newest first) and promotions of the loader, which can fail on their own (another server).
+/// Error if there is no version at all.
+async fn load(core: &Core, src: &Source) -> Result<(Vec<String>, Result<Promos>)> {
     if src.flavor == Flavor::NeoForge && !src.mc_prefixed && neoforge_prefix(&src.mc).is_none() {
         return Err(Error::VersionNotFound(format!(
             "{} with NeoForge (builds exist only for released versions)",
@@ -292,19 +293,12 @@ async fn load(core: &Core, src: &Source) -> Result<(Vec<String>, Promos)> {
         )));
     }
     let promos = if src.flavor == Flavor::Forge {
-        match core
-            .http()
+        core.http()
             .get_json_cached::<PromotionsFile>(FORGE_PROMOTIONS, LIST_TTL)
             .await
-        {
-            Ok(file) => promos_for(&file, &src.mc),
-            Err(e) => {
-                tracing::warn!(error = %e, "no Forge promotions; none is marked stable");
-                Promos::default()
-            }
-        }
+            .map(|file| promos_for(&file, &src.mc))
     } else {
-        Promos::default()
+        Ok(Promos::default())
     };
     Ok((list, promos))
 }
@@ -312,6 +306,10 @@ async fn load(core: &Core, src: &Source) -> Result<(Vec<String>, Promos)> {
 pub async fn versions(core: &Core, flavor: Flavor, mc: &str) -> Result<Vec<LoaderVersion>> {
     let src = Source::new(flavor, mc)?;
     let (list, promos) = load(core, &src).await?;
+    let promos = promos.unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "no Forge promotions; none is marked stable");
+        Promos::default()
+    });
     Ok(list
         .into_iter()
         .map(|version| LoaderVersion {
@@ -323,10 +321,21 @@ pub async fn versions(core: &Core, flavor: Flavor, mc: &str) -> Result<Vec<Loade
 
 /// Forge: the recommended one, otherwise the latest promoted, otherwise the newest.
 /// NeoForge: the newest that is not a beta.
-pub async fn latest_stable(core: &Core, flavor: Flavor, mc: &str) -> Result<String> {
+///
+/// With an error next to it, the promotions did not arrive and the version is only a guess (the
+/// newest).
+pub async fn latest_stable(
+    core: &Core,
+    flavor: Flavor,
+    mc: &str,
+) -> Result<(String, Option<Error>)> {
     let src = Source::new(flavor, mc)?;
     let (list, promos) = load(core, &src).await?;
-    Ok(pick_default(flavor, &list, &promos))
+    let (promos, unknown) = match promos {
+        Ok(promos) => (promos, None),
+        Err(e) => (Promos::default(), Some(e)),
+    };
+    Ok((pick_default(flavor, &list, &promos), unknown))
 }
 
 fn pick_default(flavor: Flavor, list: &[String], promos: &Promos) -> String {
@@ -2579,7 +2588,7 @@ for i in 10 11 12 13 14 15 16 17 18 19; do echo "part $i"; sleep 0.1; done > "$7
         .await
         .unwrap();
         let java = PathBuf::from("java");
-        let version = latest_stable(&core, flavor, mc).await.unwrap();
+        let (version, _) = latest_stable(&core, flavor, mc).await.unwrap();
         eprintln!("{flavor:?} {mc}: instalando {version}");
         let id = install(&core, flavor, mc, &version, &java).await.unwrap();
         eprintln!("id instalado: {id}");
@@ -2626,7 +2635,7 @@ for i in 10 11 12 13 14 15 16 17 18 19; do echo "part $i"; sleep 0.1; done > "$7
         .await
         .unwrap();
         for mc in ["1.7.10", "1.12.2"] {
-            let version = latest_stable(&core, Flavor::Forge, mc).await.unwrap();
+            let (version, _) = latest_stable(&core, Flavor::Forge, mc).await.unwrap();
             let id = install(&core, Flavor::Forge, mc, &version, Path::new("java"))
                 .await
                 .unwrap();

@@ -437,7 +437,9 @@ create`.
 `game.loader_version` as `null` means "the latest" only until the first
 launch: Fabric, Quilt, Forge and NeoForge store there the version that launch
 resolved and use it from then on (an older `instance.json`, without the field,
-is pinned the same way the next time it is launched). A new stable version
+is pinned the same way the next time it is launched). If the Forge file that
+says which build is the stable one does not arrive, that launch uses the newest
+build and `loader_version` stays `null`. A new stable version
 does not arrive on its own: it arrives with `instance update-loader`.
 
 ### `instance update-loader <inst> [--dry-run]`
@@ -449,7 +451,9 @@ something changes); with the game open it fails with `instance_running` (7)
 without touching anything. If the version or loader of the instance changes
 while the backup is made, that change stays and it fails with `invalid_input`.
 If it is already on it, or on a newer one chosen by hand, `updated` is
-`false`. `from` is `null` if the instance had not been launched yet. Vanilla,
+`false`. `from` is `null` if the instance had not been launched yet. If the
+Forge file that says which build is the stable one does not arrive, it gives that
+error (`offline`, `network`…) and changes nothing. Vanilla,
 Horizon (use `horizon update`) and imported versions taken as they are give
 `invalid_input`.
 
