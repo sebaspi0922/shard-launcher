@@ -200,8 +200,8 @@ struct LoaderReading {
     /// in NeoForge, the game stops with one.
     line_breaks: bool,
     /// Forge since 1.15, and NeoForge up to 1.21.8, start a jar with [`TRANSFORMATION_SERVICE`]
-    /// before they look for mods, and never read its `mods.toml`.
-    services: bool,
+    /// before they look for mods, and never read its `mods.toml`. The format is that of their mods.
+    services: Option<MetaFormat>,
 }
 
 /// How to read a jar as the loader of `t` does.
@@ -214,9 +214,10 @@ pub(crate) fn reader_for(
             && !is_before(t.mc, "1.13.2")
             && is_before(t.mc, "1.18"),
         services: match t.loader {
-            LoaderKind::Forge => !is_before(t.mc, "1.15"),
-            LoaderKind::NeoForge => is_before(t.mc, "1.21.9"),
-            _ => false,
+            LoaderKind::Forge => (!is_before(t.mc, "1.15")).then_some(MetaFormat::Forge),
+            LoaderKind::NeoForge if is_before(t.mc, "1.20.5") => Some(MetaFormat::Forge),
+            LoaderKind::NeoForge => is_before(t.mc, "1.21.9").then_some(MetaFormat::NeoForge),
+            _ => None,
         },
     };
     move |path: &Path, file: &str, enabled: bool| {
@@ -305,12 +306,24 @@ fn read_archive_as<R: Read + Seek>(
                     MAX_OUTPUT_BYTES >> 20
                 );
             }
-            let service = reading.services && zip.index_for_name(TRANSFORMATION_SERVICE).is_some();
+            let service = reading
+                .services
+                .filter(|_| zip.index_for_name(TRANSFORMATION_SERVICE).is_some());
+            // It starts even if the only mod that it declares is for Fabric.
+            if let Some(format) = service
+                && !mods.is_empty()
+                && !mods
+                    .iter()
+                    .any(|m| matches!(m.format, MetaFormat::Forge | MetaFormat::NeoForge))
+            {
+                mods.truncate(1);
+                mods[0].format = format;
+            }
             for m in &mut mods {
                 m.file = file.to_owned();
                 m.enabled = enabled;
                 // Nobody checks what it asks for. It keeps its id: other mods can look for it.
-                if service {
+                if service.is_some() {
                     m.depends.clear();
                     m.breaks.clear();
                     m.conflicts.clear();
