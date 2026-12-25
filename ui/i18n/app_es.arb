@@ -930,6 +930,7 @@
       "instance": {}
     }
   },
+  "sortBy": "Ordenar por",
   "sortRelevance": "Relevancia",
   "sortDownloads": "Descargas",
   "sortFollows": "Seguidores",

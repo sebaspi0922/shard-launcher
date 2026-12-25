@@ -13,7 +13,7 @@ import { FieldLabel, LabeledField } from "../components/inputs.slint";
 import { EmptyState, ErrorNote, FormDialog, DialogActions, ConfirmDialog, DoubleClick } from "../components/feedback.slint";
 import { ModalScope } from "../components/modal.slint";
 import { TipArea } from "../components/common.slint";
-import { SelectButton, SelectOption } from "../components/select.slint";
+import { SelectButton, SelectMenu, SelectOption } from "../components/select.slint";
 import { InstanceIcon, InstanceItem } from "instances.slint";
 import { JoinState } from "join.slint";
 
@@ -576,6 +576,7 @@ component ServerDialog inherits Rectangle {
         SelectButton {
             options: ServersState.dialog-instance-options;
             value: ServersState.dialog-instance;
+            value-name: SelectMenu.label-of(self.options, self.value);
             enabled: !ServersState.dialog-busy;
             menu-min-width: 432px;
             accessible-label: @tr("serverInstance");
@@ -588,6 +589,7 @@ component ServerDialog inherits Rectangle {
         SelectButton {
             options: ServersState.dialog-account-options;
             value: ServersState.dialog-account;
+            value-name: SelectMenu.label-of(self.options, self.value);
             enabled: !ServersState.dialog-busy;
             menu-min-width: 432px;
             accessible-label: @tr("serverAccount");

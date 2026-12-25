@@ -438,6 +438,7 @@
   "contentTargetWorld": "world “{world}”",
   "contentBackTo": "Back to {instance}",
   "contentTargetGone": "{instance} is no longer in your instances. You're searching without one.",
+  "sortBy": "Sort by",
   "sortRelevance": "Relevance",
   "sortDownloads": "Downloads",
   "sortFollows": "Followers",

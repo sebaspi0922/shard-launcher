@@ -23,7 +23,8 @@ use crate::prefs::UiPrefs;
 use crate::{
     AccountChip, Activity, ContentState, Fmt, HeroSun, HomeState, InstanceItem, InstanceTab,
     InstancesState, LaunchFailure, LaunchPhase, LaunchState, LoadState, MainWindow, Notices,
-    PillItem, Route, ServerItem, SettingsState, StopState, UpdatePhase, art, errors, face, i18n,
+    PillItem, Route, SelectMenu, ServerItem, SettingsState, StopState, UpdatePhase, art, errors,
+    face, i18n,
 };
 
 /// What the UI asks to do outside itself (core, dialogs). The real app uses the core;
@@ -251,6 +252,10 @@ impl Controller {
             appearance: Appearance::new(ui),
         });
         ui.global::<Fmt>().set_decimal(i18n::decimal(lang).into());
+        ui.global::<SelectMenu>().on_label_of(|options, value| {
+            let chosen = options.iter().find(|o| o.value == value);
+            chosen.map(|o| o.label).unwrap_or_default()
+        });
         let st = ui.global::<InstancesState>();
         st.set_items(ModelRc::from(ctl.items.clone()));
         st.set_edition_items(ModelRc::from(ctl.editions.clone()));

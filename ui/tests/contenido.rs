@@ -1163,6 +1163,15 @@ fn los_controles_dicen_lo_que_se_busca() {
         .releases_loaded(vec!["1.21.4".into(), "1.8.9".into()]);
     open_content(&a);
     let value = |id: &str| by_id(&a.ui, id)[0].accessible_value().unwrap().to_string();
+    // To a screen reader too: the name of the control and the text of the option, not its id.
+    assert_eq!(
+        labels(&a.ui, "filter"),
+        ["Versión", "Loader", "Ordenar por"]
+    );
+    assert_eq!(
+        by_id(&a.ui, "filter")[2].accessible_value().unwrap(),
+        "Relevancia"
+    );
     click(&by_id(&a.ui, "filter")[0]);
     elegir(&a, "1.8.9");
     assert_eq!(value("filter"), "1.8.9");
@@ -1188,6 +1197,8 @@ fn los_controles_dicen_lo_que_se_busca() {
             .worlds_loaded(id, vec![("Mundo".into(), "Mundo nuevo".into())]);
     }
     settle();
+    assert_eq!(labels(&a.ui, "sheet-select"), ["Instalar en"]);
+    assert_eq!(labels(&a.ui, "world-select"), ["Mundo"]);
     click(&by_id(&a.ui, "world-select")[0]);
     elegir(&a, "Mundo nuevo");
     assert_eq!(value("world-select"), "Mundo");
@@ -1878,6 +1889,11 @@ fn servidores_dialogo() {
     assert_eq!(a.ui.global::<ServersState>().get_dialog_error(), "");
     a.ui.global::<ServersState>()
         .invoke_dialog_account_changed("a2".into());
+    settle();
+    let account = by_id(&a.ui, "select")[1].accessible_value().unwrap();
+    let accounts = fixtures::sample_accounts();
+    let chosen = accounts.iter().find(|a| a.id == "a2").unwrap();
+    assert_eq!(account, chosen.name.as_str(), "not the id of the account");
     a.ui.window()
         .dispatch_event(WindowEvent::KeyPressed { text: "\n".into() });
     a.ui.window()

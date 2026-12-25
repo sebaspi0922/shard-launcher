@@ -68,6 +68,8 @@ export global SelectMenu {
     out property <int> cursor: -1;
     out property <int> active: -1;
     property <int> next: 0;
+    // Text of the option with that value (`value-name` of a button).
+    pure callback label-of([SelectOption], string) -> string;
 
     public function new-owner() -> int {
         self.next += 1;
