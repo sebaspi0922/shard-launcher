@@ -96,14 +96,14 @@ component InheritRow inherits VerticalLayout {
     @children
 }
 
-// Arguments field (2 to 4 line TextField, JetBrains Mono 12.5, with
-// hint and no label): padding 14 × 12 and theme border.
+// Arguments field (TextField of 2 lines or as many as the text needs,
+// since it does not scroll; JetBrains Mono 12.5, with hint and no label): padding 14 × 12 and theme border.
 component ArgsField inherits Rectangle {
     in-out property <string> text <=> input.text;
     in property <string> hint;
     callback edited();
     property <length> line: 19px;
-    property <int> lines: clamp(round(input.preferred-height / (12.5px * 1.32)), 2, 4);
+    property <int> lines: max(2, round(input.preferred-height / (12.5px * 1.32)));
     height: 24px + lines * line;
     border-radius: Theme.radius-control;
     background: Palette.card(Palette.surface1);

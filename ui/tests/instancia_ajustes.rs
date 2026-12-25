@@ -109,6 +109,42 @@ fn save_with_empty_name_answers() {
     ui.hide().unwrap();
 }
 
+/// With arguments longer than the field, what is typed at the end is seen.
+fn long_jvm_arguments_follow_the_cursor() {
+    let args: Vec<String> = (0..40)
+        .map(|i| format!("-XX:SampleOption{i}=100"))
+        .collect();
+    let (ui, _settings, _rec) = open_settings(&args.join(" "));
+    let st = ui.global::<InstSettingsState>();
+    let field = || {
+        let (p, s) = {
+            let e = one(&ui, "jvm-field");
+            (e.absolute_position(), e.size())
+        };
+        let shot = ui.window().take_snapshot().unwrap();
+        let mut pixels = Vec::new();
+        for y in p.y as u32 + 4..(p.y + s.height) as u32 - 4 {
+            for x in p.x as u32 + 4..(p.x + s.width) as u32 - 4 {
+                let px = shot.as_slice()[(y * shot.width() + x) as usize];
+                pixels.push([px.r, px.g, px.b]);
+            }
+        }
+        pixels
+    };
+    click(&one(&ui, "jvm-field"));
+    // To the end with the arrows: on macOS Slint gives `End` no use in a text field.
+    key(&ui, Key::DownArrow, 60);
+    key(&ui, Key::RightArrow, 120);
+    let before = field();
+    type_text(&ui, " -Dtyped=WWWWWWWW");
+    assert!(
+        st.get_jvm().ends_with("=100 -Dtyped=WWWWWWWW"),
+        "typed at the end"
+    );
+    assert!(before != field(), "what is typed at the end is not seen");
+    ui.hide().unwrap();
+}
+
 #[test]
 fn ajustes_de_la_instancia() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -122,6 +158,7 @@ fn ajustes_de_la_instancia() {
     // The first window stays open: closing the last one asks to leave the loop.
     let _first = con_acciones_apuntadas();
     save_with_empty_name_answers();
+    long_jvm_arguments_follow_the_cursor();
     con_el_nucleo_real();
 }
 
