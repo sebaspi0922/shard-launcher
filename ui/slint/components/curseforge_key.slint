@@ -34,6 +34,7 @@ export component CurseforgeKeyLayer inherits Rectangle {
             label: @tr("cfKeyLabel");
             helper: @tr("cfKeyHelper");
             password: true;
+            enabled: !CurseforgeKey.saving;
             accessible-id: "field";
             accepted(v) => {
                 if v.is-empty == false {

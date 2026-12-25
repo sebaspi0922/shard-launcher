@@ -42,6 +42,12 @@ pub struct Keys {
     actions: Box<dyn KeyActions>,
     /// `None` = not known yet.
     has: Cell<Option<bool>>,
+    /// Goes up each time the dialog opens: the answer of a save is only for the one that sent it.
+    dialog: Cell<u32>,
+    /// Dialog of the key that the keyring is saving.
+    saving: Cell<Option<u32>>,
+    /// Dialog and key saved meanwhile: it is sent after it, so that the last one stays.
+    next: RefCell<Option<(u32, String)>>,
     listeners: RefCell<Vec<Listener>>,
 }
 
@@ -53,6 +59,9 @@ impl Keys {
             shell,
             actions,
             has: Cell::new(None),
+            dialog: Cell::default(),
+            saving: Cell::default(),
+            next: RefCell::default(),
             listeners: RefCell::default(),
         });
         KEYS.with(|k| *k.borrow_mut() = Some(me.clone()));
@@ -90,8 +99,11 @@ impl Keys {
     }
 
     pub fn open_dialog(&self) {
+        self.dialog.set(self.dialog.get() + 1);
         if let Some(ui) = self.ui.upgrade() {
-            ui.global::<CurseforgeKey>().set_dialog_open(true);
+            let ck = ui.global::<CurseforgeKey>();
+            ck.set_saving(false);
+            ck.set_dialog_open(true);
         }
     }
 
@@ -107,6 +119,15 @@ impl Keys {
             }
             ck.set_saving(true);
         }
+        if self.saving.get().is_some() {
+            *self.next.borrow_mut() = Some((self.dialog.get(), key.to_owned()));
+        } else {
+            self.send(self.dialog.get(), key);
+        }
+    }
+
+    fn send(&self, dialog: u32, key: &str) {
+        self.saving.set(Some(dialog));
         self.actions.set(key);
     }
 
@@ -125,7 +146,8 @@ impl Keys {
 
     /// If it was not saved, the dialog stays with the key: it is hidden and cannot be copied back.
     pub fn saved(&self, result: Result<(), Failure>) {
-        if let Some(ui) = self.ui.upgrade() {
+        let of_this_dialog = self.saving.take() == Some(self.dialog.get());
+        if let (Some(ui), true) = (self.ui.upgrade(), of_this_dialog) {
             let ck = ui.global::<CurseforgeKey>();
             ck.set_saving(false);
             if result.is_ok() {
@@ -139,6 +161,10 @@ impl Keys {
                 self.state(true);
             }
             Err(f) => self.shell.toast(&f.message, true),
+        }
+        let next = self.next.take();
+        if let Some((dialog, key)) = next {
+            self.send(dialog, &key);
         }
     }
 

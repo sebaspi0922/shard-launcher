@@ -1325,6 +1325,51 @@ fn a_key_that_was_not_saved_stays_in_its_dialog() {
     assert!(!a.ui.global::<CurseforgeKey>().get_dialog_open());
 }
 
+/// The keyring may ask to unlock it while the key turns out to be the wrong one: its dialog is
+/// cancelled and another key goes in the next one.
+fn a_late_answer_does_not_close_the_next_key_dialog() {
+    let a = app("es");
+    let open = || a.ui.global::<CurseforgeKey>().get_dialog_open();
+    let press = |id: &str| click(&by_id(&a.ui, id).last().unwrap().clone());
+    let write = |key: &str| {
+        a.ui.global::<CurseforgeKey>().invoke_open_dialog();
+        settle();
+        type_text(&a.ui, key);
+    };
+    write("wrong1");
+    a.rec.take();
+    press("filled");
+    assert_eq!(a.rec.take(), ["set-key (6 caracteres)"]);
+    // What is written while it saves would be lost when it ends.
+    let field = by_id(&a.ui, "field").last().unwrap().clone();
+    let before = field.accessible_value();
+    type_text(&a.ui, "x");
+    assert_eq!(field.accessible_value(), before);
+    press("cancel");
+    assert!(!open());
+
+    // The answer arrives while the next one is being written.
+    write("right-key");
+    a.keys.saved(Ok(()));
+    settle();
+    assert!(open(), "the next dialog went away with its key");
+    press("filled");
+    assert_eq!(a.rec.take(), ["set-key (9 caracteres)"]);
+    press("cancel");
+
+    // Or after it was saved: it is sent then, so that the last key is the one that stays.
+    write("the-last-key");
+    press("filled");
+    assert!(a.rec.take().is_empty());
+    a.keys.saved(Err(fail()));
+    settle();
+    assert!(open());
+    assert_eq!(a.rec.take(), ["set-key (12 caracteres)"]);
+    a.keys.saved(Ok(()));
+    settle();
+    assert!(!open());
+}
+
 fn modpacks() {
     let a = app("es");
     open_content(&a);
@@ -2090,6 +2135,7 @@ fn contenido_y_servidores() {
     explorar_en_960();
     curseforge_solo_con_clave();
     a_key_that_was_not_saved_stays_in_its_dialog();
+    a_late_answer_does_not_close_the_next_key_dialog();
     modpacks();
     modpack_en_segundo_plano();
     modpack_que_falla_en_segundo_plano();
