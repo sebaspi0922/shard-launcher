@@ -1053,15 +1053,15 @@ impl CreateInstance {
     }
 
     fn select_edition(&self, edition: &str) {
-        // With no engine installed, they are looked at again: the person may have just installed
-        // one from the page its button opened. Meanwhile, the list that was there stays.
+        // With an engine missing, they are looked at again: the person may have just installed
+        // it from the page its button opened. Meanwhile, the list that was there stays.
         let again = edition == BEDROCK
             && self
                 .session
                 .borrow()
                 .as_ref()
                 .and_then(|s| s.picker.engines())
-                .is_some_and(|l| !l.iter().any(|e| e.installed));
+                .is_some_and(|l| l.iter().any(|e| e.available && !e.installed));
         self.update(|s| {
             if s.picker.select_edition(edition) {
                 s.picking = false;

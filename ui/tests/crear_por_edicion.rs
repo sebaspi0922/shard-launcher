@@ -316,7 +316,14 @@ fn crear_por_edicion() {
     a.abrir(linux(Some("3.0.2")));
     a.rec.take();
     click(&tarjeta(&a.ui, "Bedrock"));
-    assert_eq!(a.rec.take(), ["loader-versions bedrock bedrock_on_linux"]);
+    assert_eq!(
+        a.rec.take(),
+        [
+            "loader-versions bedrock bedrock_on_linux",
+            "bedrock-engines"
+        ],
+        "and the engines again, because mcpelauncher is missing"
+    );
     create_instance::with(|d| {
         d.loader_versions_loaded("bedrock", "bedrock_on_linux", Ok(vec!["1.21.130.4".into()]))
     });
@@ -361,6 +368,19 @@ fn crear_por_edicion() {
     assert_eq!(a.rec.take(), ["bedrock-engines"]);
     create_instance::with(|d| d.engines_loaded(Ok(windows())));
     assert!(st.get_can_create());
+    a.create.close();
+
+    // Linux with BedrockOnLinux: mcpelauncher is installed from its page, and choosing Bedrock
+    // again finds it too.
+    a.abrir(linux(Some("3.0.2")));
+    click(&tarjeta(&a.ui, "Bedrock"));
+    click(&by_label(&a.ui, "Cambiar motor"));
+    a.rec.take();
+    click(&by_id(&a.ui, "engine-action")[0]);
+    assert_eq!(a.rec.take(), ["engine-action mcpelauncher"]);
+    click(&by_label(&a.ui, "Atrás"));
+    click(&tarjeta(&a.ui, "Bedrock"));
+    assert_eq!(a.rec.take(), ["bedrock-engines"]);
     a.create.close();
 
     // Horizon: the build and what it is, without loaders or a version list.
