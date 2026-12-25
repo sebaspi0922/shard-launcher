@@ -1494,7 +1494,7 @@ pub(crate) fn reservar_y_mover(from: &Path, to: &Path) -> std::io::Result<()> {
 /// Renames the folder `from` to `to`, which does not exist. On Windows, an antivirus or the indexer
 /// with a freshly copied file open make it fail for a moment: it is tried again, with a few short
 /// waits.
-fn rename_waiting(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn rename_waiting(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     for ms in [50, 100, 200, 400, 800] {
         match std::fs::rename(from, to) {

@@ -596,7 +596,7 @@ impl Core {
     }
 
     /// Ids of the instances with a game watched by this process.
-    async fn ids_vigilados(&self) -> std::collections::HashSet<String> {
+    pub(crate) async fn ids_vigilados(&self) -> std::collections::HashSet<String> {
         self.inner
             .games
             .lock()
