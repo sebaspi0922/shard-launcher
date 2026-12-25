@@ -31,7 +31,9 @@ that is `beta` or `alpha`. `update_content` applies all of them: `dry_run: true`
 `confirm: true`. It backs up the instance before changing anything; `restore_backup` undoes it.
 The libraries that a new version needs and were missing come with it (`dependencies`).
 If `warnings` says that the loader is too old for a mod, tell the user: it does not move on its
-own (`instance update-loader`, through `run_command`).
+own (`instance update-loader`, through `run_command`). If it says that a mod does not work with
+the version of another one, or needs something that is no longer installed, the game may not open:
+tell the user, and offer `restore_backup`.
 
 ## Turning something off or removing it
 
