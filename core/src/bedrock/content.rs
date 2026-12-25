@@ -12,6 +12,7 @@
 //!   `world_resource_packs.json`.
 //! - Deleting worlds is not here: it is destructive and the game already has its button.
 
+use std::collections::HashSet;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
@@ -856,27 +857,27 @@ fn zip_names(path: &Path) -> Result<Vec<String>> {
 }
 
 /// If the zip is a world: `Some("")` with `level.dat` and `db/` at the root, or
-/// `Some("<carpeta>/")` if they are inside a single container folder. Files next to that folder, like
-/// a readme, do not count.
+/// `Some("<carpeta>/")` if they are inside a container folder, the only one with a world. What is
+/// next to that folder, like a readme or screenshots, does not count.
 fn world_prefix(names: &[String]) -> Option<String> {
     let names: Vec<&str> = names
         .iter()
         .map(String::as_str)
         .filter(|n| !n.starts_with("__MACOSX/") && !n.ends_with(".DS_Store"))
         .collect();
-    let is_world = |prefix: &str| {
-        names.contains(&format!("{prefix}level.dat").as_str())
-            && names.iter().any(|n| n.starts_with(&format!("{prefix}db/")))
-    };
-    if is_world("") {
+    if names.contains(&"level.dat") && names.iter().any(|n| n.starts_with("db/")) {
         return Some(String::new());
     }
-    let mut tops = names
+    let with_db: HashSet<&str> = names
         .iter()
-        .filter_map(|n| n.split_once('/').map(|(d, _)| d));
-    let first = single_segment(tops.next()?).ok()?;
-    let prefix = format!("{first}/");
-    (tops.all(|t| t == first) && is_world(&prefix)).then_some(prefix)
+        .filter_map(|n| n.split_once("/db/").map(|(d, _)| d))
+        .collect();
+    let mut worlds = names
+        .iter()
+        .filter_map(|n| n.strip_suffix("/level.dat"))
+        .filter(|d| with_db.contains(d) && single_segment(d).is_ok());
+    let first = worlds.next()?;
+    worlds.all(|w| w == first).then(|| format!("{first}/"))
 }
 
 fn file_stem(path: &Path) -> String {
@@ -912,16 +913,13 @@ fn import_world(ctx: &mut Ctx, path: &Path, prefix: &str, stem: &str, depth: usi
     let world = if prefix.is_empty() {
         staging.0.clone()
     } else {
-        // The packs next to the folder of the world are for the whole game.
-        let mut archives = Vec::new();
-        for entry in read_dir_sorted(&staging.0)? {
-            let path = entry.path();
-            if path.is_file() && is_archive(&entry.file_name().to_string_lossy()) {
-                archives.push(path);
-            }
-        }
-        import_nested(ctx, archives, depth)?;
-        staging.0.join(prefix.trim_end_matches('/'))
+        // The packs next to the folder of the world are for the whole game; those inside it stay
+        // in it.
+        let from = staging.0.join(prefix.trim_end_matches('/'));
+        let world = staging.0.with_file_name("world");
+        std::fs::rename(&from, &world).map_err(|e| Error::io(&from, e))?;
+        import_extracted(ctx, &staging.0, stem, depth)?;
+        world
     };
     let manifest = std::fs::read(world.join("manifest.json"))
         .ok()
@@ -992,10 +990,15 @@ fn import_packs(ctx: &mut Ctx, path: &Path, stem: &str, depth: usize) -> Result<
     std::fs::create_dir_all(&root).map_err(|e| Error::io(&root, e))?;
     let staging = Staging::new(&root)?;
     extract_zip_capped(path, &staging.0, &mut ctx.budget)?;
+    import_extracted(ctx, &staging.0, stem, depth)
+}
+
+/// Installs the packs in the extracted folder `root`, also those in nested files.
+fn import_extracted(ctx: &mut Ctx, root: &Path, stem: &str, depth: usize) -> Result<()> {
     let (mut packs, mut archives) = (Vec::new(), Vec::new());
-    find_candidates(&staging.0, 0, &mut packs, &mut archives)?;
+    find_candidates(root, 0, &mut packs, &mut archives)?;
     for dir in packs {
-        let fallback = if dir == staging.0 {
+        let fallback = if dir == root {
             stem.to_owned()
         } else {
             dir.file_name()

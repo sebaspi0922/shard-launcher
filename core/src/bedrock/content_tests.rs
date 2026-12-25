@@ -1466,3 +1466,34 @@ fn files_next_to_the_world_folder_do_not_hide_the_world() {
     );
     assert!(!e.packs.join("behavior_packs").exists());
 }
+
+#[test]
+fn a_folder_next_to_the_world_folder_does_not_hide_the_world() {
+    let e = env();
+    let mut files = world_files("MyMap/", "My map");
+    files.push(("Screenshots/1.png".into(), b"png".to_vec()));
+    let r = import(&e, &e.input("Plain.zip", &zip_of(&files)), None).unwrap();
+    assert_eq!(kinds(&r), [(ContentType::World, "My map".into())]);
+
+    // The pack in the other folder is for the whole game; the one of the world stays in it.
+    for (path, uuid, name, module) in [
+        ("MyMap/behavior_packs/bp", BP, "Embedded", "data"),
+        ("Textures", RP, "Textures", "resources"),
+    ] {
+        files.push((
+            format!("{path}/manifest.json"),
+            manifest(uuid, name, [1, 0, 0], module, &[]),
+        ));
+    }
+    let r = import(&e, &e.input("MyMap.zip", &zip_of(&files)), None).unwrap();
+    assert_eq!(
+        kinds(&r),
+        [
+            (ContentType::ResourcePack, "Textures".into()),
+            (ContentType::World, "My map".into())
+        ]
+    );
+    let world = e.worlds.join(&r.installed[1].file);
+    assert!(world.join("behavior_packs/bp/manifest.json").is_file());
+    assert!(!e.packs.join("behavior_packs").exists());
+}

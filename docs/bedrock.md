@@ -269,10 +269,11 @@ Each engine stores content in two `com.mojang` folders:
   does not know which one the instance uses (`scripts/launcher_profiles.py` of
   `multision/BedrockOnMacOS`). On macOS it does not write to mcpelauncher either. In both cases
   the command gives `invalid_input` and says to import from the engine's app.
-- A file with `level.dat` and `db/` (at the root or inside a single folder) is a
-  world, and a template if it is `.mctemplate` or its manifest is `world_template`. Next to that
-  folder there can be loose files, like a readme; the `.mcpack` files among them are installed too. If
-  not, each `manifest.json` is a pack: `resources` goes to `resource_packs`;
+- A file with `level.dat` and `db/` (at the root or inside a folder, the only one with a world)
+  is a world, and a template if it is `.mctemplate` or its manifest is `world_template`. Next to
+  that folder there can be other files and folders, like a readme or screenshots; the packs among
+  them, in a folder or in a `.mcpack`, are installed too. If not, each `manifest.json`
+  is a pack: `resources` goes to `resource_packs`;
   `data`, `script` and `client_data` to `behavior_packs`; `skin_pack` to `skin_packs`. A
   `.mcaddon` can contain `.mcpack` files (up to two levels). Comments (`//`, `/* */`) in
   `manifest.json` are ignored.
