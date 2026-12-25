@@ -374,8 +374,9 @@ async fn updating_everything_judges_the_other_mods_by_their_new_version() {
 async fn updating_says_which_mods_the_new_version_does_not_accept() {
     let b = fabric_mod("b", "1.0.0", json!({}));
     let picky = fabric_mod("b", "1.0.0", json!({"depends": {"lib": "<0.110.0"}}));
+    let no_extra = fabric_mod("b", "1.0.0", json!({"breaks": {"extra": "*"}}));
     let lib = |version, rules: &Value| fabric_mod("lib", version, rules.clone());
-    let none = json!({});
+    let (none, extra) = (json!({}), json!({"provides": ["extra"]}));
     for (old, new, b, said) in [
         (&none, json!({"breaks": {"b": "<2"}}), &b, 1),
         (&none, json!({"depends": {"b": ">=2"}}), &b, 1),
@@ -389,6 +390,9 @@ async fn updating_says_which_mods_the_new_version_does_not_accept() {
         ),
         // Neither accepts the other.
         (&none, json!({"breaks": {"b": "<2"}}), &picky, 2),
+        // B does not work with something that nobody had.
+        (&none, extra.clone(), &no_extra, 1),
+        (&extra, extra.clone(), &no_extra, 0),
     ] {
         let jars = [lib(OLDER.4, old), lib(RIGHT.4, &new)];
         for how in [One, Version, All, AllInWindow] {

@@ -183,8 +183,8 @@ struct Run<'a> {
     unfit_said: Mutex<Vec<(ModMeta, String)>>,
     /// Mods whose update said that a dependency could not be installed or is disabled.
     lack_said: Mutex<Vec<ModMeta>>,
-    /// Mods installed: they were not there before.
-    installed: Mutex<HashSet<String>>,
+    /// Some mod was installed.
+    installed: AtomicBool,
 }
 
 /// The update that `install_queue` brings dependencies for.
@@ -504,7 +504,6 @@ async fn refused(
     let unfit: Vec<_> = (unfit.iter()).filter(|(by, _)| is_there(by)).collect();
     let lack = run.lack_said.lock().unwrap();
     let lack: Vec<_> = lack.iter().filter(|by| is_there(by)).collect();
-    let installed = run.installed.lock().unwrap();
     let mut said = HashSet::new();
     // It is one dependency, however many mods refuse it.
     let mut counted: HashSet<&str> = unfit.iter().map(|(_, file)| file.as_str()).collect();
@@ -515,14 +514,8 @@ async fn refused(
         let Some(file) = file.into_iter().flatten().next() else {
             continue;
         };
-        // Of an incompatible mod that could not be read before, `old` says nothing. And of a
-        // dependency that was not there, whoever installs those of the new version does.
-        let is_new = d.kind == "incompatible_mods"
-            && (["mod_file", "other_file"].iter())
-                .any(|k| (d.params.get(*k)).is_some_and(|f| installed.contains(f)));
-        let unknown = d.kind != "dependency_version_mismatch"
-            && !is_new
-            && !is_present(&before, &target, &id);
+        // Of a dependency that was not there, whoever installs those of the new version says it.
+        let unknown = d.kind == "missing_dependency" && !is_present(&before, &target, &id);
         let already = (unfit.iter()).any(|(m, file)| m.id == by && gives(file, &id))
             || d.kind == "missing_dependency" && lack.iter().any(|m| m.id == by);
         if unknown || already || old.contains(&(by.clone(), id)) || !said.insert((by, file)) {
@@ -947,7 +940,7 @@ impl Content {
         let mut done = self
             .install_queue(inst.clone(), source, queue, world, &updating, dry_run)
             .await?;
-        if !run.installed.lock().unwrap().is_empty() {
+        if run.installed.load(Relaxed) {
             let (warnings, missing) = refused(&inst, &game_dir, jars, &run).await;
             done.warnings.extend(warnings);
             done.missing_dependencies += missing;
@@ -1128,9 +1121,9 @@ impl Content {
         task.finish(&recorded);
         recorded?;
 
-        let mods = (plan.planned.iter().filter(free)).filter(|p| p.kind == ContentKind::Mod);
-        let mods = mods.map(|p| p.entry_file.clone());
-        updating.run.installed.lock().unwrap().extend(mods);
+        if (plan.planned.iter().filter(free)).any(|p| p.kind == ContentKind::Mod) {
+            updating.run.installed.store(true, Relaxed);
+        }
         Ok(outcome(inst.id, false, plan))
     }
 
