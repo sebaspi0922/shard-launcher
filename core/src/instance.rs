@@ -864,7 +864,8 @@ impl Core {
         let (original, _turn) = self.copy_turn(id).await?;
         let has_its_worlds = self.has_its_worlds(&original.id)?;
         let last_game = self.last_game_opened(&original.id).await;
-        let last_games = self.last_games_in_worlds(&original.id).await;
+        let worlds = self.worlds_of(&original.id, false);
+        let last_games = self.last_games_in_worlds(&original.id, &worlds).await;
         self.ensure_own_worlds_free(&original.id).await?;
         let name = match name.map(str::trim) {
             Some("") => return Err(Error::InvalidInput("the name cannot be empty".into())),
@@ -919,7 +920,7 @@ impl Core {
                 Err(Error::InstanceRunning(original.id.clone()))
             }
             Ok(()) if has_its_worlds => {
-                self.ensure_not_played_since(&original.id, &last_games)
+                self.ensure_not_played_since(&original.id, &worlds, &last_games)
                     .await
             }
             e => e,
@@ -1161,7 +1162,8 @@ impl Core {
     /// link is this one's, the worlds stay where they are.
     async fn ensure_own_worlds_free(&self, id: &str) -> Result<()> {
         if self.has_its_worlds(id)? {
-            self.ensure_worlds_free(id).await
+            self.ensure_worlds_free(id, &self.worlds_of(id, false))
+                .await
         } else {
             self.ensure_instance_stopped(id).await
         }
@@ -1174,7 +1176,8 @@ impl Core {
         let from = self.instance_dir(id)?;
         // No backup is made or restored meanwhile: the copy would not have it.
         let _backup = self.copy_turn(id).await?;
-        let last_games = self.last_games_in_worlds(id).await;
+        let worlds = self.worlds_of(id, false);
+        let last_games = self.last_games_in_worlds(id, &worlds).await;
         self.ensure_own_worlds_free(id).await?;
         let trash = self.paths().trash_dir();
         let staged = self.staging_dir_in(&trash).await?;
@@ -1196,7 +1199,7 @@ impl Core {
             // It may be gone by now, and a game that opened meanwhile, even if it already ended,
             // may have been saving the worlds.
             self.get_instance(id).await?;
-            self.ensure_not_played_since(id, &last_games).await?;
+            self.ensure_not_played_since(id, &worlds, &last_games).await?;
             self.ensure_own_worlds_free(id).await?;
             blocking(move || {
                 // What was saved in it during the copy.
@@ -4413,7 +4416,8 @@ mod tests {
     #[tokio::test]
     async fn duplicating_the_owner_of_shared_worlds_looks_at_the_other_game() {
         let mut wrong = Vec::new();
-        for duplicated in ["owner", "other"] {
+        // All the worlds, or only one.
+        for (duplicated, linked) in [("owner", ""), ("other", ""), ("owner", "m"), ("other", "m")] {
             for game in ["open before", "opens meanwhile", "opens and closes"] {
                 let dir = tempfile::tempdir().unwrap();
                 let core = core(dir.path()).await;
@@ -4421,9 +4425,10 @@ mod tests {
                 nueva(&core, "Other").await;
                 let saves = core.instance_game_dir("owner").unwrap().join("saves");
                 let link = core.instance_game_dir("other").unwrap().join("saves");
+                let link: PathBuf = link.join(linked).components().collect();
                 std::fs::create_dir_all(saves.join("m")).unwrap();
                 std::fs::create_dir_all(link.parent().unwrap()).unwrap();
-                std::os::unix::fs::symlink(&saves, &link).unwrap();
+                std::os::unix::fs::symlink(saves.join(linked), &link).unwrap();
                 let playing = if duplicated == "owner" {
                     "other"
                 } else {
@@ -4467,7 +4472,7 @@ mod tests {
                     copy.is_ok()
                 };
                 if !right {
-                    wrong.push(format!("{duplicated}, {game}: {copy:?}"));
+                    wrong.push(format!("{duplicated}, {linked:?}, {game}: {copy:?}"));
                 }
             }
         }
