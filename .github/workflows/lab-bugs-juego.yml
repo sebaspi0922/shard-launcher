@@ -6,17 +6,19 @@ permissions:
   contents: read
 concurrency:
   group: lab-bugs-juego
-  cancel-in-progress: true
+  cancel-in-progress: false
 env:
   CARGO_PROFILE_DEV_DEBUG: "0"
 jobs:
   facts:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - run: python3 -u lab/facts.py
   windows:
+    if: false
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -32,7 +34,7 @@ jobs:
         with: { distribution: zulu, java-version: 8 }
       - name: LWJGL 2 with and without the first-thread flag
         run: |
-          java -version; B=https://libraries.minecraft.net/org/lwjgl/lwjgl; V=2.9.4-nightly-20150209
+          set +e; java -version; B=https://libraries.minecraft.net/org/lwjgl/lwjgl; V=2.9.4-nightly-20150209
           curl -fsSO $B/lwjgl/$V/lwjgl-$V.jar; curl -fsSO $B/lwjgl_util/$V/lwjgl_util-$V.jar; curl -fsSO $B/lwjgl-platform/$V/lwjgl-platform-$V-natives-osx.jar
           mkdir -p n out; unzip -qo lwjgl-platform-*.jar -d n; ls n
           javac -cp lwjgl-$V.jar -d out lab/Lwjgl2.java
@@ -41,7 +43,8 @@ jobs:
             java $f -Djava.library.path=n -cp out:lwjgl-$V.jar Lwjgl2 > log.txt 2>&1 & p=$!
             for i in $(seq 40); do kill -0 $p 2>/dev/null || break; sleep 1; done
             if kill -0 $p 2>/dev/null; then echo "STILL RUNNING after 40 s"; jstack $p | grep -A12 '"main"'; kill -9 $p; else wait $p; echo "exit $?"; fi
-            head -30 log.txt
+            head -40 log.txt
           done
+          exit 0
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test -p lcore --locked --lib blockintosh
