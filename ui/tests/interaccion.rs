@@ -1200,6 +1200,22 @@ fn los_avisos_ocupan_su_sitio() {
     }
 }
 
+/// A notice that has gone from the screen is not read on every page as if it were happening now.
+fn an_old_toast_is_not_said() {
+    let a = home_app("es");
+    let said = || {
+        ElementHandle::find_by_accessible_label(&a.ui, "Copiado")
+            .filter(|e| e.accessible_role() == Some(AccessibleRole::Text))
+            .count()
+    };
+    a.ctl.toast("Copiado", false);
+    settle();
+    assert!(said() > 0 && by_id(&a.ui, "toast").len() == 1);
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(4_000);
+    settle();
+    assert_eq!(said(), 0);
+}
+
 /// Home with the crash and another notice docked, at 960 × 600 and in the smallest window: the
 /// button to press is always in view, and with an account and a game that opens nothing scrolls.
 fn inicio_cabe_con_dos_avisos() {
@@ -2149,6 +2165,7 @@ fn interacciones() {
     cierre_por_senal();
     aviso_de_version_nueva();
     los_avisos_ocupan_su_sitio();
+    an_old_toast_is_not_said();
     inicio_cabe_con_dos_avisos();
     la_franja_del_modpack();
     los_globos_no_tapan_su_aviso();
