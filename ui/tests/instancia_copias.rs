@@ -747,6 +747,48 @@ fn a_double_click_does_not_delete_a_backup() {
     assert_eq!(a.rec.take().len(), 1, "a later click does delete it");
 }
 
+/// Presses Enter and holds it: the press and three repeats.
+fn hold_enter(ui: &MainWindow) {
+    let text: slint::SharedString = Key::Return.into();
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    settle();
+    for _ in 0..3 {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressRepeated { text: text.clone() });
+    }
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+    settle();
+}
+
+/// The Enter that opened «Crear copia», still held, does not accept it. Another Enter does.
+fn a_held_enter_does_not_create_the_backup() {
+    let a = app("es");
+    teclado::tab_hasta(&a.ui, 40, |f| f.id == "create-play").expect("Tab reaches it");
+    a.rec.take();
+    hold_enter(&a.ui);
+    assert!(a.st().get_create_open());
+    let asked = a.rec.take();
+    assert!(asked.is_empty(), "the held Enter made it: {asked:?}");
+    teclado::enter(&a.ui);
+    assert_eq!(a.rec.take().len(), 1, "a new Enter makes it");
+}
+
+/// The Enter that chose «Cambiar etiqueta» in the menu, still held, does not save the old name.
+fn a_held_enter_does_not_close_the_rename_dialog() {
+    let a = app("es");
+    click(&by_id(&a.ui, "dots")[1]);
+    teclado::tab(&a.ui);
+    let f = teclado::focused(&a.ui).unwrap();
+    assert_eq!(f.etiqueta, "Cambiar etiqueta");
+    a.rec.take();
+    hold_enter(&a.ui);
+    let asked = a.rec.take();
+    assert!(asked.is_empty(), "the held Enter saved it: {asked:?}");
+    assert!(a.st().get_rename_open());
+}
+
 #[test]
 fn pestana_copias() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -771,4 +813,6 @@ fn pestana_copias() {
     the_menu_of_the_last_copy_is_inside_the_window();
     a_double_click_does_not_restore_a_backup();
     a_double_click_does_not_delete_a_backup();
+    a_held_enter_does_not_create_the_backup();
+    a_held_enter_does_not_close_the_rename_dialog();
 }
