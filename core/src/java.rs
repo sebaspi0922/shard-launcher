@@ -1990,8 +1990,8 @@ mod tests {
         let f = Fixture::new().await;
         let home = f.data.join("java/21/jdk-21.0.5+11-jre");
         let bin = fake_java(&home, "21.0.5", Some("Eclipse Adoptium"));
-        // Waits out an ETXTBSY of the fake `java`.
-        f.find(21).await;
+        // Waits out an ETXTBSY of the fake `java`: the search would take it for a missing Java.
+        probe_retry(&bin).await.unwrap();
         let uri = server.uri();
         for loader in [LoaderKind::Vanilla, LoaderKind::Fabric] {
             let java = f
