@@ -55,6 +55,11 @@ pub(crate) fn game_failed(e: Ending) -> bool {
     e.is_failure() && !matches!(way(e), Some(Way::Killed | Way::Asked))
 }
 
+/// Did it end by itself, and not by native code, by the system or by who was playing?
+pub(crate) fn by_itself(e: Ending) -> bool {
+    e.is_failure() && way(e).is_none()
+}
+
 /// The diagnosis when nothing in the logs explains why the game closed.
 pub(crate) fn unexplained(input: &DoctorInput) -> Diagnosis {
     let Some(way) = input.ending.and_then(way) else {

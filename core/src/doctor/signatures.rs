@@ -8,7 +8,7 @@ use regex::Regex;
 
 use super::version::Version;
 use super::{Category, Diagnosis, DoctorInput, FixAction, JarMeta, ModFile, Severity, settled};
-use super::{fabric_messages, metadata};
+use super::{fabric_messages, metadata, rules};
 use crate::instance::LoaderKind;
 
 macro_rules! re {
@@ -1936,6 +1936,14 @@ fn world_tick_crash(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     out.push(d);
 }
 
+// `… in class a.b.C`, `class a.b.C overrides final method…`, `Location:\n    a/b/C.method()V`.
+re!(
+    REJECTED,
+    r"(?:\bclass |location:\s+)([\w$]+(?:[./][\w$]+){2,})"
+);
+
+re!(INJECTED_THERE, r"\.\w+\$[a-z]{3}[0-9a-f]{3}\$([\w\-]+)\$");
+
 fn verify_error(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let key = ["java.lang.verifyerror"];
     let Some(pos) = ctx.all.find(key[0]) else {
@@ -1949,7 +1957,13 @@ fn verify_error(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         "Invalid mod code",
         "Java rejected the code of a mod. It is usually a version that does not go with this game or with another mod.",
     );
-    if let Some(m) = find_mod_in(ctx.mods(), window(&ctx.all, pos, 600, 1200)) {
+    let rejected = REJECTED.captures(window(&ctx.all, pos, 0, 600));
+    // A method that Mixin put there is of the mod that its name says.
+    let owner = rejected.and_then(|c| match INJECTED_THERE.captures(&c[1]) {
+        Some(by) => rules::suspected_file(ctx.input, &by[1]),
+        None => rules::class_owner(ctx.input, &c[1]),
+    });
+    if let Some(m) = owner.or_else(|| find_mod_in(ctx.mods(), window(&ctx.all, pos, 600, 1200))) {
         d = d.culprit(m.file_name.clone());
     }
     out.push(d);

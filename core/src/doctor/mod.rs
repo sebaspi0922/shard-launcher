@@ -5,6 +5,7 @@
 mod alternatives;
 pub(crate) mod autofix;
 pub mod bisect;
+mod closing;
 mod damaged;
 mod ending;
 mod fabric_messages;
@@ -247,7 +248,13 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
     found.retain(|d| !settled::finding(d, input));
     let mut settled = ctx.settled.get() || found.len() < before;
     // «The world failed» does not say why: a mod named by the error is a better answer.
-    let vague = |d: &Diagnosis| d.kind == "world_tick_crash_unknown";
+    // Nor is an animal of the game to blame if the error is in the code of a mod.
+    let vague = |d: &Diagnosis| {
+        d.kind == "world_tick_crash_unknown"
+            || d.kind == "mixin_crash_unknown"
+            || d.kind == "verify_error" && d.culprit.is_none()
+            || d.kind == "world_tick_crash_known" && !d.params.contains_key("mod_file")
+    };
     rules::damaged_configs(input, ctx.crashed, &mut found);
     found.extend(rules::damaged_worlds(input));
     if ctx.crashed
