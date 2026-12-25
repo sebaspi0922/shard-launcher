@@ -1,5 +1,6 @@
 //! The instance page shows what Doctor changed while it was open over it: the memory in
-//! Settings, also when undone, and the mod it turned off in Content. With the real core in a temporary folder.
+//! Settings, also when undone, the mod it turned off in Content and its backup in Backups. With
+//! the real core in a temporary folder.
 //! A single `#[test]` (Slint's test backend starts once per process).
 
 mod comun;
@@ -10,6 +11,7 @@ use comun::*;
 use lcore::instance::{LoaderKind, NewInstance};
 use lcore::{Core, Options};
 use shard_ui::backend::{Backend, CoreActions};
+use shard_ui::backups::{Backups, CoreBackups};
 use shard_ui::controller::Controller;
 use shard_ui::doctor::{CoreDoctor, Doctor};
 use shard_ui::fixtures;
@@ -17,8 +19,8 @@ use shard_ui::inst_content::{CoreContent, InstContent};
 use shard_ui::inst_settings::{CoreInstSettings, InstSettings};
 use shard_ui::instance::{CoreInstance, InstanceDetail};
 use shard_ui::{
-    DoctorState, InstContentState, InstSettingsState, InstanceState, InstanceTab, LoadState,
-    MainWindow, Route,
+    BackupsState, DoctorState, InstContentState, InstSettingsState, InstanceState, InstanceTab,
+    LoadState, MainWindow, Route,
 };
 use slint::{ComponentHandle, Model};
 
@@ -113,6 +115,11 @@ fn the_page_shows_what_doctor_changed() {
     let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(CoreInstance(backend.clone())));
     let _settings = InstSettings::new(&ui, &detail, Box::new(CoreInstSettings(backend.clone())));
     let _content = InstContent::new(&ui, &detail, Box::new(CoreContent(backend.clone())));
+    let backups = Backups::new(
+        &ui,
+        detail.clone(),
+        Box::new(CoreBackups::new(backend.clone())),
+    );
     let _doctor = Doctor::new(
         &ui,
         ctl.clone(),
@@ -167,6 +174,19 @@ fn the_page_shows_what_doctor_changed() {
     assert!(!game_dir.join("mods/broken.jar").exists(), "turned off");
     wait("the mod off in Content", move || {
         row().is_some_and(|r| !r.enabled)
+    });
+
+    // Another one, with Backups behind: the backup made before turning it off.
+    detail.select_tab(InstanceTab::Backups);
+    let w = ui.as_weak();
+    wait("the backups", move || {
+        !w.unwrap().global::<BackupsState>().get_loading()
+    });
+    let before = backups.list().len();
+    std::fs::write(game_dir.join("mods/broken2.jar"), b"half a download").unwrap();
+    fix_from_the_page(&ui, "corrupted_archive");
+    wait("the new backup in Backups", move || {
+        backups.list().len() == before + 1
     });
 
     // "Identify and fix", and undone.

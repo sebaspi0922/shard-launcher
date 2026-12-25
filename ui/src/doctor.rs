@@ -663,7 +663,7 @@ pub struct CoreDoctor {
 }
 
 /// A fix or an undo changed `id`: the list is read again and, if its page is open behind the
-/// dialog, so are its settings and its content.
+/// dialog, so are its settings, its content and its backups.
 fn instance_changed(b: &crate::backend::Backend, id: &str) {
     b.load();
     let id = id.to_owned();
@@ -673,6 +673,7 @@ fn instance_changed(b: &crate::backend::Backend, id: &str) {
         }
         crate::inst_content::with(|c| c.changed_outside(&id));
         crate::bedrock_content::with(|c| c.changed_outside(&id));
+        crate::backups::with(|b| b.changed_outside(&id));
     });
 }
 
