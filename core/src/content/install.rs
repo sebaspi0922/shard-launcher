@@ -10,7 +10,7 @@ use serde::Serialize;
 use super::dependencia_puesta::copia_puesta;
 use super::manage::{
     InstalledContent, content_path, disabled_paths, disk_path, existing_off, follow_pack_choice,
-    resolve_one,
+    follow_shader_options, resolve_one,
 };
 use super::types::{
     ContentKind, ContentVersion, NON_MOD_LOADERS, ProjectHit, ReleaseType, Source, VersionFile,
@@ -57,7 +57,7 @@ pub struct SkippedItem {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct InstallOutcome {
     pub instance_id: String,
     /// It was only planned: nothing was downloaded or recorded.
@@ -108,7 +108,7 @@ pub struct UpdatesReport {
     /// The required dependencies of the new versions that were missing.
     pub dependencies: Vec<InstalledItem>,
     /// Of installing them: which could not be, are disabled or do not fit, and why. Also which mods
-    /// no longer accept what was updated.
+    /// no longer accept what was updated, and the options of a shader that could not follow it.
     pub warnings: Vec<String>,
 }
 
@@ -1935,7 +1935,7 @@ impl Content {
             (Ok(()), Some(run)) => self.install_new_dependencies(inst, update, &tmp, run).await,
             (r, _) => r.map(|()| None),
         };
-        let added = match ready {
+        let mut added = match ready {
             Ok(added) => added,
             Err(e) => {
                 let _ = tokio::fs::remove_file(&tmp).await;
@@ -2016,8 +2016,14 @@ impl Content {
             return Err(e);
         }
         // The game chooses its shader and its resource packs by file name: if one that is
-        // chosen changes name, the choice follows it.
+        // chosen changes name, the choice follows it. And the options of a shader, chosen or not.
         if update.file != new_entry_file {
+            if update.kind == ContentKind::Shader
+                && let Some(w) =
+                    follow_shader_options(&game_dir, &update.file, &new_entry_file).await
+            {
+                added.get_or_insert_default().warnings.push(w);
+            }
             follow_pack_choice(&game_dir, update.kind, &update.file, &new_entry_file).await?;
             self.follow_horizon_shader(inst, update.kind, &update.file, Some(&new_entry_file))
                 .await?;

@@ -423,6 +423,20 @@ pub(super) async fn follow_pack_choice(
     Ok(())
 }
 
+/// Iris, Oculus and OptiFine keep the options of a shader in `<its file>.txt`: those of `old` are
+/// now of `new`, unless it already has its own. If they cannot be renamed, returns what to say.
+pub(super) async fn follow_shader_options(game_dir: &Path, old: &str, new: &str) -> Option<String> {
+    let path = |pack: &str| game_dir.join("shaderpacks").join(format!("{pack}.txt"));
+    let (from, to) = (path(old), path(new));
+    if tokio::fs::symlink_metadata(&to).await.is_ok() {
+        return None;
+    }
+    let e = tokio::fs::rename(&from, &to).await.err()?;
+    (e.kind() != std::io::ErrorKind::NotFound).then(|| {
+        format!("{new}: its options could not follow it, they are still in {old}.txt ({e})")
+    })
+}
+
 /// The line of `options.txt` with `new` instead of `old`, if it is a list of packs that has it.
 /// The game writes `file/<name>`, and only `<name>` up to 1.12.
 fn follow_in_pack_list(line: &str, old: &str, new: &str) -> Option<String> {

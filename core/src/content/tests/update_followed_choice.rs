@@ -7,14 +7,13 @@ const IRIS: &str = "config/iris.properties";
 const OCULUS: &str = "config/oculus.properties";
 const OPTIFINE: &str = "optionsshaders.txt";
 
-/// Installs `old`, leaves the game's settings as in `settings`, updates it to `new` and
-/// returns the game folder.
-async fn update_pack(
+/// Installs `old`, which can be updated to `new`, and leaves the game's settings as in `settings`.
+async fn old_pack(
     env: &Env,
     ptype: &str,
     [old, new]: [&str; 2],
     settings: &[(&str, &str)],
-) -> PathBuf {
+) -> Instance {
     let inst = instance(env, "1.21.1", LoaderKind::Fabric).await;
     let loader = if ptype == "shader" {
         "iris"
@@ -47,9 +46,20 @@ async fn update_pack(
     for (rel, text) in settings {
         std::fs::write(game.join(rel), text).unwrap();
     }
+    inst
+}
+
+/// `old_pack`, updated. Returns the game folder.
+async fn update_pack(
+    env: &Env,
+    ptype: &str,
+    [old, new]: [&str; 2],
+    settings: &[(&str, &str)],
+) -> PathBuf {
+    let inst = old_pack(env, ptype, [old, new], settings).await;
     let done = env.content.update(&inst.id, old).await.unwrap();
     assert_eq!(done.unwrap().file, new);
-    game
+    game_dir(env, &inst)
 }
 
 fn read(game: &std::path::Path, rel: &str) -> String {
@@ -123,4 +133,63 @@ async fn an_old_games_resource_pack_is_followed_too() {
     )
     .await;
     assert_eq!(read(&game, "options.txt"), "resourcePacks:[\"s-2.zip\"]\n");
+}
+
+/// Iris, Oculus and OptiFine keep what the person tuned in a shader in `<its file>.txt`. Also of
+/// one that is off, or that is not the chosen one.
+#[tokio::test]
+async fn updating_a_shader_keeps_the_options_that_were_tuned() {
+    let tuned = "SHADOW_QUALITY=3\nWATER_STYLE=1\n";
+    for (chosen, on) in [("s-1.zip", true), ("other.zip", true), ("s-1.zip", false)] {
+        let env = env().await;
+        let iris = format!("shaderPack={chosen}\n");
+        let settings = [(IRIS, &iris[..]), ("shaderpacks/s-1.zip.txt", tuned)];
+        let inst = old_pack(&env, "shader", ["s-1.zip", "s-2.zip"], &settings).await;
+        if !on {
+            let off = env.content.set_enabled(&inst.id, "s-1.zip", false).await;
+            off.unwrap();
+        }
+        env.content.update(&inst.id, "s-1.zip").await.unwrap();
+        let packs = game_dir(&env, &inst).join("shaderpacks");
+        assert_eq!(packs.join("s-2.zip").exists(), on);
+        let options = std::fs::read_to_string(packs.join("s-2.zip.txt")).ok();
+        assert_eq!(options.as_deref(), Some(tuned), "{chosen} {on}");
+        assert!(!packs.join("s-1.zip.txt").exists());
+    }
+}
+
+#[tokio::test]
+async fn updating_a_shader_does_not_replace_the_options_of_the_new_name() {
+    let env = env().await;
+    let (old, own) = ("SHADOW_QUALITY=3\n", "SHADOW_QUALITY=1\n");
+    let settings = [
+        ("shaderpacks/s-1.zip.txt", old),
+        ("shaderpacks/s-2.zip.txt", own),
+    ];
+    let game = update_pack(&env, "shader", ["s-1.zip", "s-2.zip"], &settings).await;
+    assert_eq!(read(&game, "shaderpacks/s-2.zip.txt"), own);
+    assert_eq!(read(&game, "shaderpacks/s-1.zip.txt"), old);
+}
+
+/// The new name fits on the disk, but not with `.txt` after it.
+#[tokio::test]
+async fn a_shader_is_updated_even_if_its_options_cannot_follow_it() {
+    let env = env().await;
+    let new = format!("{}.zip", "s".repeat(249));
+    let settings = [
+        (IRIS, "shaderPack=s-1.zip\n"),
+        ("shaderpacks/s-1.zip.txt", "SHADOW_QUALITY=3\n"),
+    ];
+    let inst = old_pack(&env, "shader", ["s-1.zip", &new], &settings).await;
+    let done = env.content.apply_updates(&inst.id, false, &mut None).await;
+    let done = done.unwrap();
+    assert_eq!(done.applied[0].file, new);
+    assert!(
+        done.warnings.len() == 1 && done.warnings[0].contains("s-1.zip.txt"),
+        "{:?}",
+        done.warnings
+    );
+    let game = game_dir(&env, &inst);
+    assert_eq!(read(&game, IRIS), format!("shaderPack={new}\n"));
+    assert!(game.join("shaderpacks/s-1.zip.txt").is_file());
 }

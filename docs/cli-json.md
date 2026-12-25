@@ -356,7 +356,9 @@ of the two is enabled: the other one is a copy kept to go back. Neither is a
 disabled file if the update of an enabled one is the same file.
 If a shader or resource pack in use changes its file name, the game's settings
 (`config/iris.properties`, `config/oculus.properties`, `optionsshaders.txt`,
-`options.txt`) follow it.
+`options.txt`) follow it. So do the options of a shader, in use or not
+(`shaderpacks/<file>.txt`), unless the new name already has its own; if they
+cannot be renamed, `warnings` says so and they stay where they were.
 
 ```json
 {
