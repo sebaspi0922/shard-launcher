@@ -11,13 +11,16 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
 jobs:
   facts:
-    if: false
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - run: python3 -u lab/facts.py
+      - run: |
+          set +e
+          for r in minecraft-linux/appimage-builder minecraft-linux/mcpelauncher-manifest ChristopherHX/linux-packaging-scripts; do echo "== $r"; curl -sL "https://api.github.com/repos/$r/releases?per_page=4" | jq -r '.[]? | .tag_name + ": " + ([.assets[].name]|join(" | "))'; done
+          echo "== Mojang natives"; M=https://launchermeta.mojang.com/mc/game/version_manifest_v2.json
+          for v in 1.17.1 1.18 1.18.2 1.19 1.19.2; do u=$(curl -s $M | jq -r --arg v $v '.versions[]|select(.id==$v).url'); echo "$v java=$(curl -s $u | jq -r .javaVersion.majorVersion) $(curl -s $u | jq -r '[.libraries[]|.name|select(test("org.lwjgl:lwjgl:"))]|unique|join(" ")') osx-arm: $(curl -s $u | jq -r '[.libraries[]|.name|select(test("arm64"))]|unique|length')"; done
   windows:
+    if: false
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
