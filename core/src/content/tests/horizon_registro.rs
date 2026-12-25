@@ -889,3 +889,30 @@ async fn a_dropped_install_from_the_registry_closes_its_task() {
     r.install(&["lights"]).await.unwrap();
     assert_eq!(closes(&vaciar(&mut rx)), [(true, None)]);
 }
+
+/// The instance is deleted while something for it is being downloaded, and the download starts again
+/// after an error: its folder does not appear again.
+#[tokio::test]
+async fn an_instance_deleted_during_the_download_does_not_come_back() {
+    let r = registro().await;
+    let file = "/files/lights.hmod";
+    Mock::given(path(file))
+        .respond_with(ResponseTemplate::new(500).set_delay(std::time::Duration::from_millis(500)))
+        .up_to_n_times(2)
+        .with_priority(1)
+        .mount(&r.env.server)
+        .await;
+    let delete = async {
+        loop {
+            let asked = r.env.server.received_requests().await.unwrap();
+            if asked.iter().any(|q| q.url.path() == file) {
+                break r.env.core.delete_instance(&r.inst.id).await.unwrap();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    let (_, installed) = tokio::join!(delete, r.install(&["lights"]));
+    assert!(installed.is_err());
+    let left = r.env.core.paths().instances_dir().join(&r.inst.id);
+    assert!(!left.exists(), "its folder is there again");
+}

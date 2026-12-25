@@ -21,7 +21,7 @@ use super::{
 use crate::backup::{BackupEntry, BackupRequest};
 use crate::doctor::metadata::{JarMeta, ModMeta, Target, only_loaded, read_jar};
 use crate::doctor::{ModFile, list_mods, read_jars, read_jars_for};
-use crate::download::{DownloadTask, Verify, download_all, download_one, sha1_file};
+use crate::download::{DownloadTask, Verify, download_all, download_one, part_path, sha1_file};
 use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::fsutil::blocking;
 use crate::install::next_task_id;
@@ -810,6 +810,7 @@ impl Content {
                     let _ = tokio::fs::remove_file(&path).await;
                 }
             }
+            self.core.forget_recreated(&inst.id).await;
         }
         task.finish(&recorded);
         recorded?;
@@ -1489,7 +1490,7 @@ impl Content {
             ..
         } = check_update(self, &game_dir, update).await?;
         // It is downloaded next to the destination and renamed: it is never left half done.
-        let tmp = new_active.with_file_name(format!(".{}.update", new_file.filename));
+        let tmp = part_path(&new_active);
         let downloaded = if update.latest.source == Source::Horizon {
             // SHA-256, size, signature and manifest from the registry.
             self.horizon_download(&update.project_id, &update.latest.id, &tmp)
@@ -1511,6 +1512,7 @@ impl Content {
             Ok(added) => added,
             Err(e) => {
                 let _ = tokio::fs::remove_file(&tmp).await;
+                self.core.forget_recreated(&inst.id).await;
                 return Err(e);
             }
         };
@@ -1543,14 +1545,15 @@ impl Content {
                     .await
                     .map_err(|e| Error::io(&plan.new_disk, e))?;
             }
-            Ok((turn, plan.new_entry_file, now.enabled))
+            Ok((turn, plan.new_disk, plan.new_entry_file, now.enabled))
         }
         .await;
         // The turn lasts until `content.json` and the game's settings follow the file.
-        let (_turn, new_entry_file, enabled) = match swapped {
+        let (_turn, new_disk, new_entry_file, enabled) = match swapped {
             Ok(done) => done,
             Err(e) => {
                 let _ = tokio::fs::remove_file(&tmp).await;
+                self.core.forget_recreated(&inst.id).await;
                 return Err(e);
             }
         };
@@ -1559,7 +1562,7 @@ impl Content {
         let old_file = update.file.clone();
         let latest = update.latest.clone();
         let entry_file = new_entry_file.clone();
-        update_index(self, &inst.id, |idx| {
+        let recorded = update_index(self, &inst.id, |idx| {
             let previous = idx.remove(kind, &old_file);
             idx.upsert(ContentFile {
                 kind: kind.into(),
@@ -1576,7 +1579,15 @@ impl Content {
             });
             Ok(())
         })
-        .await?;
+        .await;
+        if let Err(e) = recorded {
+            // Deleted during the download: the file is all there is in its folder.
+            if matches!(e, Error::InstanceNotFound(_)) {
+                let _ = tokio::fs::remove_file(&new_disk).await;
+            }
+            self.core.forget_recreated(&inst.id).await;
+            return Err(e);
+        }
         // The game chooses its shader and its resource packs by file name: if one that is
         // chosen changes name, the choice follows it.
         if update.file != new_entry_file {

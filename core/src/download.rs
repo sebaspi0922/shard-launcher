@@ -303,7 +303,12 @@ pub(crate) fn part_path(dest: &Path) -> PathBuf {
     // Unique per download: two downloads to the same destination at once do not overwrite
     // each other.
     let mut name = dest.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".{:08x}.part", fastrand::u32(..)));
+    let ending = format!(".{:08x}.part", fastrand::u32(..));
+    // Disks allow names of 255 bytes: a long one would not fit with the ending.
+    if name.len() + ending.len() > 255 {
+        name = "download".into();
+    }
+    name.push(ending);
     dest.with_file_name(name)
 }
 
@@ -936,6 +941,34 @@ mod tests {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// A file whose name fits on the disk (255 bytes) is downloaded, however long it is.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_name_that_fits_on_the_disk_is_downloaded() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"hola"))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        for len in [241, 242, 255] {
+            // 3 bytes per character, as in Chinese.
+            let name = format!(
+                "{}{}.zip",
+                "材".repeat((len - 4) / 3),
+                "x".repeat((len - 4) % 3)
+            );
+            assert_eq!(name.len(), len);
+            let dest = dir.path().join(name);
+            std::fs::write(&dest, "fits").unwrap();
+            std::fs::remove_file(&dest).unwrap();
+            let task = tarea(&server, dest.clone(), Some(b"hola"));
+            let r = download_one(&http_sin_reintentos(dir.path()), &task).await;
+            assert!(r.is_ok(), "{len} bytes: {r:?}");
+            assert_eq!(std::fs::read(&dest).unwrap(), b"hola");
+        }
     }
 
     #[tokio::test]

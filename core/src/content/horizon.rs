@@ -32,7 +32,7 @@ use super::types::{
     VersionFile,
 };
 use super::{Content, ContentFile, load_index, update_index};
-use crate::download::{Sha256File, download_sha256};
+use crate::download::{Sha256File, download_sha256, part_path};
 use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::fsutil::{blocking, write_atomic};
 use crate::horizon::BuildContent;
@@ -1046,11 +1046,7 @@ impl Content {
                     total,
                     unit: ProgressUnit::Files,
                 });
-                let tmp = p.dest.with_file_name(format!(
-                    ".{}.{:08x}.download",
-                    p.dest.file_name().unwrap_or_default().to_string_lossy(),
-                    fastrand::u32(..)
-                ));
+                let tmp = part_path(&p.dest);
                 self.fetch_verified(&p.project, &p.version, &tmp, |_, _| {})
                     .await?;
                 if let Err(e) = tokio::fs::rename(&tmp, &p.dest).await {
@@ -1103,6 +1099,7 @@ impl Content {
             if let Some(before) = mods_before {
                 restore_mod_list(&self.core, &game_dir, before).await;
             }
+            self.core.forget_recreated(&inst.id).await;
         }
         task.finish(&outcome);
         outcome?;
