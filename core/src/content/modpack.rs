@@ -300,8 +300,9 @@ fn classify_path(path: &str) -> Option<(ContentKind, String, bool)> {
     Some((kind, file, enabled))
 }
 
-/// `https://cdn.modrinth.com/data/<proyecto>/versions/<versión>/<archivo>`.
-fn modrinth_ids(url: &str) -> Option<(String, String)> {
+/// Project and version of `https://cdn.modrinth.com/data/<proyecto>/versions/<versión>/<archivo>`.
+/// Old files have the version's number there instead of its id (8 letters and digits): `None`.
+fn modrinth_ids(url: &str) -> Option<(String, Option<String>)> {
     let u = url::Url::parse(url).ok()?;
     if u.host_str()? != "cdn.modrinth.com" {
         return None;
@@ -309,7 +310,8 @@ fn modrinth_ids(url: &str) -> Option<(String, String)> {
     let segs: Vec<&str> = u.path_segments()?.collect();
     match segs.as_slice() {
         ["data", project, "versions", version, _, ..] => {
-            Some(((*project).to_owned(), (*version).to_owned()))
+            let is_id = version.len() == 8 && version.bytes().all(|b| b.is_ascii_alphanumeric());
+            Some(((*project).to_owned(), is_id.then(|| (*version).to_owned())))
         }
         _ => None,
     }
@@ -755,7 +757,7 @@ impl Content {
                 });
                 if let Some((kind, file, enabled)) = classify_path(path) {
                     let (project_id, version_id, source) = match modrinth_ids(url) {
-                        Some((p, v)) => (Some(p), Some(v), Source::Modrinth.as_str()),
+                        Some((p, v)) => (Some(p), v, Source::Modrinth.as_str()),
                         None => (None, None, super::SOURCE_UNKNOWN),
                     };
                     entries.push((
@@ -1199,12 +1201,30 @@ mod tests {
     #[test]
     fn ids_de_modrinth_desde_la_url_del_cdn() {
         assert_eq!(
-            modrinth_ids("https://cdn.modrinth.com/data/AANobbMI/versions/ABC123/sodium.jar"),
-            Some(("AANobbMI".into(), "ABC123".into()))
+            modrinth_ids("https://cdn.modrinth.com/data/AANobbMI/versions/ABCD1234/sodium.jar"),
+            Some(("AANobbMI".into(), Some("ABCD1234".into())))
         );
         assert_eq!(modrinth_ids("https://github.com/x/y/z.jar"), None);
         assert_eq!(modrinth_ids("https://cdn.modrinth.com/otra/ruta.jar"), None);
         assert_eq!(modrinth_ids("no es una url"), None);
+    }
+
+    /// The first one is of version `kKonWfiD`: its number, saved as an id, is a version that does
+    /// not exist.
+    #[test]
+    fn a_version_number_in_the_cdn_url_is_not_a_version_id() {
+        for (url, project) in [
+            (
+                "https://cdn.modrinth.com/data/1KVo5zza/versions/1.12.3/Fabulously%20Optimized-1.12.3.mrpack",
+                "1KVo5zza",
+            ),
+            (
+                "https://cdn.modrinth.com/data/P7dR8mSH/versions/0.42.0%2B1.16/fabric-api-0.42.0%2B1.16.jar",
+                "P7dR8mSH",
+            ),
+        ] {
+            assert_eq!(modrinth_ids(url), Some((project.into(), None)), "{url}");
+        }
     }
 
     #[test]
