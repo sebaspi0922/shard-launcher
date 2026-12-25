@@ -559,7 +559,7 @@ pub async fn installed_id(
             return Ok(None);
         }
     };
-    let complete = matches!(missing_generated(core, &info.id).await?, Some(m) if m.is_empty());
+    let complete = matches!(missing_files(core, &info).await?, Some(m) if m.is_empty());
     Ok(complete.then_some(info.id))
 }
 
@@ -812,6 +812,20 @@ fn inspect_installer(archive: &Path) -> Result<InstallerInfo> {
             ))
         })?;
     Ok(InstallerInfo { id, legacy: None })
+}
+
+/// `missing_generated` and the universal jar of an old installer: the version JSON gives it as a
+/// download, but its Maven does not have it.
+async fn missing_files(core: &Core, info: &InstallerInfo) -> Result<Option<Vec<String>>> {
+    let Some(mut missing) = missing_generated(core, &info.id).await? else {
+        return Ok(None);
+    };
+    if let Some(path) = info.legacy.as_ref().map(|l| &l.lib_path)
+        && !has_content(&safe_join(&core.paths().libraries_dir(), path)?).await
+    {
+        missing.push(path.clone());
+    }
+    Ok(Some(missing))
 }
 
 /// Libraries of the installed profile that the installer generates (`url: None`) and
@@ -1863,6 +1877,32 @@ mod tests {
             let r = prepare_old(&core).await;
             assert!(r.is_ok(), "{} bytes: {}", cut.len(), r.unwrap_err());
             assert_eq!(std::fs::read(&profile).unwrap(), good);
+        }
+    }
+
+    /// The Maven has no old Forge jar without "-universal", so a lost or empty one cannot be
+    /// downloaded with the other libraries: it is taken again from the installer.
+    #[tokio::test]
+    async fn a_lost_universal_jar_is_placed_again() {
+        let server = wiremock::MockServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core_un_intento(dir.path(), false).await;
+        old_installer(&core, &server).await;
+        assert_eq!(prepare_old(&core).await.unwrap(), OLD_ID);
+        let universal = core.paths().libraries_dir().join(
+            "net/minecraftforge/forge/1.7.10-10.13.4.1614-1.7.10/forge-1.7.10-10.13.4.1614-1.7.10.jar",
+        );
+        let good = std::fs::read(&universal).unwrap();
+
+        for empty in [false, true] {
+            if empty {
+                std::fs::write(&universal, b"").unwrap();
+            } else {
+                std::fs::remove_file(&universal).unwrap();
+            }
+            assert_eq!(prepare_old(&core).await.unwrap(), OLD_ID);
+            let now = std::fs::read(&universal).ok();
+            assert_eq!(now.as_ref(), Some(&good), "empty: {empty}");
         }
     }
 
