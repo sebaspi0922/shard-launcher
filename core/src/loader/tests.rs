@@ -1352,3 +1352,70 @@ mod quilt_unordered_list {
         }
     }
 }
+
+/// Snapshots from before 2019-06 have spaces in their id ("1.14.2 Pre-Release 4").
+mod mc_id_with_spaces {
+    use super::*;
+    use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+    use super::super::fabric::base_de_prueba;
+
+    const MC: &str = "1.14.2 Pre-Release 4";
+    const LOADER: &str = "0.16.10";
+
+    /// The path as a server reads it: only `%XX` is decoded. In a path, `+` is a plus sign
+    /// (RFC 3986), and Fabric's documentation asks for `1.14%20Pre-Release%205`.
+    fn decoded(req: &Request) -> String {
+        req.url
+            .path_segments()
+            .unwrap()
+            .map(|s| s.replace("%20", " "))
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
+    #[tokio::test]
+    async fn its_fabric_list_and_profile_arrive() {
+        let server = MockServer::start().await;
+        base_de_prueba(&format!("{}/v2", server.uri()));
+        Mock::given(|_: &Request| true)
+            .respond_with(|req: &Request| {
+                let asked = decoded(req);
+                if asked == format!("v2/versions/loader/{MC}") {
+                    ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                        {"loader": {"version": LOADER, "stable": true}}
+                    ]))
+                } else if asked == format!("v2/versions/loader/{MC}/{LOADER}/profile/json") {
+                    ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                        "id": format!("fabric-loader-{LOADER}-{MC}"), "inheritsFrom": MC,
+                    }))
+                } else {
+                    // A game version it does not know.
+                    ResponseTemplate::new(400)
+                }
+            })
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = abrir_con_red(dir.path()).await;
+
+        let list = core.loader_versions(LoaderKind::Fabric, MC).await;
+        let profile = core
+            .prepare_loader(&GameVersion {
+                mc: MC.into(),
+                loader: LoaderKind::Fabric,
+                loader_version: Some(LOADER.into()),
+                extra: Default::default(),
+            })
+            .await;
+        let asked: Vec<String> = (server.received_requests().await.unwrap().iter())
+            .map(|r| r.url.path().to_owned())
+            .collect();
+        assert!(
+            list.is_ok() && profile.is_ok(),
+            "list: {list:?}\nprofile: {profile:?}\nasked: {asked:#?}"
+        );
+        assert_eq!(list.unwrap()[0].version, LOADER);
+        assert_eq!(profile.unwrap(), format!("fabric-loader-{LOADER}-{MC}"));
+    }
+}

@@ -155,8 +155,12 @@ pub async fn install_profile(
     Ok(id)
 }
 
-fn urlencode(s: &str) -> String {
-    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
+/// `s` as one segment of a path. Forms write a space as `+`, which in a path is a plus sign; the
+/// real ones are already `%2B`.
+pub(crate) fn urlencode(s: &str) -> String {
+    url::form_urlencoded::byte_serialize(s.as_bytes())
+        .collect::<String>()
+        .replace('+', "%20")
 }
 
 /// `fuzz_json_red`: the list of Fabric/Quilt loader versions. A version without a
