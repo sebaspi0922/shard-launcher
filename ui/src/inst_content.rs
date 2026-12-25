@@ -152,9 +152,12 @@ pub fn matches(c: &Item, filter: Filter, query: &str) -> bool {
 }
 
 /// Its origin is unknown and «Identificar» ("Identify") can look for it on Modrinth and
-/// CurseForge: a Horizon `.hmod` is not there, and the core skips folders.
+/// CurseForge: a Horizon `.hmod` or `.hshader` is not there, and the core skips folders.
 fn identifiable(c: &Item) -> bool {
-    c.source == "unknown" && !c.is_dir && !c.file.ends_with(".hmod")
+    c.source == "unknown"
+        && !c.is_dir
+        && !c.file.ends_with(".hmod")
+        && !c.file.ends_with(".hshader")
 }
 
 /// Files that «Identificar» would try to recognize.
@@ -342,13 +345,11 @@ pub struct InstContent {
     load: RefCell<Load>,
     /// Icon URL by `key`.
     icons: RefCell<HashMap<String, String>>,
-    /// Image by URL (`None` = requested or without an image: the type's icon).
+    /// Image by URL (`None` = requested: the type's icon). One that failed is not here, so that
+    /// it is asked for again with the next list of icons.
     images: RefCell<HashMap<String, Option<Image>>>,
     /// Instance that `images` belong to: when another is shown they are dropped.
     images_of: RefCell<Option<String>>,
-    /// Image URLs requested that have not responded yet (`images` does not distinguish
-    /// "requested" from "without an image"). Only for the `loaded` stamp.
-    inflight: RefCell<HashSet<String>>,
     /// The icon list arrived and the `loaded` stamp is missing (see `stamp_loaded`).
     loaded_due: Cell<bool>,
     updates: RefCell<Vec<Update>>,
@@ -392,7 +393,6 @@ impl InstContent {
             icons: RefCell::default(),
             images: RefCell::default(),
             images_of: RefCell::default(),
-            inflight: RefCell::default(),
             loaded_due: Cell::new(false),
             updates: RefCell::default(),
             updates_loading: Cell::new(false),
@@ -430,11 +430,10 @@ impl InstContent {
         });
         on!(me, st, on_add_file, |c| {
             if let Some(id) = c.id() {
-                c.actions.add_files(
-                    &id,
-                    c.filter.get().kind(),
-                    &i18n::text(&c.lang(), "contentAddFileFilter"),
-                );
+                // The dialog offers packs and shaders, never mods: with that filter, as with all.
+                let kind = c.filter.get().kind().filter(|k| *k != "mod");
+                c.actions
+                    .add_files(&id, kind, &i18n::text(&c.lang(), "contentAddFileFilter"));
             }
         });
         on!(me, st, on_update_all, |c| c.update_all());
@@ -498,7 +497,6 @@ impl InstContent {
         self.icons.borrow_mut().clear();
         if self.images_of.borrow().as_deref() != Some(id) {
             self.images.borrow_mut().clear();
-            self.inflight.borrow_mut().clear();
             *self.images_of.borrow_mut() = Some(id.to_owned());
         }
         self.loaded_due.set(false);
@@ -591,20 +589,16 @@ impl InstContent {
         if !self.is_current(id) {
             return;
         }
-        let timing = crate::timing::enabled();
         for (_, url) in &icons {
             if !self.images.borrow().contains_key(url) {
                 self.images.borrow_mut().insert(url.clone(), None);
-                if timing {
-                    self.inflight.borrow_mut().insert(url.clone());
-                }
                 self.actions.icon_image(url);
             }
         }
         crate::stamp!("icons_list", "tab=contenido n={}", icons.len());
         *self.icons.borrow_mut() = icons.into_iter().collect();
         self.refresh();
-        if timing {
+        if crate::timing::enabled() {
             self.loaded_due.set(true);
             self.stamp_loaded();
         }
@@ -613,7 +607,7 @@ impl InstContent {
     /// `loaded` stamp: the icon list already arrived and no image is left to respond (right
     /// away if there was nothing to request).
     fn stamp_loaded(&self) {
-        if self.loaded_due.get() && self.inflight.borrow().is_empty() {
+        if self.loaded_due.get() && self.images.borrow().values().all(Option::is_some) {
             self.loaded_due.set(false);
             crate::stamp!("loaded", "tab=contenido n={}", self.icons.borrow().len());
         }
@@ -623,13 +617,16 @@ impl InstContent {
     pub fn icon_loaded(&self, url: &str, px: Option<SharedPixelBuffer<Rgba8Pixel>>) {
         let image = px.map(Image::from_rgba8);
         // Only the ones that were requested: one that arrives late from another instance does not.
-        match self.images.borrow_mut().get_mut(url) {
-            Some(slot) => *slot = image.clone(),
-            None => return,
+        if self.images.borrow_mut().remove(url).is_none() {
+            return;
+        }
+        if image.is_some() {
+            self.images
+                .borrow_mut()
+                .insert(url.to_owned(), image.clone());
         }
         self.paint_icon(url, image);
         if crate::timing::enabled() {
-            self.inflight.borrow_mut().remove(url);
             self.stamp_loaded();
         }
     }
@@ -773,19 +770,28 @@ impl InstContent {
         self.refresh();
     }
 
-    /// Result of [`ContentActions::update_all`]: how many were updated and how many failed.
+    /// [`Self::updated_all_because`] without a reason. Only for tests, like [`Self::listed`].
     pub fn updated_all(&self, id: &str, ok: usize, failed: usize) {
+        self.updated_all_because(id, ok, failed, None);
+    }
+
+    /// Result of [`ContentActions::update_all`]: how many were updated, how many failed and why
+    /// the first of them did.
+    pub fn updated_all_because(&self, id: &str, ok: usize, failed: usize, why: Option<Failure>) {
         self.updating_all.set(false);
         let lang = self.lang();
         if failed == 0 {
             self.ctl
                 .toast(&plural(&lang, "contentUpdatedAll", ok), false);
         } else {
-            let msg = crate::content::message(
+            let mut msg = crate::content::message(
                 &lang,
                 "contentUpdatedSome",
                 &[("ok", &ok.to_string()), ("failed", &failed.to_string())],
             );
+            if let Some(f) = why {
+                msg = format!("{msg}. {}", f.message);
+            }
             self.ctl.toast(&msg, true);
         }
         if self.is_current(id) {
@@ -992,6 +998,10 @@ impl InstContent {
         st.set_updating_all(self.updating_all.get());
         st.set_identifying(self.identifying.get());
         st.set_horizon(self.id().is_some_and(|id| self.is_horizon(&id)));
+        st.set_loads_mods(self.id().is_none_or(|id| {
+            let list = self.ctl.model.borrow();
+            list.by_id(&id).is_none_or(crate::content::loads_mods)
+        }));
         match &*self.load.borrow() {
             Load::Loading => st.set_load(LoadState::Loading),
             Load::Ready => st.set_load(LoadState::Ready),
@@ -1115,16 +1125,21 @@ impl ContentActions for CoreContent {
             let (mut ok, mut failed) = (0, 0);
             // A single backup for all of them, the one from before the first one that changes.
             let mut backup = None;
+            let mut why = None;
             for k in &keys {
                 match core.update_content_with_backup(&id, k, &mut backup).await {
                     Ok(_) => ok += 1,
                     Err(e) => {
                         tracing::warn!(file = %k, error = %e, "no se pudo actualizar");
                         failed += 1;
+                        why.get_or_insert(e);
                     }
                 }
             }
-            post(move |c| c.updated_all(&id, ok, failed));
+            post(move |c| {
+                let why = why.map(|e| fail(c, &e));
+                c.updated_all_because(&id, ok, failed, why)
+            });
         });
     }
 
@@ -1207,7 +1222,10 @@ mod tests {
         // «Identificar» can try this one: it is said apart, in amber.
         let j = item("mod", "x.jar", None, "unknown");
         assert_eq!(details("es", &j, "modrinth"), "0 B");
-        assert_eq!(unknown(&[d, h, j]), 1);
+        let s = item("shader", "x.hshader", None, "unknown");
+        assert_eq!(details("en", &s, "horizon"), "0 B · Unknown source");
+        let z = item("shader", "x.zip", None, "unknown");
+        assert_eq!(unknown(&[d, h, j, s, z]), 2);
     }
 
     #[test]

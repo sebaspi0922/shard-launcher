@@ -61,6 +61,8 @@ export global InstContentState {
     in property <bool> identifying;
     // Horizon instance: "Añadir archivo" and a single active shader.
     in property <bool> horizon;
+    // Vanilla loads none.
+    in property <bool> loads-mods: true;
     // Confirmation of "Quitar" (key "" = closed).
     in-out property <string> remove-key;
     in-out property <string> remove-name;
@@ -92,7 +94,9 @@ export component IconBtn inherits Rectangle {
     in property <string> icon;
     in property <length> icon-size: 20px;
     in property <string> tooltip;
+    in property <bool> enabled: true;
     in property <bool> busy;
+    property <bool> ready: enabled && !busy;
     // accessible-id of the visible area (what Flutter measures with byTooltip).
     in property <string> visible-id;
     callback clicked;
@@ -100,24 +104,24 @@ export component IconBtn inherits Rectangle {
     height: 48px;
     accessible-role: button;
     accessible-label: tooltip;
-    accessible-enabled: !busy;
-    accessible-action-default => { if !busy { clicked(); } }
-    fr := FocusRing { enabled: !root.busy; activated => { root.clicked(); } }
+    accessible-enabled: ready;
+    accessible-action-default => { if ready { clicked(); } }
+    fr := FocusRing { enabled: root.ready; activated => { root.clicked(); } }
     Rectangle {
         width: 40px;
         height: 40px;
         border-radius: Theme.radius-control;
-        background: ta.has-hover && !root.busy ? Palette.text-secondary.with-alpha(0.08) : transparent;
+        background: ta.has-hover && root.ready ? Palette.text-secondary.with-alpha(0.08) : transparent;
         // Only to measure it (the harness boxes); the button is the outer one.
         accessible-role: image;
         accessible-id: root.visible-id;
         if root.busy: Spinner { size: 16px; stroke: 2px; tint: Palette.text-secondary; }
-        if !root.busy: Icon { glyph: root.icon; size: root.icon-size; color: Palette.text-secondary; }
+        if !root.busy: Icon { glyph: root.icon; size: root.icon-size; color: root.enabled ? Palette.text-secondary : Palette.text-disabled; }
     }
     ta := TipArea {
         tip: root.tooltip;
-        mouse-cursor: root.busy ? MouseCursor.default : MouseCursor.pointer;
-        clicked => { if !root.busy { fr.clicked(); root.clicked(); } }
+        mouse-cursor: root.ready ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { if root.ready { fr.clicked(); root.clicked(); } }
     }
 }
 
@@ -230,7 +234,7 @@ component RowIcon inherits Rectangle {
     if root.item.has-icon: Rectangle {
         border-radius: 40px * 0.26;
         background: Palette.surface2;
-        clip: true;
+        clip: Theme.can-clip(self.absolute-position.y);
         Image { width: parent.width; height: parent.height; source: root.item.icon; image-fit: cover; accessible-role: none; }
     }
     if !root.item.has-icon: KindTile { glyph: InstContentState.kind-icon(root.item.kind); }
@@ -242,6 +246,8 @@ component RowView inherits ListCell {
     accessible-action-default => { root.activate(); }
     in property <ContentRow> item;
     in-out property <bool> enabled;
+    // Its file is being replaced: meanwhile it is not turned off or removed.
+    property <bool> replacing: item.updating && item.update != "";
     height: 68px;
     accessible-role: list-item;
     accessible-label: item.name;
@@ -316,6 +322,7 @@ component RowView inherits ListCell {
         Rectangle { width: 16px; }
         toggle-ring := Switch {
             checked <=> root.enabled;
+            enabled: !root.replacing;
             quiet: true;
             label: root.item.enabled ? @tr("contentDisable") : @tr("contentEnable");
             accessible-id: "content-switch";
@@ -327,6 +334,7 @@ component RowView inherits ListCell {
             icon: Icons.delete;
             icon-size: 19px;
             tooltip: @tr("remove");
+            enabled: !root.replacing;
             accessible-id: "content-remove";
             y: (parent.height - self.height) / 2;
             clicked => {
@@ -468,7 +476,8 @@ export component ContentTab inherits Rectangle {
                 quiet: true;
                 icon: Icons.extension;
                 title: @tr("contentEmptyTitle");
-                body: InstContentState.horizon ? @tr("contentEmptyBodyHorizon") : @tr("contentEmptyBody");
+                body: InstContentState.horizon ? @tr("contentEmptyBodyHorizon")
+                    : InstContentState.loads-mods ? @tr("contentEmptyBody") : @tr("contentEmptyBodyVanilla");
                 action: @tr("contentBrowse");
                 action-icon: Icons.travel-explore;
                 accessible-id: "content-empty";

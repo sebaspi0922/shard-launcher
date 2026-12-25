@@ -627,6 +627,71 @@ fn one_updated_and_one_failed_is_singular() {
     }
 }
 
+/// What is being updated is not turned off or removed at the same time; the other rows are.
+fn a_file_being_updated_is_left_alone() {
+    let a = loaded("es");
+    let on = |id: &str| -> Vec<bool> {
+        by_id(&a.ui, id)
+            .iter()
+            .map(|b| b.accessible_enabled().unwrap())
+            .collect()
+    };
+    let in_view = on("content-remove").len();
+    let without = |names: &[&str]| -> Vec<bool> {
+        let rows = st(&a).get_rows();
+        // Only the ones in view are in the accessibility tree.
+        rows.iter()
+            .take(in_view)
+            .map(|r| !names.contains(&&*r.name))
+            .collect()
+    };
+    click(&by_label(&a.ui, "Actualizar a 0.6.14+mc1.21.4")[0]);
+    assert_eq!(on("content-switch"), without(&["Sodium"]));
+    assert_eq!(on("content-remove"), without(&["Sodium"]));
+    a.content.updated(
+        ID,
+        "mod/sodium-fabric-0.6.13+mc1.21.4.jar",
+        "Sodium",
+        Ok(None),
+    );
+    settle();
+    assert_eq!(on("content-switch"), vec![true; in_view]);
+    click(&by_id(&a.ui, "update-all-play")[0]);
+    assert_eq!(
+        on("content-switch"),
+        without(&["Sodium", "Fresh Animations"])
+    );
+}
+
+/// Vanilla loads no mods: its empty tab does not say to add them as if it did.
+fn a_vanilla_instance_is_not_told_to_add_mods() {
+    let a = app("es");
+    let general = shard_ui::i18n::text("es", "contentEmptyBody");
+    for (id, takes_mods) in [(ID, true), ("vanilla-puro", false)] {
+        a.detail.open(id, Some(InstanceTab::Content));
+        a.detail
+            .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+        a.content.listed(id, Ok(vec![]));
+        settle();
+        assert_eq!(by_id(&a.ui, "content-empty").len(), 1, "{id}");
+        assert_eq!(!by_label(&a.ui, &general).is_empty(), takes_mods, "{id}");
+    }
+}
+
+/// The connection failed for a moment: the button that looks for icons again asks for the one
+/// that did not come.
+fn an_icon_that_failed_is_asked_for_again_in_the_tab() {
+    let a = loaded("es");
+    let url = "https://cdn.test/review.png";
+    let icons = || vec![("mod/a.jar".to_owned(), url.to_owned())];
+    a.content.icons_loaded(ID, icons());
+    a.content.icon_loaded(url, None);
+    a.rec.take();
+    // The answer to «Buscar actualizaciones», which asks for the icons too.
+    a.content.icons_loaded(ID, icons());
+    assert_eq!(a.rec.take(), [format!("content-icon {url}")]);
+}
+
 #[test]
 fn pestana_contenido() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -648,4 +713,7 @@ fn pestana_contenido() {
     one_updated_and_one_failed_is_singular();
     identificar_desconocidos();
     vacio_error_e_ingles();
+    a_file_being_updated_is_left_alone();
+    a_vanilla_instance_is_not_told_to_add_mods();
+    an_icon_that_failed_is_asked_for_again_in_the_tab();
 }
