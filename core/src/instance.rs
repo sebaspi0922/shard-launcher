@@ -581,7 +581,7 @@ impl Core {
         let all = self.list_instances().await?;
         let by_name: Vec<_> = all
             .iter()
-            .filter(|i| i.name.eq_ignore_ascii_case(query))
+            .filter(|i| i.name.to_lowercase() == query.to_lowercase())
             .collect();
         let matches = if by_name.is_empty() {
             all.iter().filter(|i| i.id.starts_with(query)).collect()
@@ -3600,7 +3600,7 @@ mod tests {
         fn por_nombre(todas: &[(String, String)], q: &str) -> Vec<String> {
             todas
                 .iter()
-                .filter(|(_, n)| n.eq_ignore_ascii_case(q))
+                .filter(|(_, n)| n.to_lowercase() == q.to_lowercase())
                 .map(|(id, _)| id.clone())
                 .collect()
         }
@@ -3773,7 +3773,7 @@ mod tests {
                     let prefijos = todas.iter().filter(|(id, _)| id.starts_with(&q)).count();
                     prop_assert!(
                         q == x.id
-                            || x.name.eq_ignore_ascii_case(&q)
+                            || x.name.to_lowercase() == q.to_lowercase()
                             || (x.id.starts_with(&q) && prefijos == 1),
                         "consulta {:?} resolvió {:?} entre {:?}", q, x.id, todas
                     );

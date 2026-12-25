@@ -1704,6 +1704,27 @@ fn two_accounts_with_the_same_name_are_not_reported_as_missing() {
     assert_ne!(r.json["error"], "account_not_found", "{}", r.json);
 }
 
+/// Names are found without looking at the case, also with accents.
+#[test]
+fn instances_and_servers_are_found_by_name_in_any_case_with_accents() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let r = shard(data, &["instance", "create", "Épico", "--mc", "1.21.1"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    for name in ["Épico", "ÉPICO", "épico"] {
+        let r = shard(data, &["instance", "show", name]);
+        assert_eq!(r.code, 0, "{name}: {}", r.json);
+        assert_eq!(r.json["id"], "epico");
+    }
+    let r = shard(
+        data,
+        &["servers", "add", "mc.example.net", "--name", "Épico"],
+    );
+    assert_eq!(r.code, 0, "{}", r.json);
+    let r = shard(data, &["servers", "remove", "épico"]);
+    assert_eq!(r.code, 0, "{}", r.json);
+}
+
 /// `horizon import <relative folder> --dry-run` looks at the same folder as the import.
 #[cfg(unix)]
 #[test]
