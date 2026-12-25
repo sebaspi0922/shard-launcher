@@ -1677,6 +1677,40 @@ async fn a_nameless_modpack_from_a_url_is_named_like_its_file() {
     assert_eq!(from_url.instance.name, "MyPack");
 }
 
+/// The preview rejects the packs that the install rejects before downloading anything: a loader
+/// of another Minecraft and an empty name.
+#[tokio::test]
+async fn the_preview_rejects_what_the_install_rejects() {
+    let env = env().await;
+    let index = |name: &str, mc: &str, loader: &str, version: &str| {
+        serde_json::to_vec(&json!({
+            "formatVersion": 1, "game": "minecraft", "versionId": "1.0", "name": name,
+            "files": [], "dependencies": {"minecraft": mc, loader: version},
+        }))
+        .unwrap()
+    };
+    let packs = [
+        ("neoforge", index("Pack", "1.21.4", "neoforge", "21.1.77")),
+        ("nameless", index("", "1.21.1", "fabric-loader", "0.16.5")),
+    ];
+    for (case, index) in &packs {
+        let path = env.dir.path().join(format!("{case}.mrpack"));
+        std::fs::write(&path, build_zip(&[("modrinth.index.json", index)])).unwrap();
+        let pack = path.to_str().unwrap();
+        let install = env.content.install_modpack(pack, None).await.unwrap_err();
+        assert!(
+            matches!(install, Error::InvalidInput(_)),
+            "{case}: {install}"
+        );
+        let preview = env.content.preview_modpack(pack, None).await;
+        assert_eq!(
+            preview.map(|p| p.warnings).map_err(|e| e.to_string()),
+            Err(install.to_string()),
+            "{case}"
+        );
+    }
+}
+
 /// A URL does not publish the pack's hash: whoever downloads it sees that in the
 /// warnings (installation and preview); a local file does not warn.
 #[tokio::test]

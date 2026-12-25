@@ -656,6 +656,7 @@ impl Content {
                 (p.name, p.game, p.warnings, files)
             }
         };
+        self.check_pack(&name, &game).await?;
         warnings.extend(aviso);
         fetched.keep();
         Ok(ModpackPreview {
@@ -667,6 +668,14 @@ impl Content {
             files,
             warnings,
         })
+    }
+
+    /// What `create_instance` checks, before downloading anything.
+    async fn check_pack(&self, name: &str, game: &GameVersion) -> Result<()> {
+        if name.trim().is_empty() {
+            return Err(Error::InvalidInput("the name cannot be empty".into()));
+        }
+        self.core.validate_game(game).await
     }
 
     /// Skeleton common to both formats: builds the plan's instance in a hidden folder (`armar`
@@ -686,12 +695,8 @@ impl Content {
             files: planned,
             warnings,
         } = plan;
-        // What `create_instance` checks, before downloading anything.
+        self.check_pack(&name, &game).await?;
         let name = name.trim();
-        if name.is_empty() {
-            return Err(Error::InvalidInput("the name cannot be empty".into()));
-        }
-        self.core.validate_game(&game).await?;
         let base = slugify(name);
         let planned_id = self.core.unique_instance_id(name).await?;
         let new = Instance::nueva(name, game);
