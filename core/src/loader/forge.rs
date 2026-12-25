@@ -246,8 +246,9 @@ fn filter_versions(src: &Source, all: &[String]) -> Vec<String> {
         let prefix = format!("{}-", src.mc);
         all.iter()
             .filter_map(|v| v.strip_prefix(&prefix))
-            // Before 7.8 (Minecraft 1.5.2) no Forge has an installer.
+            // Before 7.8 (Minecraft 1.5.2) no Forge has an installer, and these do not either.
             .filter(|v| sort_key(v).0 >= vec![7, 8])
+            .filter(|v| !["8.9.0.749", "8.9.0.751", "9.11.1.960"].contains(v))
             .map(str::to_owned)
             .collect()
     } else {
@@ -1217,17 +1218,27 @@ mod tests {
     }
 
     /// The Maven also lists the builds from before the installer existed (Minecraft 1.5.1 and
-    /// older), which have only a universal zip and cannot be installed.
+    /// older) and three later ones without it, which cannot be installed.
     #[tokio::test]
     async fn a_forge_without_an_installer_is_not_offered() {
         let list = "<version>1.5.2-7.8.0.684</version><version>1.5.1-7.7.2.682</version>\
-                    <version>1.4.7-6.6.2.534</version><version>1.2.5-3.4.9.171</version>";
+                    <version>1.4.7-6.6.2.534</version><version>1.2.5-3.4.9.171</version>\
+                    <version>1.6.1-8.9.0.749</version><version>1.6.1-8.9.0.751</version>\
+                    <version>1.6.1-8.9.0.775</version><version>1.6.4-9.11.1.960</version>\
+                    <version>1.6.4-9.11.1.1345</version>";
         let (_server, _) = maven_answering(list).await;
         let dir = tempfile::tempdir().unwrap();
         let core = core_un_intento(dir.path(), false).await;
 
-        let first = versions(&core, Flavor::Forge, "1.5.2").await.unwrap();
-        assert_eq!(first[0].version, "7.8.0.684");
+        for (mc, build) in [
+            ("1.5.2", "7.8.0.684"),
+            ("1.6.1", "8.9.0.775"),
+            ("1.6.4", "9.11.1.1345"),
+        ] {
+            let offered = versions(&core, Flavor::Forge, mc).await.unwrap();
+            let offered: Vec<_> = offered.iter().map(|v| v.version.as_str()).collect();
+            assert_eq!(offered, [build], "{mc}");
+        }
         for mc in ["1.5.1", "1.4.7", "1.2.5"] {
             let offered = versions(&core, Flavor::Forge, mc).await;
             assert!(
