@@ -10,10 +10,11 @@ use lcore::instance::LoaderKind;
 use lcore::lan::{JoinInstance, JoinPlan};
 use shard_ui::controller::Controller;
 use shard_ui::fixtures::{self, Recorder};
+use shard_ui::friends::{Check, Friends};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::join::JoinFriend;
 use shard_ui::launch::Failure;
-use shard_ui::{InstanceState, JoinState, MainWindow, Route};
+use shard_ui::{InstanceState, InstanceTab, JoinState, MainWindow, Route};
 use slint::ComponentHandle;
 
 const ID: &str = "survival-amigos";
@@ -57,7 +58,8 @@ fn retry_after_a_failed_join_enters_the_same_place() {
     let mut servers = fixtures::sample_servers();
     servers[0].account_id = Some("rulo".into());
     ctl.set_servers(servers);
-    let _detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(rec.clone()));
+    let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(rec.clone()));
+    let friends = Friends::new(&ui, &detail, Box::new(rec.clone()));
     let join = JoinFriend::new(&ui, ctl.clone(), Box::new(rec.clone()));
     ui.show().unwrap();
 
@@ -123,4 +125,15 @@ fn retry_after_a_failed_join_enters_the_same_place() {
     let plain = [format!("play {ID}")];
     assert_eq!(press(&ui, &rec, "header-play", "Play"), plain);
     assert_eq!(retry(&ui, &ctl, &rec, "header-play"), plain);
+
+    // The button of the Friends tab says «Play» also after a failed Join: it is a plain one.
+    ctl.launch_done(ID, Err(cut_off()));
+    assert!(ctl.enter(ID, "tierra-roja.cl.e4mc.link", Some("nadia")));
+    ctl.launch_done(ID, Err(cut_off()));
+    detail.open(ID, Some(InstanceTab::Friends));
+    detail.loaded(ID, Ok(fixtures::detail::sample_detail(ID).unwrap()));
+    friends.checked(ID, Ok(Check::Enabled));
+    settle();
+    rec.take();
+    assert_eq!(press(&ui, &rec, "friends-action", "Play"), plain);
 }

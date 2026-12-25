@@ -166,7 +166,10 @@ impl Friends {
         on!(me, st, on_setup, |f| f.setup());
         on!(me, st, on_play, |f| {
             if let Some(id) = f.id() {
-                f.detail.controller().play(&id);
+                // The button says «Jugar», also after an error: not «Reintentar».
+                let c = f.detail.controller();
+                c.model.borrow_mut().launches.dismiss(&id);
+                c.play(&id);
             }
         });
         on!(me, st, on_copy, |f| f.copy());
