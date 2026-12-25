@@ -93,5 +93,8 @@ half is played once, with the lab as it ends here.
 - The machine lacked `libopengl0`, a library that desktops have and that a mod opens by itself.
 - Some mods ask for OpenGL 4.6 and Mesa says 4.5. If a game does not open its window for that (GLFW error
   65543), it is tried again with Mesa saying 4.6, and only those tries count (`opengl_46` in the result).
+- A mod can finish its own installation in the first start and ask to open the game again. After the failed
+  tries, which always start from a clean copy, the game is opened once more as it was left; if that one enters
+  the world, the pack counts as good (`again` in the result).
 - Windows that a mod leaves open after its game are closed before the next pack.
 - The probe could not enter two games of 1.12.2. It now says why.

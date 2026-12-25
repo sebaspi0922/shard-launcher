@@ -44,6 +44,8 @@ def outcome(r):
 
 def row(r, doctor=None):
     o, tries = outcome(r), r.get("tries") or []
+    if r.get("again") and good(r["again"]):
+        tries = [r["again"]]
     if doctor:
         tries = [{**t, "report": t["others"].get(doctor, {})} for t in tries]
     ds = [d for t in tries if good(t) for d in seen(t["report"])] if o == "world" else []

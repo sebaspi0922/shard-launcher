@@ -551,6 +551,11 @@ class Player(marathon.Marathon):
                 if good == [True] or sum(good) == 2 or good.count(False) == 2 and len(good) >= 2:
                     break
             result["opens"] = good.count(True) > good.count(False)
+            if not result["opens"]:
+                # A person opens it again: some mods finish their own installation and ask for it.
+                result["again"] = self.look("again")
+                result["opens"] = result["again"]["game"]["world"] == "world"
+                save()
             lost = all(x["game"]["world"] == "lab_lost" for x in result["tries"] if x["game"]["world"] != "world")
             if result["opens"] or lost or time.time() > self.deadline:
                 return
