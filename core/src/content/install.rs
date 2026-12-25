@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use serde::Serialize;
 
@@ -163,15 +164,22 @@ struct Plan {
     kept: Vec<(String, String)>,
 }
 
-/// The update that `install_queue` brings dependencies for.
+/// The updates that are made in a row.
 #[derive(Default)]
+struct Run<'a> {
+    /// Their files (`mod/a.jar`): an old library may be among them.
+    files: &'a [String],
+    /// It is a single loader: the first one that asks for a newer build says it for all.
+    old_loader_said: AtomicBool,
+}
+
+/// The update that `install_queue` brings dependencies for.
 struct Updating<'a> {
     /// Mods of the new version, which is not in `mods/` yet.
     mods: Vec<ModMeta>,
     /// The file that it replaces.
     file: &'a str,
-    /// The files that the same run updates (`mod/a.jar`): an old library may be among them.
-    files: &'a [String],
+    run: &'a Run<'a>,
 }
 
 impl Plan {
@@ -359,7 +367,7 @@ async fn warn_unfit(
 ) {
     let mut kept = std::mem::take(&mut plan.kept);
     kept.retain(|(_, file)| {
-        file != updating.file && !updating.files.contains(&format!("mod/{file}"))
+        file != updating.file && !updating.run.files.contains(&format!("mod/{file}"))
     });
     let dir = game_dir.join("mods");
     let target = target(inst);
@@ -378,11 +386,12 @@ async fn warn_unfit(
         mods: updating.mods.clone(),
         packages: Vec::new(),
     });
-    // It is a single loader: one mod that asks for it is enough.
     let old_loader = check(&asking, &target, &[])
         .into_iter()
         .find(|d| d.kind == "loader_too_old");
-    if let Some(d) = old_loader {
+    if let Some(d) = old_loader
+        && !updating.run.old_loader_said.swap(true, Relaxed)
+    {
         plan.missing(d.explanation);
     }
     if kept.is_empty() {
@@ -810,7 +819,12 @@ impl Content {
                 depth: 0,
             })
             .collect();
-        self.install_queue(inst, source, queue, world, &Updating::default(), dry_run)
+        let updating = Updating {
+            mods: Vec::new(),
+            file: "",
+            run: &Run::default(),
+        };
+        self.install_queue(inst, source, queue, world, &updating, dry_run)
             .await
     }
 
@@ -1470,7 +1484,11 @@ impl Content {
         let Some((inst, u)) = self.applicable_update(instance, file).await? else {
             return Ok(None);
         };
-        self.apply_with_backup(&inst, &u, files, backup)
+        let run = Run {
+            files,
+            ..Run::default()
+        };
+        self.apply_with_backup(&inst, &u, &run, backup)
             .await
             .map(Some)
     }
@@ -1501,15 +1519,13 @@ impl Content {
         &self,
         inst: &Instance,
         u: &UpdateAvailable,
-        files: &[String],
+        run: &Run<'_>,
         backup: &mut Option<BackupEntry>,
     ) -> Result<UpdatedContent> {
         self.backup_once(&inst.id, "antes de actualizar contenido", backup)
             .await?;
         // The game does not load a disabled file: it needs nothing yet.
-        let (done, _) = self
-            .replace_file(inst, u, u.enabled.then_some(files))
-            .await?;
+        let (done, _) = self.replace_file(inst, u, u.enabled.then_some(run)).await?;
         Ok(done)
     }
 
@@ -1525,10 +1541,19 @@ impl Content {
         let before = self.list_disk(instance).await;
         let mut backup = None;
         let mut results = Vec::with_capacity(files.len());
+        let run = Run {
+            files,
+            ..Run::default()
+        };
         for file in files {
             let done = match self.applicable_update(instance, file).await {
                 Ok(Some((inst, u))) => {
-                    let applied = self.apply_with_backup(&inst, &u, files, &mut backup).await;
+                    let said = run.old_loader_said.load(Relaxed);
+                    let applied = self.apply_with_backup(&inst, &u, &run, &mut backup).await;
+                    if applied.is_err() {
+                        // What it said is lost with it.
+                        run.old_loader_said.store(said, Relaxed);
+                    }
                     match applied {
                         // It was the backup that failed.
                         Err(e) if backup.is_none() => return Err(e),
@@ -1597,7 +1622,9 @@ impl Content {
         let made = self
             .backup_before(&inst.id, "antes de actualizar contenido")
             .await?;
-        let changed = self.replace_file(&inst, &update, Some(&[])).await;
+        let changed = self
+            .replace_file(&inst, &update, Some(&Run::default()))
+            .await;
         if changed.is_err() {
             self.drop_unused_backup(&inst.id, &list, &made).await;
         }
@@ -1606,14 +1633,14 @@ impl Content {
     }
 
     /// Installs the required dependencies of the new version that are missing. `new` is its file,
-    /// already downloaded: it says which versions of them it accepts. `files` are those that the
-    /// same run updates. Those of a Horizon mod are not installed, only named.
+    /// already downloaded: it says which versions of them it accepts. Those of a Horizon mod are
+    /// not installed, only named.
     async fn install_new_dependencies(
         &self,
         inst: &Instance,
         update: &UpdateAvailable,
         new: &Path,
-        files: &[String],
+        run: &Run<'_>,
     ) -> Result<Option<InstallOutcome>> {
         if update.latest.source == Source::Horizon {
             let warnings = self.missing_mods_of_update(inst, update).await?;
@@ -1653,7 +1680,7 @@ impl Content {
         let updating = Updating {
             mods: mods_de(read_jars_for(inst, dir, vec![new]).await?).concat(),
             file: &update.file,
-            files,
+            run,
         };
         self.install_queue(inst.clone(), source, deps, world, &updating, false)
             .await
@@ -1732,11 +1759,15 @@ impl Content {
                 .await?,
         );
         report.backup = Some(made.clone());
+        let run = Run {
+            files: &files,
+            ..Run::default()
+        };
         for u in &report.updates {
             // The game may have been opened since the backup, as in `backup_once`.
             self.core.ensure_instance_stopped(&inst.id).await?;
             let (done, added) = self
-                .replace_file(&inst, u, u.enabled.then_some(&files))
+                .replace_file(&inst, u, u.enabled.then_some(&run))
                 .await?;
             if let Some(added) = added {
                 report.dependencies.extend(added.installed);
@@ -1761,12 +1792,12 @@ impl Content {
 
     /// `apply_update` that can also install, before touching the file, the required dependencies
     /// that the new version is missing: if they cannot be downloaded, the file stays as it was.
-    /// `dependencies` are then the files that the same run updates.
+    /// `dependencies` is then the run that the update is part of.
     async fn replace_file(
         &self,
         inst: &Instance,
         update: &UpdateAvailable,
-        dependencies: Option<&[String]>,
+        dependencies: Option<&Run<'_>>,
     ) -> Result<(UpdatedContent, Option<InstallOutcome>)> {
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let UpdatePlan {
@@ -1790,10 +1821,7 @@ impl Content {
             download_one(self.core.http(), &task).await
         };
         let ready = match (downloaded, dependencies) {
-            (Ok(()), Some(files)) => {
-                self.install_new_dependencies(inst, update, &tmp, files)
-                    .await
-            }
+            (Ok(()), Some(run)) => self.install_new_dependencies(inst, update, &tmp, run).await,
             (r, _) => r.map(|()| None),
         };
         let added = match ready {

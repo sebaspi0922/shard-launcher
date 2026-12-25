@@ -156,3 +156,82 @@ async fn a_loader_that_the_pack_no_longer_asks_for_is_not_too_old() {
         assert_eq!(missing, 0, "update: {update}");
     }
 }
+
+/// A, B and C installed, and their 2.0.0, which ask for a newer loader than the one there is.
+async fn mount_three() -> (Env, Instance) {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    env.core
+        .update_instance(&inst.id, |i| {
+            i.game.loader_version = Some("0.16.10".into());
+        })
+        .await
+        .unwrap();
+    let mut updates = serde_json::Map::new();
+    for id in ["A", "B", "C"] {
+        mount_simple(
+            &env.server,
+            id,
+            "mod",
+            &format!("{id}-1.jar"),
+            id.as_bytes(),
+        )
+        .await;
+        env.content
+            .install(&inst.id, Source::Modrinth, id, None, None)
+            .await
+            .unwrap();
+        let depends = json!({"depends": {"fabricloader": ">=0.17.2"}});
+        let new = fabric_mod(&id.to_lowercase(), "2.0.0", depends);
+        let (vid, file) = (format!("{id}-2"), format!("{id}-2.jar"));
+        let v = Ver::new(&vid, id, &file, &new).json(&env.server);
+        updates.insert(sha1_hex(id.as_bytes()), v);
+        // Time for a test to touch the old file.
+        let slow = ResponseTemplate::new(200).set_delay(Duration::from_millis(300));
+        Mock::given(method("GET"))
+            .and(path(format!("/files/{file}")))
+            .respond_with(slow.set_body_bytes(new))
+            .mount(&env.server)
+            .await;
+    }
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(updates))
+        .mount(&env.server)
+        .await;
+    (env, inst)
+}
+
+/// It is one problem, not one for each mod.
+#[tokio::test]
+async fn several_updates_that_need_a_newer_loader_say_it_once() {
+    let (env, inst) = mount_three().await;
+    let report = env.content.apply_updates(&inst.id, false, &mut None).await;
+    let report = report.unwrap();
+    assert_eq!(report.applied.len(), 3);
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+}
+
+/// The first one fails, because its old file cannot be deleted, and its count is lost.
+#[tokio::test]
+async fn the_window_counts_the_old_loader_once_in_the_first_update_that_is_done() {
+    let (env, inst) = mount_three().await;
+    let files = ["A", "B", "C"].map(|id| format!("mod/{id}-1.jar"));
+    let old = game_dir(&env, &inst).join("mods/A-1.jar");
+    let (done, ()) = tokio::join!(env.content.update_files(&inst.id, &files), async {
+        loop {
+            let asked = env.server.received_requests().await.unwrap();
+            if asked.iter().any(|r| r.url.path() == "/files/A-2.jar") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        std::fs::remove_file(&old).unwrap();
+        std::fs::create_dir(&old).unwrap();
+        std::fs::write(old.join("held"), "").unwrap();
+    });
+    let missing: Vec<_> = (done.unwrap().into_iter())
+        .map(|d| d.ok().map(|d| d.unwrap().missing_dependencies))
+        .collect();
+    assert_eq!(missing, [None, Some(1), Some(0)]);
+}
