@@ -425,7 +425,7 @@ fn http_cause(status: u16) -> Option<&'static str> {
         500..=599 => Some("server_error"),
         429 => Some("rate_limited"),
         401 | 403 => Some("forbidden"),
-        404 => Some("not_found"),
+        404 | 410 => Some("not_found"),
         _ => None,
     }
 }

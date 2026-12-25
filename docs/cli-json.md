@@ -91,7 +91,7 @@ login`. With `--json` nothing changes; `engines status` carries the state
 | `http_status` | `server_error` | 5xx |
 | `http_status` | `rate_limited` | 429 |
 | `http_status` | `forbidden` | 401 or 403 |
-| `http_status` | `not_found` | 404 |
+| `http_status` | `not_found` | 404 or 410 |
 | `io` | `disk_full` | no space left on the disk |
 | `io` | `quota` | the user's disk quota ran out |
 | `io` | `file_too_large` | the file is too large for the file system (FAT32…) |

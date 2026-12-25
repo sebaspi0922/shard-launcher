@@ -1,5 +1,5 @@
-//! A modpack link that is no longer there (404) or that the site does not allow (403): the server
-//! answered, so what «Importar modpack» shows cannot say that there is no connection.
+//! A modpack link that is no longer there (404, 410) or that the site does not allow (403): the
+//! server answered, so what «Importar modpack» shows cannot say that there is no connection.
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -39,7 +39,7 @@ fn a_modpack_link_that_is_gone_is_not_a_lost_connection() {
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let mut wrong = Vec::new();
-    for status in ["404 Not Found", "403 Forbidden"] {
+    for status in ["404 Not Found", "410 Gone", "403 Forbidden"] {
         let url = format!("{}/files/pack.mrpack", site(status));
         let e = rt.block_on(async {
             let core = Core::open(Options {

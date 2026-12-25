@@ -428,7 +428,7 @@ proptest! {
     #[test]
     fn un_error_http_dice_su_causa(
         // The codes with their own cause and their neighbors, or any.
-        status in prop_oneof![prop::sample::select(vec![401u16, 403, 404, 429, 499, 500, 503, 599, 600]), 0u16..1000],
+        status in prop_oneof![prop::sample::select(vec![401u16, 403, 404, 410, 429, 499, 500, 503, 599, 600]), 0u16..1000],
         url in weird_nonempty(),
         lang in lang(),
     ) {
@@ -438,7 +438,7 @@ proptest! {
             500..=599 => ("errHttpServer", Some("server_error")),
             429 => ("errHttpServer", Some("rate_limited")),
             401 | 403 => ("errHttpForbidden", Some("forbidden")),
-            404 => ("errHttpNotFound", Some("not_found")),
+            404 | 410 => ("errHttpNotFound", Some("not_found")),
             _ => ("errNetwork", None),
         };
         prop_assert_eq!(&f.message, &i18n::text(lang, key));
