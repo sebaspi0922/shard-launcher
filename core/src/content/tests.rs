@@ -1906,6 +1906,13 @@ async fn mrpack_con_ruta_insegura_se_rechaza_sin_crear_nada() {
         "mods/../../evil.jar",
         "/etc/evil.jar",
         "mods\\..\\x.jar",
+        "mods\\..\\..\\evil.jar",
+        "mods/..\\../evil.jar",
+        "\\evil.jar",
+        "\\\\server\\share\\evil.jar",
+        "C:\\evil.jar",
+        "mods\\C:\\evil.jar",
+        "mods/c:evil.jar",
     ] {
         let index = mr_index(vec![mr_file(
             bad,
@@ -1926,6 +1933,66 @@ async fn mrpack_con_ruta_insegura_se_rechaza_sin_crear_nada() {
     assert!(!env.dir.path().join("evil.jar").exists());
 }
 
+/// Some tools repeat a file in the index, and those of Windows write its separator.
+#[tokio::test]
+async fn mrpack_with_a_repeated_file_or_backslashes_is_installed_once() {
+    let env = env().await;
+    mount_file(&env.server, "a.jar", b"a").await;
+    mount_file(&env.server, "b.jar", b"b").await;
+    let a = format!("{}/files/a.jar", env.server.uri());
+    let b = format!("{}/files/b.jar", env.server.uri());
+    let index = mr_index(vec![
+        mr_file("mods/a.jar", "https://example.com/a.jar", b"a", None),
+        mr_file("mods/a.jar", &a, b"a", None),
+        mr_file("mods\\a.jar", &a, b"a", None),
+        mr_file("mods/./a.jar", &a, b"a", None),
+        mr_file("mods/b.jar", &a, b"a", Some("unsupported")),
+        mr_file("mods\\b.jar", &b, b"b", None),
+    ]);
+    let path = env.dir.path().join("repeated.mrpack");
+    std::fs::write(&path, build_zip(&[("modrinth.index.json", &index)])).unwrap();
+    let out = env
+        .content
+        .install_modpack(path.to_str().unwrap(), None)
+        .await
+        .unwrap();
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    let mods = game_dir(&env, &out.instance).join("mods");
+    assert_eq!(std::fs::read(mods.join("a.jar")).unwrap(), b"a");
+    assert_eq!(std::fs::read(mods.join("b.jar")).unwrap(), b"b");
+    assert_eq!(std::fs::read_dir(&mods).unwrap().count(), 2);
+    let mut files: Vec<_> = (index_of(&env, &out.instance).await.files.into_iter())
+        .map(|f| f.file)
+        .collect();
+    files.sort();
+    assert_eq!(files, ["a.jar", "b.jar"]);
+}
+
+/// Two different files for one path: nobody knows which one the pack wants.
+#[tokio::test]
+async fn mrpack_with_two_files_for_one_path_is_rejected() {
+    let env = env().await;
+    mount_file(&env.server, "a.jar", b"a").await;
+    mount_file(&env.server, "b.jar", b"b").await;
+    let a = format!("{}/files/a.jar", env.server.uri());
+    let b = format!("{}/files/b.jar", env.server.uri());
+    for other in ["mods/a.jar", "mods/./a.jar", "mods\\a.jar"] {
+        let index = mr_index(vec![
+            mr_file("mods/a.jar", &a, b"a", None),
+            mr_file(other, &b, b"b", None),
+        ]);
+        let path = env.dir.path().join("two.mrpack");
+        std::fs::write(&path, build_zip(&[("modrinth.index.json", &index)])).unwrap();
+        let err = env
+            .content
+            .install_modpack(path.to_str().unwrap(), None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), "invalid_input", "{other}: {err:?}");
+        assert!(env.core.list_instances().await.unwrap().is_empty());
+    }
+}
+
 /// `mods/` and `mods/.` pass `safe_join` but are the folder itself: the download
 /// would leave a file named `mods` where the folder should be.
 #[tokio::test]
@@ -1933,7 +2000,7 @@ async fn mrpack_con_ruta_que_nombra_una_carpeta_se_rechaza_sin_crear_nada() {
     let env = env().await;
     mount_file(&env.server, "a.jar", b"a").await;
     let base = format!("{}/files", env.server.uri());
-    for bad in ["mods/", "mods/.", "mods//"] {
+    for bad in ["mods/", "mods/.", "mods//", "mods\\"] {
         let index = mr_index(vec![mr_file(bad, &format!("{base}/a.jar"), b"a", None)]);
         let path = env.dir.path().join("carpeta.mrpack");
         std::fs::write(&path, build_zip(&[("modrinth.index.json", &index)])).unwrap();
