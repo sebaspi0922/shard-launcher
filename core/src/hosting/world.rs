@@ -48,13 +48,16 @@ impl Core {
 }
 
 /// `level-name` in the server's `server.properties`, or `world`.
-async fn level_name(work: &Path) -> Result<String> {
+pub(super) async fn level_name(work: &Path) -> Result<String> {
     let path = work.join("server.properties");
-    let text = match tokio::fs::read_to_string(&path).await {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+    let bytes = match tokio::fs::read(&path).await {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(e) => return Err(Error::io(&path, e)),
     };
+    // Like the server: UTF-8 and, if it is not, Latin-1.
+    let text = String::from_utf8(bytes)
+        .unwrap_or_else(|e| e.into_bytes().into_iter().map(char::from).collect());
     let level = text
         .lines()
         .filter(|l| !l.trim_start().starts_with(['#', '!']))

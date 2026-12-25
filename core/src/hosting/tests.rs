@@ -345,6 +345,16 @@ async fn the_console_log_has_a_size_limit() {
     assert_eq!(last_previous + 1, first_current);
 }
 
+/// The server writes `server.properties` in UTF-8 or, the older ones, in Latin-1.
+#[tokio::test]
+async fn the_name_of_the_world_is_read_in_utf_8_and_in_latin_1() {
+    let dir = tempfile::tempdir().unwrap();
+    for text in ["level-name=Niños\n".as_bytes(), b"level-name=Ni\xf1os\n"] {
+        std::fs::write(dir.path().join("server.properties"), text).unwrap();
+        assert_eq!(super::world::level_name(dir.path()).await.unwrap(), "Niños");
+    }
+}
+
 #[tokio::test]
 async fn a_world_of_the_instance_is_copied_once_and_without_its_lock() {
     let dir = tempfile::tempdir().unwrap();
