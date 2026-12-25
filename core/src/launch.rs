@@ -647,13 +647,14 @@ impl Core {
             run_setup(&cmd.program, setup, &cmd.cwd).await?;
         }
         // Preparing can take minutes (session, downloads, Java): another process or this same one
-        // could have opened the instance in the meantime, or deleted it. It is checked again with
-        // the turn, which is kept until the `.last_launch.json` below: of two launches that arrive
-        // here at the same time, the second one sees the game of the first. If another Shard hangs
-        // with the turn, the game opens all the same.
+        // could have opened the instance in the meantime, or deleted it, or this one could have
+        // opened another game without multiple games allowed. It is checked again with the turn,
+        // which is kept until the `.last_launch.json` below: of two launches that arrive here at
+        // the same time, the second one sees the game of the first. If another Shard hangs with
+        // the turn, the game opens all the same.
         let turn = self.sessions_turn().await;
         let now = self.get_instance(&instance.id).await?.game;
-        self.ensure_instance_stopped(&instance.id).await?;
+        self.check_instance_free(&instance.id).await?;
         // Nor with another version: restoring a backup may have just brought back both the worlds
         // and the older Minecraft they are from, and this one would convert them for good.
         if (&now.mc, now.loader) != (&instance.game.mc, instance.game.loader) {
