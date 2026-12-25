@@ -2099,6 +2099,43 @@ fn modpack_avisos_en_el_idioma_de_la_interfaz() {
     }
 }
 
+/// The dialog of a server shows what applies when its instance or its account is gone: the chosen
+/// value is always one of the options, or the field would be blank.
+fn the_server_dialog_shows_what_applies_when_its_instance_or_account_is_gone() {
+    let a = app("en");
+    let mut list = fixtures::sample_servers();
+    list.truncate(1);
+    list[0].instance_id = Some("deleted".into());
+    list[0].account_id = Some("removed".into());
+    open_servers(&a);
+    a.ctl.set_servers(list);
+    settle();
+    let st = a.ui.global::<ServersState>();
+    let card = st.get_items().row_data(0).unwrap();
+    assert_eq!(card.join_tooltip, "No instance assigned");
+    st.invoke_edit(card.id);
+    settle();
+    let shown = |options: slint::ModelRc<shard_ui::SelectOption>, value: slint::SharedString| {
+        options
+            .iter()
+            .find(|o| o.value == value)
+            .map(|o| o.label.to_string())
+    };
+    let instance = shown(st.get_dialog_instance_options(), st.get_dialog_instance());
+    let account = shown(st.get_dialog_account_options(), st.get_dialog_account());
+    let default = |options: slint::ModelRc<shard_ui::SelectOption>| {
+        Some(options.row_data(0).unwrap().label.to_string())
+    };
+    assert_eq!(
+        (instance, account),
+        (
+            default(st.get_dialog_instance_options()),
+            default(st.get_dialog_account_options())
+        ),
+        "(instance, account) written in the dialog"
+    );
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2144,4 +2181,5 @@ fn contenido_y_servidores() {
     servidores_estrecho_con_nombres_largos();
     servidores_dialogo();
     servidores_menu_importar_y_orden();
+    the_server_dialog_shows_what_applies_when_its_instance_or_account_is_gone();
 }
