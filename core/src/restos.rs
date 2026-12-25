@@ -177,6 +177,19 @@ fn read_dir_dirs(dir: &Path) -> Vec<std::path::PathBuf> {
 /// Deletes from `dir` (and from its subfolders if `recursivo`) the core's `.part`
 /// files not written to for `PART_EDAD_MIN`. It does not follow links.
 fn barrer_part(dir: &Path, recursivo: bool) {
+    barrer_viejos(dir, recursivo, &es_part_del_nucleo);
+}
+
+/// Deletes from `dir`, the folder of the AppImage, what an app update that was killed left there:
+/// `<name>` (0.2.0 and earlier) and the `.part` files of `<name>`, if they are old.
+pub(crate) fn sweep_update(dir: &Path, name: &str) {
+    barrer_viejos(dir, false, &|n| {
+        n.strip_prefix(name)
+            .is_some_and(|rest| rest.is_empty() || (rest.starts_with('.') && es_part_del_nucleo(n)))
+    });
+}
+
+fn barrer_viejos(dir: &Path, recursivo: bool, es_resto: &dyn Fn(&str) -> bool) {
     let Ok(entradas) = fs::read_dir(dir) else {
         return;
     };
@@ -184,10 +197,10 @@ fn barrer_part(dir: &Path, recursivo: bool) {
         let Ok(tipo) = e.file_type() else { continue };
         if tipo.is_dir() {
             if recursivo {
-                barrer_part(&e.path(), true);
+                barrer_viejos(&e.path(), true, es_resto);
             }
         } else if tipo.is_file()
-            && es_part_del_nucleo(&e.file_name().to_string_lossy())
+            && es_resto(&e.file_name().to_string_lossy())
             && e.metadata().and_then(|m| m.modified()).is_ok_and(es_viejo)
         {
             let _ = fs::remove_file(e.path());

@@ -14,8 +14,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::download::{Sha256File, download_sha256};
+use crate::download::{Sha256File, download_sha256, part_path};
 use crate::events::{Event, ProgressUnit};
+use crate::file_lock::take_turn;
 use crate::fsutil::{blocking, read_json, write_json_std};
 use crate::install::next_task_id;
 use crate::launcher::Core;
@@ -536,12 +537,12 @@ impl Core {
     /// recorded. An absent or unreadable file does not count: it is as if nothing had ever
     /// been installed.
     async fn version_guardada(&self, path: &Path) -> Option<Version> {
-        let anotada = read_json::<Instalada>(&self.inner.paths.update_installed_file())
+        let anotadas = read_json::<Instaladas>(&self.inner.paths.update_installed_file())
             .await
             .ok()
             .flatten()?;
         let path = path.to_owned();
-        blocking(move || Ok(anotada.vale_para(&path)))
+        blocking(move || Ok(anotadas.todas().find_map(|i| i.vale_para(&path))))
             .await
             .ok()
             .flatten()
@@ -550,17 +551,29 @@ impl Core {
     /// Records on disk what just ended up in `destino`. It is a reinforcement: if it cannot
     /// be written, the install is already done and memory keeps protecting this process.
     /// Without `.await`: it sits right next to the `rename`, and cancelling cannot leave
-    /// the new AppImage unrecorded.
+    /// the new AppImage unrecorded. What was recorded for other AppImages stays while it still
+    /// counts; the caller has the `update` turn, so no other process writes in between.
     fn anotar_instalada(&self, destino: &Path, version: &Version) {
         let Ok(mtime_ns) = mtime_ns(destino) else {
             return;
         };
-        let anotada = Instalada {
-            version: version.to_string(),
-            path: destino.to_owned(),
-            mtime_ns,
+        let file = self.inner.paths.update_installed_file();
+        let others = std::fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Instaladas>(&bytes).ok())
+            .into_iter()
+            .flat_map(Instaladas::todas)
+            .filter(|i| i.path != destino && i.vale_para(&i.path).is_some())
+            .collect();
+        let anotadas = Instaladas {
+            last: Instalada {
+                version: version.to_string(),
+                path: destino.to_owned(),
+                mtime_ns,
+            },
+            others,
         };
-        let _ = write_json_std(&self.inner.paths.update_installed_file(), &anotada);
+        let _ = write_json_std(&file, &anotadas);
     }
 
     /// Downloads, verifies and puts the new AppImage in place of the current one. Returns
@@ -590,6 +603,9 @@ impl Core {
         // `rename` has to be atomic, or two installs on the same file (one fast and higher,
         // another slow and lower) would both finish and the lower one would remain on disk.
         let _turno = self.inner.instalando.lock().await;
+        // The same with the other processes, and also without a limit: the other one may be
+        // downloading. It goes before reading the recorded version, which the other one changes.
+        let _turn = take_turn(self.paths().root(), "update", None).await;
         // `UpdateInfo` has public fields and need not come from `check_update`: it does not
         // downgrade or reinstall the same version. It is compared with the highest among the
         // declared one, this program's and the one this process already installed at that
@@ -623,8 +639,11 @@ impl Core {
         let dir = destino
             .parent()
             .ok_or_else(|| Error::InvalidPath(path.display().to_string()))?;
-        // Next to the current one, so the swap is an atomic `rename`.
-        let tmp = dir.join(format!(".{name}.update"));
+        // Next to the current one, so the swap is an atomic `rename`. The name is only of this
+        // install: a process with another data folder does not see the turn.
+        let tmp_name = format!(".{name}.update");
+        crate::restos::sweep_update(dir, &tmp_name);
+        let tmp = part_path(&dir.join(&tmp_name));
 
         let task_id = next_task_id();
         let events = self.inner.events.clone();
@@ -638,7 +657,7 @@ impl Core {
                 unit: ProgressUnit::Bytes,
             });
         };
-        // If the future is dropped halfway (the interface cancels), neither the `.update`
+        // If the future is dropped halfway (the interface cancels), neither the temporary file
         // (with a good SHA-256 but unverified) nor the open task remain. On the normal path
         // they are disarmed.
         let borrar_tmp = AlSoltar(Some(|| {
@@ -735,6 +754,22 @@ fn clave_ruta(path: &Path) -> PathBuf {
     match (std::fs::canonicalize(dir), path.file_name()) {
         (Ok(dir), Some(name)) => dir.join(name),
         _ => path.to_path_buf(),
+    }
+}
+
+/// `update-installed.json`: what the updater left in each AppImage. The last one goes at the top
+/// level, which is all that 0.2.0 and earlier write and read.
+#[derive(Debug, Serialize, Deserialize)]
+struct Instaladas {
+    #[serde(flatten)]
+    last: Instalada,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    others: Vec<Instalada>,
+}
+
+impl Instaladas {
+    fn todas(self) -> impl Iterator<Item = Instalada> {
+        std::iter::once(self.last).chain(self.others)
     }
 }
 
@@ -868,8 +903,11 @@ mod props;
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use crate::Options;
+    use tokio::sync::Notify;
     use wiremock::matchers::{method, path as url_path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1532,14 +1570,37 @@ mod tests {
             .count()
     }
 
-    /// `.update` files where the install stops after downloading and before verifying, to
-    /// cancel it in that window.
-    static PAUSAS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+    /// Folders where the next install stops after downloading and before verifying, until it
+    /// is told to go on. Each pause is for one install, which takes it out of the list.
+    static PAUSAS: std::sync::Mutex<Vec<(PathBuf, Arc<Notify>)>> =
+        std::sync::Mutex::new(Vec::new());
 
     pub(super) async fn pausa_antes_de_verificar(tmp: &Path) {
-        let pausar = PAUSAS.lock().unwrap().iter().any(|p| p == tmp);
-        if pausar {
-            std::future::pending::<()>().await;
+        let seguir = {
+            let mut pausas = PAUSAS.lock().unwrap();
+            let i = pausas.iter().position(|(dir, _)| tmp.parent() == Some(dir));
+            i.map(|i| pausas.remove(i).1)
+        };
+        if let Some(seguir) = seguir {
+            seguir.notified().await;
+        }
+    }
+
+    /// Pauses the next install in the folder of `app`.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn pause_install(app: &Path) -> Arc<Notify> {
+        let go_on = Arc::new(Notify::new());
+        let dir = clave_ruta(app).parent().unwrap().to_owned();
+        PAUSAS.lock().unwrap().push((dir, go_on.clone()));
+        go_on
+    }
+
+    /// Waits until an install stops in the pause of the folder of `app`.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    async fn install_paused(app: &Path) {
+        let dir = clave_ruta(app).parent().unwrap().to_owned();
+        while PAUSAS.lock().unwrap().iter().any(|(d, _)| *d == dir) {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
     }
 
@@ -1558,8 +1619,7 @@ mod tests {
         let core = core(tmp.path()).await;
         let app = tmp.path().join("Shard.AppImage");
         std::fs::write(&app, "versión vieja").unwrap();
-        let update = clave_ruta(&app).with_file_name(".Shard.AppImage.update");
-        PAUSAS.lock().unwrap().push(update.clone());
+        let _pausa = pause_install(&app);
         let mut eventos = core.subscribe();
 
         let info = appimage_info(
@@ -1569,9 +1629,8 @@ mod tests {
         );
         let clave = test_key();
         let escrito = async {
-            while !update.exists() {
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-            }
+            install_paused(&app).await;
+            assert_eq!(restos(tmp.path()).len(), 1, "the download is on disk");
         };
         tokio::select! {
             r = core.install_update_with_key(&info, &clave, propia()) => {
@@ -1926,6 +1985,224 @@ mod tests {
                 .await,
             Version::parse("0.2.0").unwrap()
         );
+    }
+
+    /// The signed AppImage at `/Shard.AppImage`.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    async fn appimage_server() -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(url_path("/Shard.AppImage"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(fixture("payload.AppImage")))
+            .mount(&server)
+            .await;
+        server
+    }
+
+    /// The signed 0.2.0 (the first) and 0.1.9 for `app`, both above the running 0.1.0.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn higher_and_lower(app: &Path, server: &MockServer) -> (UpdateInfo, UpdateInfo) {
+        let url = format!("{}/Shard.AppImage", server.uri());
+        let mut higher = appimage_info(app.to_owned(), url.clone(), "payload.minisig");
+        higher.current = "0.1.0".into();
+        let mut lower = appimage_info(app.to_owned(), url, "payload-0.1.9.minisig");
+        lower.version = "0.1.9".into();
+        lower.current = "0.1.0".into();
+        (higher, lower)
+    }
+
+    // Two processes (the app and `shard update --install`), each with its own `Core`: whatever
+    // the order, the higher version stays. The one with the lower version is stopped with its
+    // download done, which is when the other one could get ahead.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[tokio::test]
+    async fn two_processes_at_once_keep_the_higher_version() {
+        let server = appimage_server().await;
+        let key = test_key();
+        for lower_first in [true, false] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (one, other) = (core(tmp.path()).await, core(tmp.path()).await);
+            let app = tmp.path().join("Shard.AppImage");
+            std::fs::write(&app, "old version").unwrap();
+            let (higher, lower) = higher_and_lower(&app, &server);
+            let (first, second) = if lower_first {
+                (&lower, &higher)
+            } else {
+                (&higher, &lower)
+            };
+
+            let go_on = pause_install(&app);
+            let (a, b) = tokio::join!(one.install_update_with_key(first, &key, propia()), async {
+                install_paused(&app).await;
+                let second = other.install_update_with_key(second, &key, propia());
+                tokio::pin!(second);
+                // Time for the second one to finish, if nothing makes it wait.
+                let early =
+                    tokio::time::timeout(std::time::Duration::from_millis(500), &mut second).await;
+                go_on.notify_one();
+                match early {
+                    Ok(r) => r,
+                    Err(_) => second.await,
+                }
+            });
+            a.unwrap();
+            assert_eq!(b.is_ok(), lower_first, "{b:?}");
+            assert!(matches!(b, Ok(_) | Err(Error::UpdateRejected(_))), "{b:?}");
+            assert_eq!(
+                core(tmp.path()).await.version_guardada(&app).await,
+                Some(v("0.2.0")),
+                "lower first: {lower_first}"
+            );
+            assert_eq!(restos(tmp.path()), Vec::<String>::new());
+        }
+    }
+
+    // Two processes with different data folders and the same AppImage do not see each other's
+    // turn, but neither takes the temporary file of the other.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[tokio::test]
+    async fn two_data_folders_do_not_share_the_temporary_file() {
+        let server = appimage_server().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("Shard.AppImage");
+        std::fs::write(&app, "old version").unwrap();
+        let (info, _) = higher_and_lower(&app, &server);
+        let (one, other) = (
+            core(&tmp.path().join("one")).await,
+            core(&tmp.path().join("other")).await,
+        );
+        let key = test_key();
+        let go_on = pause_install(&app);
+        let (a, b) = tokio::join!(one.install_update_with_key(&info, &key, propia()), async {
+            install_paused(&app).await;
+            let r = other.install_update_with_key(&info, &key, propia()).await;
+            go_on.notify_one();
+            r
+        });
+        b.unwrap();
+        a.unwrap();
+        assert_eq!(std::fs::read(&app).unwrap(), fixture("payload.AppImage"));
+        assert_eq!(restos(tmp.path()), Vec::<String>::new());
+    }
+
+    // While another process updates, the install waits without downloading. Cancelling it there
+    // leaves nothing, and cancelling the one that had the turn lets the next one in.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[tokio::test]
+    async fn an_install_waiting_for_another_process_can_be_cancelled() {
+        let server = appimage_server().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("Shard.AppImage");
+        std::fs::write(&app, "old version").unwrap();
+        let (info, _) = higher_and_lower(&app, &server);
+        let (one, other) = (core(tmp.path()).await, core(tmp.path()).await);
+        let mut events = other.subscribe();
+        let key = test_key();
+        let _pause = pause_install(&app);
+        let waits = async {
+            install_paused(&app).await;
+            let of_the_first = restos(tmp.path());
+            let r = tokio::time::timeout(
+                std::time::Duration::from_millis(200),
+                other.install_update_with_key(&info, &key, propia()),
+            )
+            .await;
+            assert!(r.is_err(), "it did not wait: {r:?}");
+            assert_eq!(restos(tmp.path()), of_the_first);
+        };
+        tokio::select! {
+            r = one.install_update_with_key(&info, &key, propia()) => panic!("not paused: {r:?}"),
+            () = waits => {}
+        }
+        assert_eq!(
+            peticiones(&server).await,
+            1,
+            "the one waiting downloads nothing"
+        );
+        assert!(events.try_recv().is_err(), "the one waiting opens no task");
+        assert_eq!(restos(tmp.path()), Vec::<String>::new());
+
+        other
+            .install_update_with_key(&info, &key, propia())
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&app).unwrap(), fixture("payload.AppImage"));
+    }
+
+    // What a killed process left next to the AppImage goes away with the next install, also what
+    // 0.2.0 left. What may be in use, or belongs to something else, stays.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[tokio::test]
+    async fn an_install_sweeps_the_temporary_files_of_a_killed_one() {
+        let server = appimage_server().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("Shard.AppImage");
+        std::fs::write(&app, "old version").unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+        let gone = [
+            ".Shard.AppImage.update",
+            ".Shard.AppImage.update.0badf00d.part",
+            ".Shard.AppImage.update.0badf00d.part.12345678.part",
+        ];
+        let stay = [
+            ".Other.AppImage.update",
+            ".Other.AppImage.update.0badf00d.part",
+            ".Shard.AppImage.updated.0badf00d.part",
+            "film.mkv.0badf00d.part",
+        ];
+        for name in gone.iter().chain(&stay) {
+            let f = std::fs::File::create(tmp.path().join(name)).unwrap();
+            f.set_modified(old).unwrap();
+        }
+        let in_use = ".Shard.AppImage.update.deadbeef.part";
+        std::fs::write(tmp.path().join(in_use), "").unwrap();
+
+        let (info, _) = higher_and_lower(&app, &server);
+        core(tmp.path())
+            .await
+            .install_update_with_key(&info, &test_key(), propia())
+            .await
+            .unwrap();
+        for name in gone {
+            assert!(!tmp.path().join(name).exists(), "{name} is still there");
+        }
+        for name in stay.iter().chain(&[in_use]) {
+            assert!(tmp.path().join(name).exists(), "{name} was deleted");
+        }
+    }
+
+    // Several AppImages (stable and beta, say) with the same data folder: updating one does not
+    // forget what was installed in the others, and the ones that changed or went away do not
+    // stay in the file forever.
+    #[tokio::test]
+    async fn updating_an_appimage_does_not_forget_the_others() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let apps = ["A.AppImage", "B.AppImage", "C.AppImage"].map(|n| tmp.path().join(n));
+        for app in &apps {
+            std::fs::write(app, "x").unwrap();
+        }
+        let [a, b, c] = &apps;
+        // The first one, as 0.2.0 records it.
+        anota(&core, a, "0.2.0", 0, a);
+        core.anotar_instalada(&clave_ruta(b), &v("0.3.0"));
+        core.anotar_instalada(&clave_ruta(c), &v("0.4.0"));
+        core.anotar_instalada(&clave_ruta(b), &v("0.5.0"));
+        for (app, version) in [(a, "0.2.0"), (b, "0.5.0"), (c, "0.4.0")] {
+            assert_eq!(core.version_guardada(app).await, Some(v(version)));
+        }
+
+        // 0.2.0 reads the file too: it sees the last one installed.
+        let file = core.paths().update_installed_file();
+        let as_before: Instalada = read_json(&file).await.unwrap().unwrap();
+        assert_eq!(as_before.vale_para(b), Some(v("0.5.0")));
+
+        std::fs::remove_file(a).unwrap();
+        core.anotar_instalada(&clave_ruta(c), &v("0.6.0"));
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("A.AppImage"), "{text}");
+        assert_eq!(core.version_guardada(b).await, Some(v("0.5.0")));
+        assert_eq!(core.version_guardada(c).await, Some(v("0.6.0")));
     }
 
     // `check_update` does not offer what does not exceed what is installed either.
