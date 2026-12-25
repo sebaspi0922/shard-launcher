@@ -1,18 +1,17 @@
 name: lab-bugs-juego
 on: { push: { branches: [lab/bugs-juego] } }
 permissions: { contents: read }
-env: { CARGO_PROFILE_DEV_DEBUG: 0 }
 jobs:
-  mac:
-    runs-on: macos-15
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        branch: [friends-and-hosting, launch-logs-and-servers]
+  cdn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-        with: { ref: "fix/${{ matrix.branch }}" }
-      - uses: dtolnay/rust-toolchain@stable
-      - run: "cargo test -p lcore --locked --no-fail-fast"
+      - run: |
+          for h in edge mediafilez; do
+            for f in 3040/523/jei_1.12.2-4.16.1.301.jar 2920/433/jei_1.12.2-4.15.0.293.jar 4593/548/jei-1.20.1-forge-15.2.0.22.jar; do
+              echo "== $h $f"
+              curl -sL -o out.bin -D head.txt -w 'status %{http_code} size %{size_download} hops %{num_redirects} end %{url_effective}\n' "https://$h.forgecdn.net/files/$f"
+              grep -iE '^(HTTP|location|content-type|www-authenticate|x-api|server|warning|deprecation|sunset)' head.txt
+              file out.bin; head -c 200 out.bin | tr -cd '[:print:]' | head -c 160; echo
+            done
+          done
