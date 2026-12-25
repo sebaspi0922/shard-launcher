@@ -412,6 +412,8 @@ component EngineItem inherits Rectangle {
 // motor (Bedrock), según `data.lv-state`.
 component LoaderVersionBox inherits VerticalLayout {
     in property <PickerData> data;
+    // Off where the height is fixed: there the dialog shows the error under the columns.
+    in property <bool> show-error: true;
     callback select-version(string);
     property <string> label: root.data.loader == "horizon" ? @tr("createHorizonBuild") : root.data.loader == "bedrock" ? @tr("createBedrockVersion") : @tr("createLoaderVersion");
     if root.data.lv-state == 1: Rectangle {
@@ -441,7 +443,7 @@ component LoaderVersionBox inherits VerticalLayout {
         }
     }
     if root.data.lv-state == 3: Txt { text: root.data.lv-empty; style: Type.body-small; color: Palette.warning; }
-    if root.data.lv-state == 4: ErrorNote { message: root.data.lv-error; detail: root.data.lv-error-detail; details-label: @tr("details"); }
+    if root.show-error && root.data.lv-state == 4: ErrorNote { message: root.data.lv-error; detail: root.data.lv-error-detail; details-label: @tr("details"); }
 }
 
 // Columna del loader: título, las cinco opciones de Java y, abajo, su versión.
@@ -466,6 +468,7 @@ export component LoaderColumn inherits VerticalLayout {
     }
     Rectangle { vertical-stretch: 1; }
     LoaderVersionBox {
+        show-error: false;
         data: root.data;
         select-version(v) => { root.select-version(v); }
     }
@@ -725,6 +728,10 @@ component CreateInstanceDialog inherits FormDialog {
                 select(l) => { CreateInstanceState.select-loader(l); }
                 select-version(v) => { CreateInstanceState.select-loader-version(v); }
             }
+        }
+        if CreateInstanceState.edition == "java" && CreateInstanceState.picker.lv-state == 4: VerticalLayout {
+            Rectangle { height: 16px; }
+            ErrorNote { message: CreateInstanceState.picker.lv-error; detail: CreateInstanceState.picker.lv-error-detail; details-label: @tr("details"); }
         }
         if CreateInstanceState.edition == "bedrock": BedrockForm {
             data: CreateInstanceState.picker;

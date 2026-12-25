@@ -868,6 +868,73 @@ fn a_double_click_does_not_purge_an_instance() {
     assert_eq!(a.rec.take().len(), 1, "a later click does delete it");
 }
 
+/// What the core says when the server of a loader cannot be reached.
+fn loader_failure() -> Failure {
+    Failure {
+        kind: "network".into(),
+        cause: Some("connect".into()),
+        message: "Fabric no responde".into(),
+        detail: "network: error sending request for url \
+                 (https://meta.fabricmc.net/v2/versions/loader/1.21.5): client error (Connect): \
+                 tcp connect error: Connection refused (os error 111)"
+            .into(),
+    }
+}
+
+/// The error of the loader versions, closed and with its details, ends above `below`.
+fn loader_error_ends_above(ui: &MainWindow, below: &str) {
+    let note = || by_label(ui, "Fabric no responde");
+    let bottom = |e: &ElementHandle| e.absolute_position().y + e.size().height;
+    let below = |state: &str| {
+        let top = by_id(ui, below)
+            .last()
+            .unwrap_or_else(|| panic!("no «{below}»"))
+            .absolute_position()
+            .y;
+        assert!(
+            bottom(&note()) <= top,
+            "{state}: the note ends at {} and «{below}» starts at {top}",
+            bottom(&note()),
+        );
+    };
+    below("closed");
+    let (closed, details) = (note().size().height, by_label(ui, "Detalles"));
+    click(&details);
+    assert!(note().size().height > closed, "the details are open");
+    below("open");
+}
+
+/// «Nueva instancia»: the error of the loader versions does not cover the buttons.
+fn loader_error_leaves_the_buttons_of_new_instance() {
+    let a = app("es");
+    a.ctl.new_instance();
+    a.create.versions_loaded(false, Ok(sample_versions(false)));
+    let st = a.ui.global::<CreateInstanceState>();
+    st.invoke_select_loader("fabric".into());
+    a.create
+        .loader_versions_loaded("fabric", "1.21.5", Err(loader_failure()));
+    settle();
+    loader_error_ends_above(&a.ui, "cancel");
+}
+
+/// «Cambiar versión»: the same, with the row of the backup, which comes before the buttons.
+fn loader_error_leaves_the_backup_of_change_version() {
+    let a = app("es");
+    let id = "survival-amigos";
+    a.detail.open(id, Some(InstanceTab::Settings));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    a.change
+        .open(shard_ui::change_version::Current::from_detail(
+            &a.detail.detail().unwrap(),
+        ));
+    a.change.versions_loaded(false, Ok(sample_versions(false)));
+    a.change
+        .loader_versions_loaded("fabric", "1.21.4", Err(loader_failure()));
+    settle();
+    loader_error_ends_above(&a.ui, "backup");
+}
+
 #[test]
 fn dialogos_de_instancias() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -887,6 +954,8 @@ fn dialogos_de_instancias() {
     actualizar_loader_desde_el_menu();
     papelera_recuperar_borrar_y_vaciar();
     papelera_de_las_tres_ediciones();
+    loader_error_leaves_the_buttons_of_new_instance();
+    loader_error_leaves_the_backup_of_change_version();
     the_tooltip_goes_away_with_its_dialog();
     the_tooltip_of_a_row_goes_away_with_the_trash();
     a_double_click_does_not_purge_an_instance();
