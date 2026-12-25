@@ -659,7 +659,7 @@ impl Doctor {
 /// Doctor against the core.
 pub struct CoreDoctor {
     pub backend: crate::backend::Backend,
-    pub lang: String,
+    pub lang: i18n::Lang,
 }
 
 impl DoctorActions for CoreDoctor {
@@ -676,7 +676,7 @@ impl DoctorActions for CoreDoctor {
                 Ok::<_, lcore::Error>((report, can_undo))
             }
             .await
-            .map_err(|e| Failure::new(&lang, &e));
+            .map_err(|e| Failure::new(&lang.get(), &e));
             post(move |d| {
                 let report = r.map(|(report, can_undo)| Report {
                     can_undo,
@@ -714,7 +714,7 @@ impl DoctorActions for CoreDoctor {
                 b.core.apply_fix(&id, fix).await.map(|_| fix.clone())
             }
             .await
-            .map_err(|e| Failure::new(&lang, &e));
+            .map_err(|e| Failure::new(&lang.get(), &e));
             if r.is_ok() {
                 b.load();
             }
@@ -730,7 +730,7 @@ impl DoctorActions for CoreDoctor {
                 .core
                 .identify_and_fix(&id, !apply)
                 .await
-                .map_err(|e| Failure::new(&lang, &e));
+                .map_err(|e| Failure::new(&lang.get(), &e));
             if apply && r.is_ok() {
                 b.load();
             }
@@ -747,7 +747,7 @@ impl DoctorActions for CoreDoctor {
                 .undo_doctor_fix(&id)
                 .await
                 .map(|_| ())
-                .map_err(|e| Failure::new(&lang, &e));
+                .map_err(|e| Failure::new(&lang.get(), &e));
             if r.is_ok() {
                 b.load();
             }

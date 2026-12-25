@@ -92,7 +92,7 @@ const FAVICON_BYTES: usize = 8 << 20;
 
 pub struct Controller {
     ui: slint::Weak<MainWindow>,
-    lang: RefCell<String>,
+    lang: i18n::Lang,
     pub model: RefCell<instances::Model>,
     /// Current time in Unix seconds (fixed in the parity scenes).
     now: Box<dyn Fn() -> i64>,
@@ -217,7 +217,7 @@ impl Controller {
         i18n::select(lang);
         let ctl = Rc::new(Self {
             ui: ui.as_weak(),
-            lang: RefCell::new(lang.to_owned()),
+            lang: lang.into(),
             model: RefCell::new(instances::Model {
                 grid: true,
                 ..Default::default()
@@ -710,7 +710,12 @@ impl Controller {
     }
 
     pub fn lang(&self) -> String {
-        self.lang.borrow().clone()
+        self.lang.get()
+    }
+
+    /// The language as it is at each moment, for the actions against the core.
+    pub fn shared_lang(&self) -> i18n::Lang {
+        self.lang.clone()
     }
 
     /// "Now" in Unix seconds (fixed in the scenes and the tests).
@@ -719,7 +724,7 @@ impl Controller {
     }
 
     pub fn set_language(&self, lang: &str) {
-        *self.lang.borrow_mut() = lang.to_owned();
+        self.lang.set(lang);
         i18n::select(lang);
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<Fmt>().set_decimal(i18n::decimal(lang).into());

@@ -532,7 +532,7 @@ impl Servers {
 /// [`ServerActions`] against the core.
 pub struct CoreServers {
     pub backend: crate::backend::Backend,
-    pub lang: String,
+    pub lang: i18n::Lang,
 }
 
 impl ServerActions for CoreServers {
@@ -564,7 +564,7 @@ impl ServerActions for CoreServers {
                     .await
                     .map(|_| ()),
             };
-            let r = r.map_err(|e| Failure::new(&lang, &e));
+            let r = r.map_err(|e| Failure::new(&lang.get(), &e));
             post(move |s| s.saved(r));
         });
     }
@@ -576,7 +576,7 @@ impl ServerActions for CoreServers {
                 .remove_server(&id)
                 .await
                 .map(|_| ())
-                .map_err(|e| Failure::new(&lang, &e));
+                .map_err(|e| Failure::new(&lang.get(), &e));
             post(move |s| s.removed(r));
         });
     }
@@ -588,7 +588,7 @@ impl ServerActions for CoreServers {
                 .move_server(&id, index)
                 .await
                 .map(|l| l.into_iter().map(Server::from).collect())
-                .map_err(|e| Failure::new(&lang, &e));
+                .map_err(|e| Failure::new(&lang.get(), &e));
             post(move |s| s.moved(r));
         });
     }
@@ -604,7 +604,7 @@ impl ServerActions for CoreServers {
             let r = core
                 .import_servers_dat(&id)
                 .await
-                .map_err(|e| Failure::new(&lang, &e));
+                .map_err(|e| Failure::new(&lang.get(), &e));
             post(move |s| s.imported(&name, r));
         });
     }
