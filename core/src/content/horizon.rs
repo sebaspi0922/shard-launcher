@@ -1035,7 +1035,7 @@ impl Content {
         let task = TaskGuard::new(&self.core.inner.events, task_id);
         let events = self.core.inner.events.clone();
         let total = planned.iter().filter(|p| !p.present).count() as u64;
-        let mut fresh: Vec<PathBuf> = Vec::new();
+        let mut fresh: Vec<&Planned> = Vec::new();
         // What was in `horizon-mods.txt` before turning on the new mods.
         let mut mods_before: Option<Option<String>> = None;
         let outcome: Result<()> = async {
@@ -1059,7 +1059,7 @@ impl Content {
                     let _ = tokio::fs::remove_file(&tmp).await;
                     return Err(Error::io(&p.dest, e));
                 }
-                fresh.push(p.dest.clone());
+                fresh.push(p);
             }
             if planned.iter().any(|p| p.kind == ContentKind::Mod) {
                 mods_before = Some(mod_list_snapshot(&game_dir).await?);
@@ -1099,8 +1099,14 @@ impl Content {
         }
         .await;
         if outcome.is_err() {
-            for path in &fresh {
-                let _ = tokio::fs::remove_file(path).await;
+            // As in `install_queue`: what another install recorded in the meantime is its file now.
+            // An entry from before is not: its file was missing.
+            let recorded = load_index(&index_path).await.unwrap_or_default();
+            for p in &fresh {
+                let entry = recorded.find(p.kind.as_str(), &p.entry_file);
+                if entry.is_none() || entry == installed.find(p.kind.as_str(), &p.entry_file) {
+                    let _ = tokio::fs::remove_file(&p.dest).await;
+                }
             }
             if let Some(before) = mods_before {
                 restore_mod_list(&self.core, &game_dir, before).await;
