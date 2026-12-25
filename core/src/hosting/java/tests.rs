@@ -551,3 +551,52 @@ async fn a_latin_1_server_properties_does_not_stop_the_server() {
     let saved = std::fs::read(work.join(PROPERTIES)).unwrap();
     assert!(saved.starts_with(motd), "{saved:?}");
 }
+
+/// The instance moved to another Minecraft version or loader: its mods do not run on the server,
+/// which stays as it was made, so they do not replace the ones that do.
+#[tokio::test]
+async fn mods_for_another_version_or_loader_do_not_replace_the_ones_of_the_server() {
+    use crate::instance::{GameVersion, NewInstance};
+    for (mc, loader) in [("1.20.1", LoaderKind::Fabric), (MC, LoaderKind::NeoForge)] {
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core(dir.path()).await;
+        let made = core.create_instance(NewInstance {
+            name: "Survival".into(),
+            game: GameVersion {
+                mc: MC.into(),
+                loader: LoaderKind::Fabric,
+                loader_version: Some(LOADER.into()),
+                extra: Default::default(),
+            },
+        });
+        let id = made.await.unwrap().id;
+        let mods = core.instance_game_dir(&id).unwrap().join(MODS_DIR);
+        std::fs::create_dir_all(&mods).unwrap();
+        let bytes = fabric_mod("blocks", None, &[]);
+        std::fs::write(mods.join("blocks-old.jar"), &bytes).unwrap();
+        let plan = core
+            .plan_server(&id, ServerGame::Same, None, None)
+            .await
+            .unwrap();
+        let server = core.create_server(plan).await.unwrap().server;
+
+        core.update_instance(&id, |i| {
+            i.game.mc = mc.into();
+            i.game.loader = loader;
+            i.game.loader_version = None;
+        })
+        .await
+        .unwrap();
+        std::fs::remove_file(mods.join("blocks-old.jar")).unwrap();
+        std::fs::write(mods.join("blocks-new.jar"), &bytes).unwrap();
+
+        let updated = core.sync_server_mods(&server.id).await;
+        let there = work(&core, &server).join(MODS_DIR);
+        assert_eq!(core.hosted_server(&server.id).await.unwrap().mc, MC);
+        assert!(
+            there.join("blocks-old.jar").is_file() && !there.join("blocks-new.jar").exists(),
+            "a Fabric {MC} server got the mods of {loader:?} {mc}: {updated:?}"
+        );
+        assert_eq!(updated.unwrap_err().kind(), "invalid_input");
+    }
+}

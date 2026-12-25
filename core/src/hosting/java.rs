@@ -391,7 +391,8 @@ impl Core {
     /// Copies the instance's Fabric mods to the server's `mods/`: all but those that
     /// only run on the client and e4mc. What the server had in `mods/` from before is
     /// replaced. Fails, copying nothing, when a mod that would go needs one that only
-    /// runs on the client.
+    /// runs on the client, or when the instance is gone or is no longer Fabric for the
+    /// Minecraft version of the server.
     pub async fn sync_server_mods(&self, id: &str) -> Result<ServerMods> {
         let server = self.hosted_server(id).await?;
         let mut out = ServerMods {
@@ -404,6 +405,17 @@ impl Core {
         };
         if self.hosted_server_status(&server.id).await?.state != HostState::Stopped {
             return Err(Error::ServerRunning(server.id));
+        }
+        // By its exact id: `lan_file` also takes another instance with a similar one.
+        let origin = self.get_instance(instance).await?;
+        if origin.game.mc != server.mc || origin.game.loader != LoaderKind::Fabric {
+            return Err(Error::InvalidInput(format!(
+                "{} now uses {} {} and the server is Fabric {}: its mods would not work there",
+                origin.id,
+                origin.game.loader.as_str(),
+                origin.game.mc,
+                server.mc
+            )));
         }
         let from = self.instance_game_dir(instance)?.join(MODS_DIR);
         let to = self

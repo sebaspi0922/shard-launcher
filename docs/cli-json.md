@@ -567,6 +567,9 @@ between versions without notice.
 - `host stop <server>` sends `stop` and closes it by force after 60 s (`forced`).
 - `host invite <server> <player>` adds the player to the allowlist of the running server
   (`server_not_running` when off); `added` is `false` if they were already there.
+- `host update-mods <server>` copies the instance's mods again. It fails with
+  `invalid_input`, and changes nothing, if the instance is now on another Minecraft version
+  or loader than the server.
 - `host remove <server>` moves the folder to `hosting/.trash/`.
 
 ```json
