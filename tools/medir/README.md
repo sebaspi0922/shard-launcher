@@ -136,7 +136,7 @@ Screenshots, Worlds, back to Home and a rest before the last sample
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `SHARD_BENCH_PAGINAS=N` | `10` | Content pages it loads (`contenido_p2`…`contenido_pN`). With `1` or less, only the first. If it asks for more than those of `precarga --paginas`, the search fails and the script ends with `SHARD_BENCH_ABORT busqueda`. |
+| `SHARD_BENCH_PAGINAS=N` | `10` | Content pages it loads (`contenido_p2`…`contenido_pN`). With `1` or less, only the first; 200 at most. If it asks for more than those of `precarga --paginas`, the search fails and the script ends with `SHARD_BENCH_ABORT busqueda`. |
 | `SHARD_BENCH_30S=0` | `1` | With `0` the 30 s rest before `final` is skipped; with any other value (or if undefined) it waits. |
 | `SHARD_BENCH_INSTANCIA=ID` | `pesada` | Instance it opens. |
 | `SHARD_BENCH_RED=1` | undefined | Allows running with a network (another variant: `red=1` in `SHARD_BENCH_END`). |

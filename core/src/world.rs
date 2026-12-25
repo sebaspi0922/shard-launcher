@@ -15,7 +15,7 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use serde::Serialize;
 
-use crate::fsutil::{blocking, mtime_secs};
+use crate::fsutil::{blocking, copy_whole, mtime_secs};
 use crate::launcher::Core;
 use crate::notice::{self, Notice};
 use crate::paths::single_segment;
@@ -384,7 +384,7 @@ impl Core {
             }
             fs::create_dir_all(&packs).map_err(|e| Error::io(&packs, e))?;
             let to = packs.join(&name);
-            let size_bytes = fs::copy(&source, &to).map_err(|e| Error::io(&to, e))?;
+            let size_bytes = copy_whole(&source, &to).map_err(|e| Error::io(&to, e))?;
             Ok(DatapackInfo {
                 name,
                 is_dir: false,

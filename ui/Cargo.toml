@@ -95,6 +95,11 @@ i-slint-core = "=1.19.0"
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 tempfile = "3.27.0"
 
+# AppKit quits the app from the main thread: without the harness, the test has it.
+[[test]]
+name = "salir_en_mac"
+harness = false
+
 # Measurements of step 0 of the performance plan (CI does not run them).
 [[bench]]
 name = "inst_contenido"

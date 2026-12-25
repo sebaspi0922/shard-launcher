@@ -281,15 +281,13 @@ fn loader_antiguo_no_culpa_al_mod() {
         input.mods = vec![m("alpha-2.0.0.jar")];
         let all = analyze(&input);
         let d = &all[0];
-        assert!(
-            d.kind.ends_with("dependency_version_mismatch"),
-            "{loader:?}: {:?}",
-            kinds(&all)
-        );
+        assert!(d.kind == "loader_too_old", "{loader:?}: {:?}", kinds(&all));
         assert_eq!(d.culprit, None, "{loader:?}");
-        assert_eq!(d.fix, None, "{loader:?}");
+        assert!(
+            matches!(d.fix, Some(FixAction::UpdateLoader { .. })),
+            "{loader:?}"
+        );
         assert_eq!(param(d, "required_by"), "alpha", "{loader:?}");
-        assert!(d.explanation.contains("newer loader version"), "{loader:?}");
     }
 }
 
@@ -397,6 +395,124 @@ fn fabric_breaks_entre_mods() {
     let w = get(&d, "dependency_version_mismatch");
     assert_eq!(w.culprit.as_deref(), Some("sodium"));
     assert_eq!(param(w, "required_by"), "iris");
+}
+
+/// What Fabric Loader writes when two mods lack another one, a third is for another Minecraft and
+/// a fourth breaks with one that is installed: the sentences of its `Messages*.properties`, with
+/// what the loader puts in them.
+const FABRIC_IN_EACH_LANGUAGE: [(&str, &str); 8] = [
+    (
+        "English",
+        "\t - Mod 'Continuity' (continuity) 3.0.0 requires any version of fabric-api, which is missing!\n\t - Mod 'Iris' (iris) 1.8.8 requires version 0.6.9 or later of sodium, which is missing!\n\t - Mod 'Lithium' (lithium) 0.11.2 requires version 1.20.1 of 'Minecraft' (minecraft), but only the wrong version is present: 1.21.1!\n\t - Mod 'Noisium' (noisium) 2.0 is incompatible with any version of mod 'C2ME' (c2me), yet a conflicting version is present: 0.3!\n",
+    ),
+    (
+        "English until April 2026",
+        "\t - Mod 'Continuity' (continuity) 3.0.0 requires any version of fabric-api, which is missing!\n\t - Mod 'Iris' (iris) 1.8.8 requires version 0.6.9 or later of sodium, which is missing!\n\t - Mod 'Lithium' (lithium) 0.11.2 requires version 1.20.1 of 'Minecraft' (minecraft), but only the wrong version is present: 1.21.1!\n\t - Mod 'Noisium' (noisium) 2.0 is incompatible with any version of mod 'C2ME' (c2me), but a matching version is present: 0.3!\n",
+    ),
+    (
+        "Spanish",
+        "\t - ¡El mod 'Continuity' (continuity) 3.0.0 necesita cualquier versión de fabric-api, que no tienes!\n\t - ¡El mod 'Iris' (iris) 1.8.8 necesita la versión 0.6.9 o posterior de sodium, que no tienes!\n\t - ¡El mod 'Lithium' (lithium) 0.11.2 necesita la versión 1.20.1 de 'Minecraft' (minecraft), pero sólo tienes una versión incorrecta: 1.21.1!\n\t - ¡El mod 'Noisium' (noisium) 2.0 no es compatible con cualquier versión de el mod 'C2ME' (c2me), pero tienes una versión coincidente presente : 0.3!\n",
+    ),
+    (
+        "Japanese",
+        "\t - Mod 'Continuity' (continuity) 3.0.0 は いずれかのバージョン の fabric-api を必要としますが、そのModがありません!\n\t - Mod 'Iris' (iris) 1.8.8 は バージョン 0.6.9 またはそれ以上 の sodium を必要としますが、そのModがありません!\n\t - Mod 'Lithium' (lithium) 0.11.2 は バージョン 1.20.1 の 'Minecraft' (minecraft) を必要としますが、異なるバージョンのModが読み込まれています: 1.21.1!\n\t - Mod 'Noisium' (noisium) 2.0 は いずれかのバージョン の Mod 'C2ME' (c2me) と互換性がないのに、そのModが存在します: 0.3!\n",
+    ),
+    (
+        "Korean",
+        "\t - 모드 'Continuity' (continuity)(3.0.0 버전)은 fabric-api(아무 버전)이 필요하지만, 해당 모드가 빠져 있습니다!\n\t - 모드 'Iris' (iris)(1.8.8 버전)은 sodium(0.6.9 이상의 버전)이 필요하지만, 해당 모드가 빠져 있습니다!\n\t - 모드 'Lithium' (lithium)(0.11.2 버전)은 'Minecraft' (minecraft)(1.20.1 버전)이 필요하지만, 잘못된 버전(1.21.1)이 있습니다!\n\t - 모드 'Noisium' (noisium)(2.0 버전)은 모드 'C2ME' (c2me)(아무 버전)과 호환되지 않는데, 해당 버전(0.3)이 있습니다!\n",
+    ),
+    (
+        "Vietnamese",
+        "\t - Mod 'Continuity' (continuity) 3.0.0 yêu cầu bất kỳ phiên bản trên fabric-api, hiện đang thiếu!\n\t - Mod 'Iris' (iris) 1.8.8 yêu cầu phiên bản 0.6.9 trở lên trên sodium, hiện đang thiếu!\n\t - Mod 'Lithium' (lithium) 0.11.2 yêu cầu phiên bản 1.20.1 của 'Minecraft' (minecraft), nhưng chỉ có phiên bản sai là có mặt: 1.21.1!\n\t - Mod 'Noisium' (noisium) 2.0 không tương thích với bất kỳ phiên bản của mod 'C2ME' (c2me), nhưng  a phiên bản phù hợp là có mặt: 0.3!\n",
+    ),
+    (
+        "Simplified Chinese",
+        "\t - 模组 'Continuity' (continuity) 3.0.0 需要 fabric-api 的 任意版本，但没有安装它！\n\t - 模组 'Iris' (iris) 1.8.8 需要 sodium 的 0.6.9 及以上版本，但没有安装它！\n\t - 模组 'Lithium' (lithium) 0.11.2 需要 'Minecraft' (minecraft) 的 版本 1.20.1，但已经安装了的版本 1.21.1 不对！\n\t - 模组 'Noisium' (noisium) 2.0 与 模组 'C2ME' (c2me) 的 任意版本 不兼容，但已经安装了的版本是 0.3！\n",
+    ),
+    (
+        "Traditional Chinese",
+        "\t - 模組 'Continuity' (continuity) 3.0.0 需要 所有版本 fabric-api，但該版本缺失！\n\t - 模組 'Iris' (iris) 1.8.8 需要 版本 0.6.9 以上（含） sodium，但該版本缺失！\n\t - 模組 'Lithium' (lithium) 0.11.2 需要 版本 1.20.1 'Minecraft' (minecraft)，但只有錯誤的版本可用：1.21.1！\n\t - 模組 'Noisium' (noisium) 2.0 與 所有版本 模組 'C2ME' (c2me) 不相容，但有匹配的版本可用：0.3！\n",
+    ),
+];
+
+#[test]
+fn fabric_says_the_same_in_every_language() {
+    let installed = || {
+        [
+            "continuity-3.0.0+1.21.jar",
+            "iris-fabric-1.8.8+mc1.21.1.jar",
+            "lithium-fabric-0.11.2+mc1.20.1.jar",
+            "noisium-fabric-2.0.jar",
+            "c2me-fabric-0.3.jar",
+        ]
+        .map(m)
+        .to_vec()
+    };
+    for (language, lines) in FABRIC_IN_EACH_LANGUAGE {
+        // The heading is always in English: the loader does not translate the exception.
+        let head = "[00:00:00] [main/ERROR]: Incompatible mods found!\nnet.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!\n";
+        let mut input = log(&format!(
+            "{head}{lines}\tat net.fabricmc.loader.impl.FormattedException.ofLocalized(FormattedException.java:51)\n"
+        ));
+        input.mods = installed();
+        let d = analyze(&input);
+        let missing = get(&d, "missing_dependency");
+        assert_eq!(
+            param(missing, "dependencies"),
+            "fabric-api, sodium",
+            "{language}"
+        );
+        assert_eq!(
+            param(missing, "required_by"),
+            "continuity, iris",
+            "{language}"
+        );
+        assert_eq!(
+            missing.fix,
+            Some(FixAction::InstallDependency {
+                mod_id: "fabric-api".into()
+            }),
+            "{language}"
+        );
+        // The proof is the line that the player sees, in their language.
+        let proof = &missing.evidence.as_ref().unwrap().text;
+        assert!(
+            lines.contains(proof.as_str()) && proof.contains("fabric-api"),
+            "{language}: {proof}"
+        );
+        let wrong = get(&d, "dependency_version_mismatch");
+        assert_eq!(param(wrong, "required_by"), "lithium", "{language}");
+        assert!(param(wrong, "expected").contains("1.20.1"), "{language}");
+        assert_eq!(
+            wrong.fix,
+            Some(FixAction::DisableMod {
+                file_name: "lithium-fabric-0.11.2+mc1.20.1.jar".into()
+            }),
+            "{language}"
+        );
+
+        // The mod that breaks with another, alone.
+        let only = lines.lines().last().unwrap();
+        let mut input = log(&format!("{head}{only}\n"));
+        input.mods = installed();
+        let d = analyze(&input);
+        assert_eq!(d[0].culprit.as_deref(), Some("noisium"), "{language}");
+        let mut named = d[0].params.values();
+        assert!(named.any(|v| v == "c2me"), "{language}: {:?}", d[0]);
+    }
+}
+
+/// Windows gives the output of the game in its old code page: the accents arrive broken.
+#[test]
+fn fabric_in_spanish_with_the_accents_broken() {
+    for broken in ["\u{fffd}", "?", "Ã³"] {
+        let line = "\t - ¡El mod 'Lithium' (lithium) 0.11.2 necesita la versión 1.20.1 de 'Minecraft' (minecraft), pero sólo tienes una versión incorrecta: 1.21.1!\n"
+            .replace(['¡', 'ó'], broken);
+        let mut input = log(&format!("[main/ERROR]: Incompatible mods found!\n{line}"));
+        input.mods = vec![m("lithium-fabric-0.11.2+mc1.20.1.jar")];
+        let d = analyze(&input);
+        assert_eq!(kinds(&d), ["dependency_version_mismatch"], "{line}");
+    }
 }
 
 #[test]
@@ -1251,6 +1367,7 @@ async fn an_extreme_launch_time_does_not_break_the_analysis() {
             running: false,
             ended_at: None,
             stop_requested: false,
+            ending: None,
         };
         core.write_launch_record(&inst.id, &record).await.unwrap();
         core.diagnose(&inst.id).await.unwrap();
@@ -1779,6 +1896,67 @@ async fn limpia_los_bloqueos_de_mundo() {
     assert!(game.join("saves/tres/level.dat").exists());
 }
 
+/// A `java` that says it is that version (the probe only reads its output).
+#[cfg(unix)]
+fn fake_java(dir: &std::path::Path, major: u32) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.join(format!("java-{major}/bin/java"));
+    write(
+        &bin,
+        &format!("#!/bin/sh\necho '    java.version = {major}.0.1' >&2\n"),
+    );
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    bin
+}
+
+/// The game opens with the Java chosen by hand or with the one its Minecraft asks for: having the
+/// right one on the disk does not fix anything if the instance goes on using the other.
+#[cfg(unix)]
+#[tokio::test]
+async fn installing_java_makes_the_instance_use_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let game = fabric();
+    write(
+        &core.paths().versions_dir().join("1.20.4/1.20.4.json"),
+        r#"{"id":"1.20.4","type":"release","mainClass":"x","libraries":[],"javaVersion":{"component":"java-runtime-gamma","majorVersion":17}}"#,
+    );
+    let inst = core
+        .create_instance(NewInstance {
+            name: "Java".into(),
+            game,
+        })
+        .await
+        .unwrap();
+    let (j8, j17, j21) = (
+        fake_java(dir.path(), 8),
+        fake_java(dir.path(), 17),
+        fake_java(dir.path(), 21),
+    );
+    core.update_settings(|s| {
+        s.java_overrides.insert(17, j17.clone());
+        s.java_overrides.insert(21, j21.clone());
+    })
+    .await
+    .unwrap();
+    let path_after = async |major| {
+        core.apply_fix(&inst.id, &FixAction::InstallJava { major })
+            .await
+            .unwrap();
+        core.get_instance(&inst.id).await.unwrap().java.path
+    };
+
+    // An old Java chosen by hand gives way to the one of the game.
+    core.update_instance(&inst.id, |i| i.java.path = Some(j8))
+        .await
+        .unwrap();
+    assert_eq!(path_after(17).await, None);
+    // A mod asks for a newer one than the game: without choosing it, the game opens with 17.
+    assert_eq!(path_after(21).await, Some(j21));
+    // Back to the one of the game.
+    assert_eq!(path_after(17).await, None);
+}
+
 #[tokio::test]
 async fn instalar_java_y_reinstalar_loader() {
     let dir = tempfile::tempdir().unwrap();
@@ -2238,4 +2416,434 @@ async fn list_mods_sigue_los_enlaces_a_jars() {
         list_mods(&mods).await.unwrap(),
         [m("fabric-api-0.100.jar"), viejo]
     );
+}
+
+/// An instance of Fabric 1.21.1 whose last game ended with `log`, and its folder.
+async fn after_a_game(core: &crate::Core, log: &str) -> (String, std::path::PathBuf) {
+    let inst = core
+        .create_instance(NewInstance {
+            name: "Test".into(),
+            game: GameVersion {
+                mc: "1.21.1".into(),
+                ..fabric()
+            },
+        })
+        .await
+        .unwrap();
+    let game = core.instance_game_dir(&inst.id).unwrap();
+    std::fs::create_dir_all(game.join("mods")).unwrap();
+    let logs = core.instance_dir(&inst.id).unwrap().join("logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::write(logs.join("latest.log"), log).unwrap();
+    let record = serde_json::json!({
+        "started_at": crate::fsutil::now_secs() - 30, "running": false,
+    });
+    crate::fsutil::write_json(
+        &core
+            .instance_dir(&inst.id)
+            .unwrap()
+            .join(crate::sessions::RECORD_FILE),
+        &record,
+    )
+    .await
+    .unwrap();
+    (inst.id, game)
+}
+
+fn put_mod(game: &std::path::Path, id: &str, depends: serde_json::Value) {
+    let jar = metadata::tests::fabric_jar(serde_json::json!({
+        "schemaVersion": 1, "id": id, "version": "1.0.0", "depends": depends,
+    }));
+    std::fs::write(game.join("mods").join(format!("{id}-1.0.0.jar")), jar).unwrap();
+}
+
+/// With two mods missing, each one that is put in goes away from the report without playing.
+#[tokio::test]
+async fn a_missing_mod_that_was_installed_is_not_reported_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let (id, game) = after_a_game(
+        &core,
+        "[main/ERROR]: Incompatible mods found!\n\t - Mod 'Continuity' (continuity) 1.0.0 requires any version of fabric-api, which is missing!\n\t - Mod 'Iris' (iris) 1.0.0 requires any version of sodium, which is missing!\n",
+    )
+    .await;
+    put_mod(&game, "continuity", serde_json::json!({"fabric-api": "*"}));
+    put_mod(&game, "iris", serde_json::json!({"sodium": "*"}));
+    let missing = async || {
+        let report = core.diagnose(&id).await.unwrap();
+        let mut ids: Vec<String> = report
+            .diagnoses
+            .iter()
+            .filter(|d| d.kind == "missing_dependency")
+            .map(|d| param(d, "dependency").to_owned())
+            .collect();
+        ids.sort();
+        (report, ids)
+    };
+    assert_eq!(missing().await.1, ["fabric-api", "sodium"]);
+
+    put_mod(&game, "fabric-api", serde_json::json!({}));
+    let (report, ids) = missing().await;
+    assert_eq!(ids, ["sodium"]);
+    let d = get(&report.diagnoses, "missing_dependency");
+    assert_eq!(param(d, "required_by"), "iris");
+    assert!(!d.explanation.contains("fabric-api"), "{}", d.explanation);
+
+    put_mod(&game, "sodium", serde_json::json!({}));
+    let (report, _) = missing().await;
+    assert_eq!(kinds(&report.diagnoses), ["fixed_since_last_game"]);
+    assert!(report.healthy);
+}
+
+/// A fix is not proposed again until the game says that it was not enough, and going back to
+/// the backup brings the finding back.
+#[tokio::test]
+async fn an_applied_fix_is_not_proposed_again_until_the_next_game() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let (id, game) = after_a_game(
+        &core,
+        "[main/ERROR]: Mixin apply for mod foo_mod failed foo.mixins.json:FooMixin from mod foo_mod -> net.minecraft.class_310\norg.spongepowered.asm.mixin.transformer.throwables.MixinTransformerError: An unexpected critical error was encountered\n",
+    )
+    .await;
+    put_mod(&game, "foo_mod", serde_json::json!({}));
+    let before = core.diagnose(&id).await.unwrap().diagnoses;
+    let d = get(&before, "mixin_crash_known");
+
+    let fix = d.fix.clone().unwrap_or(FixAction::DisableMod {
+        file_name: "foo_mod-1.0.0.jar".into(),
+    });
+    let fix = match fix {
+        FixAction::DisableMod { .. } => fix,
+        _ => FixAction::DisableMod {
+            file_name: "foo_mod-1.0.0.jar".into(),
+        },
+    };
+    core.apply_fix(&id, &fix).await.unwrap();
+    let after = core.diagnose(&id).await.unwrap().diagnoses;
+    assert_eq!(kinds(&after), ["fixed_since_last_game"]);
+
+    let backup = core.list_backups(&id).await.unwrap()[0].id.clone();
+    core.restore_backup(&id, &backup, crate::backup::RestoreMode::ModsAndSettings)
+        .await
+        .unwrap();
+    let back = core.diagnose(&id).await.unwrap().diagnoses;
+    assert!(
+        kinds(&back).contains(&"mixin_crash_known"),
+        "{:?}",
+        kinds(&back)
+    );
+}
+
+/// If nobody touched anything, what the loader says is not put in doubt.
+#[test]
+fn the_loader_is_believed_if_nothing_changed() {
+    let lacks = "[main/ERROR]: Incompatible mods found!\n\t - Mod 'Iris' (iris) 1.0.0 requires any version of sodium, which is missing!\n";
+    let mut input = log(lacks);
+    input.loader = LoaderKind::Fabric;
+    input.mc = Some("1.21.1".into());
+    let dir = tempfile::tempdir().unwrap();
+    let sodium = dir.path().join("sodium.jar");
+    let meta = serde_json::json!({"schemaVersion": 1, "id": "sodium", "version": "1.0.0"});
+    std::fs::write(&sodium, metadata::tests::fabric_jar(meta)).unwrap();
+    input.jars = Some(vec![metadata::read_jar(&sodium, "sodium.jar", true)]);
+    assert_eq!(kinds(&analyze(&input)), ["missing_dependency"]);
+    input.mods_changed = true;
+    assert_eq!(kinds(&analyze(&input)), ["fixed_since_last_game"]);
+}
+
+fn files(names: &[&str]) -> Vec<ModFile> {
+    names.iter().map(|n| m(n)).collect()
+}
+
+/// The configuration was full of zeros and Mod Menu took the blame (its version went back and
+/// forth without opening the game).
+#[test]
+fn a_damaged_config_is_not_the_fault_of_its_mod() {
+    let mut input = crash(
+        "---- Minecraft Crash Report ----\nDescription: Initializing game\n\njava.lang.RuntimeException: Could not execute entrypoint stage 'client' due to errors, provided by 'modmenu' at 'com.terraformersmc.modmenu.ModMenu'!\nCaused by: java.lang.IllegalStateException: Not a JSON Object: \"\\u0000\\u0000\"\n\tat knot//com.google.gson.JsonElement.getAsJsonObject(JsonElement.java:101)\n\tat knot//com.terraformersmc.modmenu.config.ModMenuConfigManager.load(ModMenuConfigManager.java:44)\n",
+    );
+    input.mods = files(&["modmenu-7.2.2.jar", "sodium-fabric-0.5.13+mc1.20.1.jar"]);
+    assert_eq!(analyze(&input)[0].kind, "mod_code_crash");
+    let damaged = |path: &str, certain| DamagedConfig {
+        path: path.into(),
+        certain,
+    };
+    // One that has nothing to do with it and could be on purpose says nothing.
+    input.damaged_configs = vec![damaged("config/other.json", false)];
+    assert_eq!(analyze(&input)[0].kind, "mod_code_crash");
+    input
+        .damaged_configs
+        .push(damaged("config/modmenu.json", true));
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["corrupted_config"]);
+    assert_eq!(
+        d[0].fix,
+        Some(FixAction::DeleteInstanceFile {
+            relative_path: "config/modmenu.json".into()
+        })
+    );
+    // Without a crash nobody complained about it.
+    input.crash_text = None;
+    assert!(analyze(&input).is_empty());
+}
+
+#[test]
+fn forge_names_the_config_it_cannot_read() {
+    let mut input = log(
+        "Exception in thread \"main\" java.lang.RuntimeException: Failed to load FML config from /home/user/shard/instances/x/game/config/fml.toml\n\tat MC-BOOTSTRAP/fmlloader@1.18.2-40.3.0/net.minecraftforge.fml.loading.FMLConfig.loadFrom(FMLConfig.java:49)\nCaused by: com.electronwill.nightconfig.core.io.ParsingException: Not enough data available\n",
+    );
+    input.damaged_configs = vec![DamagedConfig {
+        path: "config/fml.toml".into(),
+        certain: false,
+    }];
+    let d = analyze(&input);
+    assert_eq!(
+        param(get(&d, "corrupted_config"), "file"),
+        "config/fml.toml"
+    );
+}
+
+/// The settings of a world: the doctor says which file it is, but does not touch the world.
+#[test]
+fn forge_names_the_config_of_a_world() {
+    let mut input = crash(
+        "net.minecraftforge.fml.config.ConfigFileTypeHandler$ConfigLoadingException: Failed loading config file jei-server.toml of type SERVER for modid jei\nCaused by: com.electronwill.nightconfig.core.io.ParsingException: Not enough data available\n",
+    );
+    let d = analyze(&input);
+    assert_eq!(
+        param(get(&d, "corrupted_config"), "file"),
+        "jei-server.toml"
+    );
+    let path = "saves/New World/serverconfig/jei-server.toml";
+    input.damaged_configs = vec![DamagedConfig {
+        path: path.into(),
+        certain: false,
+    }];
+    let d = analyze(&input);
+    let c = get(&d, "corrupted_config");
+    assert_eq!((param(c, "file"), &c.fix), (path, &None));
+}
+
+/// NeoForge only says it with the metadata of the mod: Cobblemon does not go with Java 25.
+#[test]
+fn a_mod_with_a_top_java_version() {
+    let d = analyze(&log(
+        "[20:27:58] [Render thread/FATAL] [ne.ne.fm.ModLoader/CORE]: Failed to validate feature bounds for mods: [Bound[featureName=javaVersion, featureBound=[21,21.999999), modInfo=cobblemon (Cobblemon) @ 1.8.4+1.21.1]]\n",
+    ));
+    let j = get(&d, "java_version_mismatch");
+    assert_eq!(param(j, "only_for"), "cobblemon");
+    assert_eq!(j.fix, Some(FixAction::InstallJava { major: 21 }));
+}
+
+/// The name of the mod has parentheses too: «runtime» was taken for its id.
+#[test]
+fn a_name_with_parentheses_is_not_an_id() {
+    let d = analyze(&log(
+        "[main/ERROR]: Incompatible mods found!\n\t - Mod 'LambDynamicLights (Runtime)' (lambdynlights_runtime) 4.8.9+1.21.1 is incompatible with version 2 or later of mod 'Sodium Dynamic Lights' (sodiumdynamiclights), yet a conflicting version is present: 2.0.9!\n",
+    ));
+    let d = get(&d, "dependency_version_mismatch");
+    assert_eq!(d.culprit.as_deref(), Some("lambdynlights_runtime"));
+    assert_eq!(param(d, "required_by"), "sodiumdynamiclights");
+}
+
+fn jar_with(id: &str, file: &str) -> JarMeta {
+    JarMeta::Mods {
+        mods: vec![metadata::ModMeta {
+            file: file.into(),
+            enabled: true,
+            format: metadata::MetaFormat::Fabric,
+            id: id.into(),
+            version: "1.0.0".into(),
+            name: None,
+            provides: vec![],
+            depends: vec![],
+            breaks: vec![],
+            conflicts: vec![],
+        }],
+        packages: vec![],
+    }
+}
+
+/// No version of them goes together: looking for another one of LambDynamicLights did not help.
+#[test]
+fn two_mods_that_never_go_together() {
+    let mut input = log(
+        "[main/ERROR]: Incompatible mods found!\n\t - Mod 'LambDynamicLights (Runtime)' (lambdynlights_runtime) 4.8.9+1.21.1 is incompatible with any version of mod 'Sodium Dynamic Lights' (sodiumdynamiclights), yet a conflicting version is present: 1.0.9!\n\t - Mod 'Sodium Options API' (sodiumoptionsapi) 1.0.10 requires any version of reeses-sodium-options, which is missing!\n",
+    );
+    let (light, other) = (
+        "lambdynamiclights-4.8.9.jar",
+        "sodiumdynamiclights-1.0.9.jar",
+    );
+    input.mods = files(&[light, other]);
+    let mut outer = jar_with("lambdynlights", light);
+    if let JarMeta::Mods { mods, .. } = &mut outer {
+        mods[0].provides = vec![("lambdynlights_runtime".into(), "4.8.9".into())];
+    }
+    input.jars = Some(vec![outer, jar_with("sodiumdynamiclights", other)]);
+    let d = analyze(&input);
+    assert_eq!(d[0].kind, "incompatible_mods", "{:?}", kinds(&d));
+    assert_eq!(param(&d[0], "mod_file"), light);
+    assert_eq!(param(&d[0], "other_file"), other);
+    assert_eq!(param(&d[0], "actual"), "1.0.9");
+    assert_eq!(
+        d[0].fix,
+        Some(FixAction::DisableMod {
+            file_name: other.into()
+        })
+    );
+    // The one that is missing is said too.
+    get(&d, "missing_dependency");
+
+    // With the other one out, the log still says it.
+    input.mods = files(&[light]);
+    input.jars.as_mut().unwrap().truncate(1);
+    assert!(!kinds(&analyze(&input)).contains(&"incompatible_mods"));
+}
+
+#[test]
+fn an_old_card_for_the_shaders_of_a_mod() {
+    let mut input = crash(
+        "---- Minecraft Crash Report ----\nDescription: Unexpected error\n\njava.lang.RuntimeException: Shader compilation failed, see log for details\n\tat me.jellysquid.mods.sodium.client.gl.shader.GlShader.<init>(GlShader.java:41)\n",
+    );
+    input.log_tail = Some("[20:29:07] [Render thread/WARN]: Shader compilation log for sodium:blocks/block_layer_opaque.vsh: 0:1(10): error: GLSL 3.30 is not supported. Supported versions are: 1.10, 1.20\n".into());
+    input.mods = files(&["sodium-fabric-0.5.13+mc1.20.1.jar", "lithium.jar"]);
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["mod_needs_newer_opengl"]);
+    assert_eq!(param(&d[0], "needs"), "3.30");
+}
+
+/// Better Dungeons without YUNG's API, which it does not declare: both start with
+/// `com.yungnickyoung.minecraft`, and the doctor said that Better Dungeons lacked a class of its own.
+#[test]
+fn a_library_that_the_mod_did_not_declare() {
+    let mut input = crash(
+        "---- Minecraft Crash Report ----\nDescription: Initializing game\n\njava.lang.NoClassDefFoundError: com/yungnickyoung/minecraft/yungsapi/api/YungAutoRegister\n\tat com.yungnickyoung.minecraft.betterdungeons.BetterDungeonsCommon.init(BetterDungeonsCommon.java:20)\n",
+    );
+    input.mods = files(&[
+        "YungsBetterDungeons-1.19.2-Fabric-3.2.1.jar",
+        "cloth-config.jar",
+    ]);
+    input.jars = Some(vec![JarMeta::Mods {
+        mods: vec![],
+        packages: vec!["com.yungnickyoung.minecraft".into()],
+    }]);
+    let d = analyze(&input);
+    let missing = get(&d, "missing_dependency");
+    assert_eq!(
+        missing.fix,
+        Some(FixAction::InstallDependency {
+            mod_id: "yungsapi".into()
+        })
+    );
+    // With it installed the class is missing for another reason.
+    input.mods.push(m("YungsApi-1.19.2-Fabric-3.8.10.jar"));
+    assert!(!kinds(&analyze(&input)).contains(&"missing_dependency"));
+}
+
+/// Create asks for a newer NeoForge of the same line: the metadata said to take Create out and
+/// the log, to update the loader.
+#[test]
+fn an_old_loader_is_updated_and_the_mod_stays() {
+    let mut input = log(
+        "Missing or unsupported mandatory dependencies:\n\tMod ID: 'neoforge', Requested by: 'create', Expected range: '[21.1.219,)', Actual version: '21.1.72'\n",
+    );
+    input.loader = LoaderKind::NeoForge;
+    input.mc = Some("1.21.1".into());
+    input.loader_version = Some("21.1.72".into());
+    input.mods = files(&["create-1.21.1-6.0.10.jar"]);
+    let rule = metadata::Rule {
+        id: "neoforge".into(),
+        versions: vec!["[21.1.219,)".into()],
+        maven: true,
+    };
+    input.jars = Some(vec![JarMeta::Mods {
+        mods: vec![metadata::ModMeta {
+            file: "create-1.21.1-6.0.10.jar".into(),
+            enabled: true,
+            format: metadata::MetaFormat::NeoForge,
+            id: "create".into(),
+            version: "6.0.10".into(),
+            name: Some("Create".into()),
+            provides: vec![],
+            depends: vec![rule],
+            breaks: vec![],
+            conflicts: vec![],
+        }],
+        packages: vec![],
+    }]);
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["loader_too_old"]);
+    assert_eq!(
+        d[0].fix,
+        Some(FixAction::UpdateLoader {
+            at_least: "21.1.219".into()
+        })
+    );
+    // Before launching, too.
+    input.log_tail = None;
+    assert_eq!(kinds(&analyze(&input)), ["loader_too_old"]);
+}
+
+/// Quilt goes on with its next error, about Fabric API: it was taken for a third copy of Sodium,
+/// and it was the one to take out.
+#[test]
+fn a_duplicate_in_quilt_does_not_reach_the_next_error() {
+    let mut input = crash(
+        "---- Quilt Loader: Failed to load ----\nQuilt Loader Version: 0.24.0\n\n-- Error 1 --\n\nDuplicate mandatory mod ids [sodium]\n- <mods>/sodium-fabric-0.5.8+mc1.20.1.jar\n- <mods>/sodium-fabric-0.5.13+mc1.20.1.jar\n\n\n-- Error 2 --\n\nFabric API requires version [0.16.10, ∞) of fabricloader, which is missing!\n\n- <mods>/fabric-api-0.92.13+1.20.1.jar\n",
+    );
+    input.loader = LoaderKind::Quilt;
+    input.loader_version = Some("0.24.0".into());
+    input.mods = files(&[
+        "fabric-api-0.92.13+1.20.1.jar",
+        "sodium-fabric-0.5.13+mc1.20.1.jar",
+        "sodium-fabric-0.5.8+mc1.20.1.jar",
+    ]);
+    let d = analyze(&input);
+    assert_eq!(
+        get(&d, "duplicate_mods").fix,
+        Some(FixAction::DisableMod {
+            file_name: "sodium-fabric-0.5.8+mc1.20.1.jar".into()
+        })
+    );
+    // Fabric API is fine: Quilt is what is old.
+    assert_eq!(
+        get(&d, "loader_too_old").fix,
+        Some(FixAction::UpdateLoader {
+            at_least: "0.24.1".into()
+        })
+    );
+    assert!(!kinds(&d).contains(&"dependency_version_mismatch"));
+}
+
+/// Distant Horizons closes the game with a sentence and does not declare what it needs.
+#[test]
+fn a_mod_that_asks_for_another_by_name() {
+    let mut input = crash(
+        "---- Minecraft Crash Report ----\nDescription: loading Distant Horizons. Distant Horizons requires Indium in order to run with Sodium.\n\njava.lang.Exception: Distant Horizons conditional mod Exception\n\tat com.seibel.distanthorizons.common.AbstractModInitializer.logModIncompatibilityErrors(AbstractModInitializer.java:327)\n",
+    );
+    input.mods = files(&["DistantHorizons-3.4.1.jar", "sodium-fabric-0.5.13.jar"]);
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["missing_dependency"]);
+    assert_eq!(param(&d[0], "dependency"), "indium");
+    assert_eq!(param(&d[0], "required_by"), "Distant Horizons");
+    input.mods.push(m("indium-1.0.36.jar"));
+    assert!(!kinds(&analyze(&input)).contains(&"missing_dependency"));
+}
+
+/// Applied and played again within the same second: the game had the fix and it was not enough, but
+/// the doctor said «Fixed: play again».
+#[tokio::test]
+async fn a_fix_from_the_second_the_game_started_was_in_that_game() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let (id, _) = after_a_game(&core, "").await;
+    let fix = FixAction::SetMemory { mb: 4096 };
+    core.note_fix(&id, &fix, false).await;
+    let now = crate::fsutil::now_secs();
+    let same = core.doctor_fixes(&id, now).await;
+    assert!(same.applied.is_empty(), "{same:?}");
+    assert_eq!(same.tried, std::slice::from_ref(&fix));
+    // A game from before does not have it.
+    assert_eq!(core.doctor_fixes(&id, now - 30).await.applied, [fix]);
 }

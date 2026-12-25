@@ -1,0 +1,25 @@
+{
+  "name": "quilt-1.20.1-xms-greater-than-xmx",
+  "family": "memory",
+  "story": "The player pastes `-Xms4G` from a guide and later lowers the memory of the instance to 2 GB.",
+  "mc": "1.20.1",
+  "loader": "quilt",
+  "mods": [
+    {
+      "p": "qsl"
+    }
+  ],
+  "set": {
+    "memory-mb": 2048,
+    "jvm-args": "-Xms4G"
+  },
+  "truth": {
+    "causes": [
+      "jvm_args"
+    ],
+    "culprits": [],
+    "why": "The initial heap (4 GB) is larger than the maximum (2 GB). Java answers `Initial heap size set to a larger value than the maximum heap size` and does not start.",
+    "repair": "remove -Xms4G"
+  },
+  "loader_version": "0.26.4"
+}

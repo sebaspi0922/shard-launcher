@@ -139,16 +139,19 @@ pub async fn save_index(path: &Path, index: &ContentIndex) -> Result<()> {
 /// Serializes the read-modify cycles of any `content.json`.
 static INDEX_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Reads, modifies and saves `content.json` atomically with respect to other operations of
-/// this process.
+/// Reads, modifies and saves the `content.json` of an instance atomically with respect to other
+/// operations of this process and of others.
 pub(crate) async fn update_index<T>(
-    path: &Path,
+    content: &Content,
+    instance_id: &str,
     f: impl FnOnce(&mut ContentIndex) -> Result<T>,
 ) -> Result<T> {
+    let path = content.index_path(instance_id)?;
     let _guard = INDEX_LOCK.lock().await;
-    let mut index = load_index(path).await?;
+    let _turn = content.core.save_turn("content").await;
+    let mut index = load_index(&path).await?;
     let out = f(&mut index)?;
-    save_index(path, &index).await?;
+    save_index(&path, &index).await?;
     Ok(out)
 }
 

@@ -1,20 +1,23 @@
 # Performance
 
-How fast the launcher opens and how much memory it uses, measured with [`tools/medir.sh`](../tools/medir.sh). It is the launcher alone, with no game running.
+How fast the launcher opens and how much memory it uses. It is the launcher alone, with no game running.
 
-| | Median of 5 runs | Lowest and highest |
-|---|---:|---:|
-| From starting the program to seeing its window | 84 ms | 83 to 89 ms |
-| Memory after 10 seconds (RSS) | 53.9 MiB (57 MB) | 53.2 to 54.3 MiB |
-| CPU while idle, seconds 10 to 20 | 0 % of one core | 0 to 0.4 % |
+| Median of 10 runs | 0.2.0 | Lowest and highest | 0.2.0-beta.3 |
+|---|---:|---:|---:|
+| From starting the program to seeing its window | 167 ms | 124 to 2171 ms | 153 ms |
+| Memory after 10 seconds (RSS) | 69.8 MiB (73 MB) | 55.9 to 70.9 MiB | 54.0 MiB |
+| The same, sharing out common libraries (PSS) | 64.6 MiB | 50.8 to 65.8 MiB | 48.8 MiB |
 
-- **Date and version:** 23 December 2026, the published `Shard-0.2.0-beta.3-linux-x86_64.tar.gz`. A build of that day's `main` (`f618c7c`, `release-ui` profile) gave 74 ms and 53.5 MiB.
-- **Machine:** a Linux cloud machine with an Intel Xeon at 2.1 GHz (4 threads), 15 GB of RAM and no graphics card. The screen was virtual (Xvfb, 1280×800).
+While idle, 0.2.0 used between 0 and 0.5 % of one core.
+
+- **Date and version:** 24 December 2026, the published `Shard-0.2.0-linux-x86_64.tar.gz` and `Shard-0.2.0-beta.3-linux-x86_64.tar.gz`, taking turns on the same machine.
+- **Memory went up in 0.2.0**, about 16 MiB over beta 3. The cause has not been looked into yet.
+- **Machine:** a Linux server with 2 threads of an AMD EPYC 9354P, 8 GB of RAM and no graphics card, busy with other work. That is why the slowest start took 2 seconds; beta 3 had one of 1.7. The screen was virtual (Xvfb, 1280×800).
 - **What was open:** **Home**, with the 5 sample instances of `shard-ui --seed` and no account.
 - **What it doesn't tell:** the program's files were already in the system's cache, so the first start after turning the computer on takes longer. The AppImage also has to mount itself. Windows, macOS and larger libraries were not measured.
 
-To repeat it, on X11 with `xdotool`:
+To measure one version, on X11 with `xdotool`:
 
 ```sh
-tools/medir.sh --slint path/to/shard-ui --runs 5 --modes anim --no-usage
+tools/medir.sh --slint path/to/shard-ui --runs 10 --modes anim --no-usage
 ```

@@ -2,12 +2,14 @@
 //! and "Leer el link de e4mc").
 //!
 //! e4mc is a free mod: when the world is opened to LAN it publishes it through a relay and
-//! writes the domain to be shared in the log. Here it is installed from Modrinth with the
+//! writes the domain to be shared in the log. Since 6.0, if the friend has the mod too, it
+//! tries a direct connection. Here it is installed from Modrinth with the
 //! content installer (which picks the build by loader and version and brings Fabric API),
 //! it is disabled without deleting it and that domain is read from the log. The log text is
 //! data: it is never interpreted as a command or opened as a URL.
 
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use regex::Regex;
 use serde::Serialize;
@@ -15,7 +17,8 @@ use serde::Serialize;
 use crate::backup::BackupEntry;
 use crate::content::types::{DependencyKind, loader_names};
 use crate::content::{
-    Content, ContentKind, ContentVersion, InstallOutcome, InstalledContent, Source, pick_best,
+    Content, ContentKind, ContentVersion, InstallOutcome, InstalledContent, Source, is_compatible,
+    pick_best,
 };
 use crate::instance::{GameVersion, Instance, LoaderKind};
 use crate::logs::{LogSource, strip_ansi};
@@ -31,15 +34,23 @@ pub const E4MC_PROJECT: &str = "qANg5Jrr";
 /// UI's backup list, like the one from `update_loader`.
 const BACKUP_LABEL: &str = "antes de cambiar a Fabric para jugar con amigos";
 
+/// How long [`Content::lan_status`] waits for Modrinth before leaving `compatible` unknown.
+const COMPATIBLE_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// State of e4mc in an instance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LanStatus {
     pub instance_id: String,
     /// e4mc is in `mods/`, active or `.disabled`.
     pub installed: bool,
-    /// And active, with a loader that loads it: when the world is opened to LAN, it publishes
-    /// it. On Vanilla it is `false` even if the file is active.
+    /// And active, with a loader that loads it and not known to be for another Minecraft
+    /// version: when the world is opened to LAN, it publishes it. On Vanilla, or with
+    /// `compatible: false`, it is `false` even if the file is active.
     pub enabled: bool,
+    /// Whether the active build is for the instance's loader and Minecraft version, according
+    /// to Modrinth. `None` if it is not known (without network, a file Modrinth does not know)
+    /// or there is no active e4mc that the loader loads.
+    pub compatible: Option<bool>,
     /// File in `mods/` (without `.disabled`).
     pub file: Option<String>,
     pub version: Option<String>,
@@ -129,9 +140,9 @@ fn is_e4mc(c: &InstalledContent) -> bool {
 }
 
 impl Content {
-    /// Whether e4mc is installed and active in the instance. It only looks at the disk and the
-    /// loader (no network): it does not know whether the installed build works for the current
-    /// Minecraft version; [`Content::lan_setup`] checks and fixes that.
+    /// Whether e4mc is installed, active and, if Modrinth can say it, for the instance's loader
+    /// and Minecraft version (`compatible`). It changes nothing: [`Content::lan_setup`] installs
+    /// the build that fits. Without network it does not fail: it answers with what is on disk.
     pub async fn lan_status(&self, instance: &str) -> Result<LanStatus> {
         let inst = self.core.find_instance(instance).await?;
         self.lan_status_of(&inst).await
@@ -146,13 +157,64 @@ impl Content {
     async fn lan_status_of(&self, inst: &Instance) -> Result<LanStatus> {
         let files = self.lan_files(&inst.id).await?;
         let shown = files.iter().find(|c| c.enabled).or(files.first());
+        let active = shown.filter(|c| c.enabled && loads_e4mc(&inst.game));
+        let compatible = match active {
+            Some(c) => self.lan_compatible(&inst.game, c).await,
+            None => None,
+        };
         Ok(LanStatus {
             instance_id: inst.id.clone(),
             installed: shown.is_some(),
-            enabled: shown.is_some_and(|c| c.enabled) && loads_e4mc(&inst.game),
+            enabled: active.is_some() && compatible != Some(false),
+            compatible,
             file: shown.map(|c| c.file.clone()),
             version: shown.and_then(|c| c.version_number.clone()),
         })
+    }
+
+    /// Whether the installed build is for the instance's loader and Minecraft version.
+    ///
+    /// What counts is what its author lists on Modrinth, not the range inside the jar: that one
+    /// is open (`>=26.1-`), so the loader accepts it on 26.4, where the game crashes. `false`
+    /// needs both answers: the builds for this instance, the same list [`Content::lan_setup`]
+    /// chooses from, do not have it, and its own entry does not list the instance either.
+    /// Without one of them (no network, removed from Modrinth) it is `None`.
+    async fn lan_compatible(&self, game: &GameVersion, c: &InstalledContent) -> Option<bool> {
+        let id = c.version_id.as_deref()?;
+        let mc = Some(game.mc.as_str());
+        let ask = async {
+            let builds = self
+                .versions(Source::Modrinth, E4MC_PROJECT, mc, Some(game.loader))
+                .await?;
+            if builds.iter().any(|b| b.id == id) {
+                return Ok(true);
+            }
+            let build = self.version(Source::Modrinth, E4MC_PROJECT, id).await?;
+            let loaders: Vec<String> = loader_names(game.loader)
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            Ok::<_, Error>(is_compatible(&build, mc, &loaders))
+        };
+        match tokio::time::timeout(COMPATIBLE_TIMEOUT, ask).await {
+            Ok(Ok(fits)) => Some(fits),
+            Ok(Err(e)) => {
+                tracing::debug!(error = %e, "could not check whether e4mc fits the instance");
+                None
+            }
+            Err(_) => {
+                tracing::debug!("Modrinth took too long to say whether e4mc fits the instance");
+                None
+            }
+        }
+    }
+
+    /// The e4mc file in `mods/`, active or not. Disk only.
+    pub(crate) async fn lan_file(&self, instance: &str) -> Result<Option<String>> {
+        let inst = self.core.find_instance(instance).await?;
+        let files = self.lan_files(&inst.id).await?;
+        let shown = files.iter().find(|c| c.enabled).or(files.first());
+        Ok(shown.map(|c| c.file.clone()))
     }
 
     /// That all the mandatory dependencies of the build to be installed have a version for that
@@ -475,7 +537,7 @@ impl Core {
 pub enum LanLogLine {
     /// e4mc published the world with this domain.
     Link(String),
-    /// The link is no longer valid: `/e4mc stop`, an e4mc failure or the world closed.
+    /// The link is no longer valid: `/e4mc stop`, another session or the world closed.
     Ended,
 }
 
@@ -486,42 +548,71 @@ macro_rules! re {
     };
 }
 
-// log4j header: `[hora] [hilo/NIVEL] ` and the logger right after it, as written by Fabric
-// and Quilt (`(e4mc) `) and Forge and NeoForge (`[e4mc/]: `). Anchored at the start: the chat
-// that the integrated server writes without `[CHAT]` (`(Minecraft) <Ana> …`) carries the
-// game's logger in front and does not go through e4mc's.
-// [VERIFICAR the exact prefix with a real session; it comes from each loader's log4j
-// patterns, not from a log seen.]
-const CABECERA: &str = r"^\[[^\[\]]*\] \[[^\[\]]*/[A-Z]+\] ";
-const LOGGER_E4MC: &str = r"(?:\(e4mc\) |\[e4mc/[^\[\]]*\]: )";
-const CUALQUIER_LOGGER: &str = r"(?:\([^()]*\) |\[[^\[\]]*\]: )";
+// The start of a line. Minecraft's own log4j configuration, the one Vanilla, Fabric and Quilt
+// use on every system, writes `[hora] [hilo/NIVEL]: ` and not who speaks. Forge and NeoForge
+// bring theirs, with the logger: `[hora] [hilo/NIVEL] [e4mc/]: `.
+const CABECERA: &str = r"^\[[^\[\]]*\] \[[^\[\]]*/[A-Z]+\](?: \[[^\[\]]*\])?: ";
+// The start of a line that only e4mc writes: its logger (`e4mc_minecraft` before 6.0) or, where
+// there is none, the thread. e4mc speaks from the network threads of the integrated server
+// (`Netty Server IO #3`; since 1.21.11, `Netty NIO IO #3` or the system's own) and from Netty's
+// unnamed ones up to 5.5.2. What a player can write (chat, commands, names) comes out of
+// `Server thread` and `Render thread`, and in the network threads always after a text of the
+// game's.
+const CABECERA_E4MC: &str = r"^\[[^\[\]]*\] (?:\[[^\[\]]*/[A-Z]+\] \[e4mc(?:_minecraft)?/[^\[\]]*\]|\[(?:Netty (?:(?:Epoll )?Server|NIO|Epoll|Kqueue) IO #\d+|nioEventLoopGroup-\d+-\d+)/[A-Z]+\]): ";
 
 // `LOGGER.info("Domain assigned: {}", domain)` en `QuiclimeSession.java`.
 re!(
     DOMINIO_ASIGNADO,
-    &format!(r"{CABECERA}{LOGGER_E4MC}Domain assigned: (?P<domain>\S+)$")
+    &format!(r"{CABECERA_E4MC}Domain assigned: (?P<domain>\S+)$")
 );
-// `LOGGER.error("error in e4mc", e)`: the session is left broken.
+// The thread that opens a session, before it has a domain. `/e4mc restart` closes the previous one
+// and writes nothing else about it. An `error in e4mc` from another thread is not a sign of that:
+// it is the same line when only the direct connection fails, and the link works through the relay.
 re!(
-    FALLO_E4MC,
-    &format!(r"{CABECERA}{LOGGER_E4MC}error in e4mc$")
+    SESION_NUEVA,
+    r"^\[[^\[\]]*\] \[e4mc_minecraft-init/[A-Z]+\]"
 );
-// Response to `/e4mc stop` (`text.e4mc_minecraft.closeServer`): it arrives through the chat,
-// so only the system message as is is valid, without a player's `<nombre>` in front. Since
-// 1.19.1 `ChatComponent` writes the message tag before `[CHAT]`, and the tag of a system
-// message is `[System]` (that of unsigned chat, `[Not Secure]`, is not valid).
-re!(
-    PUBLICACION_PARADA,
-    &format!(
-        r"{CABECERA}{CUALQUIER_LOGGER}(?:\[System\] )?\[CHAT\] Local game no longer publicly hosted$"
-    )
-);
-// The integrated server stops when leaving the world, and with it the publication.
-// [VERIFICAR with a real session that e4mc does not keep publishing after that line.]
-re!(
-    SERVIDOR_PARADO,
-    &format!(r"{CABECERA}{CUALQUIER_LOGGER}Stopping server$")
-);
+
+/// Response to `/e4mc stop` (`text.e4mc_minecraft.closeServer`) in each language e4mc has it;
+/// the game shows the others in English. No version since 3.2 has changed them.
+const TEXTOS_PARADA: [&str; 11] = [
+    "Local game no longer publicly hosted",
+    "Se ha dejado de compartir públicamente tu partida",
+    "Le jeu local n'est plus hébergé publiquement",
+    "Kohalik mäng ei ole enam avalikult hostitud",
+    "Permainan tempatan tidak lagi dianjurkan secara terbuka",
+    "ڤرماٴينن تمڤتن تيدق لاݢي دأنجورکن سچارا تربوک",
+    "Το τοπικό παιχνίδι δεν εξυπηρετήται δημόσια πλέον",
+    "Локальна гра більше не є загальнодоступною",
+    "로컬 게임이 더이상 공개되지 않습니다",
+    "不再公开托管本地游戏",
+    "本地遊戲不再公開託管",
+];
+
+// It arrives through the chat, so only the system message as is is valid, without a player's
+// `<nombre>` in front. Since 1.19.1 `ChatComponent` writes the message tag before `[CHAT]`, and
+// the tag of a system message is `[System]` (that of unsigned chat, `[Not Secure]`, is not
+// valid).
+static PUBLICACION_PARADA: LazyLock<Regex> = LazyLock::new(|| {
+    let mut textos = String::new();
+    for c in TEXTOS_PARADA.join("|").chars() {
+        if c.is_ascii() {
+            textos.push(c);
+        } else {
+            // On Windows, with Java 17 or older, the game's console is not UTF-8 and the letter
+            // can arrive broken.
+            textos.push_str(&format!("[{c}?\u{FFFD}]"));
+        }
+    }
+    Regex::new(&format!(
+        r"{CABECERA}(?:\[System\] )?\[CHAT\] (?:{textos})$"
+    ))
+    .expect("valid regular expression")
+});
+// The integrated server stops when leaving the world, and e4mc closes its session right after
+// this line. It is missing when the game is closed from outside (Shard's Stop button): log4j
+// closes first, and there the end of the game ends the link.
+re!(SERVIDOR_PARADO, &format!(r"{CABECERA}Stopping server$"));
 // Format given by the relay (`palabra-palabra.<relay>.e4mc.link`), in lowercase.
 re!(
     DOMINIO_E4MC,
@@ -531,15 +622,15 @@ re!(
 /// Maximum length of a domain name.
 const MAX_DOMINIO: usize = 253;
 
-/// Reads a line of the game log. It only accepts the domain written by e4mc's logger (never
-/// a line with `[CHAT]`, which anyone in the game can write) and with the format of e4mc
-/// domains.
+/// Reads a line of the game log. It only accepts the domain written by e4mc's logger or from
+/// its threads (never a line with `[CHAT]`, which anyone in the game can write) and with the
+/// format of e4mc domains.
 pub fn parse_log_line(line: &str) -> Option<LanLogLine> {
     // The watcher passes every line through here: the cheap checks first.
     let candidata = [
         "Domain assigned: ",
-        "error in e4mc",
-        "publicly hosted",
+        "[e4mc_minecraft-init/",
+        "[CHAT] ",
         "Stopping server",
     ]
     .iter()
@@ -559,7 +650,7 @@ pub fn parse_log_line(line: &str) -> Option<LanLogLine> {
         return (domain.len() <= MAX_DOMINIO && DOMINIO_E4MC.is_match(domain))
             .then(|| LanLogLine::Link(domain.to_owned()));
     }
-    (FALLO_E4MC.is_match(linea) || SERVIDOR_PARADO.is_match(linea)).then_some(LanLogLine::Ended)
+    (SESION_NUEVA.is_match(linea) || SERVIDOR_PARADO.is_match(linea)).then_some(LanLogLine::Ended)
 }
 
 /// The current link after these lines, in order: the last domain, unless publishing stopped

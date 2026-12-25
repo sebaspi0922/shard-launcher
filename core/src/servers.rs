@@ -152,6 +152,7 @@ impl Core {
             account_id: new.account_id.filter(|s| !s.is_empty()),
         };
         let _guard = SERVERS_LOCK.lock().await;
+        let _turn = self.save_turn("servers").await;
         let mut file = self.load_servers().await?;
         file.servers.push(server.clone());
         self.save_servers(&file).await?;
@@ -163,6 +164,7 @@ impl Core {
             split_address(address.trim())?;
         }
         let _guard = SERVERS_LOCK.lock().await;
+        let _turn = self.save_turn("servers").await;
         let mut file = self.load_servers().await?;
         let server = file
             .servers
@@ -194,6 +196,7 @@ impl Core {
     /// Removes a server from the list and returns it.
     pub async fn remove_server(&self, id: &str) -> Result<Server> {
         let _guard = SERVERS_LOCK.lock().await;
+        let _turn = self.save_turn("servers").await;
         let mut file = self.load_servers().await?;
         let pos = file
             .servers
@@ -208,6 +211,7 @@ impl Core {
     /// Moves a server to position `new_index` (clamped to the end of the list).
     pub async fn move_server(&self, id: &str, new_index: usize) -> Result<Vec<Server>> {
         let _guard = SERVERS_LOCK.lock().await;
+        let _turn = self.save_turn("servers").await;
         let mut file = self.load_servers().await?;
         let pos = file
             .servers
@@ -231,6 +235,7 @@ impl Core {
             return Ok(0);
         }
         let _guard = SERVERS_LOCK.lock().await;
+        let _turn = self.save_turn("servers").await;
         let mut file = self.load_servers().await?;
         let mut added = 0;
         for (name, address) in found {
@@ -328,11 +333,9 @@ pub(crate) fn parse_servers_dat(
         .filter_map(|s| {
             let ip = s.ip.trim().to_owned();
             split_address(&ip).ok()?;
-            let name = s.name.trim();
-            let name = if name.is_empty() {
-                ip.clone()
-            } else {
-                name.to_owned()
+            let name = match crate::instance::one_line_name(&s.name) {
+                name if name.is_empty() => ip.clone(),
+                name => name,
             };
             Some((name, ip))
         })
@@ -1534,6 +1537,70 @@ mod tests {
         }
     }
 
+    /// While another process (the app and the CLI) adds a server, any change made here waits for
+    /// it: both stay. `SERVERS_LOCK` is of the whole process, so the other one is its turn.
+    #[tokio::test]
+    async fn two_processes_changing_the_list_at_once_keep_both_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = core.add_server(new("A", "a.example.com")).await.unwrap();
+        for (change, expected) in [
+            ("add", &["A", "B", "add"][..]),
+            ("rename", &["rename", "B", "add", "B"]),
+            ("move", &["B", "add", "B", "B", "rename"]),
+            ("remove", &["B", "add", "B", "B", "B"]),
+        ] {
+            let turn = core.save_turn("servers").await;
+            let mut other = core.load_servers().await.unwrap();
+            let here = async {
+                match change {
+                    "add" => drop(core.add_server(new("add", "b.example.com")).await.unwrap()),
+                    "rename" => {
+                        let patch = ServerPatch {
+                            name: Some("rename".into()),
+                            ..ServerPatch::default()
+                        };
+                        core.update_server(&a.id, patch).await.unwrap();
+                    }
+                    "move" => drop(core.move_server(&a.id, 99).await.unwrap()),
+                    _ => drop(core.remove_server(&a.id).await.unwrap()),
+                }
+            };
+            let there = async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                let id = uuid::Uuid::new_v4().to_string();
+                other.servers.push(Server {
+                    id,
+                    name: "B".into(),
+                    ..a.clone()
+                });
+                core.save_servers(&other).await.unwrap();
+                drop(turn);
+            };
+            tokio::join!(here, there);
+            let list = core.list_servers().await.unwrap();
+            let names: Vec<_> = list.iter().map(|s| s.name.as_str()).collect();
+            assert_eq!(names, expected, "{change}");
+        }
+    }
+
+    #[test]
+    fn a_name_from_servers_dat_is_one_short_line() {
+        let long = format!("Uno\t{}", "\n".repeat(1000));
+        let raw = fastnbt::to_bytes(&DatOut {
+            servers: vec![
+                dat_server(&long, "a.example.com", false, None),
+                dat_server("\n\n\t", "b.example.com", false, None),
+            ],
+        })
+        .unwrap();
+        let found = parse_servers_dat(&raw).unwrap();
+        assert!(found[0].0.starts_with("Uno"), "{:?}", found[0].0);
+        assert!(found[0].0.chars().count() <= crate::instance::MAX_NAME);
+        assert!(!found[0].0.contains(char::is_control), "{:?}", found[0].0);
+        assert_eq!(found[1].0, "b.example.com");
+    }
+
     #[tokio::test]
     async fn importa_servers_dat() {
         let dir = tempfile::tempdir().unwrap();
@@ -1795,11 +1862,12 @@ mod props {
             name_len in 0usize..400,
             motd_len in prop_oneof![0usize..200, 4_090usize..4_100, 5_000usize..400_000],
             motd_char in prop::sample::select(&['a', 'ñ', '€', '😀'][..]),
-            version_len in prop_oneof![0usize..40, 250usize..262, 300usize..50_000],
+            version_len in prop_oneof![0usize..40, 60usize..262, 300usize..50_000],
+            version_char in prop::sample::select(&['v', 'ñ', '€', '😀'][..]),
             fav_len in prop_oneof![0usize..1000, 262_142usize..262_147, 300_000usize..400_000],
         ) {
             let motd: String = std::iter::repeat_n(motd_char, motd_len).collect();
-            let version: String = std::iter::repeat_n('v', version_len).collect();
+            let version: String = std::iter::repeat_n(version_char, version_len).collect();
             let favicon = format!("{FAVICON_PREFIX}{}", "A".repeat(fav_len));
             // Names of up to 1 600 bytes. Only the first 100 entries count: the rest carry a
             // short name so the 200 000-entry JSON does not weigh hundreds of MB.
@@ -1837,8 +1905,11 @@ mod props {
                 prop_assert!(motd.starts_with(&st.motd_plain));
                 prop_assert!(st.motd_plain.len() > 4 * 1024 - 4);
             }
-            if version_len <= 256 {
+            if version.len() <= 256 {
                 prop_assert_eq!(&st.version_name, &version);
+            } else {
+                prop_assert!(version.starts_with(&st.version_name));
+                prop_assert!(st.version_name.len() > 256 - 4);
             }
             prop_assert_eq!(st.favicon_png_base64.is_some(), fav_len > 0 && fav_len <= 256 * 1024);
         }

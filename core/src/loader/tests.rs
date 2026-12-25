@@ -665,6 +665,42 @@ async fn sin_lista_en_cache_y_con_red_se_pide_antes_de_crear() {
     assert_eq!(err.kind(), "invalid_input");
 }
 
+/// While a version change asks the network, another process saves its own: it does not wait for
+/// the answer and both changes stay.
+#[tokio::test]
+async fn a_version_change_that_waits_for_the_network_keeps_what_another_process_saves() {
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
+
+    let server = MockServer::start().await;
+    super::forge::maven_de_prueba(&server.uri());
+    let answer = ResponseTemplate::new(200)
+        .set_body_string(lista_de_forge(&["1.21.4-54.0.0"]))
+        .set_delay(std::time::Duration::from_secs(1));
+    Mock::given(any()).respond_with(answer).mount(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (app, cli) = (
+        abrir_con_red(dir.path()).await,
+        abrir_con_red(dir.path()).await,
+    );
+    let id = crate::testutil::instance(&app, "Survival").await;
+
+    let change = app.update_instance(&id, |i| i.game = forge("1.21.4", "54.0.0"));
+    let play = async {
+        while server.received_requests().await.unwrap().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        cli.record_play_session(&id, 60).await.unwrap()
+    };
+    let (changed, played) = tokio::join!(change, play);
+    changed.unwrap();
+    assert_eq!(played.game.loader, LoaderKind::Vanilla, "it waited");
+    let i = app.get_instance(&id).await.unwrap();
+    assert_eq!(
+        (i.game, i.playtime_seconds),
+        (forge("1.21.4", "54.0.0"), 60)
+    );
+}
+
 #[tokio::test]
 async fn sin_lista_en_cache_y_sin_datos_de_la_red_se_crea_como_antes() {
     use wiremock::MockServer;
@@ -1126,6 +1162,29 @@ mod loader_fijo {
         assert!(core.list_backups(&vanilla.id).await.unwrap().is_empty());
     }
 
+    /// A cut loader profile is downloaded again, like a missing one.
+    #[tokio::test]
+    async fn a_cut_loader_profile_is_downloaded_again() {
+        let server = MockServer::start().await;
+        base_de_prueba(&format!("{}/v2", server.uri()));
+        manifiesto(&server, Flavor::Fabric, &["0.16.10"]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = abrir_con_red(dir.path()).await;
+        vanilla_falsa(&core).await;
+        let id = crear(&core, "Cut", juego(MC, LoaderKind::Fabric, "0.16.10")).await;
+        let version = lanzar(&core, &id).await;
+        let profile = core
+            .paths()
+            .versions_dir()
+            .join(format!("{version}/{version}.json"));
+        let good = std::fs::read(&profile).unwrap();
+        std::fs::write(&profile, &good[..good.len() / 2]).unwrap();
+
+        let r = core.prepare_launch(&id, &LaunchOptions::default()).await;
+        assert!(r.is_ok(), "{}", r.err().unwrap());
+        assert_eq!(std::fs::read(&profile).unwrap(), good);
+    }
+
     #[tokio::test]
     async fn un_instance_json_viejo_sin_el_campo_se_fija_en_el_proximo_lanzamiento() {
         let server = MockServer::start().await;
@@ -1151,5 +1210,145 @@ mod loader_fijo {
             lanzar(&core, &i.id).await,
             Flavor::Fabric.version_id(MC, "0.16.10")
         );
+    }
+}
+
+/// Quilt publishes its list without an order (Fabric's goes from newest to oldest), and
+/// whoever reads `loader_versions` takes the first one for the newest.
+mod quilt_unordered_list {
+    use super::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::super::fabric::{Flavor, base_de_prueba, latest_stable};
+
+    const MC: &str = "1.21.1";
+
+    /// Shaped like the real one: a beta first, and the first stable is not the newest.
+    const UNORDERED: &[&str] = &[
+        "0.20.0-beta.9",
+        "0.24.0",
+        "0.9.0",
+        "0.30.1",
+        "0.31.0-beta.2",
+        "0.20.0-beta.10",
+        "0.30.2",
+        "0.31.0-beta.10",
+        "0.30.2-beta.1",
+        "0.26.4",
+    ];
+
+    /// The metadata server of this thread answers with `versions`, in that order.
+    async fn serve(versions: &[&str]) -> MockServer {
+        let server = MockServer::start().await;
+        base_de_prueba(&server.uri());
+        let list: Vec<_> = versions
+            .iter()
+            .map(|v| serde_json::json!({"loader": {"version": v}}))
+            .collect();
+        Mock::given(method("GET"))
+            .and(path(format!("/versions/loader/{MC}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(list))
+            .mount(&server)
+            .await;
+        server
+    }
+
+    async fn names(core: &Core, loader: LoaderKind) -> Vec<String> {
+        let list = core.loader_versions(loader, MC).await.unwrap();
+        list.into_iter().map(|v| v.version).collect()
+    }
+
+    #[tokio::test]
+    async fn the_newest_stable_is_chosen() {
+        let _server = serve(UNORDERED).await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = abrir_con_red(dir.path()).await;
+        let latest = latest_stable(&core, Flavor::Quilt, MC).await.unwrap();
+        assert_eq!(latest, "0.30.2");
+    }
+
+    #[tokio::test]
+    async fn without_a_stable_the_newest_beta_is_chosen() {
+        let _server = serve(&["0.20.0-beta.9", "0.9.0-beta.1", "0.20.0-beta.10"]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = abrir_con_red(dir.path()).await;
+        let latest = latest_stable(&core, Flavor::Quilt, MC).await.unwrap();
+        assert_eq!(latest, "0.20.0-beta.10");
+    }
+
+    #[tokio::test]
+    async fn the_list_goes_from_newest_to_oldest() {
+        let _server = serve(UNORDERED).await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = abrir_con_red(dir.path()).await;
+        assert_eq!(
+            names(&core, LoaderKind::Quilt).await,
+            [
+                "0.31.0-beta.10",
+                "0.31.0-beta.2",
+                "0.30.2",
+                "0.30.2-beta.1",
+                "0.30.1",
+                "0.26.4",
+                "0.24.0",
+                "0.20.0-beta.10",
+                "0.20.0-beta.9",
+                "0.9.0",
+            ]
+        );
+    }
+
+    /// A version that is not understood does not go ahead of the others, nor is it lost.
+    #[tokio::test]
+    async fn a_version_that_is_not_understood_goes_last() {
+        let _server = serve(&["next", "0.24.0", "0.30.2"]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = abrir_con_red(dir.path()).await;
+        assert_eq!(
+            names(&core, LoaderKind::Quilt).await,
+            ["0.30.2", "0.24.0", "next"]
+        );
+    }
+
+    /// Fabric's list and choice are the ones of its server, whatever its order.
+    #[tokio::test]
+    async fn fabric_keeps_the_order_of_its_server() {
+        let _server = serve(UNORDERED).await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = abrir_con_red(dir.path()).await;
+        assert_eq!(names(&core, LoaderKind::Fabric).await, UNORDERED);
+        let latest = latest_stable(&core, Flavor::Fabric, MC).await.unwrap();
+        assert_eq!(latest, "0.24.0");
+    }
+
+    /// "Update loader" goes up to the newest stable, and never down from it or from a newer
+    /// beta chosen by hand.
+    #[tokio::test]
+    async fn update_loader_only_goes_up() {
+        let _server = serve(UNORDERED).await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = abrir_con_red(dir.path()).await;
+        for (from, updated) in [
+            ("0.24.0", true),
+            ("0.30.2-beta.1", true),
+            ("0.30.2", false),
+            ("0.31.0-beta.2", false),
+        ] {
+            let instance = core
+                .create_instance(NewInstance {
+                    name: from.into(),
+                    game: juego(MC, LoaderKind::Quilt, from),
+                })
+                .await
+                .unwrap();
+            let u = core.update_loader(&instance.id, false, None).await.unwrap();
+            assert_eq!((u.to.as_str(), u.updated), ("0.30.2", updated), "{from}");
+            let saved = core.get_instance(&instance.id).await.unwrap();
+            assert_eq!(
+                saved.game.loader_version.as_deref(),
+                Some(if updated { "0.30.2" } else { from })
+            );
+        }
     }
 }

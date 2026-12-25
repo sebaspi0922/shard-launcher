@@ -86,6 +86,11 @@ fn catalogo_del_doctor() {
             ("java_version_mismatch_tool", ""),
             ("java_version_mismatch_flag", "flag"),
             ("java_version_mismatch_mod", "mod_file required"),
+            ("java_version_mismatch_only", "only_for required"),
+            ("loader_too_old", "actual expected loader required_by"),
+            ("corrupted_config", "file"),
+            ("corrupted_world", "world"),
+            ("mod_needs_newer_opengl", "mod_file needs"),
             ("reserve_space_failed", "current"),
             ("out_of_memory", "current"),
             ("out_of_memory_native", ""),
@@ -126,7 +131,7 @@ fn catalogo_del_doctor() {
             ("access_denied_writing", ""),
             ("optifine_incompatibility", ""),
             ("loader_install_broken", ""),
-            ("wrong_loader_mod", "instance_loader"),
+            ("wrong_loader_mod", "instance_loader mod_file"),
             ("memory_exceeds_ram", "current total"),
             ("low_memory_for_mods", "current mods"),
             ("incompatible_mods", "actual mod_file other other_file"),
@@ -200,11 +205,11 @@ fn plan_sin_red_con_el_nucleo_real() {
         assert!(!json.contains("error_code"));
         let plan = Plan::localized(&raw, "en");
         let blocked = plan.actions.iter().find(|a| a.error.is_some()).unwrap();
-        assert_eq!(blocked.title, "Missing mod dependency");
+        assert_eq!(blocked.title, "fabric-api is missing");
         assert!(blocked.description.contains("Install fabric-api"));
         assert_eq!(blocked.error.as_deref(), Some("Offline, and what’s needed isn’t cached."));
         let failed = plan.actions.iter().find(|a| a.result.is_some()).unwrap();
-        assert_eq!(failed.title, "Damaged options file");
+        assert_eq!(failed.title, "The game settings are damaged");
         assert_eq!(failed.result, Some((false, i18n::text("en", "errInvalidInput"))));
     });
 }
@@ -272,6 +277,44 @@ fn dependencia_sin_restriccion_de_version() {
     );
 }
 
+/// Without a known cause, the explanation says what to try, in the language of the interface.
+#[test]
+fn an_unknown_cause_comes_with_what_to_try() {
+    use lcore::doctor::{DoctorInput, DoctorReport, ModFile, analyze};
+    use shard_ui::doctor::Report;
+
+    let explain = |last_added: &[&str], lang: &str| {
+        let diagnoses = analyze(&DoctorInput {
+            crash_text: Some("---- Minecraft Crash Report ----\nDescription: Initializing game\n\njava.lang.IllegalStateException: nope\n\tat net.minecraft.class_310.<init>(class_310.java:1)\n".into()),
+            mods: ["sodium.jar", "lithium.jar"]
+                .map(|f| ModFile { file_name: f.into(), enabled: true })
+                .into(),
+            last_added: last_added.iter().map(|f| (*f).to_owned()).collect(),
+            ..DoctorInput::default()
+        });
+        assert_eq!(diagnoses[0].fix, None);
+        let report = DoctorReport {
+            healthy: false,
+            diagnoses,
+            crash_excerpt: None,
+            crash_report_path: None,
+        };
+        Report::localized(&report, lang).diagnoses[0]
+            .explanation
+            .clone()
+    };
+    assert_eq!(
+        explain(&["lithium.jar"], "es"),
+        "El Doctor no reconoce la causa. Prueba esto: desactiva lo último que añadiste (lithium.jar) y vuelve a jugar. Si el juego abre, era eso."
+    );
+    assert_eq!(
+        explain(&["lithium.jar"], "en"),
+        "The doctor does not recognize the cause. Try this: disable the last you added (lithium.jar) and play again. If the game opens, that was it."
+    );
+    assert!(explain(&[], "es").contains("la mitad de tus mods"));
+    assert!(explain(&[], "en").contains("half of your mods"));
+}
+
 #[test]
 fn la_linea_del_log_llega_a_la_interfaz() {
     use lcore::doctor::Evidence;
@@ -311,4 +354,131 @@ fn dependencia_con_versiones_alternativas() {
             .explanation
             .contains("1.20.1 or 1.20.2")
     );
+}
+
+/// Fabric, Quilt and Forge write in English the version that a mod asks for, and the Spanish
+/// explanation said «Se necesita la versión any 0.8.x version».
+#[test]
+fn the_required_version_is_in_the_language_of_the_interface() {
+    use lcore::doctor::{DoctorInput, DoctorReport, analyze};
+    use shard_ui::doctor::Report;
+
+    let explain = |asked: &str, lang: &str| {
+        let log = format!(
+            "[main/ERROR]: Incompatible mods found!\n\t - Mod 'Iris' (iris) 1.8.8 requires {asked} of mod 'Sodium' (sodium), but only the wrong version is present: 0.5.13!\n"
+        );
+        let report = DoctorReport {
+            healthy: false,
+            diagnoses: analyze(&DoctorInput {
+                log_tail: Some(log),
+                ..DoctorInput::default()
+            }),
+            crash_excerpt: None,
+            crash_report_path: None,
+        };
+        Report::localized(&report, lang).diagnoses[0]
+            .explanation
+            .clone()
+    };
+    for (asked, es, en) in [
+        ("any 0.8.x version", "0.8.x", "0.8.x"),
+        ("version 0.6.9", "0.6.9", "0.6.9"),
+        (
+            "version 0.6.9 or later",
+            "0.6.9 o posterior",
+            "0.6.9 or later",
+        ),
+        (
+            "version 0.6.9 or earlier",
+            "0.6.9 o anterior",
+            "0.6.9 or earlier",
+        ),
+        ("any version after 0.6", "posterior a 0.6", "later than 0.6"),
+        (
+            "any version before 0.7",
+            "anterior a 0.7",
+            "earlier than 0.7",
+        ),
+        (
+            "any version between 0.6 (inclusive) and 0.7 (exclusive)",
+            "0.6 o posterior y anterior a 0.7",
+            "0.6 or later and earlier than 0.7",
+        ),
+        (
+            "any 0.6.x version, version 0.7.1 or version 0.8 or later",
+            "0.6.x, 0.7.1 o 0.8 o posterior",
+            "0.6.x, 0.7.1 or 0.8 or later",
+        ),
+        (
+            "at least version 0.6 or any newer version",
+            "0.6 o posterior",
+            "0.6 or later",
+        ),
+        ("version [0.6.0, ∞)", "0.6.0 o posterior", "0.6.0 or later"),
+        (
+            "version (0.6.0, 0.7.0)",
+            "posterior a 0.6.0 y anterior a 0.7.0",
+            "later than 0.6.0 and earlier than 0.7.0",
+        ),
+        // A range, or a sentence that is not known, stays as it is.
+        (">=0.6 <0.7", ">=0.6 <0.7", ">=0.6 <0.7"),
+        (
+            "some other version",
+            "some other version",
+            "some other version",
+        ),
+    ] {
+        assert_eq!(
+            explain(asked, "es"),
+            format!("La instancia tiene sodium 0.5.13. Se necesita la versión {es}.")
+        );
+        assert_eq!(
+            explain(asked, "en"),
+            format!("sodium 0.5.13 is installed. The required version is {en}.")
+        );
+    }
+}
+
+/// Forge and NeoForge, with the colors of their messages too.
+#[test]
+fn the_version_that_forge_asks_for_is_in_the_language_of_the_interface() {
+    use lcore::doctor::{DoctorInput, DoctorReport, analyze};
+    use shard_ui::doctor::Report;
+
+    for (asked, es, en) in [
+        (
+            "0.6.10 or above, and below 1.0.0",
+            "0.6.10 o posterior y anterior a 1.0.0",
+            "0.6.10 or later and earlier than 1.0.0",
+        ),
+        (
+            "§o0.6.10 or above§r",
+            "0.6.10 o posterior",
+            "0.6.10 or later",
+        ),
+        (
+            "between 1.19 and 1.19.2 (inclusive)",
+            "1.19 o posterior y 1.19.2 o anterior",
+            "1.19 or later and 1.19.2 or earlier",
+        ),
+    ] {
+        let mut diagnoses = analyze(&DoctorInput {
+            log_tail: Some(format!(
+                "\tFailure message: Mod jei requires mezz_config {asked}\n\t\tCurrently, mezz_config is not installed\n"
+            )),
+            ..DoctorInput::default()
+        });
+        // Without the list, the text is the one that names the version.
+        diagnoses[0].params.remove("dependencies");
+        let report = DoctorReport {
+            healthy: false,
+            diagnoses,
+            crash_excerpt: None,
+            crash_report_path: None,
+        };
+        for (lang, want) in [("es", es), ("en", en)] {
+            let got = &Report::localized(&report, lang).diagnoses[0].explanation;
+            assert!(got.contains(&format!("mezz_config ({want})")), "{got}");
+        }
+    }
 }

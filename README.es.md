@@ -30,7 +30,7 @@ Juega Java y Bedrock desde la misma lista, en Windows, Linux y macOS. Instala mo
 
 También hay un ZIP portable para Windows y un `.tar.gz` para Linux.
 
-Shard está en beta. Si algo no funciona, [cuéntanoslo](https://github.com/sebaspi0922/shard-launcher/issues) y lo revisamos.
+Si algo no funciona, [cuéntanoslo](https://github.com/sebaspi0922/shard-launcher/issues) y lo revisamos.
 
 **La primera vez**, Windows puede mostrar un aviso porque Shard aún no tiene firma oficial. Si lo bajaste de esta página, pulsa **Más información → Ejecutar de todas formas**. En macOS también hay que dar un paso: [cómo abrirlo en cada sistema](docs/releases.md#opening-shard-for-the-first-time) (en inglés).
 
@@ -58,7 +58,7 @@ Un doctor de mods que de verdad funciona. Si el juego se cierra con un error, le
 
 Puede instalar un mod que falta, cambiar uno por la versión que va con tu juego, desactivar el que falla, poner el Java correcto, reinstalar el loader o quitar un ajuste malo. Si va a tocar los archivos del juego, antes hace una copia de seguridad.
 
-Lo probamos con 62 cierres reales que reportaron otros jugadores y encontró la causa en 51, más de 8 de cada 10 ([cómo lo medimos](docs/doctor-bench.md#real-crashes-corpus), en inglés). No todos tienen arreglo de un clic. Si no sabe explicar el tuyo, [mándanoslo](https://github.com/sebaspi0922/shard-launcher/issues) para que aprenda a reconocerlo.
+Lo probamos con 62 cierres reales que reportaron otros jugadores y encontró la causa en 53, más de 8 de cada 10 ([cómo lo medimos](docs/doctor-bench.md#real-crashes-corpus), en inglés). No todos tienen arreglo de un clic. Si no sabe explicar el tuyo, [mándanoslo](https://github.com/sebaspi0922/shard-launcher/issues) para que aprenda a reconocerlo.
 
 El Doctor funciona en tu computadora, con reglas fijas y sin IA.
 
@@ -81,9 +81,9 @@ Las instancias de **Prism Launcher, PolyMC, MultiMC y ATLauncher** todavía no s
 
 ## Rápido y ligero
 
-Shard está hecho en Rust y no lleva un navegador web dentro. En nuestra prueba en Linux, la ventana apareció en menos de una décima de segundo y Shard usó unos 55 MB de memoria en reposo ([cómo lo medimos](docs/performance.md), en inglés). Minecraft usa su memoria aparte.
+Shard está hecho en Rust y no lleva un navegador web dentro. En nuestra prueba en Linux, la ventana apareció en unas dos décimas de segundo y Shard usó unos 73 MB de memoria ([cómo lo medimos](docs/performance.md), en inglés). Minecraft usa su memoria aparte.
 
-Las descargas de Windows y Linux pesan menos de 50 MB cada una. La de macOS pesa menos de 100, porque incluye la versión de Intel y la de Apple Silicon.
+El instalador de Windows y el AppImage de Linux pesan menos de 50 MB cada uno. La imagen de disco de macOS pesa menos de 100, porque incluye la versión de Intel y la de Apple Silicon.
 
 ## Hazlo tuyo
 
@@ -94,7 +94,7 @@ Shard trae cinco estilos. También puedes poner tu propia imagen de fondo y eleg
 ## Copias de seguridad y amigos
 
 - **Copias de seguridad.** Guarda una instancia de Java completa y luego recupera todo o solo sus mundos. También puedes activar copias automáticas, que se hacen mientras Shard está abierto.
-- **Jugar con amigos.** La pestaña **Amigos** de una instancia de Java prepara [e4mc](https://modrinth.com/mod/e4mc), un mod gratuito. Abres tu mundo en LAN, les mandas a tus amigos el link que te da e4mc y entran, sin abrir puertos. Ellos no necesitan e4mc: solo la misma versión de Minecraft y, si tu instancia tiene otros mods que añaden cosas al juego, también esos mods. La conexión pasa por los servidores de e4mc, y quien tenga el link puede entrar mientras el mundo esté abierto.
+- **Jugar con amigos.** La pestaña **Amigos** de una instancia de Java prepara [e4mc](https://modrinth.com/mod/e4mc), un mod gratuito. Abres tu mundo en LAN, les mandas a tus amigos el link que te da e4mc y entran, sin abrir puertos. Ellos no necesitan e4mc: solo la misma versión de Minecraft y, si tu instancia tiene otros mods que añaden cosas al juego, también esos mods. La conexión suele pasar por los servidores de e4mc. Si tú y tu amigo tienen una versión reciente del mod, puede ser directa, y cada uno podría ver la IP del otro. Quien tenga el link puede entrar mientras el mundo esté abierto.
 
 ## Horizon
 
@@ -118,4 +118,4 @@ Lee [CONTRIBUTING.md](CONTRIBUTING.md) (en inglés) antes de abrir un pull reque
 
 [GPL-3.0](LICENSE). Shard no es un producto oficial de Minecraft. No está aprobado por Mojang ni por Microsoft, ni asociado con ellos.
 
-<sub>Las capturas son de la versión 0.2, con datos de ejemplo.</sub>
+<sub>Las capturas son de la versión 0.2.0, con datos de ejemplo.</sub>

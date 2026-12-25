@@ -1,0 +1,27 @@
+{
+  "name": "neoforge-1.21.1-cut-library",
+  "family": "half_install",
+  "story": "The disk was full while the libraries were being downloaded.",
+  "mc": "1.21.1",
+  "loader": "neoforge",
+  "mods": [
+    {
+      "p": "jei",
+      "with_required": true
+    }
+  ],
+  "shared_files": [
+    {
+      "path": "libraries/com/google/guava/guava/**/*.jar",
+      "truncate": 0.4
+    }
+  ],
+  "truth": {
+    "causes": [
+      "damaged_install"
+    ],
+    "culprits": [],
+    "why": "The jar of Guava, which Minecraft and NeoForge use from the first second, is cut to 40 % and cannot be opened.",
+    "repair": "download the library again"
+  }
+}

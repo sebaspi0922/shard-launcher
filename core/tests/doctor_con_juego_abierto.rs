@@ -307,6 +307,9 @@ fn arreglos() -> impl Strategy<Value = FixAction> {
             relative_path: p.into()
         }),
         Just(FixAction::ReinstallLoader),
+        Just(FixAction::UpdateLoader {
+            at_least: "0.1.0".into()
+        }),
         Just(FixAction::ClearWorldLocks),
         Just(FixAction::SelectResourcePack {
             file: "p.zip".into()

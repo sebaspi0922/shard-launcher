@@ -475,14 +475,41 @@ impl Core {
         self.install_java_from(ADOPTIUM_API, major, task_id).await
     }
 
-    /// Like [`Core::install_java`], for the instance `owner`: the download progress carries its
-    /// id.
+    /// Installs the Java that a game needs and is missing, for the instance `owner`: the download
+    /// progress carries its id.
     pub(crate) async fn install_java_para(
         &self,
         owner: Option<&str>,
         major: u32,
     ) -> Result<JavaInstall> {
-        self.install_java_de(owner, ADOPTIUM_API, major, next_task_id())
+        let search = SystemSearch::from_env();
+        self.install_missing_java(owner, ADOPTIUM_API, major, &search)
+            .await
+    }
+
+    /// Two launches at once may need the same one: the second waits and uses it.
+    async fn install_missing_java(
+        &self,
+        owner: Option<&str>,
+        api_base: &str,
+        major: u32,
+        search: &SystemSearch,
+    ) -> Result<JavaInstall> {
+        let _java = self.java_lock(major).await;
+        if let Some(java) = self.find_java_with(major, search).await?
+            && java.major == major
+        {
+            return Ok(java);
+        }
+        self.install_java_locked(owner, api_base, major, next_task_id(), true)
+            .await
+    }
+
+    /// One install per Java version at a time: they write the same folder.
+    async fn java_lock(&self, major: u32) -> tokio::sync::OwnedMutexGuard<()> {
+        self.inner
+            .candados_instalacion
+            .tomar(&format!("java:{major}"))
             .await
     }
 
@@ -490,7 +517,7 @@ impl Core {
     pub async fn ensure_java(&self, major: u32) -> Result<JavaInstall> {
         match self.find_java(major).await? {
             Some(install) => Ok(install),
-            None => self.install_java(major).await,
+            None => self.install_java_para(None, major).await,
         }
     }
 
@@ -528,7 +555,7 @@ impl Core {
             return found.ok_or(Error::JavaRequired { major });
         }
         let installed = self
-            .install_java_de(owner, api_base, major, next_task_id())
+            .install_missing_java(owner, api_base, major, search)
             .await;
         match (installed, found) {
             (Err(e), Some(newer)) => {
@@ -557,6 +584,21 @@ impl Core {
         major: u32,
         task_id: u64,
     ) -> Result<JavaInstall> {
+        let _java = self.java_lock(major).await;
+        self.install_java_locked(owner, api_base, major, task_id, false)
+            .await
+    }
+
+    /// `install_java_de` with the lock taken. With `missing`, a Java that another process
+    /// installed in the meantime is kept: a game may be starting with it.
+    async fn install_java_locked(
+        &self,
+        owner: Option<&str>,
+        api_base: &str,
+        major: u32,
+        task_id: u64,
+        missing: bool,
+    ) -> Result<JavaInstall> {
         let api_base = api_base.trim_end_matches('/');
         let http = self.http();
         if http.is_offline() {
@@ -576,8 +618,10 @@ impl Core {
         tokio::fs::create_dir_all(&tmp)
             .await
             .map_err(|e| Error::io(&tmp, e))?;
-        let archive = tmp.join(&name);
-        let extract = tmp.join(format!("extract-{:08x}", fastrand::u32(..)));
+        // Names of its own: another process may be installing the same one.
+        let unique = fastrand::u32(..);
+        let archive = tmp.join(format!("{unique:08x}-{name}"));
+        let extract = tmp.join(format!("extract-{unique:08x}"));
         let events = self.inner.events.clone();
         let owner = owner.map(str::to_owned);
         let progress = move |done: u64, total: u64| {
@@ -612,29 +656,14 @@ impl Core {
             }
             let root = single_top_dir(&extract).await?;
             let target = java_dir.join(major.to_string());
-            replace_dir(&root, &target, &tmp).await?;
-
-            let bin = {
-                let target = target.clone();
-                blocking(move || {
-                    let bin = find_java_bin(&target, BIN_SEARCH_DEPTH).ok_or_else(|| {
-                        Error::InvalidInput(format!("the Java archive has no bin/{}", exe_name()))
-                    })?;
-                    set_executable(&bin)?;
-                    Ok(bin)
-                })
-                .await?
-            };
-            let mut install = probe(&bin).await?;
-            if install.major != major {
-                return Err(Error::InvalidInput(format!(
-                    "Java {major} was requested but {} is Java {}",
-                    bin.display(),
-                    install.major
-                )));
+            // The rename does not replace a folder with something inside.
+            if !missing || tokio::fs::rename(&root, &target).await.is_err() {
+                if missing && let Ok(java) = probe_managed(&target, major).await {
+                    return Ok(java);
+                }
+                replace_dir(&root, &target, &tmp).await?;
             }
-            install.source = JavaSource::Managed;
-            Ok(install)
+            probe_managed(&target, major).await
         }
         .await;
 
@@ -647,6 +676,29 @@ impl Core {
         });
         result
     }
+}
+
+/// The Java `major` just installed in `target`, checked by running it.
+async fn probe_managed(target: &Path, major: u32) -> Result<JavaInstall> {
+    let dir = target.to_path_buf();
+    let bin = blocking(move || {
+        let bin = find_java_bin(&dir, BIN_SEARCH_DEPTH).ok_or_else(|| {
+            Error::InvalidInput(format!("the Java archive has no bin/{}", exe_name()))
+        })?;
+        set_executable(&bin)?;
+        Ok(bin)
+    })
+    .await?;
+    let mut install = probe(&bin).await?;
+    if install.major != major {
+        return Err(Error::InvalidInput(format!(
+            "Java {major} was requested but {} is Java {}",
+            bin.display(),
+            install.major
+        )));
+    }
+    install.source = JavaSource::Managed;
+    Ok(install)
 }
 
 // ---------------------------------------------------------------------------
@@ -1704,6 +1756,103 @@ mod tests {
             }
         }
         assert!(progresos > 0, "sin progreso");
+    }
+
+    /// The fake JRE 21 in `server`. The second download of its archive takes `second`.
+    #[cfg(unix)]
+    async fn mount_java_21(server: &MockServer, second: Duration) {
+        let bytes = fake_jre_tar_gz("21.0.5");
+        Mock::given(method("GET"))
+            .and(path("/v3/assets/latest/21/hotspot"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(asset_json(
+                &format!("{}/files/jre.tar.gz", server.uri()),
+                "OpenJDK21U-jre_x64_linux_hotspot_21.0.5_11.tar.gz",
+                &bytes,
+            )))
+            .mount(server)
+            .await;
+        let archive = ResponseTemplate::new(200).set_body_bytes(bytes);
+        Mock::given(method("GET"))
+            .and(path("/files/jre.tar.gz"))
+            .respond_with(archive.clone())
+            .up_to_n_times(1)
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/files/jre.tar.gz"))
+            .respond_with(archive.set_delay(second))
+            .mount(server)
+            .await;
+    }
+
+    #[cfg(unix)]
+    fn is_etxtbsy(r: &Result<JavaInstall>) -> bool {
+        matches!(r, Err(Error::Io { source, .. }) if source.raw_os_error() == Some(26))
+    }
+
+    /// Two instances launched at once that need the same missing Java: it is downloaded once and
+    /// both start with it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn two_launches_that_need_the_same_java_both_get_it() {
+        for _ in 0..20 {
+            let server = MockServer::start().await;
+            mount_java_21(&server, Duration::ZERO).await;
+            let dir = tempfile::tempdir().unwrap();
+            let core = core(dir.path()).await;
+            let (search, uri) = (SystemSearch::default(), server.uri());
+            let launch =
+                |who| core.java_for_game_with(LoaderKind::Fabric, 21, Some(who), &search, &uri);
+            let (a, b) = tokio::join!(launch("survival"), launch("skyblock"));
+            // ETXTBSY of the fake `java`: again.
+            if is_etxtbsy(&a) || is_etxtbsy(&b) {
+                continue;
+            }
+            assert_eq!(a.unwrap(), b.unwrap());
+            let requests = server.received_requests().await.unwrap();
+            let downloads = requests
+                .iter()
+                .filter(|r| r.url.path() == "/files/jre.tar.gz")
+                .count();
+            assert_eq!(downloads, 1);
+            return;
+        }
+        panic!("always ETXTBSY");
+    }
+
+    /// The same from two processes (the app and the CLI), which do not wait for each other: the
+    /// one that ends later keeps the Java that is there, because a game may be starting with it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_java_that_another_process_just_installed_is_kept() {
+        for _ in 0..20 {
+            let server = MockServer::start().await;
+            mount_java_21(&server, Duration::from_millis(400)).await;
+            let dir = tempfile::tempdir().unwrap();
+            let (app, cli) = (core(dir.path()).await, core(dir.path()).await);
+            let (search, uri) = (SystemSearch::default(), server.uri());
+            let mark = dir.path().join("java/21/first");
+            let launch = async |core: &Core| {
+                let java = core
+                    .java_for_game_with(LoaderKind::Fabric, 21, None, &search, &uri)
+                    .await;
+                let kept = mark.exists();
+                if java.is_ok() {
+                    std::fs::write(&mark, "").unwrap();
+                }
+                (java, kept)
+            };
+            let ((a, a_kept), (b, b_kept)) = tokio::join!(launch(&app), launch(&cli));
+            if is_etxtbsy(&a) || is_etxtbsy(&b) {
+                continue;
+            }
+            assert_eq!(a.unwrap(), b.unwrap());
+            assert!(a_kept || b_kept, "the second one replaced the first");
+            let left = std::fs::read_dir(dir.path().join("java/.tmp")).unwrap();
+            assert_eq!(left.count(), 0);
+            return;
+        }
+        panic!("always ETXTBSY");
     }
 
     #[cfg(unix)]

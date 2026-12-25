@@ -126,6 +126,10 @@ fn main() {
         .enable_all()
         .build()
         .expect("tokio");
+    // Where it goes before the event loop, for `Shell::on_end`. Declared here so that it is still
+    // the last thing to drop.
+    #[cfg(target_os = "macos")]
+    let running = std::rc::Rc::new(std::cell::RefCell::new(None));
     stamp!("runtime");
 
     if let Some(dir) = args.seed {
@@ -233,11 +237,7 @@ fn main() {
     };
     let ui_prefs = backend
         .as_ref()
-        .map(|b| {
-            prefs::load(b.core.paths().root(), || {
-                has_instances(b) || has_accounts(b)
-            })
-        })
+        .map(|b| b.load_ui_prefs(|| has_instances(b) || has_accounts(b)))
         .unwrap_or_default();
     stamp!("prefs");
 
@@ -539,6 +539,13 @@ fn main() {
         );
         timer
     });
+    // Dropping the runtime waits for what it is writing (a backup, a restore).
+    #[cfg(target_os = "macos")]
+    {
+        running.replace(Some(rt));
+        let running = std::rc::Rc::downgrade(&running);
+        shell.on_end(move || drop(running.upgrade().map(|rt| rt.take())));
+    }
     slint::run_event_loop_until_quit().expect("bucle de eventos");
     drop(shell);
 }
@@ -614,7 +621,13 @@ impl shard_ui::backups::BackupActions for NoCore {
     fn set_label(&self, _: &str, _: &str, _: Option<String>) {}
     fn delete(&self, _: &str, _: &str) {}
     fn restore(&self, _: &str, _: &str, _: bool, _: Option<String>) {}
-    fn save_settings(&self, _: &str, _: lcore::instance::BackupSettings) {}
+    fn save_settings(
+        &self,
+        _: &str,
+        _: lcore::instance::BackupSettings,
+        _: shard_ui::backups::Edited,
+    ) {
+    }
 }
 
 impl shard_ui::worlds::WorldActions for NoCore {

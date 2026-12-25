@@ -396,14 +396,12 @@ impl Core {
         } else {
             Verify::Size
         };
-        let installed = self
+        let mut installed = self
             .install_version_de(Some(&instance.id), &version_id, verify)
             .await?;
+        let log_args = self.literal_log_classpath(&mut installed.classpath).await?;
 
-        let game_dir = self.instance_game_dir(&instance.id)?;
-        tokio::fs::create_dir_all(&game_dir)
-            .await
-            .map_err(|e| Error::io(&game_dir, e))?;
+        let game_dir = self.create_game_dir(&instance.id).await?;
         self.map_assets_to_resources_with(&installed.assets, &game_dir, verify)
             .await?;
 
@@ -423,6 +421,7 @@ impl Core {
             .jvm_args
             .clone()
             .unwrap_or_else(|| settings.default_jvm_args.clone());
+        jvm_args.extend(log_args);
         if let Some(base) = yggdrasil_base {
             let cache = self
                 .paths()
@@ -456,6 +455,20 @@ impl Core {
             },
             Some(account.id),
         ))
+    }
+
+    /// The instance's `game/`, created if missing. Never the folder of the instance: if it was
+    /// deleted while the launch was being prepared, the worlds of the game would be left in one
+    /// that is no longer an instance.
+    async fn create_game_dir(&self, instance_id: &str) -> Result<PathBuf> {
+        let dir = self.instance_game_dir(instance_id)?;
+        match tokio::fs::create_dir(&dir).await {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Err(Error::InstanceNotFound(instance_id.to_owned()))
+            }
+            Err(e) if !dir.is_dir() => Err(Error::io(&dir, e)),
+            _ => Ok(dir),
+        }
     }
 
     /// Bedrock: the engine gives its own process (launched like Java, without account or
@@ -532,10 +545,7 @@ impl Core {
         let build = self
             .horizon_ready_build(&instance, opts.account.as_deref())
             .await?;
-        let game_dir = self.instance_game_dir(&instance.id)?;
-        tokio::fs::create_dir_all(&game_dir)
-            .await
-            .map_err(|e| Error::io(&game_dir, e))?;
+        let game_dir = self.create_game_dir(&instance.id).await?;
         let prepared = self.horizon_prepared_dir(&build.tag)?;
         let server = opts.server.as_deref().map(parse_server).transpose()?;
         let args = api::client_args(&api::ClientArgs {
@@ -621,13 +631,26 @@ impl Core {
                 Prepared::Command(instance, cmd, account) => (instance, cmd, account),
                 Prepared::Handoff(instance, h) => return self.launch_handoff(instance, h).await,
             };
+        if let Some(setup) = &cmd.setup {
+            // It may download the game: outside the turn, but never under an open game.
+            self.ensure_instance_stopped(&instance.id).await?;
+            run_setup(&cmd.program, setup, &cmd.cwd).await?;
+        }
         // Preparing can take minutes (session, downloads, Java): another process or this same one
-        // could have opened the instance in the meantime. It is checked again right before opening
-        // the game, so the window goes from minutes to milliseconds. Between this check and the
-        // `.last_launch.json` below there remains a window between processes (two launches that
-        // arrive here at the same time); closing it completely needs a file lock per instance.
-        if self.is_instance_running(instance_id).await {
-            return Err(Error::InstanceRunning(instance_id.to_owned()));
+        // could have opened the instance in the meantime, or deleted it. It is checked again with
+        // the turn, which is kept until the `.last_launch.json` below: of two launches that arrive
+        // here at the same time, the second one sees the game of the first. If another Shard hangs
+        // with the turn, the game opens all the same.
+        let turn = self.sessions_turn().await;
+        let now = self.get_instance(&instance.id).await?.game;
+        self.ensure_instance_stopped(&instance.id).await?;
+        // Nor with another version: restoring a backup may have just brought back both the worlds
+        // and the older Minecraft they are from, and this one would convert them for good.
+        if (&now.mc, now.loader) != (&instance.game.mc, instance.game.loader) {
+            return Err(Error::InvalidInput(
+                "the instance changed version or loader while it was being prepared: open it again"
+                    .into(),
+            ));
         }
         // A `running` record of an already dead process, whose watcher is still draining the logs,
         // is not overwritten without counting it: the watcher would see it replaced and would add
@@ -635,13 +658,10 @@ impl Core {
         // list`, and the UI poll closes those it got to see alive, without making this launch wait.
         // It goes before opening the game: its new `latest.log` would falsify the estimated end.
         if let Err(e) = self
-            .reconcile_instances(std::slice::from_ref(&instance.id))
+            .reconcile_in_turn(Some(std::slice::from_ref(&instance.id)))
             .await
         {
             tracing::warn!(error = %e, "could not close the previous game of the instance");
-        }
-        if let Some(setup) = &cmd.setup {
-            run_setup(&cmd.program, setup, &cmd.cwd).await?;
         }
         tracing::info!(program = %cmd.program.display(), args = ?cmd.masked_args(), "lanzando");
 
@@ -702,10 +722,12 @@ impl Core {
                 running: true,
                 ended_at: None,
                 stop_requested: false,
+                ending: None,
             },
         )
         .await
         .unwrap_or_else(|e| tracing::warn!(error = %e, "could not save the game record"));
+        drop(turn);
         self.inner.events.emit(Event::GameStarted {
             game_id,
             instance_id: instance.id.clone(),
@@ -784,6 +806,12 @@ impl Core {
                 code
             };
             let seconds = started.elapsed().as_secs();
+            if !asked {
+                let ending = crate::sessions::Ending { code, signal };
+                core.record_ending(&instance_id, pid, started_at, ending)
+                    .await
+                    .unwrap_or_else(|e| tracing::warn!(error = %e, "could not save how it ended"));
+            }
             // The record is closed first: this way another process does not count it as well.
             core.end_watched_session(&instance_id, pid, started_at, seconds)
                 .await;

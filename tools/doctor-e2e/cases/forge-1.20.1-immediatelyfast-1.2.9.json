@@ -1,0 +1,27 @@
+{
+  "name": "forge-1.20.1-immediatelyfast-1.2.9",
+  "family": "mixin",
+  "story": "The player updates ImmediatelyFast on the day of a release that does not start on Forge.",
+  "mc": "1.20.1",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "jei",
+      "with_required": true
+    },
+    {
+      "p": "immediatelyfast",
+      "v": "1.2.9+1.20.4-forge"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "broken_mod"
+    ],
+    "culprits": [
+      "immediatelyfast"
+    ],
+    "why": "The mixin `core.compat.MixinGameRenderer` of 1.2.9 has a static list that the old Mixin of Forge cannot copy (\"Cannot handle AASTORE opcode (0x53) in class initialiser\"). The maintainer confirmed that the mod was broken and released 1.2.10 the same day with \"Fixed crash on Forge\": https://github.com/RaphiMC/ImmediatelyFast/issues/172",
+    "repair": "update immediatelyfast to 1.2.10 or later, or remove it"
+  }
+}

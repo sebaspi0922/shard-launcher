@@ -20,7 +20,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+        with:
+          persist-credentials: false
+      # Pinned: what this job builds gets signed. It still installs the newest stable Rust.
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-${{ matrix.platform }}
@@ -155,28 +158,51 @@ jobs:
           name: shard-${{ matrix.platform }}
           path: dist/Shard-*
           if-no-files-found: error
+  # Builds the signing tool in a job of its own, which does not have the key. With the runner's Rust
+  # and without a cache. The tool looks for minisign.pub at the path where it was built: both jobs
+  # check out in the same folder.
+  signer:
+    name: Compilar el firmador
+    if: github.workflow == 'Paquetes de Shard' && ((github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo build --locked --release -p shard-release
+      - uses: actions/upload-artifact@v4
+        with:
+          # Without the prefix of the packages, which `publish` downloads together.
+          name: firmador
+          path: target/release/shard-release
+          if-no-files-found: error
   # With workflow_dispatch it still signs and writes latest.json, but uploads it as a
   # workflow artifact instead of creating the release (a test run without publishing).
-  # This job builds and runs code from the branch with MINISIGN_KEY in the environment:
-  # it only runs with a v* tag or dispatched from main, never from another branch.
+  # This job runs the tool that `signer` built from the branch with MINISIGN_KEY in the
+  # environment: it only runs with a v* tag or dispatched from main, never from another branch.
   # The key lives in the `release` environment, which only admits main and v* tags.
   publish:
     name: Publicar release
     # github.workflow tells apart the call from main-pesado.yml: from there it never publishes.
     if: github.workflow == 'Paquetes de Shard' && ((github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
-    needs: package
+    needs: [package, signer]
     runs-on: ubuntu-24.04
     environment: release
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           pattern: shard-*
           path: dist
           merge-multiple: true
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmador
+          path: firmador
       - name: Firmar y escribir latest.json
         env:
           MINISIGN_KEY: ${{ secrets.MINISIGN_KEY }}
@@ -184,7 +210,8 @@ jobs:
           version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\([^"]*\)"$/\1/p' Cargo.toml)
           tag=v$version
           repo="https://github.com/$GITHUB_REPOSITORY/releases"
-          cargo run --locked --release -p shard-release -- manifest dist "$version" \
+          chmod +x firmador/shard-release # artifacts lose the permission
+          firmador/shard-release manifest dist "$version" \
             "$repo/download/$tag" "$(date -u +%FT%TZ)" \
             --notes "$(head -n 1 tools/release/notes.md | tr -d '*')" \
             --notes-url "$repo/tag/$tag"

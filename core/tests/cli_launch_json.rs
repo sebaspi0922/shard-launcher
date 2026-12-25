@@ -4,6 +4,8 @@
 
 #![cfg(unix)]
 
+mod comun;
+
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
@@ -11,8 +13,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use comun::{sha1_hex, write};
 use serde_json::{Value, json};
-use sha1::{Digest, Sha1};
 
 fn shard(data: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_shard"));
@@ -33,27 +35,21 @@ fn ok(data: &Path, args: &[&str]) {
     );
 }
 
-fn escribe(path: &Path, datos: &[u8]) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, datos).unwrap();
-}
-
 /// An already installed vanilla version, with no libraries or assets to download.
 fn instala_version_falsa(data: &Path) {
     let cliente: &[u8] = b"jar del cliente";
     let indice = serde_json::to_vec(&json!({ "objects": {} })).unwrap();
-    let sha1 = |b: &[u8]| hex::encode(Sha1::digest(b));
     let url = "http://sin-red.invalid/x";
-    escribe(&data.join("assets/indexes/falso.json"), &indice);
-    escribe(&data.join("versions/falso/falso.jar"), cliente);
-    escribe(
-        &data.join("versions/falso/falso.json"),
-        &serde_json::to_vec(&json!({
+    write(data.join("assets/indexes/falso.json"), &indice);
+    write(data.join("versions/falso/falso.jar"), cliente);
+    write(
+        data.join("versions/falso/falso.json"),
+        serde_json::to_vec(&json!({
             "id": "falso",
             "mainClass": "net.minecraft.client.main.Main",
             "minecraftArguments": "--username ${auth_player_name}",
-            "downloads": { "client": { "url": url, "sha1": sha1(cliente), "size": cliente.len() } },
-            "assetIndex": { "id": "falso", "url": url, "sha1": sha1(&indice), "size": indice.len() },
+            "downloads": { "client": { "url": url, "sha1": sha1_hex(cliente), "size": cliente.len() } },
+            "assetIndex": { "id": "falso", "url": url, "sha1": sha1_hex(&indice), "size": indice.len() },
             "libraries": []
         }))
         .unwrap(),
@@ -99,7 +95,7 @@ fn ctrl_c_mientras_el_juego_sigue_deja_un_documento() {
     // Fake Java: records its pid and goes to sleep.
     let pidfile = tmp.join("juego.pid");
     let java = tmp.join("java");
-    escribe(
+    write(
         &java,
         format!(
             "#!/bin/sh\necho $$ > '{}'\nexec sleep 120\n",

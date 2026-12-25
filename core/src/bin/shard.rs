@@ -140,7 +140,8 @@ enum Command {
         #[arg(long, conflicts_with_all = ["fix", "identify", "bisect", "undo"])]
         auto: bool,
         /// With --auto, only show what it would do.
-        #[arg(long, requires = "auto")]
+        // clap lets `requires` pass when what it asks for conflicts with an argument that is there.
+        #[arg(long, requires = "auto", conflicts_with_all = ["fix", "identify", "bisect", "undo"])]
         dry_run: bool,
         /// Undo the last --auto (puts back the mods and settings from its backup; worlds are
         /// untouched).
@@ -884,7 +885,8 @@ enum LanCmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Whether e4mc is installed and enabled in the instance (disk only, no network).
+    /// Whether e4mc is installed, enabled and for the loader and Minecraft version of the
+    /// instance. Offline it only reads the disk.
     Status {
         /// Id, name or id prefix of the instance.
         instance: String,
@@ -2961,6 +2963,10 @@ async fn lan(core: &Core, out: &Out, cmd: LanCmd) -> Result<()> {
             let st = core.lan_status(&id).await?;
             out.value(&st, || match (&st.file, st.enabled) {
                 (Some(f), true) => println!("e4mc is enabled ({f})."),
+                (Some(f), false) if st.compatible == Some(false) => println!(
+                    "e4mc is installed ({f}), but it is not for this loader and Minecraft \
+                     version: `shard lan setup {id}` installs the right build, if there is one."
+                ),
                 (Some(f), false) => {
                     println!("e4mc is installed but off ({f}): `shard lan setup {id}` turns it on.")
                 }

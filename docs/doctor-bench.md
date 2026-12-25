@@ -2,6 +2,8 @@
 
 It measures how well the doctor (`core/src/doctor/`) does on real crashes. It serves to judge phases 2 to 4 with numbers (prevention before launch, bisection and the «Identificar y arreglar» button).
 
+Whether the game opens after the fix is measured apart, with real games: see [`doctor-e2e.md`](doctor-e2e.md).
+
 ```sh
 cargo test -p lcore --test doctor_bench -- --nocapture   # table in the terminal
 # full report: target/tmp/doctor-bench/informe.md and informe.json
@@ -147,17 +149,19 @@ Two metrics keep apart the two ways of not finding the culprit. In both corpora:
 
 ### Results
 
-Since #602, #603 and #604 (this is what `linea-base.json` keeps today):
+Version 0.2.0:
 
 | Set | Cases | Cause | Culprit | Fix | False positives | Unknown | Blames an innocent | Not sure |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| All | 62 | 82.3 % | 77.3 % | 54.8 % | 1.6 % | 12.9 % | 3.2 % | 20.5 % |
-| Tuning | 31 | 83.9 % | 79.2 % | 58.1 % | 3.2 % | 9.7 % | 0.0 % | 20.8 % |
-| Final | 31 | 80.6 % | 75.0 % | 51.6 % | 0.0 % | 16.1 % | 6.5 % | 20.0 % |
+| All | 62 | 85.5 % | 81.8 % | 59.7 % | 1.6 % | 9.7 % | 3.2 % | 15.9 % |
+| Tuning | 31 | 90.3 % | 87.5 % | 61.3 % | 3.2 % | 3.2 % | 0.0 % | 12.5 % |
+| Final | 31 | 80.6 % | 75.0 % | 58.1 % | 0.0 % | 16.1 % | 6.5 % | 20.0 % |
 
-In numbers of crashes, that is the cause of 51 out of 62. In 34 of those 51 the proposed fix was also of the right type. The bench checks the type of the fix; it does not start the game with it.
+In numbers of crashes, that is the cause of 53 out of 62, the right mod in 36 of the 44 that had one to blame, and the right type of fix in 37 of the 62. The bench checks the type of the fix; it does not start the game with it.
 
-The first measurement, before those changes:
+`linea-base.json` still keeps the numbers from before #621, #624, #625 and #626 (82.3 %, 77.3 % and 54.8 %). The test fails only when a number gets worse than that. Five of the cases now also accept the two causes that #624 added (`loader_too_old` and `corrupted_config`).
+
+The first measurement, before #602, #603 and #604:
 
 | Set | Cases | Cause | Culprit | Fix | False positives | Unknown | Blames an innocent | Not sure |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|

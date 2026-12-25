@@ -1240,7 +1240,7 @@ async fn iconos_de_lo_instalado_por_proyecto_y_por_sha1_con_cache() {
     std::fs::write(game.join("mods/registrado.jar"), b"registrado").unwrap();
     std::fs::write(game.join("mods/suelto.jar"), b"suelto").unwrap();
     std::fs::write(game.join("mods/casero.jar"), b"casero").unwrap();
-    update_index(&env.content.index_path(&inst.id).unwrap(), |idx| {
+    update_index(&env.content, &inst.id, |idx| {
         idx.upsert(ContentFile {
             kind: "mod".into(),
             file: "registrado.jar".into(),
@@ -2592,7 +2592,7 @@ async fn doctor_identifica_sin_red_lo_que_registro_shard() {
     std::fs::create_dir_all(game.join("mods")).unwrap();
     std::fs::write(game.join("mods/a.jar"), b"a").unwrap();
     std::fs::write(game.join("mods/b.jar"), b"b-cambiado").unwrap();
-    update_index(&env.content.index_path(&inst.id).unwrap(), |idx| {
+    update_index(&env.content, &inst.id, |idx| {
         for (file, data) in [("a.jar", &b"a"[..]), ("b.jar", &b"b"[..])] {
             idx.upsert(ContentFile {
                 kind: "mod".into(),
@@ -2974,6 +2974,77 @@ async fn doctor_installs_a_universal_jar_on_old_forge() {
         .unwrap();
     assert_eq!(plan.len(), 1);
     assert_eq!(plan[0].version_id, "sl-1");
+}
+
+/// JEI asks for `mezz_config` and no project is called like that: it is the one that JEI's
+/// version declares on Modrinth.
+#[tokio::test]
+async fn doctor_installs_the_dependency_that_the_mod_declares() {
+    let env = env().await;
+    let inst = instance(&env, "26.3", LoaderKind::Fabric).await;
+    let mods = game_dir(&env, &inst).join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    let jei = Cand {
+        id: "jei-1",
+        project: "PJEI",
+        file: "jei.jar",
+        date: "2026-11-01T00:00:00Z",
+        beta: false,
+        jar: fabric_mod(
+            "jei",
+            "15.0.0",
+            json!({"depends": {"mezz_config": ">=0.6.10"}}),
+        ),
+    };
+    std::fs::write(mods.join(jei.file), &jei.jar).unwrap();
+    let cand = |id, project, file, mod_id, version| Cand {
+        id,
+        project,
+        file,
+        date: "2026-11-01T00:00:00Z",
+        beta: false,
+        jar: fabric_mod(mod_id, version, json!({})),
+    };
+    // Another one that JEI requires, which is not `mezz_config`.
+    let other = cand("ot-1", "POTHER", "other.jar", "other", "1.0.0");
+    let lib = cand("mc-1", "PCONF", "config.jar", "mezz_config", "0.6.12");
+    let mut version = jei.json(&env.server);
+    version["dependencies"] = json!([
+        {"project_id": "POPT", "version_id": null, "dependency_type": "optional"},
+        {"project_id": "POTHER", "version_id": null, "dependency_type": "required"},
+        {"project_id": "PCONF", "version_id": null, "dependency_type": "required"},
+    ]);
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({sha1_hex(&jei.jar): version.clone()})),
+        )
+        .mount(&env.server)
+        .await;
+    for (project, v) in [
+        ("PJEI", version),
+        ("POTHER", other.json(&env.server)),
+        ("PCONF", lib.json(&env.server)),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("/v2/project/{project}/version")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([v])))
+            .mount(&env.server)
+            .await;
+    }
+    for c in [&other, &lib] {
+        mount_file(&env.server, c.file, &c.jar).await;
+    }
+    let fix = crate::doctor::FixAction::InstallDependency {
+        mod_id: "mezz_config".into(),
+    };
+    let plan = env
+        .content
+        .resolve_content_fix(&inst.id, &fix)
+        .await
+        .unwrap();
+    assert_eq!(plan.len(), 1);
+    assert_eq!(plan[0].version_id, "mc-1");
 }
 
 /// Instance with a mod that is missing `libx`, and the fix to install it.
@@ -3993,14 +4064,18 @@ async fn un_arreglo_de_contenido_que_no_se_puede_resolver_no_deja_backup() {
     assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
 }
 
+mod actualizar_cortado;
 mod curseforge_opcionales;
 mod dependencia_puesta_a_mano;
 mod disabled_ida_y_vuelta;
 mod doctor_dependencia_desactivada;
 mod en_paralelo;
+#[cfg(target_os = "linux")]
+mod half_copied;
 mod hash_instalado;
 mod horizon_registro;
 mod indice_huerfano;
+mod instalar_a_la_vez;
 mod lista_grande;
 mod no_bajar_canal;
 mod origen;
@@ -4009,3 +4084,4 @@ mod props_backups;
 mod props_tareas;
 mod quitar_shader_horizon;
 mod tamano_declarado;
+mod two_processes;

@@ -1,0 +1,40 @@
+{
+  "name": "fabric-1.21.1-lambdynamiclights-and-sodium-dynamic-lights",
+  "family": "clash",
+  "story": "The player wants light from the torch in the hand and installs the two best known mods for it.",
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    },
+    {
+      "p": "sodium",
+      "v": "mc1.21.1-0.6.13-fabric"
+    },
+    {
+      "p": "sodium-options-api",
+      "v": "fabric-1.21.1-1.0.10"
+    },
+    {
+      "p": "sodium-dynamic-lights",
+      "v": "fabric-1.21.1-1.0.10"
+    },
+    {
+      "p": "lambdynamiclights",
+      "v": "4.8.9+1.21.1"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "mods_clash"
+    ],
+    "culprits": [
+      "lambdynlights",
+      "lambdynlights_runtime",
+      "sodiumdynamiclights"
+    ],
+    "why": "Both mods do the same job. LambDynamicLights declares `breaks: sodiumdynamiclights *`, and it does so in the jar nested inside its own, so the loader blames `lambdynlights_runtime`: https://github.com/LambdAurora/LambDynamicLights/blob/v4.8.9%2B1.21.1/build.gradle.kts",
+    "repair": "remove one of the two dynamic lights mods"
+  }
+}
