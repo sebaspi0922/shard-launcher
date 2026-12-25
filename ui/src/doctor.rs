@@ -530,7 +530,7 @@ impl Doctor {
     }
 
     /// Result of the fix: notice and new analysis (memory, JVM or loader change the instance:
-    /// the list is reloaded in `CoreDoctor`).
+    /// the list and its page are reloaded in `CoreDoctor`).
     pub fn fixed(&self, instance_id: &str, r: Result<String, Failure>) {
         *self.applying.borrow_mut() = None;
         // It is only analyzed again if the dialog is still on that instance.
@@ -662,6 +662,18 @@ pub struct CoreDoctor {
     pub lang: String,
 }
 
+/// The Doctor may have changed the memory, the JVM or the loader of the instance: the list is read
+/// again and, if its page is the open one, so is the page.
+fn read_again(b: &crate::backend::Backend, id: &str) {
+    b.load();
+    let id = id.to_owned();
+    crate::instance::post(move |d| {
+        if d.id().as_deref() == Some(id.as_str()) {
+            d.reload();
+        }
+    });
+}
+
 impl DoctorActions for CoreDoctor {
     fn diagnose(&self, instance_id: &str, seq: u64) {
         let (core, lang, id) = (
@@ -716,7 +728,7 @@ impl DoctorActions for CoreDoctor {
             .await
             .map_err(|e| Failure::new(&lang, &e));
             if r.is_ok() {
-                b.load();
+                read_again(&b, &id);
             }
             post(move |d| d.fixed(&id, r.map(|fix| fix_text(&d.shell.lang(), &fix, true))));
         });
@@ -732,7 +744,7 @@ impl DoctorActions for CoreDoctor {
                 .await
                 .map_err(|e| Failure::new(&lang, &e));
             if apply && r.is_ok() {
-                b.load();
+                read_again(&b, &id);
             }
             post(move |d| d.planned(seq, r.map(|p| Plan::localized(&p, &d.shell.lang()))));
         });
@@ -749,7 +761,7 @@ impl DoctorActions for CoreDoctor {
                 .map(|_| ())
                 .map_err(|e| Failure::new(&lang, &e));
             if r.is_ok() {
-                b.load();
+                read_again(&b, &id);
             }
             post(move |d| d.undone(&id, r));
         });

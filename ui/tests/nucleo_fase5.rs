@@ -18,6 +18,7 @@ use shard_ui::backend::Backend;
 use shard_ui::controller::Controller;
 use shard_ui::doctor::{CoreDoctor, Doctor};
 use shard_ui::first_run::{CoreFirstRun, FirstRun};
+use shard_ui::instance::{CoreInstance, InstanceDetail};
 use shard_ui::settings::Settings;
 use shard_ui::settings_backend::CoreSettings;
 use shard_ui::{DoctorState, FirstRunState, LoadState, MainWindow, Route, SettingsState};
@@ -35,6 +36,50 @@ fn pause(ms: u64) {
     wait("pausa", move || {
         start.elapsed() >= Duration::from_millis(ms)
     });
+}
+
+/// The Doctor changes the open instance: its page is read again, or the header, «Cambiar versión»
+/// and Settings keep what there was before the fix.
+fn the_open_page_is_read_again_after_a_fix(
+    ui: &MainWindow,
+    ctl: &std::rc::Rc<Controller>,
+    backend: &Backend,
+    doctor: &Doctor,
+) {
+    let (id, bad) = ("survival-amigos", "-XX:+UseFancyThing");
+    let args = |i: &lcore::instance::Instance| i.java.jvm_args.clone().unwrap_or_default();
+    let changed = backend
+        .core
+        .update_instance(id, |i| i.java.jvm_args = Some(vec![bad.into()]));
+    backend.rt.block_on(changed).unwrap();
+    let game = backend.core.instance_game_dir(id).unwrap();
+    std::fs::write(
+        game.join("logs/latest.log"),
+        "Unrecognized VM option 'UseFancyThing'\nError: Could not create the Java Virtual Machine.",
+    )
+    .unwrap();
+    let detail = InstanceDetail::new(ui, ctl.clone(), Box::new(CoreInstance(backend.clone())));
+    detail.open(id, None);
+    let d = detail.clone();
+    wait("the page", move || {
+        d.detail().is_some_and(|d| args(&d.instance) == [bad])
+    });
+    doctor.open(id);
+    let w = ui.as_weak();
+    wait("the diagnosis", move || {
+        w.unwrap().global::<DoctorState>().get_state() == LoadState::Ready
+    });
+    click(&by_id(ui, "apply-fix")[0]);
+    let d = detail.clone();
+    wait("the page without the argument", move || {
+        d.detail().is_some_and(|d| args(&d.instance).is_empty())
+    });
+    let w = ui.as_weak();
+    wait("the new analysis", move || {
+        w.unwrap().global::<DoctorState>().get_state() == LoadState::Ready
+    });
+    click(&by_label(ui, "Cerrar"));
+    detail.close();
 }
 
 #[test]
@@ -220,6 +265,7 @@ fn fase5_con_el_nucleo_real() {
     assert_eq!(st.get_instance_name(), "Survival con amigos");
     click(&by_label(&ui, "Cerrar"));
     assert!(!st.get_open());
+    the_open_page_is_read_again_after_a_fix(&ui, &ctl, &backend, &doctor);
 
     // --- First launch: import a real .minecraft (Linux/macOS:
     // the folder comes from $HOME). -----------------------------------------
