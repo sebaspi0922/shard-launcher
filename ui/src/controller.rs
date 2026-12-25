@@ -402,7 +402,13 @@ impl Controller {
             crate::settings::with(|s| s.route_changed(r));
             crate::content::route_changed();
         });
-        on!(ctl, ui, on_resized, |c, w, h| c.appearance.resized(w, h));
+        on!(ctl, ui, on_resized, |c, w, h| {
+            // The system also maximizes and restores, without the button.
+            if let Some(ui) = c.ui.upgrade() {
+                ui.set_is_maximized(ui.window().is_maximized());
+            }
+            c.appearance.resized(w, h);
+        });
         ctl.appearance.set_prefs(UiPrefs::default());
         ctl.refresh();
         ctl.refresh_notices();

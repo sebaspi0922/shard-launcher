@@ -167,6 +167,15 @@ impl Shell {
         ui.on_resize_start(move |edge| {
             if let Some(u) = weak.upgrade() {
                 drag_resize(&u, edge);
+                // The system keeps the mouse and Slint may never see the release: without this,
+                // the edge would take the next click. Not from inside the press itself.
+                let weak = u.as_weak();
+                slint::Timer::single_shot(Duration::ZERO, move || {
+                    if let Some(u) = weak.upgrade() {
+                        let gone = slint::platform::WindowEvent::PointerExited;
+                        u.window().dispatch_event(gone);
+                    }
+                });
             }
         });
         // The system close (Alt+F4, window manager button) goes through the same path.
