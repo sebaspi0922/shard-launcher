@@ -8,12 +8,12 @@ use std::sync::{Arc, Mutex};
 
 use crate::backend::{Backend, Saving, both_cases};
 use crate::errors::Failure;
+use crate::prefs::BACKGROUNDS_DIR;
 use crate::settings::{self, Fields, Java, SettingsActions, Values};
 
 /// Supported background extensions and maximum size (like the bridge).
 const BACKGROUND_EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 const MAX_BACKGROUND_BYTES: u64 = 64 * 1024 * 1024;
-const BACKGROUNDS_DIR: &str = "backgrounds";
 
 #[derive(Clone)]
 pub struct CoreSettings {
