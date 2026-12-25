@@ -672,7 +672,7 @@
       }
     }
   },
-  "contentUpdatedMissing": "{count, plural, =1{1 dependencia obligatoria falta, está desactivada o es de otra versión} other{{count} dependencias obligatorias faltan, están desactivadas o son de otra versión}}",
+  "contentUpdatedMissing": "{count, plural, =1{1 mod falta, está desactivado o no es compatible} other{{count} mods faltan, están desactivados o no son compatibles}}",
   "@contentUpdatedMissing": {
     "placeholders": {
       "count": {
@@ -978,7 +978,7 @@
       }
     }
   },
-  "installPartial": "{name} instalado en {instance}, pero {count, plural, =1{1 dependencia obligatoria falta, está desactivada o es de otra versión} other{{count} dependencias obligatorias faltan, están desactivadas o son de otra versión}}",
+  "installPartial": "{name} instalado en {instance}, pero {count, plural, =1{1 mod falta, está desactivado o no es compatible} other{{count} mods faltan, están desactivados o no son compatibles}}",
   "@installPartial": {
     "placeholders": {
       "name": {},
