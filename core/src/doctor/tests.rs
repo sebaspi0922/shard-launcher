@@ -367,6 +367,92 @@ fn xmx_menor_que_xms() {
     );
 }
 
+/// Optimized FPS (1.7.10) without GTNHLib: the game stays on an error screen.
+#[test]
+fn old_forge_says_which_mod_is_missing() {
+    let d = analyze(&log(
+        "[02:58:58] [Client thread/ERROR] [FML]: The mod angelica (Angelica) requires mods [gtnhlib] to be available\n",
+    ));
+    let x = get(&d, "missing_dependency");
+    assert_eq!(x.culprit.as_deref(), Some("gtnhlib"));
+    assert_eq!(param(x, "required_by"), "angelica");
+    assert_eq!(
+        x.fix,
+        Some(FixAction::InstallDependency {
+            mod_id: "gtnhlib".into()
+        })
+    );
+
+    let d = analyze(&log(
+        "[Client thread/FATAL] [FML]: net.minecraftforge.fml.common.MissingModsException: Mod hordes (The Hordes) requires [atlaslib@[1.1.5,), baubles]\n",
+    ));
+    let x = get(&d, "missing_dependency");
+    assert_eq!(param(x, "dependencies"), "atlaslib, baubles");
+    assert_eq!(param(x, "expected"), "[1.1.5,)");
+}
+
+#[test]
+fn old_forge_names_in_the_message_are_read_whole() {
+    let missing = |list: &str| {
+        format!(
+            "net.minecraftforge.fml.common.MissingModsException: Mod a (A [x] (y)) requires [{list}]\n"
+        )
+    };
+    // An add-on named like the mod it is for is not that mod.
+    let mut input = log(&missing("jei@[4.7.4,)"));
+    input.mods = vec![m("jeiintegration_1.12.2-1.6.0.jar"), m("a-1.0.jar")];
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["missing_dependency"]);
+    assert_eq!(d[0].culprit.as_deref(), Some("jei"));
+
+    // It was put in after that game: neither missing nor in another version.
+    input.log_tail = Some(missing("baubles@[1.5.2,)"));
+    input.mods = vec![m("Baubles-forge-mc1.12-1.5.2.jar")];
+    input.mods_changed = true;
+    input.last_added = vec!["Baubles-forge-mc1.12-1.5.2.jar".into()];
+    let d = analyze(&input);
+    assert!(d.iter().all(|x| x.culprit.is_none()), "{d:?}");
+    // It was there, and what came was another one.
+    input.last_added = vec!["other.jar".into()];
+    get(&analyze(&input), "forge_dependency_version_mismatch");
+
+    let d = analyze(&log(&missing("jei@[4.0,4.2),[4.5,), baubles")));
+    assert_eq!(param(&d[0], "dependencies"), "jei, baubles");
+    let d = analyze(&log(
+        "The mod Some Mod (Some) requires mods [Not Enough Items] to be available\n",
+    ));
+    assert_eq!(param(&d[0], "dependencies"), "not enough items");
+    assert_eq!(param(&d[0], "required_by"), "some mod");
+}
+
+/// Parasites Reloaded (1.12.2) with the Atlas Lib of 1.20.1: Forge says the same as if it were
+/// missing, and it is there.
+#[test]
+fn old_forge_with_the_wrong_version_of_a_dependency() {
+    let mut input = log(
+        "[Client thread/FATAL] [FML]: net.minecraftforge.fml.common.MissingModsException: Mod hordes (The Hordes) requires [atlaslib@1.1.5]\n",
+    );
+    input.mods = vec![
+        m("Atlas Lib-1.20.1-1.1.12.jar"),
+        m("hordes-1.12.2-1.5.4.jar"),
+    ];
+    let d = analyze(&input);
+    let x = get(&d, "forge_dependency_version_mismatch");
+    assert_eq!(x.culprit.as_deref(), Some("atlaslib"));
+    assert!(matches!(&x.fix, Some(FixAction::UpdateMod { mod_id, .. }) if mod_id == "atlaslib"));
+    assert!(!kinds(&d).contains(&"missing_dependency"));
+
+    let d = analyze(&log(
+        "[Client thread/ERROR] [FML]: The mod a (A) requires mod versions [b@[2.0,)] to be available\n",
+    ));
+    assert_eq!(
+        get(&d, "forge_dependency_version_mismatch")
+            .culprit
+            .as_deref(),
+        Some("b")
+    );
+}
+
 #[test]
 fn fabric_pide_otra_java() {
     let d = analyze(&log(
