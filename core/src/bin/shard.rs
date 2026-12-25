@@ -4989,16 +4989,8 @@ async fn backup(core: &Core, out: &Out, cmd: BackupCmd) -> Result<()> {
         }
         BackupCmd::RunScheduler => {
             let results = core.run_backup_scheduler_once().await;
-            let view: Vec<serde_json::Value> = results
-                .iter()
-                .map(|(id, r)| match r {
-                    Ok(entry) => serde_json::json!({ "instance": id, "backup": entry }),
-                    Err(e) => {
-                        serde_json::json!({ "instance": id, "error": e.kind(), "message": e.to_string() })
-                    }
-                })
-                .collect();
-            out.value(&view, || {
+            let failed = results.iter().any(|(_, r)| r.is_err());
+            if !out.json {
                 if results.is_empty() {
                     println!("Nothing to do: no instance needs a backup now.");
                 }
@@ -5008,7 +5000,26 @@ async fn backup(core: &Core, out: &Out, cmd: BackupCmd) -> Result<()> {
                         Err(e) => println!("{id}: error: {e}"),
                     }
                 }
-            });
+            } else if failed {
+                // The document is the error: the rest goes in its warnings.
+                for (id, r) in &results {
+                    out.warn(match r {
+                        Ok(e) => format!("{id}: backup {} made", e.id),
+                        Err(e) => format!("{id}: {e}"),
+                    });
+                }
+            } else {
+                let made: Vec<_> = results
+                    .iter()
+                    .filter_map(|(id, r)| Some((id, r.as_ref().ok()?)))
+                    .map(|(id, e)| serde_json::json!({ "instance": id, "backup": e }))
+                    .collect();
+                out.value(&made, || {});
+            }
+            // A system timer only sees the exit code.
+            for (_, r) in results {
+                r?;
+            }
         }
     }
     Ok(())

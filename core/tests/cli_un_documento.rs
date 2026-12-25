@@ -164,3 +164,35 @@ fn las_ordenes_sin_red_dan_un_solo_documento() {
     let doc = un_documento(data, &["instance", "show", "un"]);
     assert_eq!(doc["error"], "ambiguous_instance", "{doc}");
 }
+
+/// A system timer only sees the exit code: with 0, nobody learns that there are no new backups.
+#[test]
+fn a_scheduled_backup_that_fails_is_not_a_success() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    un_documento(data, &["instance", "create", "Uno", "--mc", "1.21.1"]);
+    un_documento(data, &["instance", "create", "Dos", "--mc", "1.21.1"]);
+    un_documento(data, &["backup", "auto", "uno", "--enable"]);
+    un_documento(data, &["backup", "auto", "dos", "--enable"]);
+    // A file where the folder of its backups goes: the backup cannot be written.
+    let backups = data.join("backups");
+    std::fs::create_dir_all(&backups).unwrap();
+    std::fs::write(backups.join("uno"), b"").unwrap();
+    // By hand, it is an error.
+    let by_hand = un_documento(data, &["backup", "create", "uno"]);
+    assert_eq!(by_hand["exit_code"], 1, "{by_hand}");
+
+    let out = shard(data, &["backup", "run-scheduler"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    let docs = documentos(&stdout);
+    assert_eq!(docs.len(), 1, "{stdout}");
+    // The backups that were made are not lost.
+    let made = un_documento(data, &["backup", "list", "dos"]);
+    let id = made[0]["id"].as_str().expect("the backup of the other one");
+    let warnings = docs[0]["warnings"].to_string();
+    assert!(
+        warnings.contains(&format!("dos: backup {id}")) && warnings.contains("uno: "),
+        "{warnings}"
+    );
+}
