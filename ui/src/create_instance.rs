@@ -406,8 +406,16 @@ impl Picker {
         match self.loader.as_str() {
             BEDROCK => self.chosen_engine().is_some_and(|e| e.installed),
             HORIZON => true,
-            _ => self.mc.is_some(),
+            _ => self.mc.is_some() && !self.without_loader_versions(),
         }
+    }
+
+    /// The official list arrived and the loader has nothing for that Minecraft: the instance
+    /// could never be opened. If it could not be read, that is not known.
+    pub fn without_loader_versions(&self) -> bool {
+        self.loader != HORIZON
+            && self.loader != BEDROCK
+            && matches!(self.loader_versions(), Some(Load::Ready(l)) if l.is_empty())
     }
 
     /// The one already chosen keeps the loader version: a click on it does not go back to the
@@ -578,9 +586,7 @@ impl Picker {
             }
             None if self.loader_mc().is_none() || self.loader == "vanilla" => 0,
             None | Some(Load::Loading) => 1,
-            Some(Load::Ready(l))
-                if l.is_empty() && self.loader != HORIZON && self.loader != BEDROCK =>
-            {
+            Some(_) if self.without_loader_versions() => {
                 let mc = self.mc.as_deref().unwrap_or_default();
                 let text = i18n::text(lang, "createNoLoaderVersions")
                     .replace("{loader}", &loader_label(lang, &self.loader))
