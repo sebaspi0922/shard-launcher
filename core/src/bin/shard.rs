@@ -1083,7 +1083,7 @@ enum SettingsCmd {
     Set {
         /// Setting to change.
         key: SettingKey,
-        /// New value. language: e.g. "es" or "none" for the system one. close-behavior: ask,
+        /// New value. language: es, en or none (the one of the system). close-behavior: ask,
         /// tray or quit. allow-multiple-games, check-updates: true or false.
         /// default-memory-mb: at least 512. max-concurrent-downloads: 1 to 64. update-channel:
         /// stable or beta (beta also offers pre-releases).
@@ -4819,6 +4819,10 @@ fn parse_setting(key: SettingKey, value: &str) -> Result<Apply> {
         }
         SettingKey::Language => {
             let lang = opt(&v);
+            // The languages of the interface. The app ignores any other.
+            if !matches!(lang.as_deref(), None | Some("es" | "en")) {
+                return Err(bad("language (es|en|none)"));
+            }
             Box::new(move |s| s.language = lang)
         }
         SettingKey::CloseBehavior => {
