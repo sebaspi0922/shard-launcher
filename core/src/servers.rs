@@ -570,8 +570,8 @@ fn cache_put(key: String, status: &ServerStatus) {
 }
 
 /// Queries the status of a server, with a 30 s cache. A server that is down gives
-/// `online: false` with the reason in `error`; only a badly written address is an
-/// error.
+/// `online: false` with the reason in `error`, and is asked again the next time; only a
+/// badly written address is an error.
 pub async fn ping_server(address: &str) -> Result<ServerStatus> {
     split_address(address)?;
     let key = cache_key(address);
@@ -582,7 +582,9 @@ pub async fn ping_server(address: &str) -> Result<ServerStatus> {
         });
     }
     let status = ping_server_with(address, &PingOptions::default()).await?;
-    cache_put(key, &status);
+    if status.online {
+        cache_put(key, &status);
+    }
     Ok(status)
 }
 
@@ -1479,6 +1481,23 @@ mod tests {
             assert_eq!(status.address, address);
         }
         assert_eq!(fake.connections.load(Ordering::SeqCst), 1);
+    }
+
+    /// "Refresh status" right after starting the server: the failure before it is not kept.
+    #[tokio::test]
+    async fn a_server_that_did_not_answer_is_asked_again() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move {
+            // The first query is hung up on; the second one gets its answer.
+            drop(listener.accept().await.unwrap());
+            let (mut s, _) = listener.accept().await.unwrap();
+            let (text, seen) = (status_json().to_string(), StdMutex::new(None));
+            let _ = serve(&mut s, Mode::Normal, &text, Duration::ZERO, &seen).await;
+        });
+        assert!(!ping_server(&address).await.unwrap().online);
+        let status = ping_server(&address).await.unwrap();
+        assert!(status.online, "{:?}", status.error);
     }
 
     #[tokio::test]
