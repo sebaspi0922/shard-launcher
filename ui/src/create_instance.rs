@@ -1134,12 +1134,12 @@ pub(crate) async fn core_loader_versions(
             .collect());
     }
     let kind = lcore::instance::LoaderKind::parse_or_err(loader)?;
-    Ok(core
-        .loader_versions(kind, mc)
-        .await?
-        .into_iter()
-        .map(|v| v.version)
-        .collect())
+    match core.loader_versions(kind, mc).await {
+        Ok(l) => Ok(l.into_iter().map(|v| v.version).collect()),
+        // The loader has nothing for that Minecraft: the picker says it with its own text.
+        Err(lcore::Error::VersionNotFound(_)) => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
 }
 
 /// Reloads the instance list of the main controller (Flutter's `refresh()` after
@@ -1777,6 +1777,54 @@ mod tests {
         );
         p.set_loader_versions("fabric", "1.21.5", Err(failure()));
         assert_eq!(p.view("es").lv_state, 4);
+    }
+
+    /// A loader without a build for that Minecraft says so: it is the loader that is missing, not
+    /// the Minecraft version. The lists come from the core's network cache, without a network.
+    #[test]
+    fn a_loader_without_versions_for_that_minecraft_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let core = rt
+            .block_on(lcore::Core::open(lcore::Options {
+                data_dir: Some(dir.path().join("data")),
+                offline: true,
+                secrets: Some(std::sync::Arc::new(lcore::secrets::MemoryStore::default())),
+                ..Default::default()
+            }))
+            .unwrap();
+        let cache = core.paths().http_cache_dir();
+        std::fs::create_dir_all(&cache).unwrap();
+        // Fabric's server answers an empty list. The name is the SHA-256 of the URL.
+        std::fs::write(
+            cache.join("1514f8a95586efaec77cc0d9b4704afe.json"),
+            r#"{"url":"https://meta.fabricmc.net/v2/versions/loader/1.8.9","etag":null,"last_modified":null,"fetched_at":0,"body":"[]"}"#,
+        )
+        .unwrap();
+        // NeoForge's list has every version; none is for 1.16.5.
+        std::fs::write(
+            cache.join("8ed5814c6345f9057d9057f888d6e327.xml"),
+            "<metadata><versioning><versions><version>21.1.77</version></versions></versioning></metadata>",
+        )
+        .unwrap();
+        // The copies are the ones the core reads.
+        let ok = rt.block_on(core_loader_versions(&core, "neoforge", "1.21.1"));
+        assert_eq!(ok.unwrap(), ["21.1.77"]);
+
+        let shown = [("fabric", "1.8.9"), ("neoforge", "1.16.5")].map(|(loader, mc)| {
+            let r = rt.block_on(core_loader_versions(&core, loader, mc));
+            let mut p = Picker::new(Some(mc.into()), loader, None);
+            p.set_loader_versions(loader, mc, r.map_err(|e| Failure::new("en", &e)));
+            let v = p.view("en");
+            (v.lv_state, format!("{}{}", v.lv_empty, v.lv_error))
+        });
+        assert_eq!(
+            shown,
+            [
+                (3, "There are no Fabric versions for 1.8.9.".to_owned()),
+                (3, "There are no NeoForge versions for 1.16.5.".to_owned()),
+            ]
+        );
     }
 
     #[test]
