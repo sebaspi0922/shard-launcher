@@ -12,6 +12,7 @@ use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use tokio::task::{AbortHandle, JoinHandle};
 
 use crate::accounts::fill;
 use crate::backend::Backend;
@@ -716,6 +717,8 @@ pub trait CreateActions {
     /// Creates, reloads the instance list and → [`CreateInstance::created`] with the same
     /// `attempt`.
     fn create(&self, new: &NewInstance, attempt: u64);
+    /// The dialog closed: what the creation was still downloading is stopped.
+    fn cancel_create(&self) {}
     /// Horizon is offered. Flutter does not have it: the parity scenes leave it out.
     fn horizon(&self) -> bool {
         false
@@ -865,6 +868,7 @@ impl CreateInstance {
 
     pub fn close(&self) {
         self.attempt.set(self.attempt.get() + 1);
+        self.actions.cancel_create();
         *self.session.borrow_mut() = None;
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<CreateInstanceState>().set_open(false);
@@ -1187,8 +1191,15 @@ pub(crate) async fn reload_instances(core: &lcore::Core) {
     crate::backend::read_instances(core, false).await;
 }
 
-/// [`CreateActions`] against the core.
-pub struct CoreCreate(pub Backend);
+/// [`CreateActions`] against the core, with the download of the Horizon build of the instance
+/// being created (aborted on cancel).
+pub struct CoreCreate(Backend, Cell<Option<AbortHandle>>);
+
+impl CoreCreate {
+    pub fn new(backend: Backend) -> Self {
+        Self(backend, Cell::default())
+    }
+}
 
 impl CreateActions for CoreCreate {
     fn list_versions(&self, snapshots: bool, attempt: u64) {
@@ -1222,15 +1233,41 @@ impl CreateActions for CoreCreate {
 
     fn create(&self, new: &NewInstance, attempt: u64) {
         let core = self.0.core.clone();
-        let new = new.clone();
+        let mut new = new.clone();
+        // Only the download can be cancelled: once it ends, the instance is created at once and
+        // the list has to show it.
+        let download = (new.loader == HORIZON).then(|| {
+            let (core, build) = (core.clone(), new.loader_version.clone());
+            self.0.rt.spawn(async move {
+                let build = build.as_deref().unwrap_or("latest");
+                core.install_horizon_build(build, false).await
+            })
+        });
+        self.1.set(download.as_ref().map(JoinHandle::abort_handle));
         self.0.rt.spawn(async move {
-            let r = create_in_core(&core, new).await;
+            let r = match download {
+                None => create_in_core(&core, new).await,
+                Some(d) => match d.await {
+                    Ok(Ok(build)) => {
+                        new.loader_version = Some(build.tag);
+                        create_in_core(&core, new).await
+                    }
+                    Ok(Err(e)) => Err(e),
+                    Err(_) => return,
+                },
+            };
             if r.is_ok() {
                 reload_instances(&core).await;
             }
             let r = r.map(|i| (i.id, i.name));
             post(move |c| c.created(attempt, r.map_err(|e| Failure::new(&c.lang(), &e))));
         });
+    }
+
+    fn cancel_create(&self) {
+        if let Some(d) = self.1.take() {
+            d.abort();
+        }
     }
 
     fn horizon(&self) -> bool {

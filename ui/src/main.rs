@@ -340,7 +340,7 @@ fn main() {
         Box<dyn shard_ui::trash::TrashActions>,
     ) = match &backend {
         Some(b) => (
-            Box::new(shard_ui::create_instance::CoreCreate(b.clone())),
+            Box::new(shard_ui::create_instance::CoreCreate::new(b.clone())),
             Box::new(shard_ui::change_version::CoreChangeVersion(b.clone())),
             Box::new(shard_ui::trash::CoreTrash(b.clone())),
         ),
