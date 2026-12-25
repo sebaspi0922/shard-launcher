@@ -13,6 +13,9 @@ pub use crate::instances::Phase;
 /// not count.
 pub const LAUNCH_STAGES: [&str; 3] = ["libraries", "assets", "java"];
 
+/// `Error::kind` of the launches that ask to sign in again.
+pub const SESSION_KINDS: [&str; 2] = ["auth_session_expired", "auth_refresh_token_missing"];
+
 /// After this time in «Iniciando» ("Starting") the game is considered open.
 pub const STARTING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
@@ -126,6 +129,8 @@ pub struct Launches {
     /// Running instances whose game Shard asked to close and is still there. A mark beside
     /// the phase, not a phase: Worlds, Backups and the servers stay locked until it is gone.
     stopping: HashSet<String>,
+    /// Launches that were being prepared when the account that plays signed in or changed.
+    session_changed: HashSet<String>,
     /// How many times an instance with this id was deleted (see `holder`).
     deleted: HashMap<String, u64>,
 }
@@ -156,6 +161,7 @@ impl Launches {
         // The notice is a detail of the preparation: it does not outlive it.
         if !matches!(s.phase, Phase::Preparing | Phase::Downloading { .. }) {
             self.unverified.remove(id);
+            self.session_changed.remove(id);
         }
         if s.phase != Phase::Running {
             self.stopping.remove(id);
@@ -393,6 +399,19 @@ impl Launches {
         if !matches!(self.phase(id), Phase::Starting | Phase::Running) {
             self.set(id, State::default());
         }
+    }
+
+    /// The account that plays has just signed in, or is another one.
+    pub fn session_changed(&mut self) {
+        let preparing = |s: &State| matches!(s.phase, Phase::Preparing | Phase::Downloading { .. });
+        let ids = self.states.iter().filter(|(_, s)| preparing(s));
+        self.session_changed.extend(ids.map(|(id, _)| id.clone()));
+    }
+
+    /// Does this failure of `id` ask to sign in, when that session is no longer the one that plays?
+    pub fn outdated(&self, id: &str, failure: &Failure) -> bool {
+        self.session_changed.contains(id)
+            && matches!(failure, Failure::Launch { kind, .. } if SESSION_KINDS.contains(&kind.as_str()))
     }
 
     /// Dismisses the failures of these `Error::kind`; `true` if there was any.

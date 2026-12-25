@@ -526,7 +526,8 @@ impl Controller {
     /// The account that plays has just signed in, or is another one: the launches that asked to
     /// sign in no longer do.
     pub fn account_signed_in(&self) {
-        self.dismiss_launches(&["auth_session_expired", "auth_refresh_token_missing"]);
+        self.model.borrow_mut().launches.session_changed();
+        self.dismiss_launches(&launch::SESSION_KINDS);
     }
 
     fn dismiss_launches(&self, kinds: &[&str]) {
@@ -668,21 +669,28 @@ impl Controller {
     /// Resultado de `Core::launch`.
     pub fn launch_done(&self, id: &str, result: Result<u64, Failure>) {
         let failed = result.is_err();
+        let mut outdated = false;
         let timers = match result {
             Ok(game) => self.model.borrow_mut().launches.launched(id, game),
             Err(f) => {
-                self.model.borrow_mut().launches.failed(id, f);
+                let launches = &mut self.model.borrow_mut().launches;
+                outdated = launches.outdated(id, &f);
+                launches.failed(id, f);
                 vec![]
             }
         };
         self.timers(timers);
-        self.refresh();
-        if failed && !self.shows_failure(id) {
+        if failed && (outdated || !self.shows_failure(id)) {
             let name = self.name_of(id);
             let why = self.launch_failure(id).detail;
             let msg = i18n::text(&self.lang(), "launchFailedWhy");
             self.toast(&fill(msg, &[("reason", &why), ("name", &name)]), true);
         }
+        // It does not stay as a note next to an account that can play.
+        if outdated {
+            self.model.borrow_mut().launches.dismiss(id);
+        }
+        self.refresh();
     }
 
     /// The page in view says why `id` did not open: the big card of Home and the page of the

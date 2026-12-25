@@ -915,6 +915,38 @@ fn choosing_another_account_takes_the_expired_note_away() {
     }
 }
 
+/// The account is changed while its session is still being checked: the late answer is told, but
+/// it does not stay next to the new one.
+fn an_expired_answer_after_choosing_another_account_leaves_no_note() {
+    use shard_ui::instances::Phase;
+    let ui = MainWindow::new().unwrap();
+    let ctl = Controller::new(&ui, "en", Box::new(|| fixtures::NOW), Box::new(NoActions));
+    ctl.set_instances(fixtures::sample_instances());
+    let rec = Recorder::default();
+    let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec), Box::new(|| 0));
+    let mut list = fixtures::sample_accounts();
+    acc.set_accounts(Ok(list.clone()));
+    let id = "survival-amigos";
+    let expired = || {
+        let e = lcore::Error::Auth(lcore::auth::AuthError::SessionExpired);
+        ctl.launch_done(id, Err(shard_ui::launch::Failure::from_error(&e)));
+        ctl.model.borrow().launches.phase(id)
+    };
+    assert!(ctl.model.borrow_mut().launches.begin(id));
+    for a in &mut list {
+        a.active = a.id == "a2";
+    }
+    acc.set_accounts(Ok(list));
+    let phase = expired();
+    let note = ctl.launch_failure(id);
+    assert_eq!(phase, Phase::Idle, "with Pruebas_01: «{}»", note.detail);
+    assert!(ui.get_toast_error() && toast(&ui).contains("session expired"));
+
+    // The next one plays with the new account: its note stays.
+    assert!(ctl.model.borrow_mut().launches.begin(id));
+    assert_eq!(expired(), Phase::Error);
+}
+
 #[test]
 fn cuentas_y_skins() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -938,4 +970,5 @@ fn cuentas_y_skins() {
     signing_in_again_takes_the_expired_note_away();
     el_escenario_es_neutro();
     choosing_another_account_takes_the_expired_note_away();
+    an_expired_answer_after_choosing_another_account_leaves_no_note();
 }
