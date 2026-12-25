@@ -1266,39 +1266,46 @@ fn remove_sync(dirs: &ContentDirs, file: &str) -> Result<BedrockContent> {
             item.name
         )));
     }
-    // First the worlds are cleaned (what cannot be read is left as it is) and the folder last:
-    // if something fails before, the pack stays installed.
+    // Deleted in place, a failure halfway would leave a pack without its manifest, which counts as
+    // Marketplace and can be neither removed nor installed again. If it cannot be moved, or the
+    // list of a world cannot be written, the pack stays.
+    let parked = park(&path)?;
     if let Some(uuid) = &item.uuid
         && item.kind.activable()
+        && let Err(e) = turn_off_everywhere(dirs, uuid)
     {
-        let mut worlds = Vec::new();
-        for account in dirs.accounts()? {
-            worlds.extend(scan_worlds(&account)?);
-        }
-        for w in worlds {
-            for kind in [ContentType::BehaviorPack, ContentType::ResourcePack] {
-                let json = world_json_path(&w.path, kind);
-                if let Ok(list) = read_world_json(&json)
-                    && list
-                        .iter()
-                        .any(|e| pack_id_of(e).is_some_and(|p| p.eq_ignore_ascii_case(uuid)))
-                {
-                    let keep: Vec<Value> = list
-                        .into_iter()
-                        .filter(|e| !pack_id_of(e).is_some_and(|p| p.eq_ignore_ascii_case(uuid)))
-                        .collect();
-                    write_json_std(&json, &keep)?;
-                }
-            }
-        }
+        let _ = std::fs::rename(&parked, &path);
+        return Err(e);
     }
-    // Deleted in place, a failure halfway would leave a pack without its manifest, which counts as
-    // Marketplace and can be neither removed nor installed again.
-    let parked = park(&path)?;
     if let Err(e) = std::fs::remove_dir_all(&parked) {
         tracing::warn!(error = %e, path = %parked.display(), "could not delete all of a removed pack");
     }
     Ok(item)
+}
+
+/// Removes the pack from the worlds of every account. What cannot be read is left as it is.
+fn turn_off_everywhere(dirs: &ContentDirs, uuid: &str) -> Result<()> {
+    let mut worlds = Vec::new();
+    for account in dirs.accounts()? {
+        worlds.extend(scan_worlds(&account)?);
+    }
+    for w in worlds {
+        for kind in [ContentType::BehaviorPack, ContentType::ResourcePack] {
+            let json = world_json_path(&w.path, kind);
+            if let Ok(list) = read_world_json(&json)
+                && list
+                    .iter()
+                    .any(|e| pack_id_of(e).is_some_and(|p| p.eq_ignore_ascii_case(uuid)))
+            {
+                let keep: Vec<Value> = list
+                    .into_iter()
+                    .filter(|e| !pack_id_of(e).is_some_and(|p| p.eq_ignore_ascii_case(uuid)))
+                    .collect();
+                write_json_std(&json, &keep)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn set_active_sync(

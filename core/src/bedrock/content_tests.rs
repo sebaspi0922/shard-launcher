@@ -1530,6 +1530,31 @@ fn worlds_at_any_depth_are_installed_with_their_packs() {
     }
 }
 
+/// A removal that fails, because the pack cannot be moved or because the list of a world cannot be
+/// written, leaves the pack installed and on in its worlds.
+#[cfg(unix)]
+#[test]
+fn a_failed_removal_leaves_the_pack_on_in_its_worlds() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = env();
+    let world = add_world(&e, "w", "W");
+    let f = e.input("p.mcpack", &mcpack(RP, "Pack", [1, 0, 0], "resources"));
+    import(&e, &f, Some("w")).unwrap();
+    let before = list_sync(&e.dirs).unwrap();
+    for locked in [e.packs.join("resource_packs"), world] {
+        let mode = |m| std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(m));
+        mode(0o555).unwrap();
+        if std::fs::write(locked.join("x"), "").is_ok() {
+            return; // root: permissions do not stop it.
+        }
+        let removed = remove_sync(&e.dirs, "resource_packs/Pack_22222222");
+        // So that the temporary folder can be deleted.
+        mode(0o755).unwrap();
+        assert!(removed.is_err(), "{}", locked.display());
+        assert_eq!(list_sync(&e.dirs).unwrap(), before, "{}", locked.display());
+    }
+}
+
 /// The game that another Shard opened (the window, while the CLI or the MCP server changes content)
 /// counts too, although the arguments of `play` do not say which instance it is.
 #[cfg(unix)]
