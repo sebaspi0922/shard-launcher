@@ -146,3 +146,22 @@ async fn a_pack_chosen_in_the_game_is_still_chosen_after_its_update() {
         );
     }
 }
+
+/// `options.txt` shared by several instances with a symbolic link: it stays shared.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_shared_options_file_is_still_shared_after_updating_a_pack() {
+    let env = env().await;
+    let inst = with_a_pack(&env, "").await;
+    let shared = env.dir.path().join("shared-options.txt");
+    std::fs::write(&shared, "resourcePacks:[\"file/tex-1.zip\"]\n").unwrap();
+    let options = game_dir(&env, &inst).join("options.txt");
+    std::fs::remove_file(&options).unwrap();
+    std::os::unix::fs::symlink(&shared, &options).unwrap();
+    env.content.update(&inst.id, "tex-1.zip").await.unwrap();
+    assert!(options.is_symlink(), "the link became a file of its own");
+    assert_eq!(
+        std::fs::read_to_string(&shared).unwrap(),
+        "resourcePacks:[\"file/tex-2.zip\"]\n"
+    );
+}
