@@ -1626,6 +1626,80 @@ fn the_date_of_a_backup_is_local_or_says_utc() {
     );
 }
 
+/// A Fabric instance for `lan setup` with Modrinth's answers saved: a build of e4mc that fits
+/// and has no dependencies.
+fn seed_e4mc(data: &Path) {
+    seed_manifest(data);
+    let made = shard(
+        data,
+        &[
+            "instance", "create", "Humo", "--mc", "1.21.1", "--loader", "fabric",
+        ],
+    );
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    let api = "https://api.modrinth.com/v2/project/qANg5Jrr";
+    seed_http(
+        data,
+        api,
+        &json!({"id": "qANg5Jrr", "slug": "e4mc", "title": "e4mc", "description": "",
+                "project_type": "mod"}),
+    );
+    seed_http(
+        data,
+        &format!(
+            "{api}/version?include_changelog=false\
+             &loaders=%5B%22fabric%22%5D&game_versions=%5B%221.21.1%22%5D"
+        ),
+        &json!([{
+            "id": "RNDvrMAd", "project_id": "qANg5Jrr", "name": "e4mc 6", "version_number": "6",
+            "version_type": "release", "date_published": "2026-01-01T00:00:00Z",
+            "game_versions": ["1.21.1"], "loaders": ["fabric"], "dependencies": [],
+            "files": [{"url": "https://cdn.modrinth.com/data/qANg5Jrr/e4mc.jar",
+                       "filename": "e4mc.jar", "primary": true, "size": 3,
+                       "hashes": {"sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709"}}],
+        }]),
+    );
+}
+
+/// `lan setup --dry-run` says what it would install, in text too.
+#[test]
+fn lan_setup_dry_run_names_what_it_would_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_e4mc(data);
+    let args = ["lan", "setup", "humo", "--dry-run"];
+    let plan = shard(data, &args);
+    assert_eq!(plan.code, 0, "{} {}", plan.json, plan.stderr);
+    assert_eq!(plan.json["changed"], true, "{}", plan.json);
+    assert_eq!(
+        plan.json["install"]["installed"][0]["file"], "e4mc.jar",
+        "{}",
+        plan.json
+    );
+    let said = plain(data, &args, &[]);
+    assert!(said.contains("e4mc"), "nothing said: {said:?}");
+}
+
+/// `lan setup` says what it did in whole sentences.
+#[test]
+fn lan_setup_says_that_e4mc_was_enabled() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_e4mc(data);
+    let inst = data.join("instances/humo");
+    write(inst.join("game/mods/e4mc.jar.disabled"), b"jar");
+    let index = json!({"schema": 1, "files": [{
+        "type": "mod", "file": "e4mc.jar", "enabled": false, "source": "modrinth",
+        "project_id": "qANg5Jrr", "version_id": "RNDvrMAd", "version_number": "6",
+    }]});
+    write(inst.join("content.json"), index.to_string().as_bytes());
+    let would = plain(data, &["lan", "setup", "humo", "--dry-run"], &[]);
+    assert!(would.contains("e4mc would be enabled again."), "{would}");
+    let did = plain(data, &["lan", "setup", "humo"], &[]);
+    assert!(did.contains("enabled"), "{did}");
+    assert!(!did.contains("e4mc be enabled"), "{did}");
+}
+
 /// `import prism` without a path uses the launcher folder found on the machine (here only
 /// Prism's Flatpak one); with two, it asks for one by name; with none, it says so.
 #[cfg(target_os = "linux")]
