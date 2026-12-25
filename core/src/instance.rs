@@ -594,7 +594,9 @@ impl Core {
             let is = |name: &Option<String>| name.as_deref().is_some_and(same);
             all.iter().filter(|i| is(&i.1)).map(|i| &i.0).collect()
         };
-        let mut matches = named(&|n| n == query);
+        // Only names that differ in the case of a letter with an accent (`Época`, `época`) can be
+        // told apart: for the rest the case never counted.
+        let mut matches = named(&|n| n.eq_ignore_ascii_case(query));
         if matches.is_empty() {
             let name = query.to_lowercase();
             matches = named(&|n| n.to_lowercase() == name);
