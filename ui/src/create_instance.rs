@@ -15,7 +15,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::accounts::fill;
 use crate::backend::Backend;
-use crate::controller::Controller;
+use crate::controller::{Controller, sync};
 use crate::core_notice;
 use crate::errors::Failure;
 use crate::instances::{edition_label, loader_label};
@@ -759,6 +759,9 @@ pub struct CreateInstance {
     session: RefCell<Option<Session>>,
     /// Changes on open and on close: a result from another attempt does not touch the dialog.
     attempt: Cell<u64>,
+    /// The cards of the first step. Always the same model: a new one recreates them and the
+    /// focused one loses the focus.
+    editions: Rc<VecModel<EditionInfo>>,
 }
 
 impl CreateInstance {
@@ -775,9 +778,11 @@ impl CreateInstance {
             actions,
             session: RefCell::default(),
             attempt: Cell::new(0),
+            editions: Rc::default(),
         });
         CREATE.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<CreateInstanceState>();
+        st.set_editions(ModelRc::from(me.editions.clone()));
         on!(me, st, on_cancel, |c| c.close());
         on!(me, st, on_create, |c| c.create());
         on!(me, st, on_name_edited, |c, t| c.update(|s| {
@@ -928,7 +933,7 @@ impl CreateInstance {
         let edition = edition_of(&s.picker.loader);
         st.set_edition(edition.into());
         st.set_edition_name(edition_name(&lang, edition).into());
-        st.set_editions(ModelRc::new(VecModel::from(self.edition_infos(&lang, s))));
+        sync(&self.editions, self.edition_infos(&lang, s));
         st.set_error(
             s.error
                 .as_ref()

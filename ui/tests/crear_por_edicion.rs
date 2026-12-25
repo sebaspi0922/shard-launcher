@@ -202,6 +202,30 @@ fn montar_con(lang: &str, actions: impl FnOnce(Recorder) -> Box<dyn CreateAction
     }
 }
 
+/// The focus of the first step stays on its card when the versions and the engines arrive.
+fn the_first_card_keeps_the_focus_when_the_answers_arrive() {
+    for late in ["versions", "engines"] {
+        let a = montar("es");
+        a.ctl.new_instance();
+        // One for its timer and one for what it changes.
+        teclado::settle();
+        teclado::settle();
+        let focus = || teclado::focused(&a.ui).map(|f| f.nombre());
+        assert_eq!(focus().as_deref(), Some("Java"));
+        create_instance::with(|d| match late {
+            "versions" => d.versions_loaded(false, Ok(fixtures::versions::sample_versions(false))),
+            _ => d.engines_loaded(Ok(linux(Some("3.0.2")))),
+        });
+        teclado::settle();
+        assert_eq!(focus().as_deref(), Some("Java"), "after the {late}");
+        teclado::tab(&a.ui);
+        assert_eq!(focus().as_deref(), Some("Bedrock"), "after the {late}");
+        teclado::esc(&a.ui);
+        assert!(!a.st().get_open(), "Esc after the {late}");
+        a.ui.hide().unwrap();
+    }
+}
+
 #[test]
 fn crear_por_edicion() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -424,6 +448,7 @@ fn crear_por_edicion() {
         "sin otras ediciones no hay a dónde volver"
     );
     j.ui.hide().unwrap();
+    the_first_card_keeps_the_focus_when_the_answers_arrive();
 }
 
 /// The card of an edition in «Nueva instancia». By label alone it would collide with the
