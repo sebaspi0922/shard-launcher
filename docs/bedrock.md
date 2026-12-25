@@ -91,7 +91,8 @@ warns (`version_warning`) and lets you try anyway.
 - **Version**: the package's, exactly as Windows gives it, without interpreting it (the GDK
   format is not verified). In `detected`, `version` is Minecraft's and
   `preview_version` (only if Preview is installed) is Preview's; if only
-  Preview is installed, `version` is `null`.
+  Preview is installed, `version` is `null` and the window, which only creates
+  instances of the normal Minecraft, offers to install that one.
 - **Open** (handoff): `ShellExecuteW("minecraft:")` (`minecraft-preview:` in a
   `preview` instance). If Windows does not accept it, it tries
   `shell:AppsFolder\Microsoft.MinecraftUWP_8wekyb3d8bbwe!Game`.

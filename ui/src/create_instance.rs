@@ -103,7 +103,12 @@ impl From<lcore::bedrock::EngineStatus> for Engine {
             id: e.id.as_str().into(),
             name: e.name.into(),
             available: e.available,
-            installed: e.detected.is_some(),
+            // The dialog creates instances of the normal Minecraft: with only Preview from the
+            // Store, that one is still to be installed.
+            installed: e
+                .detected
+                .as_ref()
+                .is_some_and(|d| d.version.is_some() || d.preview_version.is_none()),
             version: e.detected.and_then(|d| d.version),
             install: match e.install {
                 InstallHint::Verified { .. } => EngineInstall::Verified,
@@ -1509,6 +1514,43 @@ mod tests {
         p.loader_version = Some("1.21.130.4".into());
         assert_eq!(p.new_instance("Bedrock").unwrap().mc, "1.21.130.4");
         assert_eq!(suggested_name("es", BEDROCK, "1.21.5"), "Bedrock");
+    }
+
+    /// With only Minecraft Preview from the Store, the instance of the dialog (`latest`) would ask
+    /// for the normal Minecraft and never open: the normal one is offered instead.
+    #[test]
+    fn bedrock_with_only_preview_offers_to_install_the_normal_minecraft() {
+        use lcore::bedrock::{
+            Detected, EngineId, EngineStatus, InstallHint, LaunchKind, Via, windows_store,
+        };
+        let status = EngineStatus {
+            id: EngineId::WindowsStore,
+            name: EngineId::WindowsStore.name(),
+            available: true,
+            detected: Some(Detected {
+                path: windows_store::PREVIEW_FAMILY.into(),
+                version: None,
+                via: Via::Store,
+                preview_version: Some("1.27.2.0".into()),
+            }),
+            install: InstallHint::Store {
+                uri: windows_store::store_uri(false),
+            },
+            chooses_version: EngineId::WindowsStore.chooses_version(),
+            launch: LaunchKind::Handoff,
+            warning: None,
+            version_warning: None,
+            version_warning_notice: None,
+            sign_in_needed: None,
+        };
+        let mut p = Picker::new(None, BEDROCK, None);
+        p.set_engines(Ok(vec![status.into()]));
+        assert!(p.new_instance("Bedrock").is_none());
+        let row = p.view("en").engines.row_data(0).unwrap();
+        assert_eq!(
+            (row.status.as_str(), row.action.as_str(), row.selectable),
+            ("Not installed", "Install", false)
+        );
     }
 
     /// An engine with its way of being installed.
