@@ -287,6 +287,11 @@ pub fn post(f: impl FnOnce(&Skins) + Send + 'static) {
     crate::slot::post_to(&SKINS, move |x| f(x));
 }
 
+/// `f` with the Skins controller, already on the UI thread.
+pub fn with(f: impl FnOnce(&Skins)) {
+    crate::slot::with_slot(&SKINS, |x| f(x));
+}
+
 /// Key of the last image painted by view.
 type RenderKey = (i32, u32, u32, i64, i64, i32);
 
@@ -514,6 +519,15 @@ impl Skins {
             };
             self.refresh();
             self.actions.load_profile(&a.id, seq);
+        }
+    }
+
+    /// A Microsoft sign-in has finished: it is what an expired session asks for, and the same
+    /// account may come back.
+    pub fn signed_in(&self) {
+        let failed = matches!(self.model.borrow().profile, ProfileLoad::Failed(_));
+        if failed {
+            self.load_profile();
         }
     }
 

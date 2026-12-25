@@ -831,6 +831,34 @@ fn a_rejected_skin_link_is_not_a_lost_connection() {
     assert_ne!(toast(&a.ui), shard_ui::i18n::text("en", "errNetwork"));
 }
 
+/// «Vuelve a iniciar sesión», says Skins. Once it is done, it reads the profile again.
+fn signing_in_again_takes_the_expired_session_away() {
+    let a = app("es");
+    a.ui.set_route(Route::Skins);
+    a.skins.set_profile(
+        "a1",
+        a.skins.profile_seq(),
+        Err(Failure {
+            kind: "auth_session_expired".into(),
+            cause: None,
+            message: "La sesión ha caducado".into(),
+            detail: String::new(),
+        }),
+    );
+    settle();
+    assert!(!by_label(&a.ui, "La sesión ha caducado").is_empty());
+
+    a.ui.global::<AccountsState>().invoke_add_microsoft();
+    assert_eq!(a.rec.take(), ["login 1"]);
+    a.acc.login_done(1, "NadiaK");
+    // The same account comes back, active as it was.
+    a.acc.set_accounts(Ok(fixtures::sample_accounts()));
+    settle();
+    let asked = a.rec.take();
+    assert!(asked.contains(&"profile a1".to_owned()), "asked {asked:?}");
+    assert!(by_label(&a.ui, "La sesión ha caducado").is_empty());
+}
+
 #[test]
 fn cuentas_y_skins() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -851,5 +879,6 @@ fn cuentas_y_skins() {
     skins_resultados_viejos_y_reintentos();
     a_rejected_skin_link_is_not_a_lost_connection();
     skins_sin_cuenta_y_offline();
+    signing_in_again_takes_the_expired_session_away();
     el_escenario_es_neutro();
 }

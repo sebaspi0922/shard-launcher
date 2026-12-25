@@ -493,6 +493,7 @@ impl Accounts {
         self.show_login();
         self.toast_with("msSignedIn", name);
         self.actions.load();
+        crate::skins::with(|s| s.signed_in());
     }
 
     pub fn login_failed(&self, attempt: u64, f: Failure) {
