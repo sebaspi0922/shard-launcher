@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 
 use super::host::{self, Host};
 use super::{EngineId, engine_of};
+use crate::doctor::version::Version as SemVer;
 use crate::file_lock::take_turn;
 use crate::fsutil::{blocking, write_json_std};
 use crate::install::{ZipBudget, extract_zip_capped};
@@ -257,6 +258,8 @@ struct Manifest {
     /// `None` if the manifest carries a language key (`pack.name`) instead of a name.
     name: Option<String>,
     version: Version,
+    /// The same version with its pre-release, to know which one is higher.
+    order: SemVer,
     kind: ContentType,
     /// uuids de `dependencies[]`.
     deps: Vec<String>,
@@ -347,6 +350,12 @@ fn parse_manifest(bytes: &[u8]) -> std::result::Result<Manifest, String> {
         .filter(|u| is_uuid(u))
         .ok_or("missing header.uuid, or it is not a uuid")?;
     let version = parse_version(header.get("version")).ok_or("missing header.version")?;
+    let order = header
+        .get("version")
+        .and_then(Value::as_str)
+        .and_then(SemVer::parse)
+        .or_else(|| SemVer::parse(&fmt_version(version)))
+        .ok_or("missing header.version")?;
     let name = header
         .get("name")
         .and_then(Value::as_str)
@@ -386,6 +395,7 @@ fn parse_manifest(bytes: &[u8]) -> std::result::Result<Manifest, String> {
         uuid: uuid.to_owned(),
         name,
         version,
+        order,
         kind,
         deps,
     })
@@ -1028,7 +1038,7 @@ fn place(
         return Ok(());
     }
     if let Some(old) = existing.as_ref().and_then(|e| e.manifest.as_ref())
-        && m.version <= old.version
+        && m.order <= old.order
     {
         let reason = format!("Already installed (version {}).", fmt_version(old.version));
         ctx.skip(name, reason, true);

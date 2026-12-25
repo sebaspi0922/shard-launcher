@@ -259,8 +259,8 @@ Each engine stores content in two `com.mojang` folders:
   `.mcaddon` can contain `.mcpack` files (up to two levels). Comments (`//`, `/* */`) in
   `manifest.json` are ignored.
 - A pack is installed in `<nombre>_<8 primeros del uuid>`. If there is already one with the same
-  uuid, a higher version replaces it and the same or lower one touches nothing («ya
-  instalado», already installed). A world gets a new 12-character id.
+  uuid, a higher version replaces it (`1.4.2` is higher than `1.4.2-beta.1`) and the same or
+  lower one touches nothing («ya instalado», already installed). A world gets a new 12-character id.
 - The zip is extracted to a temporary folder next to the destination and renamed at the end.
   Paths with `..`, symbolic links and files of more than
   50 000 entries or 4 GiB uncompressed are rejected (counting nested ones).

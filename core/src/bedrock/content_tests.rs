@@ -1405,3 +1405,27 @@ fn updating_and_removing_a_pack_reaches_the_worlds_of_every_account() {
     remove_sync(&e.dirs, "resource_packs/Pack_22222222").unwrap();
     assert_eq!(lists.each_ref().map(|l| json_of(l)), [json!([]), json!([])]);
 }
+
+#[test]
+fn betas_go_before_their_final_version() {
+    let e = env();
+    // Whether importing that version replaces the installed one.
+    let replaces = |version: Value| {
+        let m = json!({
+            "format_version": 3,
+            "header": {"name": "Pack", "uuid": RP, "version": version},
+            "modules": [{"type": "resources", "uuid": LIB, "version": "1.0.0"}],
+        });
+        let zip = zip_bytes(&[("manifest.json", m.to_string().as_bytes())]);
+        let r = import(&e, &e.input("p.mcpack", &zip), None).unwrap();
+        !r.installed.is_empty()
+    };
+    assert!(replaces(json!("1.4.2-beta.2")));
+    assert!(replaces(json!("1.4.2-beta.10")));
+    assert!(!replaces(json!("1.4.2-beta.2")));
+    assert!(replaces(json!("1.4.2")));
+    assert!(!replaces(json!("1.4.2-beta.11")));
+    // The list form is the same version.
+    assert!(!replaces(json!([1, 4, 2])));
+    assert!(replaces(json!([1, 4, 3])));
+}
