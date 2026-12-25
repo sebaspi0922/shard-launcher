@@ -2340,6 +2340,7 @@ const SKILL_WORDS: &[&str] = &[
     "instance_running",
     "game_already_running",
     "java_required",
+    "java_download_failed",
     "curseforge_key_missing",
     "hash_mismatch",
     "disable_mod",

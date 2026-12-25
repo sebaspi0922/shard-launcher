@@ -172,7 +172,7 @@ fn todo_kind_del_nucleo_tiene_texto_en_los_dos_idiomas() {
 /// `auth_msa`/`auth_unexpected`, `network`/`http_status`, `io`/`invalid_path`,
 /// `invalid_input`/`json`/`ambiguous_instance` and
 /// `auth_session_expired`/`auth_refresh_token_missing`.
-const CLAVE_DE_KIND: [(&str, &str); 48] = [
+const CLAVE_DE_KIND: [(&str, &str); 49] = [
     ("auth_missing_client_id", "errAuthMissingClientId"),
     ("auth_app_not_approved", "errAuthAppNotApproved"),
     ("auth_not_entitled", "errAuthNotEntitled"),
@@ -191,6 +191,7 @@ const CLAVE_DE_KIND: [(&str, &str); 48] = [
     ("http_status", "errNetwork"),
     ("offline", "errOffline"),
     ("java_required", "errJavaRequired"),
+    ("java_download_failed", "errJavaDownload"),
     ("game_already_running", "errGameAlreadyRunning"),
     ("instance_running", "closeGameFirst"),
     ("import_running", "errImportRunning"),

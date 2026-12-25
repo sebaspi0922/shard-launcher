@@ -56,6 +56,17 @@ pub enum Error {
     #[error("Java {major} is required: install it with `shard java install {major}`")]
     JavaRequired { major: u32 },
 
+    /// No source could give a Java that is missing.
+    #[error(
+        "Java {major} could not be downloaded: none of its sources worked ({}). Try again in a while, or install Java {major} yourself and Shard will use it",
+        failures.iter().map(|(source, _)| *source).collect::<Vec<_>>().join(", ")
+    )]
+    JavaDownloadFailed {
+        major: u32,
+        /// Each source, in the order they were tried, and what happened with it.
+        failures: Vec<(&'static str, String)>,
+    },
+
     #[error(
         "a game is already running (run `shard settings set allow-multiple-games true` to launch another)"
     )]
@@ -165,6 +176,7 @@ impl Error {
             Error::HashMismatch { .. } => "hash_mismatch",
             Error::VersionNotFound(_) => "version_not_found",
             Error::JavaRequired { .. } => "java_required",
+            Error::JavaDownloadFailed { .. } => "java_download_failed",
             Error::GameAlreadyRunning => "game_already_running",
             Error::InstanceRunning(_) => "instance_running",
             Error::InstanceNotFound(_) | Error::NoInstanceOfEdition(_) => "instance_not_found",
@@ -205,6 +217,13 @@ impl Error {
         match self {
             Error::Network(e) => chain_detail(e),
             Error::HttpStatus { status, url } => format!("HTTP {status} at {url}"),
+            Error::JavaDownloadFailed { major, failures } => {
+                let each: Vec<_> = failures
+                    .iter()
+                    .map(|(s, why)| format!("{s}: {why}"))
+                    .collect();
+                format!("Java {major}: {}", each.join("; "))
+            }
             _ => chain_detail(self),
         }
     }
