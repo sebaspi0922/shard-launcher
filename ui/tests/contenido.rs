@@ -2173,6 +2173,25 @@ fn a_failed_install_can_be_read_when_another_one_ends() {
     assert!(!a.ui.get_toast_error());
 }
 
+/// Without an instance to choose, the page of a mod does not ask to choose one.
+fn a_mod_page_without_instances_does_not_ask_to_choose_one() {
+    let a = app("es");
+    a.ctl.set_instances(vec![]);
+    open_content(&a);
+    click(&by_id(&a.ui, "card-play")[0]);
+    let st = a.ui.global::<ContentState>();
+    assert!(st.get_sheet_open());
+    let options = st.get_sheet_instance_options();
+    assert!(
+        options.iter().all(|o| o.value.is_empty()),
+        "no instance to choose"
+    );
+    assert_ne!(
+        st.get_sheet_empty_text(),
+        shard_ui::i18n::text("es", "chooseInstanceFirst").as_str()
+    );
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2221,4 +2240,5 @@ fn contenido_y_servidores() {
     closing_a_page_does_not_forget_its_install();
     a_page_knows_the_install_started_from_its_card();
     a_failed_install_can_be_read_when_another_one_ends();
+    a_mod_page_without_instances_does_not_ask_to_choose_one();
 }

@@ -649,6 +649,21 @@ fn a_file_being_updated_is_left_alone() {
     );
 }
 
+/// Vanilla loads no mods: its empty tab does not say to add them as if it did.
+fn a_vanilla_instance_is_not_told_to_add_mods() {
+    let a = app("es");
+    let general = shard_ui::i18n::text("es", "contentEmptyBody");
+    for (id, takes_mods) in [(ID, true), ("vanilla-puro", false)] {
+        a.detail.open(id, Some(InstanceTab::Content));
+        a.detail
+            .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+        a.content.listed(id, Ok(vec![]));
+        settle();
+        assert_eq!(by_id(&a.ui, "content-empty").len(), 1, "{id}");
+        assert_eq!(!by_label(&a.ui, &general).is_empty(), takes_mods, "{id}");
+    }
+}
+
 #[test]
 fn pestana_contenido() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -670,4 +685,5 @@ fn pestana_contenido() {
     identificar_desconocidos();
     vacio_error_e_ingles();
     a_file_being_updated_is_left_alone();
+    a_vanilla_instance_is_not_told_to_add_mods();
 }
