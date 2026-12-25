@@ -210,7 +210,13 @@ was left out and why, and which instances did come in (`imported: …`).
 Only one import at a time works in a data folder: the second one fails with
 `import_running` (7).
 
-The warnings of importing (`import roxy|dot-minecraft|prism`) and of
+`import prism` and `import atlauncher` do not follow a link in the folder of the
+instances, and do not take a folder there whose name is not valid text or looks
+like one of the launcher's own (`.tmp`, `_LAUNCHER_TEMP`). When an instance is
+behind one of those, or the link is broken, that instance is not imported and
+`warnings` says so, also with `--dry-run`.
+
+The warnings of importing (`import roxy|dot-minecraft|prism|atlauncher`) and of
 installing a modpack (`modpack install`, also with `--dry-run`) also carry a
 stable kind, so an interface can show them in its own language. Next to
 `warnings` (which stays the list of strings, in English) comes

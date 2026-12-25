@@ -23,7 +23,7 @@ use crate::instance::{
     Staging, WindowSettings, slugify,
 };
 use crate::launcher::Core;
-use crate::notice::{self, Warnings};
+use crate::notice::{self, Notice, Warnings};
 use crate::{Error, Result};
 
 /// Value of `imported_from.kind` for instances that come from Prism/MultiMC.
@@ -95,16 +95,10 @@ fn inspect(path: &Path) -> Result<PrismInfo> {
     // Launcher root (its `InstanceDir`, `instances/` by default) or the instances folder
     // itself.
     let list_dir = instances_dir(path).unwrap_or_else(|| path.to_path_buf());
+    // `_LAUNCHER_TEMP`, `.tmp`…: the launcher's own folders.
+    let names = instance_folders(&list_dir, "instance.cfg", b"._", &mut warnings)?;
+    let left_out = left_out(path, &list_dir, &warnings);
     let mut instances = Vec::new();
-    let mut names: Vec<_> = fs::read_dir(&list_dir)
-        .map_err(|e| Error::io(&list_dir, e))?
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .filter_map(|e| e.file_name().to_str().map(str::to_owned))
-        // `_LAUNCHER_TEMP`, `.tmp`…: carpetas internas, no instancias.
-        .filter(|n| !n.starts_with(['.', '_']))
-        .collect();
-    names.sort();
     for name in names {
         let dir = list_dir.join(&name);
         if dir.join("instance.cfg").is_file() {
@@ -113,7 +107,8 @@ fn inspect(path: &Path) -> Result<PrismInfo> {
             warnings.push(notice::prism_no_instance_cfg(&name));
         }
     }
-    if instances.is_empty() {
+    // With some left out, the report is what says which.
+    if instances.is_empty() && !left_out {
         return Err(Error::InvalidInput(format!(
             "{} is neither an instance nor a Prism/MultiMC root (no instance.cfg or instances/)",
             path.display()
@@ -125,6 +120,71 @@ fn inspect(path: &Path) -> Result<PrismInfo> {
         instances,
         warnings,
     })
+}
+
+/// Names of the folders in `list_dir` that are read as instances; `internal` are the first
+/// characters of the ones that are the launcher's own. What is not read but has an instance behind
+/// (its `meta_file`) is said in `warnings`, or deleting the other launcher could lose its worlds.
+pub(super) fn instance_folders(
+    list_dir: &Path,
+    meta_file: &str,
+    internal: &[u8],
+    warnings: &mut Warnings,
+) -> Result<Vec<String>> {
+    let mut entries = fs::read_dir(list_dir)
+        .and_then(Iterator::collect::<io::Result<Vec<_>>>)
+        .map_err(|e| Error::io(list_dir, e))?;
+    entries.sort_by_key(fs::DirEntry::file_name);
+    let list = fs::canonicalize(list_dir).unwrap_or_else(|_| list_dir.to_path_buf());
+    let mut names = Vec::new();
+    for entry in entries {
+        let path = entry.path();
+        let kind = entry.file_type().map_err(|e| Error::io(&path, e))?;
+        if kind.is_symlink() {
+            warnings.extend(skipped_link(&path, meta_file, &list));
+        } else if kind.is_dir() {
+            let name = entry.file_name();
+            let first = name.as_encoded_bytes().first();
+            match name.to_str() {
+                Some(n) if !first.is_some_and(|c| internal.contains(c)) => names.push(n.to_owned()),
+                _ if path.join(meta_file).is_file() => {
+                    warnings.push(notice::invalid_name_skipped(path.display()));
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(names)
+}
+
+/// Whether what [`instance_folders`] said in `warnings` tells of an instance of a launcher. In a
+/// `path` that is not a launcher's root (its own `list_dir`), a link that cannot be followed does
+/// not: any folder can have one.
+pub(super) fn left_out(path: &Path, list_dir: &Path, warnings: &Warnings) -> bool {
+    warnings
+        .iter()
+        .any(|w| list_dir != path || matches!(w.kind, "symlink_skipped" | "invalid_name_skipped"))
+}
+
+/// What to say of a link in the folder of the instances, which is not followed. Nothing if there is
+/// no instance behind it, or if it leads to another entry of `list` itself.
+fn skipped_link(path: &Path, meta_file: &str, list: &Path) -> Option<Notice> {
+    match fs::canonicalize(path) {
+        Ok(target) if target.parent() == Some(list) || !target.is_dir() => None,
+        Ok(target) => match target.join(meta_file).try_exists() {
+            Ok(found) => found.then(|| notice::symlink_skipped(path.display())),
+            Err(_) => Some(notice::unreadable_skipped(path.display())),
+        },
+        // The disk it leads to may only be unplugged.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let target = fs::read_link(path).unwrap_or_default();
+            Some(notice::broken_symlink_skipped(
+                path.display(),
+                target.display(),
+            ))
+        }
+        Err(_) => Some(notice::unreadable_skipped(path.display())),
+    }
 }
 
 /// Settings files of Prism Launcher, PolyMC and MultiMC, in a data root.
