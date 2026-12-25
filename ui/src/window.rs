@@ -112,6 +112,8 @@ pub type Shown = RefCell<Option<Box<dyn Fn(bool)>>>;
 pub struct Shell {
     ui: slint::Weak<MainWindow>,
     tray: RefCell<Option<ShardTray>>,
+    /// Name of the last instance, also while there is no icon.
+    tray_last: RefCell<slint::SharedString>,
     close: Cell<CloseBehavior>,
     backend: Option<Backend>,
     shown: Rc<Shown>,
@@ -128,6 +130,7 @@ impl Shell {
         let shell = Rc::new(Self {
             ui: ui.as_weak(),
             tray: RefCell::default(),
+            tray_last: RefCell::default(),
             close: Cell::new(close),
             backend,
             shown: Rc::default(),
@@ -319,19 +322,28 @@ impl Shell {
         let weak = self.ui.clone();
         let shown = self.shown.clone();
         tray.on_quit(move || quit_from_tray(weak.upgrade().as_ref(), &shown));
-        tray.on_play_last(|| {
+        let weak = self.ui.clone();
+        let shown = self.shown.clone();
+        tray.on_play_last(move || {
+            let (weak, shown) = (weak.clone(), shown.clone());
             crate::backend::with_controller(|c| {
                 let first = c.model.borrow().all.first().map(|r| r.id.clone());
                 if let Some(id) = first {
-                    c.play(&id);
+                    c.play_from_tray(&id, move || {
+                        if let Some(u) = weak.upgrade() {
+                            bring_to_front(&u, &shown);
+                        }
+                    });
                 }
             });
         });
+        tray.set_last_instance(self.tray_last.borrow().clone());
         *self.tray.borrow_mut() = Some(tray);
     }
 
     /// Name of the last instance for the menu's «Jugar …».
     pub fn set_tray_last(&self, name: &str) {
+        *self.tray_last.borrow_mut() = name.into();
         if let Some(t) = self.tray.borrow().as_ref() {
             t.set_last_instance(name.into());
         }
@@ -484,5 +496,123 @@ fn finish_saves() {
     crate::backups::with(|b| b.flush());
     if !crate::backend::wait_saves(QUIT_WAIT) {
         tracing::warn!("closing without waiting any longer for the last changes to be saved");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::controller::{Actions, Controller};
+    use crate::fixtures;
+    use crate::launch::Failure;
+
+    struct NoActions;
+
+    impl Actions for NoActions {
+        fn open_instance(&self, _: &str) {}
+        fn play(&self, _: &str) {}
+        fn new_instance(&self) {}
+        fn show_trash(&self) {}
+    }
+
+    /// Without an event loop of its own (`threading: false`) it can live with the other test of
+    /// the library that has a window: the platform belongs to the thread.
+    fn window() -> MainWindow {
+        slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+            i_slint_backend_testing::TestingBackendOptions {
+                mock_time: true,
+                threading: false,
+                renderer_name: Some("software".into()),
+            },
+        )))
+        .unwrap();
+        MainWindow::new().unwrap()
+    }
+
+    /// The icon that appears when closing with «Dejar en segundo plano» has «Jugar …» too: the
+    /// name arrived when there was no icon yet.
+    #[test]
+    fn a_late_tray_icon_offers_the_last_instance() {
+        let ui = window();
+        let shell = Shell::new(&ui, CloseBehavior::Ask, None);
+        shell.set_tray_last("Survival con amigos");
+        assert!(shell.tray.borrow().is_none());
+        shell.ensure_tray();
+        let tray = shell.tray.borrow();
+        assert_eq!(
+            tray.as_ref().unwrap().get_last_instance(),
+            "Survival con amigos"
+        );
+    }
+
+    /// Shard hidden in the tray, and «Jugar …» clicked there.
+    fn playing_from_the_tray() -> (MainWindow, Rc<Controller>, Rc<Shell>, String) {
+        let ui = window();
+        let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
+        ctl.set_instances(fixtures::sample_instances());
+        crate::backend::install(ctl.clone());
+        let shell = Shell::new(&ui, CloseBehavior::Tray, None);
+        ui.show().unwrap();
+        crate::fit::hide(&ui).unwrap();
+        assert!(!ui.window().is_visible());
+
+        shell.tray.borrow().as_ref().unwrap().invoke_play_last();
+        let id = ctl.model.borrow().all[0].id.clone();
+        assert_eq!(
+            ctl.model.borrow().phase(&id),
+            crate::instances::Phase::Preparing
+        );
+        (ui, ctl, shell, id)
+    }
+
+    fn failure() -> Failure {
+        Failure::Launch {
+            kind: "not_found".into(),
+            cause: Some("account".into()),
+            message: "account does not exist".into(),
+        }
+    }
+
+    /// If the game does not start, the window comes back with the reason: on Home, or in a notice
+    /// if another screen was open.
+    #[test]
+    fn a_failed_launch_from_the_tray_is_seen() {
+        let (ui, ctl, _shell, id) = playing_from_the_tray();
+        ctl.launch_done(&id, Err(failure()));
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(300);
+        assert!(
+            ui.window().is_visible(),
+            "the launch failed and nothing says so"
+        );
+        assert!(!ui.get_toast_shown(), "Home already says it");
+
+        ui.set_route(crate::Route::Settings);
+        crate::fit::hide(&ui).unwrap();
+        ctl.play_from_tray(&id, || {});
+        ctl.launch_done(&id, Err(failure()));
+        assert!(ui.get_toast_shown());
+        let reason = ctl.launch_failure(&id).detail;
+        assert!(ui.get_toast_message().ends_with(reason.as_str()));
+
+        // Launched from the window, it does not come to the front on its own.
+        crate::fit::hide(&ui).unwrap();
+        ctl.play(&id);
+        ctl.launch_done(&id, Err(failure()));
+        assert!(!ui.window().is_visible());
+    }
+
+    /// The notice of a Bedrock game that opened signed out of Xbox is seen too.
+    #[test]
+    fn a_signed_out_launch_from_the_tray_is_seen() {
+        let (ui, ctl, _shell, id) = playing_from_the_tray();
+        ctl.launch_done(&id, Ok(1));
+        assert!(!ui.window().is_visible());
+        ctl.on_event(&lcore::events::Event::BedrockSignIn {
+            game_id: 1,
+            instance_id: id,
+            needed: true,
+        });
+        assert!(ui.window().is_visible());
+        assert!(ui.get_toast_shown());
     }
 }

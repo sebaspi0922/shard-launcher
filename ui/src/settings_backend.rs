@@ -448,8 +448,8 @@ mod tests {
         ok.get()
     }
 
-    /// The only test in the library with a window: the Slint platform is single-threaded, so
-    /// the fixed case and the property run one after the other here.
+    /// It has a window, and the Slint platform is single-threaded: the fixed case and the property
+    /// run one after the other here.
     #[test]
     fn la_lectura_espera_a_los_guardados_en_curso() {
         la_lectura_espera_a_los_guardados_en_curso_fijo();
