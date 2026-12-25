@@ -1154,6 +1154,9 @@ impl Content {
             .map(|d| (d.project_id.clone(), d.version_id.clone()))
             .collect();
         for (dep_project, dep_version) in deps {
+                if kind == ContentKind::Mod {
+                    plan.kept.push((project.title.clone(), entry_file.clone()));
+                }
             if dep_project.is_none() && dep_version.is_none() {
                 continue;
             }
