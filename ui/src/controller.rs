@@ -1236,7 +1236,12 @@ impl Controller {
                 (UpdateStatus::Failed, Some((msg, _))) => format!("{}: {msg}", t("updateFailed")),
                 _ if let Some(command) = &info.install_command => {
                     shown_command = command;
-                    fill(t("updateDebHint"), &[("command", command)])
+                    let hint = if info.from_repository {
+                        "updateRepositoryHint"
+                    } else {
+                        "updateDebHint"
+                    };
+                    fill(t(hint), &[("command", command)])
                 }
                 _ if !info.can_install => t("updateManualHint"),
                 _ => info

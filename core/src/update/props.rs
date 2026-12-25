@@ -78,6 +78,7 @@ fn info(package: Package, url: &str, notes_url: Option<&str>) -> UpdateInfo {
             sha256: "00".into(),
             signature: "x".into(),
         }),
+        from_repository: false,
     }
 }
 

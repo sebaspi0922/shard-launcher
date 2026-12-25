@@ -1802,6 +1802,12 @@
       "command": {}
     }
   },
+  "updateRepositoryHint": "Llegará con tu sistema. Para buscarla ya, ejecuta: {command}",
+  "@updateRepositoryHint": {
+    "placeholders": {
+      "command": {}
+    }
+  },
   "updateCopyCommand": "Copiar comando",
   "updateCopyFailed": "No se pudo copiar el comando.",
   "settingsUpdates": "Actualizaciones",

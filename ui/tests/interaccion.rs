@@ -1188,6 +1188,25 @@ fn the_deb_notice_says_how_to_update() {
     }
 }
 
+/// With our repository the system brings the new version: there is no file to look for.
+fn the_repository_notice_says_that_the_system_updates_it() {
+    let command = "sudo apt update && sudo apt install shard-launcher";
+    for (lang, hint) in [
+        ("es", "Llegará con tu sistema. Para buscarla ya, ejecuta:"),
+        ("en", "It will come with your system. To look for it now, run:"),
+    ] {
+        let a = home_app(lang);
+        a.ctl
+            .update_checked(Some(fixtures::repository_update()), false);
+        settle();
+        let n = a.ui.global::<Notices>();
+        assert_eq!(n.get_update_status(), format!("{hint} {command}"));
+        assert_eq!(n.get_update_line(), hint);
+        assert_eq!(labels(&a.ui, "notice-command"), [command]);
+        assert!(by_id(&a.ui, "update-install").is_empty(), "{lang}");
+    }
+}
+
 /// «Copiar» puts on the clipboard the command that is on screen, says so only if it did, and is
 /// not there when the notice says something else.
 fn the_deb_notice_copies_its_command() {
@@ -1269,6 +1288,7 @@ fn only_the_system_packages_have_a_copy_button() {
                 sha256: String::new(),
                 signature: String::new(),
             }),
+            from_repository: false,
         };
         a.ctl.update_checked(Some(UpdateView::from(&info)), true);
         settle();
@@ -1292,12 +1312,16 @@ fn only_the_system_packages_have_a_copy_button() {
 /// The `.deb` notice at 1280 × 720 and in the smallest window: the command is whole and no
 /// button covers it, another one or the edge.
 fn the_deb_notice_fits() {
-    for (lang, buttons) in [
-        ("es", ["Descargar", "Copiar comando", "Novedades", "Cerrar"]),
-        ("en", ["Download", "Copy command", "What’s new", "Close"]),
+    let es = ["Descargar", "Copiar comando", "Novedades", "Cerrar"];
+    let en = ["Download", "Copy command", "What’s new", "Close"];
+    for (lang, buttons, update) in [
+        ("es", es, fixtures::deb_update()),
+        ("en", en, fixtures::deb_update()),
+        ("es", es, fixtures::repository_update()),
+        ("en", en, fixtures::repository_update()),
     ] {
         let a = home_app(lang);
-        a.ctl.update_checked(Some(fixtures::deb_update()), false);
+        a.ctl.update_checked(Some(update), false);
         settle();
         let whole = by_id(&a.ui, "notice-command")[0].size().width;
         // Physical: the last one is 960 × 600 logical, the smallest window.
@@ -2241,6 +2265,7 @@ fn interacciones() {
     cierre_por_senal();
     aviso_de_version_nueva();
     the_deb_notice_says_how_to_update();
+    the_repository_notice_says_that_the_system_updates_it();
     the_deb_notice_copies_its_command();
     only_the_system_packages_have_a_copy_button();
     the_deb_notice_fits();
