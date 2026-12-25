@@ -570,3 +570,26 @@ async fn the_console_log_tail() {
     let e = core.invite_to_server(&s.id, "Ana Beto").await.unwrap_err();
     assert_eq!(e.kind(), "invalid_input", "{e}");
 }
+
+/// Minecraft 1.6.4 and older write `date time [INFO] message`, without `]: `.
+#[test]
+fn a_server_before_1_7_is_ready_lists_its_players_and_takes_invitations() {
+    let line = |message: &str| format!("2013-09-19 15:26:49 [INFO] {message}");
+    let done = "Done (9.281s)! For help, type \"help\" or \"?\"";
+    let list = "There are 1/20 players online:";
+    let added = "Added Ana to the whitelist";
+    assert!(is_ready_line(&line(done)));
+    let players = parse_list(&line(list)).unwrap();
+    assert_eq!((players.online, players.max), (1, 20));
+    assert_eq!(
+        parse_allow(&line(added), "Ana"),
+        Some(Reply::Allowed { added: true })
+    );
+    // The same in the chat still does not count.
+    for chat in ["<Beto> ", "<Beto> ]: "] {
+        let line = |message: &str| line(&format!("{chat}{message}"));
+        assert!(!is_ready_line(&line(done)), "{chat}");
+        assert_eq!(parse_list(&line(list)), None, "{chat}");
+        assert_eq!(parse_allow(&line(added), "Ana"), None, "{chat}");
+    }
+}

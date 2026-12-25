@@ -590,12 +590,23 @@ fn process_identity(pid: u32) -> Option<(i64, Option<PathBuf>)> {
     ))
 }
 
+/// What a Java server says in a line of its console: the text right after the first `]: ` (after
+/// `[time] [Server thread/INFO]`, Paper's `[time INFO]` or Forge's extra `[logger]`) or, before
+/// Minecraft 1.7, after `date time [INFO] `. A player's chat line has `<name>` there.
+fn java_message(line: &str) -> Option<&str> {
+    static OLD_PREFIX: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d \[[A-Z]+\] ").expect("old prefix regex")
+    });
+    match OLD_PREFIX.find(line) {
+        Some(prefix) => Some(&line[prefix.end()..]),
+        None => line.split_once("]: ").map(|(_, message)| message),
+    }
+}
+
 /// Line with which the server says it already accepts players. The text has to be the server's
-/// own message: in Java the one right after the first `]: ` (after `[time] [Server
-/// thread/INFO]`, Paper's `[time INFO]` or Forge's extra `[logger]`), in Bedrock the one after
-/// `[… INFO] `. A player's chat line has `<name>` there.
+/// own message: in Java what `java_message` gives, in Bedrock what follows `[… INFO] `.
 pub(super) fn is_ready_line(line: &str) -> bool {
-    let java = line.split_once("]: ").map_or(line, |(_, message)| message);
+    let java = java_message(line).unwrap_or(line);
     if java.starts_with("Done (") && java.contains("For help, type") {
         return true;
     }
@@ -604,15 +615,15 @@ pub(super) fn is_ready_line(line: &str) -> bool {
 }
 
 /// The response to `list`: `There are 1 of a max of 20 players online: Ana` (Java 1.13+),
-/// `There are 1/20 players online:` (old Java and Bedrock). It has to come from the server (`]:
-/// ` before it or start of line): a player who types that in the chat comes out as `]: <Beto>
+/// `There are 1/20 players online:` (old Java and Bedrock). It has to come from the server
+/// (`java_message` or the whole line): a player who types that in the chat comes out as `]: <Beto>
 /// There are…` and does not count.
 pub(super) fn parse_list(line: &str) -> Option<Players> {
     static LIST: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"(?:^|\]: )There are (\d+)(?: of a max of |/)(\d+) players online:(.*)$")
+        regex::Regex::new(r"^There are (\d+)(?: of a max of |/)(\d+) players online:(.*)$")
             .expect("regex de list")
     });
-    let caps = LIST.captures(line)?;
+    let caps = LIST.captures(java_message(line).unwrap_or(line))?;
     Some(Players {
         online: caps[1].parse().ok()?,
         max: caps[2].parse().ok()?,
@@ -966,11 +977,10 @@ pub(super) fn valid_player_name(name: &str) -> bool {
 }
 
 /// The server's answer to `whitelist add <player>`, read only from the server's own
-/// messages (the text right after the first `]: `), so a player cannot fake it in the
+/// messages (`java_message`), so a player cannot fake it in the
 /// chat [VERIFICAR the texts with a real server; they are the game's en_us strings].
 pub(super) fn parse_allow(line: &str, player: &str) -> Option<Reply> {
-    let (_, message) = line.split_once("]: ")?;
-    let message = message.trim_end();
+    let message = java_message(line)?.trim_end();
     if let Some(name) = message
         .strip_prefix("Added ")
         .and_then(|m| m.strip_suffix(" to the whitelist"))
