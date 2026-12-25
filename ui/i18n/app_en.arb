@@ -963,6 +963,7 @@
   "bedrockAndroidWarning": "It lags behind the current version: you may not get into Realms or updated servers.",
   "bedrockWorldsAt": "Worlds are in {path}",
   "bedrockInstalling": "Installing and checking…",
+  "bedrockNeedsMacos": "Blockintosh needs macOS {version} or later. Update macOS and try again.",
   "bedrockXboxSignedOut": "Minecraft starts signed out of Xbox: your worlds work, but Realms, servers, friends and the Marketplace don’t. Sign in once with your Microsoft account.",
   "bedrockXboxSignIn": "Sign in to Xbox",
   "bedrockXboxSigningIn": "BedrockOnLinux is opening the Microsoft sign-in window. Finish signing in there; closing it cancels.",

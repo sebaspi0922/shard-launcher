@@ -13,6 +13,7 @@ use base64::Engine as _;
 
 use super::host::Host;
 use super::{Detected, Handoff, Launch, Via};
+use crate::doctor::version::Version;
 use crate::{Error, Result};
 
 pub const BUNDLE_ID: &str = "dev.bedrockonmacos.launcher";
@@ -73,6 +74,16 @@ pub fn launch() -> Launch {
     Launch::Handoff(Handoff::Bundle(BUNDLE_ID.into()))
 }
 
+/// The version of macOS (`14.6.1`), or `None` if it is not known.
+pub async fn macos_version(host: &Host) -> Option<Version> {
+    let sw_vers = host.which("sw_vers")?;
+    Version::parse(&host.output(&sw_vers, &["-productVersion"]).await?)
+}
+
+/// What the error says, before the version, when this macOS is too old for every build: the UI
+/// tells it apart from other `invalid_input`.
+pub const NEEDS_MACOS: &str = "Blockintosh needs macOS ";
+
 /// An appcast entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
@@ -80,6 +91,8 @@ pub struct Item {
     pub version: String,
     /// `sparkle:version` (build number).
     pub build: u64,
+    /// `sparkle:minimumSystemVersion` (`15.0`): an older macOS cannot open it.
+    pub minimum_macos: Option<String>,
     pub url: String,
     pub length: u64,
     /// Ed25519 signature of the zip, in base64.
@@ -101,8 +114,16 @@ fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     Some(&tag[start..end])
 }
 
-/// The newest appcast entry with its full zip (not the deltas).
-pub fn newest(appcast: &str) -> Option<Item> {
+impl Item {
+    fn opens_on(&self, macos: &Version) -> bool {
+        let minimum = self.minimum_macos.as_deref().and_then(Version::parse);
+        minimum.is_none_or(|minimum| *macos >= minimum)
+    }
+}
+
+/// The newest appcast entry with its full zip (not the deltas), of those that `macos` can open
+/// if it is known.
+pub fn newest(appcast: &str, macos: Option<&Version>) -> Option<Item> {
     appcast
         .split("<item>")
         .skip(1)
@@ -115,11 +136,13 @@ pub fn newest(appcast: &str) -> Option<Item> {
             Some(Item {
                 version: inner(item, "sparkle:shortVersionString")?.to_owned(),
                 build: inner(item, "sparkle:version")?.parse().ok()?,
+                minimum_macos: inner(item, "sparkle:minimumSystemVersion").map(str::to_owned),
                 url: attr(tag, "url")?.to_owned(),
                 length: attr(tag, "length")?.parse().ok()?,
                 signature: attr(tag, "sparkle:edSignature")?.to_owned(),
             })
         })
+        .filter(|i| macos.is_none_or(|v| i.opens_on(v)))
         .max_by_key(|i| i.build)
 }
 

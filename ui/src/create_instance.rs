@@ -1232,7 +1232,7 @@ impl CreateActions for CoreCreate {
                         .map(Engine::from)
                         .collect();
                     post(move |c| {
-                        c.engine_installed(r.map_err(|e| Failure::new(&c.lang(), &e)));
+                        c.engine_installed(r.map_err(|e| install_failure(&c.lang(), &e)));
                         c.engines_loaded(Ok(list));
                     });
                 });
@@ -1291,6 +1291,20 @@ impl CreateActions for crate::fixtures::Recorder {
     fn engine_action(&self, engine: &Engine) {
         self.push(format!("engine-action {}", engine.id));
     }
+}
+
+/// The error of installing an engine; a macOS too old for Blockintosh gets its own text instead
+/// of the generic one of `invalid_input`.
+fn install_failure(lang: &str, e: &lcore::Error) -> Failure {
+    let mut f = Failure::new(lang, e);
+    if let Some((_, rest)) = f
+        .detail
+        .split_once(lcore::bedrock::blockintosh::NEEDS_MACOS)
+    {
+        let version = rest.split(' ').next().unwrap_or_default();
+        f.message = fill(&i18n::text(lang, "bedrockNeedsMacos"), version);
+    }
+    f
 }
 
 #[cfg(test)]
@@ -1611,6 +1625,21 @@ mod tests {
         // If the chosen one disappears, the default one returns.
         p.set_engines(Ok(linux(Some("3.0.2"), None)));
         assert_eq!(p.engine.as_deref(), Some("bedrock_on_linux"));
+    }
+
+    #[test]
+    fn an_old_macos_says_which_one_blockintosh_needs() {
+        let needs = lcore::bedrock::blockintosh::NEEDS_MACOS;
+        let e = lcore::Error::InvalidInput(format!("{needs}15.0 or later: update macOS"));
+        assert_eq!(
+            install_failure("en", &e).message,
+            "Blockintosh needs macOS 15.0 or later. Update macOS and try again."
+        );
+        let other = lcore::Error::InvalidInput("Blockintosh.app already exists".into());
+        assert_eq!(
+            install_failure("en", &other).message,
+            i18n::text("en", "errInvalidInput")
+        );
     }
 
     #[test]

@@ -168,10 +168,11 @@ signing in or opening the game).
   `CFBundleShortVersionString` of the `Info.plist` (with `plutil`).
 - **Install** (`shard bedrock install blockintosh` or «Instalar»): it reads the Sparkle
   feed (`updates/appcast.xml`; `appcast-intel.xml` on Intel), downloads the zip of the
-  newest version and checks its Ed25519 signature (`sparkle:edSignature`) with the key
-  in `sparkle-public-key.txt`, which ships inside Shard. The signature covers the whole
-  file, so the zip (~900 MB) is held in memory while it is checked. Then
-  it opens it with `ditto` in `/Applications` (or `~/Applications`) and Sparkle updates it.
+  newest version that this macOS can open (`sparkle:minimumSystemVersion`; if there is none, it
+  says which macOS is needed and downloads nothing) and checks its Ed25519 signature
+  (`sparkle:edSignature`) with the key in `sparkle-public-key.txt`, which ships inside Shard.
+  The signature covers the whole file, so the zip (~900 MB) is held in memory while it is
+  checked. Then it opens it with `ditto` in `/Applications` (or `~/Applications`) and Sparkle updates it.
   It extracts to `.Blockintosh.app.part` there and renames the app at the end: a failed
   install leaves nothing.
 - **Launch** (handoff): `open -b dev.bedrockonmacos.launcher`. Blockintosh chooses the

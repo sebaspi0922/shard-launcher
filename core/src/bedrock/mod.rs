@@ -503,9 +503,17 @@ impl Core {
             let resp = self.http().send(|c| c.get(appcast_url)).await?;
             crate::net::leer_texto(crate::net::check_status(resp)?).await?
         };
-        let item = blockintosh::newest(&appcast).ok_or_else(|| {
-            Error::VersionNotFound("Blockintosh: the appcast has no versions".into())
-        })?;
+        let macos = blockintosh::macos_version(host).await;
+        let Some(item) = blockintosh::newest(&appcast, macos.as_ref()) else {
+            let newest = blockintosh::newest(&appcast, None);
+            return Err(match newest.and_then(|i| i.minimum_macos) {
+                Some(minimum) => Error::InvalidInput(format!(
+                    "{}{minimum} or later: update macOS and try again",
+                    blockintosh::NEEDS_MACOS
+                )),
+                None => Error::VersionNotFound("Blockintosh: the appcast has no versions".into()),
+            });
+        };
         let task_id = crate::install::next_task_id();
         let tarea = TaskGuard::new(&self.inner.events, task_id);
         let result = async {

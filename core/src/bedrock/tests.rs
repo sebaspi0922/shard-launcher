@@ -1397,9 +1397,48 @@ async fn bol_login_sin_red_no_corre() {
 
 const APPCAST: &str = include_str!("fixtures/blockintosh-appcast.xml");
 
+/// The feed says that Blockintosh needs macOS 15: on an older one it cannot open, so its zip
+/// (186 to 900 MB) is not even asked for.
+#[cfg(unix)]
+#[tokio::test]
+async fn blockintosh_is_not_downloaded_on_a_macos_that_cannot_open_it() {
+    use wiremock::matchers::{method, path, path_regex};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    let feed = APPCAST.replace("https://github.com", &server.uri());
+    Mock::given(method("GET"))
+        .and(path("/appcast.xml"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(feed))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"\.zip$"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"not the real zip".to_vec()))
+        .mount(&server)
+        .await;
+    let url = format!("{}/appcast.xml", server.uri());
+    // The last one: `sw_vers` does not answer, and Shard does not get in the way.
+    for (sw_vers, zips) in [("echo 14.6", 0), ("echo 15.1", 1), ("exit 1", 1)] {
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core_un_intento(dir.path(), false).await;
+        let mac = host(Os::Mac, dir.path());
+        fake(dir.path(), "sw_vers", sw_vers);
+        let before = server.received_requests().await.unwrap().len();
+        let err = core.install_blockintosh(&mac, &url).await.unwrap_err();
+        let all = server.received_requests().await.unwrap();
+        let asked = all[before..]
+            .iter()
+            .filter(|r| r.url.path().ends_with(".zip"))
+            .count();
+        assert_eq!(asked, zips, "{sw_vers}: {err}");
+        let too_old = err.to_string().contains("needs macOS 15.0 or later");
+        assert_eq!(too_old, zips == 0, "{sw_vers}: {err}");
+    }
+}
+
 #[test]
 fn blockintosh_lee_el_appcast() {
-    let item = blockintosh::newest(APPCAST).unwrap();
+    let item = blockintosh::newest(APPCAST, None).unwrap();
     assert_eq!((item.version.as_str(), item.build), ("0.7.1", 85));
     assert_eq!(
         item.url,
@@ -1408,7 +1447,19 @@ fn blockintosh_lee_el_appcast() {
     );
     assert_eq!(item.length, 914_248_642);
     assert!(item.signature.starts_with("Fk5WvIjw"));
-    assert_eq!(blockintosh::newest("<rss></rss>"), None);
+    assert_eq!(blockintosh::newest("<rss></rss>", None), None);
+
+    // Build 84 for an older macOS: that one gets it, and the others the newest.
+    let (new, old) = APPCAST.split_once("</item>").unwrap();
+    let feed = format!("{new}</item>{}", old.replace(">15.0<", ">14.0<"));
+    let build = |macos| {
+        let macos = crate::doctor::version::Version::parse(macos);
+        blockintosh::newest(&feed, macos.as_ref()).map(|i| i.build)
+    };
+    assert_eq!(build("13.7.8"), None);
+    assert_eq!(build("14.6"), Some(84));
+    assert_eq!(build("15"), Some(85));
+    assert_eq!(build("26.1"), Some(85));
 }
 
 #[test]
