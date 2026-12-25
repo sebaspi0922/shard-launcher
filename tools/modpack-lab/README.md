@@ -25,7 +25,8 @@ It needs Python 3.9 or later, and `java`, `javac` and `openssl` for `synthetic`.
 api.modrinth.com, cdn.modrinth.com, piston-meta.mojang.com, piston-data.mojang.com,
 libraries.minecraft.net, resources.download.minecraft.net, meta.fabricmc.net, maven.fabricmc.net,
 meta.quiltmc.org, maven.quiltmc.org, maven.minecraftforge.net, files.minecraftforge.net,
-maven.neoforged.net, api.adoptium.net, github.com and release-assets.githubusercontent.com.
+maven.neoforged.net, api.adoptium.net, github.com and release-assets.githubusercontent.com
+(and api.azul.com, cdn.azul.com and corretto.aws, if Java does not come from Adoptium).
 
 ## What it checks
 

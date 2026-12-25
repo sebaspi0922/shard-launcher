@@ -5,6 +5,15 @@ use super::*;
 use crate::instance::{GameVersion, NewInstance};
 use crate::testutil::core;
 
+mod blame;
+mod forge_api;
+mod healthy;
+mod java_and_memory;
+mod libraries;
+mod loading;
+mod old_fabric;
+mod settings;
+
 fn m(name: &str) -> ModFile {
     ModFile {
         file_name: name.into(),
@@ -603,6 +612,22 @@ fn with_jars(input: &mut DoctorInput, mods: &[(&str, &str, &[&str])]) {
     });
     input.jars = Some(jars.collect());
     input.mods = mods.iter().map(|(file, ..)| m(file)).collect();
+}
+
+/// What the jar `file` says of itself, as little as possible.
+fn meta(file: &str, id: &str) -> metadata::ModMeta {
+    metadata::ModMeta {
+        file: file.into(),
+        enabled: true,
+        format: metadata::MetaFormat::Forge,
+        id: id.into(),
+        version: "1.0".into(),
+        name: None,
+        provides: vec![],
+        depends: vec![],
+        breaks: vec![],
+        conflicts: vec![],
+    }
 }
 
 /// Create Oneblock (1.20.1): the mod `sodium` is not the first file that starts like it.

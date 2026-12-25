@@ -51,6 +51,9 @@ export struct ServerMenu {
 export global ServersState {
     // The list was already read.
     in property <bool> loaded;
+    // Why it could not be read, "" if it was.
+    in property <string> error;
+    in property <string> error-detail;
     in property <string> subtitle;
     in property <bool> pinging;
     in property <[ServerCard]> items;
@@ -446,7 +449,15 @@ export component ServersPage inherits Rectangle {
             accessible-id: "empty";
             act => { ServersState.add(); }
         }
-        if !ServersState.loaded: Spinner { accessible-id: "loading"; }
+        if !ServersState.loaded && ServersState.error != "": ErrorNote {
+            width: min(480px, parent.width);
+            height: self.preferred-height;
+            message: ServersState.error;
+            detail: ServersState.error-detail;
+            details-label: @tr("details");
+            accessible-id: "servers-error";
+        }
+        if !ServersState.loaded && ServersState.error == "": Spinner { accessible-id: "loading"; }
         if ServersState.items.length > 0: Flickable {
             // Dragging moves a server, not the list.
             mouse-drag-pan-enabled: false;
