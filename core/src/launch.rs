@@ -642,11 +642,15 @@ impl Core {
         // here at the same time, the second one sees the game of the first. If another Shard hangs
         // with the turn, the game opens all the same.
         let turn = self.sessions_turn().await;
-        let now = self.get_instance(&instance.id).await?.game;
+        let now = self.get_instance(&instance.id).await?;
         self.ensure_instance_stopped(&instance.id).await?;
+        // A deleted id is free: this one may be another instance, in which nobody pressed Play.
+        if now.created_at != instance.created_at {
+            return Err(Error::InstanceNotFound(instance.id));
+        }
         // Nor with another version: restoring a backup may have just brought back both the worlds
         // and the older Minecraft they are from, and this one would convert them for good.
-        if (&now.mc, now.loader) != (&instance.game.mc, instance.game.loader) {
+        if (&now.game.mc, now.game.loader) != (&instance.game.mc, instance.game.loader) {
             return Err(Error::InvalidInput(
                 "the instance changed version or loader while it was being prepared: open it again"
                     .into(),

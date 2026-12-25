@@ -623,6 +623,8 @@ impl CoreActions {
     fn launch(&self, id: &str, mut opts: LaunchOptions) {
         let id = id.to_owned();
         let core = self.0.core.clone();
+        let mut holder = 0;
+        with_controller(|c| holder = c.model.borrow().launches.holder(&id));
         self.0.rt.spawn(async move {
             let result = async {
                 // Bedrock signs in inside its engine, without a Shard account.
@@ -633,14 +635,11 @@ impl CoreActions {
                 core.launch(&id, opts).await
             }
             .await;
-            match result {
-                Ok(game) => post(move |c| c.launched(&id, &game)),
-                Err(e) => {
-                    tracing::warn!(id, error = %e, "no se pudo lanzar");
-                    let failure = Failure::from_error(&e);
-                    post(move |c| c.launch_done(&id, Err(failure)));
-                }
-            }
+            let result = result.map_err(|e| {
+                tracing::warn!(id, error = %e, "no se pudo lanzar");
+                Failure::from_error(&e)
+            });
+            post(move |c| c.launch_answered(&id, holder, result));
         });
     }
 }

@@ -126,6 +126,8 @@ pub struct Launches {
     /// Running instances whose game Shard asked to close and is still there. A mark beside
     /// the phase, not a phase: Worlds, Backups and the servers stay locked until it is gone.
     stopping: HashSet<String>,
+    /// How many times an instance with this id was deleted (see `holder`).
+    deleted: HashMap<String, u64>,
 }
 
 impl Launches {
@@ -364,6 +366,31 @@ impl Launches {
     /// Back to idle (when closing the error notice).
     pub fn dismiss(&mut self, id: &str) {
         if self.phase(id) == Phase::Error {
+            self.set(id, State::default());
+        }
+    }
+
+    /// Which of the instances that have had this id has it now. A launch keeps it, to know at the
+    /// end whether its answer is still for the instance that asked for it.
+    pub fn holder(&self, id: &str) -> u64 {
+        self.deleted.get(id).copied().unwrap_or_default()
+    }
+
+    /// The instance was deleted and its id is free: its launch and its error are not for the next
+    /// one.
+    pub fn forget(&mut self, id: &str) {
+        *self.deleted.entry(id.to_owned()).or_default() += 1;
+        self.pending.retain(|p| p != id);
+        self.closed.retain(|_, owner| owner != id);
+        // Its downloads go on for a while.
+        self.task_owner.retain(|task, owner| {
+            if owner == id {
+                self.foreign.insert(*task);
+            }
+            owner != id
+        });
+        // A game that is already open ends with its own event.
+        if !matches!(self.phase(id), Phase::Starting | Phase::Running) {
             self.set(id, State::default());
         }
     }

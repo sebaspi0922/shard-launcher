@@ -505,10 +505,10 @@ impl Controller {
         }
     }
 
-    /// Another instance may take the id of a deleted one: neither its error nor its unexpected-exit
-    /// notice are for it.
+    /// Another instance may take the id of a deleted one: neither its launch, its error nor its
+    /// unexpected-exit notice are for it.
     pub fn instance_deleted(&self, id: &str) {
-        self.model.borrow_mut().launches.dismiss(id);
+        self.model.borrow_mut().launches.forget(id);
         let mut crashes = self.crashes.borrow_mut();
         if crashes.notice.as_ref().is_some_and(|n| n.instance_id == id) {
             crashes.dismiss();
@@ -523,7 +523,8 @@ impl Controller {
         self.dismiss_launches(&["account_not_found"]);
     }
 
-    /// The account that plays has just signed in: the launches that asked for it no longer do.
+    /// The account that plays has just signed in, or is another one: the launches that asked to
+    /// sign in no longer do.
     pub fn account_signed_in(&self) {
         self.dismiss_launches(&["auth_session_expired", "auth_refresh_token_missing"]);
     }
@@ -645,6 +646,23 @@ impl Controller {
             self.actions.join_server(instance, address, account);
         }
         begun
+    }
+
+    /// Answer of the `Core::launch` that `holder` (`Launches::holder`) asked for: if that instance
+    /// was deleted meanwhile, it is for nobody.
+    pub fn launch_answered(
+        &self,
+        id: &str,
+        holder: u64,
+        result: Result<lcore::launch::GameInfo, Failure>,
+    ) {
+        if self.model.borrow().launches.holder(id) != holder {
+            return;
+        }
+        match result {
+            Ok(game) => self.launched(id, &game),
+            Err(f) => self.launch_done(id, Err(f)),
+        }
     }
 
     /// Resultado de `Core::launch`.

@@ -794,6 +794,59 @@ fn papelera_de_las_tres_ediciones() {
     }
 }
 
+/// Another instance takes the id of a deleted one, also when that one was still being prepared to
+/// play: it was never opened, so it is idle and the answer of the old launch is not for it.
+fn an_instance_created_again_does_not_inherit_a_launch() {
+    use lcore::events::Event;
+    use shard_ui::instances::Phase;
+    let a = app("en");
+    let id = "survival-amigos";
+    a.detail.open(id, Some(InstanceTab::Settings));
+    a.ctl.play(id);
+    let holder = || a.ctl.model.borrow().launches.holder(id);
+    let old = holder();
+    let progress = Event::Progress {
+        task_id: 7,
+        owner: Some(id.into()),
+        stage: "assets".into(),
+        done: 1,
+        total: 2,
+        unit: lcore::events::ProgressUnit::Files,
+    };
+    a.ctl.on_event(&progress);
+    assert!(matches!(
+        a.ctl.model.borrow().phase(id),
+        Phase::Downloading { .. }
+    ));
+
+    a.detail.deleted(id, "Survival", Ok(()));
+    // Created again with the same name: it has the same id.
+    a.ctl.set_instances(fixtures::sample_instances());
+    settle();
+    let fresh = a.ctl.model.borrow().phase(id);
+
+    // The old launch ends.
+    let gone = lcore::Error::InstanceNotFound(id.into());
+    let gone = || Err(shard_ui::launch::Failure::from_error(&gone));
+    a.ctl.launch_answered(id, old, gone());
+    settle();
+    let late = a.ctl.model.borrow().phase(id);
+    assert_eq!(
+        (fresh, late, a.ctl.launch_failure(id).present),
+        (Phase::Idle, Phase::Idle, false),
+        "(once created again, after the old launch ends, its failure) of an instance never opened"
+    );
+    assert!(!a.ui.get_toast_error(), "«{}»", toast(&a.ui));
+
+    // Play in the new one before the old launch ends: each answer is for its own.
+    a.ctl.play(id);
+    a.ctl.on_event(&progress);
+    a.ctl.launch_answered(id, old, gone());
+    assert_eq!(a.ctl.model.borrow().phase(id), Phase::Preparing);
+    a.ctl.launch_answered(id, holder(), gone());
+    assert_eq!(a.ctl.model.borrow().phase(id), Phase::Error);
+}
+
 #[test]
 fn dialogos_de_instancias() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -814,4 +867,5 @@ fn dialogos_de_instancias() {
     papelera_recuperar_borrar_y_vaciar();
     a_failed_restore_reads_the_trash_again();
     papelera_de_las_tres_ediciones();
+    an_instance_created_again_does_not_inherit_a_launch();
 }
