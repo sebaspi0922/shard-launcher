@@ -244,7 +244,10 @@ pub fn client_args(a: &ClientArgs) -> Vec<String> {
     if let Some((host, port)) = &a.server
         && a.info.client_takes("--quickPlayMultiplayer")
     {
-        out.extend(["--quickPlayMultiplayer".into(), format!("{host}:{port}")]);
+        out.extend([
+            "--quickPlayMultiplayer".into(),
+            crate::servers::display_endpoint(host, *port),
+        ]);
     }
     out.push("--session-stdin".into());
     out
@@ -455,6 +458,25 @@ mod tests {
             serde_json::from_str(&session_json(&session(UserType::Msa)).unwrap()).unwrap();
         assert_eq!(json["access_token"], "eyJ.token.secreto");
         assert_eq!(json["user_type"], "msa");
+    }
+
+    #[test]
+    fn quick_play_keeps_the_brackets_of_an_ipv6_server() {
+        let info = BuildInfo::from_replies(CLIENT, PREPARE).unwrap();
+        let args = client_args(&ClientArgs {
+            info: &info,
+            prepared: Path::new("p"),
+            game_dir: Path::new("g"),
+            width: None,
+            height: None,
+            fullscreen: false,
+            server: Some(crate::launch::parse_server("[2001:db8::1]:25565").unwrap()),
+        });
+        let at = args
+            .iter()
+            .position(|a| a == "--quickPlayMultiplayer")
+            .unwrap();
+        assert_eq!(args[at + 1], "[2001:db8::1]:25565");
     }
 
     #[test]

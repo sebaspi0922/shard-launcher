@@ -233,7 +233,10 @@ pub fn build_args(input: &ArgsInput) -> Vec<String> {
         vars.insert("resolution_height", h.to_string());
     }
     if let Some((host, port)) = &input.server {
-        vars.insert("quickPlayMultiplayer", format!("{host}:{port}"));
+        vars.insert(
+            "quickPlayMultiplayer",
+            crate::servers::display_endpoint(host, *port),
+        );
     }
     let subst = |arg: &str| substitute(arg, &vars);
 
@@ -1475,6 +1478,24 @@ mod tests {
     fn mac_pone_xstartonfirstthread() {
         let args = args_for(load("mojang/1.20.1.json"), &instance(), None, Os::Osx);
         assert!(args.contains(&"-XstartOnFirstThread".to_owned()));
+    }
+
+    /// The game reads `--quickPlayMultiplayer` as `host:port`: an IPv6 address needs its brackets,
+    /// or the port is taken as part of the address.
+    #[test]
+    fn quick_play_keeps_the_brackets_of_an_ipv6_server() {
+        let server = parse_server("[2001:db8::1]:25565").unwrap();
+        let args = args_for(
+            load("mojang/1.20.1.json"),
+            &instance(),
+            Some(server),
+            Os::Linux,
+        );
+        let at = args
+            .iter()
+            .position(|a| a == "--quickPlayMultiplayer")
+            .unwrap();
+        assert_eq!(args[at + 1], "[2001:db8::1]:25565");
     }
 
     #[test]

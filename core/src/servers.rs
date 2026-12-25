@@ -386,7 +386,8 @@ pub fn split_address(address: &str) -> Result<(String, Option<u16>)> {
     Ok((host.to_owned(), port))
 }
 
-fn display_endpoint(host: &str, port: u16) -> String {
+/// `host:port`, with the brackets that [`split_address`] asks of an IPv6 address.
+pub(crate) fn display_endpoint(host: &str, port: u16) -> String {
     if host.contains(':') {
         format!("[{host}]:{port}")
     } else {
