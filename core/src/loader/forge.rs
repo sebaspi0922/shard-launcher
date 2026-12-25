@@ -1537,6 +1537,126 @@ mod tests {
         assert_eq!(descargas, 1);
     }
 
+    /// A Forge of 1.6.4 (9.11.1.1345): its profile repeats the libraries of Minecraft without
+    /// `downloads`. Nobody publishes a main jar for `lwjgl-platform` and `jinput-platform`,
+    /// only their natives, so with every published file on disk the version is complete.
+    #[tokio::test]
+    async fn an_old_forge_does_not_ask_for_the_main_jar_of_the_natives() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let paths = core.paths();
+        let write = |path: PathBuf, bytes: &[u8]| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        let names = serde_json::json!({
+            "linux": "natives-linux", "windows": "natives-windows", "osx": "natives-osx"
+        });
+        let url = "http://sin-red.invalid/x";
+        let native = zip_bytes(&[("nativo.so", b"nativo")]);
+
+        // Minecraft 1.6.4, with everything that Mojang publishes already downloaded.
+        let index = br#"{"objects":{}}"#;
+        write(paths.assets_dir().join("indexes/legacy.json"), index);
+        write(paths.versions_dir().join("1.6.4/1.6.4.jar"), b"jar!");
+        let mut vanilla_libs = Vec::new();
+        for (name, folder) in [
+            (
+                "org.lwjgl.lwjgl:lwjgl-platform:2.9.0",
+                "org/lwjgl/lwjgl/lwjgl-platform/2.9.0/lwjgl-platform-2.9.0",
+            ),
+            (
+                "net.java.jinput:jinput-platform:2.0.5",
+                "net/java/jinput/jinput-platform/2.0.5/jinput-platform-2.0.5",
+            ),
+        ] {
+            let mut classifiers = serde_json::Map::new();
+            for os in ["linux", "windows", "osx"] {
+                let path = format!("{folder}-natives-{os}.jar");
+                write(paths.libraries_dir().join(&path), &native);
+                classifiers.insert(
+                    format!("natives-{os}"),
+                    serde_json::json!({"path": path, "url": url, "sha1": sha1_hex(&native), "size": native.len()}),
+                );
+            }
+            vanilla_libs.push(serde_json::json!({
+                "name": name, "natives": names, "extract": {"exclude": ["META-INF/"]},
+                "downloads": {"classifiers": classifiers},
+            }));
+        }
+        let vanilla = serde_json::json!({
+            "id": "1.6.4",
+            "downloads": {"client": {"url": url, "sha1": sha1_hex(b"jar!"), "size": 4}},
+            "assetIndex": {"id": "legacy", "url": url, "sha1": sha1_hex(index), "size": index.len()},
+            "libraries": vanilla_libs,
+        });
+        write(
+            paths.versions_dir().join("1.6.4/1.6.4.json"),
+            &serde_json::to_vec(&vanilla).unwrap(),
+        );
+        core.install_version("1.6.4", Verify::Size)
+            .await
+            .expect("vanilla is complete");
+
+        let profile = serde_json::json!({
+            "install": {
+                "path": "net.minecraftforge:minecraftforge:9.11.1.1345",
+                "filePath": "minecraftforge-universal-1.6.4-9.11.1.1345.jar",
+                "minecraft": "1.6.4",
+            },
+            "versionInfo": {
+                "id": "1.6.4-Forge9.11.1.1345",
+                "type": "release",
+                "minecraftArguments": "--username ${auth_player_name} --tweakClass cpw.mods.fml.common.launcher.FMLTweaker",
+                "mainClass": "net.minecraft.launchwrapper.Launch",
+                "libraries": [
+                    {"name": "net.minecraftforge:minecraftforge:9.11.1.1345",
+                     "url": "http://files.minecraftforge.net/maven/"},
+                    {"name": "org.lwjgl.lwjgl:lwjgl-platform:2.9.0",
+                     "natives": names, "extract": {"exclude": ["META-INF/"]}},
+                    {"name": "net.java.jinput:jinput-platform:2.0.5",
+                     "natives": names, "extract": {"exclude": ["META-INF/"]}},
+                ],
+            },
+        });
+        let src = Source::new(Flavor::Forge, "1.6.4").unwrap();
+        let full = "1.6.4-9.11.1.1345";
+        let jar = paths.installers_dir().join(src.installer_name(full));
+        write(
+            jar.clone(),
+            &zip_bytes(&[
+                (
+                    "install_profile.json",
+                    &serde_json::to_vec(&profile).unwrap(),
+                ),
+                (
+                    "minecraftforge-universal-1.6.4-9.11.1.1345.jar",
+                    b"universal",
+                ),
+            ]),
+        );
+        let id = install(
+            &core,
+            Flavor::Forge,
+            "1.6.4",
+            "9.11.1.1345",
+            Path::new("/no/existe/java"),
+        )
+        .await
+        .unwrap();
+
+        let installed = core
+            .install_version(&id, Verify::Size)
+            .await
+            .expect("every published file is on disk");
+        assert!(installed.natives_dir.join("nativo.so").is_file());
+        assert!(
+            installed.classpath.iter().all(|p| p.is_file()),
+            "{:?}",
+            installed.classpath
+        );
+    }
+
     #[tokio::test]
     async fn librerias_generadas_que_faltan() {
         let dir = tempfile::tempdir().unwrap();
