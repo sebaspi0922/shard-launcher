@@ -509,6 +509,10 @@ class Player(marathon.Marathon):
         self.bin = mine
         return out
 
+    def wants_newer_opengl(self, t):
+        log = self.out / "try1.latest.log"
+        return t["game"]["world"] != "world" and log.exists() and "GLFW error 65543" in log.read_text(errors="replace")
+
     def run(self):
         result = {k: self.pack[k] for k in ("slug", "version_number", "sha1", "half", "downloads")}
         result.update(os="windows" if WINDOWS else "linux", schema=2, tries=[])
@@ -530,6 +534,10 @@ class Player(marathon.Marathon):
             sync(self.inst, self.work / "clean")
             # Until two agree: a failure that is chance is not one of the pack.
             for n in (1, 2, 3):
+                if n == 2 and not WINDOWS and self.wants_newer_opengl(result["tries"][0]):
+                    # The Mesa of the machine says 4.5; any graphics card of today says 4.6. That try is not counted.
+                    self.env.update(MESA_GL_VERSION_OVERRIDE="4.6", MESA_GLSL_VERSION_OVERRIDE="460")
+                    result["opengl_46"] = result["tries"].pop()
                 if n > 1:
                     sync(self.work / "clean", self.inst)
                 t = self.look(f"try{n}")
