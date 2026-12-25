@@ -148,12 +148,28 @@ pub async fn versions(host: &Host, d: &Detected) -> Result<Vec<GameBuild>> {
     Ok(parse_versions(&out))
 }
 
-/// The instance's channel. That of a specific build comes from the engine's list (release if it is
-/// not there).
+/// What `versions --installed` prints.
+async fn installed(host: &Host, d: &Detected) -> Option<String> {
+    let (program, mut args) = command(host, d);
+    args.extend(["versions".into(), "--installed".into()]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    host.output(&program, &args).await
+}
+
+/// The instance's channel. That of a specific build comes from the engine's list, and `latest`
+/// has that of the build in use, which `setup` for another instance changes: they share BoL's
+/// profile. Release if the engine does not say.
 pub async fn channel(host: &Host, d: Option<&Detected>, instance: &Instance) -> Channel {
     match (instance.game.mc.as_str(), d) {
         (PREVIEW, _) => Channel::Preview,
-        (LATEST, _) | (_, None) => Channel::Release,
+        (_, None) => Channel::Release,
+        (LATEST, Some(d)) => {
+            let out = installed(host, d).await.unwrap_or_default();
+            match build_in_use(&out) {
+                Some(l) if l.contains("Minecraft Preview for Windows") => Channel::Preview,
+                _ => Channel::Release,
+            }
+        }
         (build, Some(d)) => versions(host, d)
             .await
             .ok()
@@ -162,30 +178,36 @@ pub async fn channel(host: &Host, d: Option<&Detected>, instance: &Instance) -> 
     }
 }
 
-/// Whether `versions --installed` says that `play` has nothing to open: no build, or none
-/// `in use` (the first download was cut). Any other output leaves it to `play`.
-pub fn no_game(out: &str) -> bool {
-    // `  1.26.71.1        2.1 GiB  Minecraft for Windows  (in use)`, and its folder below with
-    // more indentation.
-    let mut builds = out
-        .lines()
+/// The builds that `versions --installed` prints: `1.26.71.1        2.1 GiB  Minecraft for
+/// Windows  (in use)`, and its folder below with more indentation.
+fn builds(out: &str) -> impl Iterator<Item = &str> {
+    out.lines()
         .filter_map(|l| l.strip_prefix("  "))
         .filter(|l| !l.starts_with(' '))
-        .peekable();
-    if builds.peek().is_none() {
-        return out
-            .lines()
-            .any(|l| split_line(l).1 == "No Minecraft build is installed.");
-    }
-    !builds.any(|l| {
+}
+
+/// The line of the build that `play` opens.
+fn build_in_use(out: &str) -> Option<&str> {
+    builds(out).find(|l| {
         l.rsplit_once('(')
             .is_some_and(|(_, notes)| notes.starts_with("in use"))
     })
 }
 
+/// Whether `versions --installed` says that `play` has nothing to open: no build, or none
+/// `in use` (the first download was cut). Any other output leaves it to `play`.
+pub fn no_game(out: &str) -> bool {
+    if builds(out).next().is_none() {
+        return out
+            .lines()
+            .any(|l| split_line(l).1 == "No Minecraft build is installed.");
+    }
+    build_in_use(out).is_none()
+}
+
 /// `play`, first with `setup` if the instance asks for Preview or a build, or if BoL has no
 /// game yet (just installed): `play` never downloads the first one.
-pub async fn launch(host: &Host, d: &Detected, instance: &Instance, channel: Channel) -> Launch {
+pub async fn launch(host: &Host, d: &Detected, instance: &Instance) -> Launch {
     let (program, base) = command(host, d);
     let with = |extra: &[&str]| {
         let mut a = base.clone();
@@ -193,18 +215,15 @@ pub async fn launch(host: &Host, d: &Detected, instance: &Instance, channel: Cha
         a
     };
     let setup = match instance.game.mc.as_str() {
-        LATEST => {
-            let args = with(&["versions", "--installed"]);
-            let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            let out = host.output(&program, &args).await;
-            out.is_some_and(|o| no_game(&o))
-                .then(|| with(&["setup", "--mc", "release"]))
-        }
+        LATEST => installed(host, d)
+            .await
+            .is_some_and(|o| no_game(&o))
+            .then(|| with(&["setup", "--mc", "release"])),
         PREVIEW => Some(with(&["setup", "--mc", "preview"])),
         build => Some(with(&[
             "setup",
             "--mc",
-            match channel {
+            match channel(host, Some(d), instance).await {
                 Channel::Release => "release",
                 Channel::Preview => "preview",
             },

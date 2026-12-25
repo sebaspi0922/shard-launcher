@@ -158,7 +158,8 @@ signing in or opening the game).
   in `~/.config/bedrock-on-linux/install_location` (Flatpak:
   `~/.var/app/<id>/config/bedrock-on-linux/install_location`).
   Preview, or a build of its channel according to `versions`, uses `Minecraft Bedrock Preview`
-  next to it.
+  next to it. With `latest` it is the folder of the build `in use` according to `versions
+  --installed`, the one `play` opens: after playing a Preview instance, that of Preview.
 - **Never** calls `inject`, `betterrtx` or LeviLamina.
 - If Shard runs as a Flatpak it does not see the system's BoL (it would need `flatpak-spawn --host`).
 

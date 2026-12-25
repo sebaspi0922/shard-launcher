@@ -186,10 +186,7 @@ pub(crate) async fn launch(
 ) -> Result<Launch> {
     match engine {
         EngineId::WindowsStore => Ok(windows_store::launch(instance)),
-        EngineId::BedrockOnLinux => {
-            let channel = bol::channel(host, Some(detected), instance).await;
-            Ok(bol::launch(host, detected, instance, channel).await)
-        }
+        EngineId::BedrockOnLinux => Ok(bol::launch(host, detected, instance).await),
         EngineId::Blockintosh => Ok(blockintosh::launch()),
         EngineId::Mcpelauncher => Ok(mcpelauncher::launch(host, detected)),
     }

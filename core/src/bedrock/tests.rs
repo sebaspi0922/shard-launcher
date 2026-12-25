@@ -1993,3 +1993,50 @@ fn bol_without_a_game_in_use() {
     assert!(!bol::no_game(""));
     assert!(!bol::no_game(BOL_VERSIONS));
 }
+
+/// Every instance shares BedrockOnLinux's default profile, and the `setup` of one leaves its build
+/// chosen for the `play` of the others: the worlds and packs of `latest` are those of that build.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_worlds_of_a_default_bol_instance_are_those_of_the_game_that_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(Os::Linux, dir.path());
+    let installed = dir.path().join("installed.txt");
+    fake(
+        dir.path(),
+        bol::EXE,
+        &format!(
+            "case \"$*\" in\n  --version) echo 'BedrockOnLinux 3.0.3';;\n  'versions --installed') cat '{}';;\n  *) exit 2;;\nesac",
+            installed.display()
+        ),
+    );
+    let roaming = dir.path().join(
+        "home/.local/share/bedrock-on-linux/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming",
+    );
+    for folder in ["Minecraft Bedrock", "Minecraft Bedrock Preview"] {
+        std::fs::create_dir_all(roaming.join(folder)).unwrap();
+    }
+    let d = bol::detect(&h).await.unwrap();
+    let i = instancia(EngineId::BedrockOnLinux, LATEST);
+    let games = "/home/ana/.local/share/bedrock-on-linux/games";
+    for (preview, release, own, folder) in [
+        ("", "  (in use)", "", "Minecraft Bedrock"),
+        ("  (in use)", "", "", "Minecraft Bedrock Preview"),
+        ("", "", "  (in use, your own folder)", "Minecraft Bedrock"),
+    ] {
+        std::fs::write(
+            &installed,
+            format!(
+                "  1.27.0.22        2.1 GiB  Minecraft Preview for Windows{preview}\n      {games}/preview/1.27.0.22\n\
+                 \x20 1.26.71.1        2.1 GiB  Minecraft for Windows{release}\n      {games}/release/1.26.71.1\n\
+                 \x20 1.26.60.1        2.1 GiB  Minecraft{own}\n      /home/ana/game\n"
+            ),
+        )
+        .unwrap();
+        // Play opens the build in use as it is.
+        let launch = bol::launch(&h, &d, &i).await;
+        assert!(matches!(launch, Launch::Process { setup: None, .. }));
+        let worlds = bol::worlds_dir(&h, Some(&d), &i).await;
+        assert_eq!(worlds, Some(roaming.join(folder)));
+    }
+}
