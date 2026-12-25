@@ -1869,6 +1869,9 @@ fn bol_without_a_game_in_use() {
     assert!(!bol::no_game(&build("  (in use)")));
     let own = build("  (in use, your own folder)");
     assert!(!bol::no_game(&format!("{}{own}", build(""))));
+    // A folder of the person whose version BoL cannot read.
+    let unknown = own.replacen("1.26.71.1", "unknown  ", 1);
+    assert!(!bol::no_game(&format!("{}{unknown}", build(""))));
     // Something else: `play` decides.
     assert!(!bol::no_game(""));
     assert!(!bol::no_game(BOL_VERSIONS));

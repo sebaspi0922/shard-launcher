@@ -259,7 +259,8 @@ pub struct EngineStatus {
     /// The same warning with its stable type (so that the UI translates it).
     pub version_warning_notice: Option<Notice>,
     /// BedrockOnLinux, when detected: whether the last `play` Shard followed said Xbox Live is
-    /// signed out, or its `setup` had no account (`shard bedrock login` fixes it). Omitted for the other engines.
+    /// signed out, or its `setup` had no account (`shard bedrock login` fixes it). Omitted for
+    /// the other engines.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sign_in_needed: Option<bool>,
 }
@@ -608,8 +609,9 @@ impl Core {
     }
 
     /// The Xbox notice of an instance: BedrockOnLinux only, when its last `play` said Xbox Live
-    /// is signed out or its `setup` had no account to download the game. Only the marker is read (no engine probe): if the engine went away, the
-    /// button says so (`invalid_input`) and [`Core::bedrock_login`] removes the marker.
+    /// is signed out or its `setup` had no account to download the game. Only the marker is read
+    /// (no engine probe): if the engine went away, the button says so (`invalid_input`)
+    /// and [`Core::bedrock_login`] removes the marker.
     pub async fn bedrock_sign_in_needed(&self, instance: &Instance) -> bool {
         engine_of(&instance.game).ok() == Some(EngineId::BedrockOnLinux)
             && bol::sign_in_needed(&self.bedrock_dir())

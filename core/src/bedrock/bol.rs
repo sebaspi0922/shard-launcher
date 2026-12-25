@@ -170,7 +170,7 @@ pub fn no_game(out: &str) -> bool {
     let mut builds = out
         .lines()
         .filter_map(|l| l.strip_prefix("  "))
-        .filter(|l| l.starts_with(|c: char| c.is_ascii_digit()))
+        .filter(|l| !l.starts_with(' '))
         .peekable();
     if builds.peek().is_none() {
         return out
