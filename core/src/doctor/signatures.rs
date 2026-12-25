@@ -279,8 +279,8 @@ pub(crate) fn run_text(ctx: &Ctx) -> Vec<Diagnosis> {
     forge_incompatible_mods(ctx, &mut out);
     fabric_incompatible_mods(ctx, &mut out);
     duplicate_mods(ctx, &mut out);
-    fallback_mod_loading(ctx, &mut out);
     corrupted_archive(ctx, &mut out);
+    fallback_mod_loading(ctx, &mut out);
     corrupted_options(ctx, &mut out);
     corrupted_servers_dat(ctx, &mut out);
     session_lock(ctx, &mut out);
@@ -1576,6 +1576,7 @@ fn fallback_mod_loading(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         out,
         &[
             "java_version_mismatch",
+            "corrupted_archive",
             "loader_too_old",
             "missing_dependency",
             "forge_dependency_version_mismatch",
@@ -1616,7 +1617,10 @@ fn fallback_mod_loading(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
 
 // --- archivos corruptos ---------------------------------------------------------------
 
-re!(ZIP_PATH, r"error in opening zip file\s+([^\n]+)");
+re!(
+    ZIP_PATH,
+    r"error in opening zip file\s+([^\n]+)|error analyzing \[(.+?)\]: "
+);
 
 fn corrupted_archive(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let key = [
@@ -1631,18 +1635,72 @@ fn corrupted_archive(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         return;
     };
     let w = window(&ctx.all, pos, 400, 400);
-    let named = ZIP_PATH
+    let path = ZIP_PATH
         .captures(&ctx.all)
-        .map(|c| c[1].trim().trim_matches(['"', '\'']).replace('\\', "/"))
-        .and_then(|p| p.rsplit('/').next().map(str::to_owned));
-    let in_list = named
+        .and_then(|c| c.get(1).or(c.get(2)))
+        .map(|p| {
+            p.as_str()
+                .trim()
+                .trim_matches(['"', '\''])
+                .replace('\\', "/")
+        });
+    let (folder, named) = match path
         .as_deref()
-        .and_then(|n| {
-            ctx.mods()
-                .iter()
-                .find(|m| m.enabled && m.file_name.to_lowercase() == n)
+        .map(|p| p.rsplit_once('/').unwrap_or(("", p)))
+    {
+        Some((folder, name)) => (folder, Some(name.to_owned())),
+        None => ("", None),
+    };
+    let active = || ctx.mods().iter().filter(|m| m.enabled);
+    let is_named = |m: &&ModFile| named.as_deref() == Some(m.file_name.to_lowercase().as_str());
+    let damaged = |m: &&ModFile| {
+        (ctx.input.jars.iter().flatten())
+            .any(|j| matches!(j, JarMeta::Corrupt { file, .. } if *file == m.file_name))
+    };
+    // The one that cannot be opened now counts more than a name near the error.
+    let in_list = active()
+        .filter(damaged)
+        .find(is_named)
+        .or_else(|| active().find(damaged));
+    // The log is of the last game. It was solved after it if that file is no longer there or the
+    // doctor took it out or replaced it. That all of them open now is not enough: Java rejects
+    // some that open here, and the damaged one can be out of mods/.
+    let is = |file: &str| named.as_deref() == Some(file.to_lowercase().as_str());
+    let jars = || ctx.input.jars.iter().flatten();
+    let taken_out = |file: &str| {
+        is(file)
+            || jars().any(|j| {
+                matches!(j, JarMeta::Corrupt { file: f, .. } if f.trim_end_matches(".disabled") == file)
+            })
+    };
+    let replaced = |id: &str| {
+        jars().any(|j| {
+            matches!(j, JarMeta::Mods { mods, .. } if mods.iter().any(|m| is(&m.file))
+                && mods.iter().any(|m| m.id == id || m.provides.iter().any(|(p, _)| p == id)))
         })
-        .or_else(|| find_mod_in(ctx.mods(), w));
+    };
+    let gone =
+        ctx.input.mods_changed && folder.ends_with("/mods") && !active().any(|m| is_named(&m));
+    let fixed = |done: &FixAction| match done {
+        FixAction::DisableMod { file_name } => taken_out(file_name),
+        FixAction::InstallDependency { mod_id } | FixAction::UpdateMod { mod_id, .. } => {
+            replaced(mod_id)
+        }
+        _ => false,
+    };
+    if in_list.is_none()
+        && ctx.input.jars.is_some()
+        && (gone || ctx.input.applied.iter().any(fixed))
+    {
+        ctx.settled.set(true);
+        return;
+    }
+    // A name near the error says nothing of a file that is known to open.
+    let in_list = in_list.or_else(|| active().find(is_named)).or_else(|| {
+        (ctx.input.jars.is_none())
+            .then(|| find_mod_in(ctx.mods(), w))
+            .flatten()
+    });
     let mut d = Diagnosis::new(
         "corrupted_archive",
         Category::CorruptedFile,

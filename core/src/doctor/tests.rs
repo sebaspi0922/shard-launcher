@@ -1135,6 +1135,68 @@ fn archivo_zip_corrupto_sin_mod_en_la_lista() {
     assert_eq!(x.category, Category::CorruptedFile);
 }
 
+/// NeoForge does not say which file it is: the one that cannot be opened.
+#[test]
+fn a_damaged_file_that_the_log_does_not_name() {
+    let mut input = log(
+        "Failure details:\nAn unexpected IO error occurred trying to setup the game directory\nzip END header not found\n",
+    );
+    input.mods = vec![m("ok.jar"), m("[地图] xaeroworldmap-1.40.11.jar")];
+    let jar = |file: &str, enabled| JarMeta::Corrupt {
+        file: file.into(),
+        enabled,
+        error: "invalid Zip archive".into(),
+    };
+    input.jars = Some(vec![jar("[地图] xaeroworldmap-1.40.11.jar", true)]);
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["corrupted_archive"]);
+    assert_eq!(
+        d[0].fix,
+        Some(FixAction::DisableMod {
+            file_name: "[地图] xaeroworldmap-1.40.11.jar".into()
+        })
+    );
+    // One that is disabled does not stop the game.
+    input.jars = Some(vec![jar("old.jar.disabled", false)]);
+    assert_eq!(get(&analyze(&input), "corrupted_archive").fix, None);
+
+    // Once it is out of the way there is nothing left to fix.
+    let file = "[地图] xaeroworldmap-1.40.11.jar";
+    input.jars = Some(vec![jar(&format!("{file}.disabled"), false)]);
+    input.mods.remove(1);
+    input.mods_changed = true;
+    input.applied = vec![FixAction::DisableMod {
+        file_name: file.into(),
+    }];
+    assert_eq!(kinds(&analyze(&input)), ["fixed_since_last_game"]);
+
+    // Other changes in mods/ do not solve it, neither if the file is there nor if it is not a mod.
+    for path in ["/x/mods/ok.jar", "/x/libraries/org/lib-1.0.jar"] {
+        let mut input = log(&format!(
+            "java.util.zip.ZipException: error in opening zip file {path}\n"
+        ));
+        input.mods = vec![m("ok.jar"), m("new.jar")];
+        input.jars = Some(Vec::new());
+        input.mods_changed = true;
+        input.applied = vec![FixAction::DisableMod {
+            file_name: "other.jar".into(),
+        }];
+        assert_eq!(kinds(&analyze(&input)), ["corrupted_archive"], "{path}");
+    }
+
+    // A healthy mod named next to the error is not the damaged one.
+    let mut input = log(
+        "[main/INFO] [loading.moddiscovery.ModDiscoverer/SCAN]: Found mod file \"ok.jar\"\nzip END header not found\n",
+    );
+    input.mods = vec![m("ok.jar"), m("bad.jar")];
+    input.jars = Some(vec![jar("bad.jar", true)]);
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["corrupted_archive"]);
+    assert_eq!(d[0].culprit.as_deref(), Some("bad.jar"));
+    input.jars = Some(Vec::new());
+    assert_eq!(get(&analyze(&input), "corrupted_archive").fix, None);
+}
+
 #[test]
 fn options_txt_ilegible() {
     let d = analyze(&log(
