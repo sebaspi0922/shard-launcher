@@ -20,7 +20,7 @@ use super::{
 use crate::backup::{BackupEntry, BackupRequest};
 use crate::doctor::metadata::{JarMeta, ModMeta};
 use crate::doctor::{ModFile, list_mods, read_jars};
-use crate::download::{DownloadTask, Verify, download_all, download_one, sha1_file};
+use crate::download::{DownloadTask, Verify, download_all, download_one, part_path, sha1_file};
 use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::install::next_task_id;
 use crate::instance::Instance;
@@ -663,6 +663,7 @@ impl Content {
                     let _ = tokio::fs::remove_file(&path).await;
                 }
             }
+            self.core.forget_recreated(&inst.id).await;
         }
         task.finish(&recorded);
         recorded?;
@@ -1202,7 +1203,7 @@ impl Content {
             renamed,
         } = check_update(self, &game_dir, update).await?;
         // It is downloaded next to the destination and renamed: it is never left half done.
-        let tmp = new_active.with_file_name(format!(".{}.update", new_file.filename));
+        let tmp = part_path(&new_active);
         let downloaded = if update.latest.source == Source::Horizon {
             // SHA-256, size, signature and manifest from the registry.
             self.horizon_download(&update.project_id, &update.latest.id, &tmp)
@@ -1218,10 +1219,12 @@ impl Content {
         };
         if let Err(e) = downloaded {
             let _ = tokio::fs::remove_file(&tmp).await;
+            self.core.forget_recreated(&inst.id).await;
             return Err(e);
         }
         if let Err(e) = tokio::fs::rename(&tmp, &new_disk).await {
             let _ = tokio::fs::remove_file(&tmp).await;
+            self.core.forget_recreated(&inst.id).await;
             return Err(Error::io(&new_disk, e));
         }
         if renamed {
@@ -1233,7 +1236,7 @@ impl Content {
         let latest = update.latest.clone();
         let entry_file = new_entry_file.clone();
         let enabled = update.enabled;
-        update_index(self, &inst.id, |idx| {
+        let recorded = update_index(self, &inst.id, |idx| {
             let previous = idx.remove(kind, &old_file);
             idx.upsert(ContentFile {
                 kind: kind.into(),
@@ -1250,7 +1253,15 @@ impl Content {
             });
             Ok(())
         })
-        .await?;
+        .await;
+        if let Err(e) = recorded {
+            // Deleted during the download: the file is all there is in its folder.
+            if matches!(e, Error::InstanceNotFound(_)) {
+                let _ = tokio::fs::remove_file(&new_disk).await;
+            }
+            self.core.forget_recreated(&inst.id).await;
+            return Err(e);
+        }
         // Horizon chooses its shader by file name: if the chosen one changes name, the choice
         // follows it.
         if update.file != new_entry_file {

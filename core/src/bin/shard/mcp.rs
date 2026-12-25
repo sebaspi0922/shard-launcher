@@ -735,7 +735,8 @@ impl Shard {
                        version_number}. Bedrock `content` items: {type, file, name, uuid, \
                        worlds (ids of the worlds where a pack is active), packs (uuids active \
                        in a world)}; if the engine's folders cannot be read, `content` is \
-                       empty and `content_error` says why. Read-only, local.",
+                       empty and `content_error` says why; the same with `backups` and \
+                       `backups_error`. Read-only, local.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -746,12 +747,16 @@ impl Shard {
     async fn instance_details(&self, Parameters(a): Parameters<InstanceArg>) -> ToolResult {
         let r = async {
             let instance = self.core.find_instance(&a.instance).await?;
-            let backups = self.core.list_backups(&instance.id).await?;
             let mut details = serde_json::json!({
                 "instance": crate::instance_json(&instance)?,
                 "content": [],
-                "backups": backups,
+                "backups": [],
             });
+            // Their disk may not be connected: the rest is still useful.
+            match self.core.list_backups(&instance.id).await {
+                Ok(b) => details["backups"] = serde_json::json!(b),
+                Err(e) => details["backups_error"] = super::error_body(&e),
+            }
             if instance.game.loader != LoaderKind::Bedrock {
                 details["content"] = serde_json::json!(self.core.list_content(&instance.id).await?);
                 return Ok(details);
@@ -1456,7 +1461,9 @@ impl Shard {
                 });
             }
             // Before the backup: a file that does not exist changes nothing.
-            self.core.find_content(&instance.id, &a.file).await?;
+            self.core
+                .check_content_to_remove(&instance.id, &a.file)
+                .await?;
             let backup = self
                 .backup(&instance.id, &format!("before removing {}", a.file))
                 .await?;

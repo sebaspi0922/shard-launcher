@@ -345,3 +345,145 @@ async fn el_doctor_sabe_que_el_juego_se_cerro_mal_sin_informe() {
     let (healthy, kinds) = lo_que_dice_el_doctor("echo adios; exit 0").await;
     assert!(healthy, "un cierre normal: {kinds:?}");
 }
+
+/// Like `instancia_con`, but the Java of the instance is a wrapper script that opens the real
+/// one as a child (`prime-run java "$@"`, without `exec`). The real one takes 2 s to save.
+async fn instance_with_a_wrapper(dir: &std::path::Path) -> (Core, String) {
+    let (core, id) = instancia_con(dir, "\"$0.real\" \"$@\"").await;
+    let real = dir.join("java.sh.real");
+    write(
+        &real,
+        "#!/bin/sh\nexec 2>/dev/null\ntrap 'sleep 2; echo saved > saved; exit 143' TERM\necho $$ > ready\nwhile :; do sleep 0.05; done\n",
+    );
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // The fake version does not pass `--gameDir`, which is how another process knows the game.
+    let game_dir = core.instance_game_dir(&id).unwrap();
+    let args = vec!["--gameDir".into(), game_dir.display().to_string()];
+    core.update_instance(&id, |i| i.java.jvm_args = Some(args))
+        .await
+        .unwrap();
+    (core, id)
+}
+
+/// Waits for the real Java to be ready and returns its pid.
+async fn real_java(game_dir: &std::path::Path) -> i32 {
+    let limit = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        if let Some(pid) = std::fs::read_to_string(game_dir.join("ready"))
+            .ok()
+            .and_then(|t| t.trim().parse().ok())
+        {
+            return pid;
+        }
+        assert!(std::time::Instant::now() < limit, "the game did not start");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// What a finished stop promises: the game saved and none of it is still open.
+fn assert_saved_and_gone(game_dir: &std::path::Path, java: i32) {
+    let saved = game_dir.join("saved").is_file();
+    let ps = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &java.to_string()])
+        .output()
+        .unwrap();
+    let state = String::from_utf8_lossy(&ps.stdout).trim().to_owned();
+    // A zombie has ended: only its parent has not looked at it yet.
+    let alive = !state.is_empty() && !state.starts_with('Z');
+    assert!(saved && !alive, "saved: {saved}, real Java alive: {alive}");
+}
+
+/// Control: with the game's output in this process, the stop already waits for the child.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_waits_for_the_java_that_a_wrapper_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, id) = instance_with_a_wrapper(dir.path()).await;
+    let game_dir = core.instance_game_dir(&id).unwrap();
+    core.launch(&id, LaunchOptions::default()).await.unwrap();
+    let java = real_java(&game_dir).await;
+    assert!(core.stop_instance(&id).await.unwrap().stopped);
+    assert_saved_and_gone(&game_dir, java);
+}
+
+/// The same when the game was opened by another Shard: `launch --detach`, then `stop`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_from_another_process_waits_for_the_java_that_a_wrapper_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, id) = instance_with_a_wrapper(dir.path()).await;
+    let game_dir = core.instance_game_dir(&id).unwrap();
+    let shard = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_shard"))
+            .arg("--data-dir")
+            .arg(dir.path())
+            .args(["--offline", "--json"])
+            .args(args)
+            .env_remove("SHARD_DATA_DIR")
+            .env("RUST_LOG", "off")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    shard(&["launch", &id, "--detach"]);
+    let java = real_java(&game_dir).await;
+    assert_eq!(shard(&["instance", "stop", &id])["stopped"], true);
+    assert_saved_and_gone(&game_dir, java);
+}
+
+/// The same in the process that opened it detached, which is what the MCP does: nobody there
+/// reads the game's output.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_of_an_own_detached_game_waits_for_the_java_that_a_wrapper_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, id) = instance_with_a_wrapper(dir.path()).await;
+    let game_dir = core.instance_game_dir(&id).unwrap();
+    let detached = LaunchOptions {
+        detached: true,
+        ..LaunchOptions::default()
+    };
+    core.launch(&id, detached).await.unwrap();
+    let java = real_java(&game_dir).await;
+    assert!(core.stop_instance(&id).await.unwrap().stopped);
+    assert_saved_and_gone(&game_dir, java);
+}
+
+/// A stop cut after the wrapper ended, with the real Java still saving: the next one waits for that
+/// Java instead of finding nothing to stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_stop_waits_for_the_java_of_a_stop_that_was_cut() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, id) = instance_with_a_wrapper(dir.path()).await;
+    let game_dir = core.instance_game_dir(&id).unwrap();
+    let shard = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_shard"))
+            .arg("--data-dir")
+            .arg(dir.path())
+            .args(["--offline", "--json"])
+            .args(args)
+            .env_remove("SHARD_DATA_DIR")
+            .env("RUST_LOG", "off")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    assert!(
+        shard(&["launch", &id, "--detach"])
+            .wait()
+            .unwrap()
+            .success()
+    );
+    let java = real_java(&game_dir).await;
+    let wrapper = core.last_launch(&id).await.unwrap().unwrap().pid.unwrap();
+    let mut cut = shard(&["instance", "stop", &id]);
+    let limit = std::time::Instant::now() + Duration::from_secs(60);
+    // SAFETY: signal 0 only looks at whether the process is there.
+    while unsafe { libc::kill(wrapper as i32, 0) } == 0 {
+        assert!(std::time::Instant::now() < limit, "the wrapper did not end");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    cut.kill().unwrap();
+    cut.wait().unwrap();
+    assert!(core.is_instance_running(&id).await);
+    assert!(core.stop_instance(&id).await.unwrap().stopped);
+    assert_saved_and_gone(&game_dir, java);
+}

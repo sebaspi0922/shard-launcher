@@ -46,6 +46,7 @@ fn kind_key(kind: &str) -> &'static str {
         "network" | "http_status" => "errNetwork",
         "offline" => "errOffline",
         "java_required" => "errJavaRequired",
+        "java_download_failed" => "errJavaDownload",
         "game_already_running" => "errGameAlreadyRunning",
         "instance_running" => "closeGameFirst",
         "instance_not_found" => "errInstanceNotFound",
@@ -176,6 +177,7 @@ mod tests {
             "network",
             "offline",
             "java_required",
+            "java_download_failed",
             "game_already_running",
             "instance_running",
             "instance_not_found",
@@ -267,6 +269,10 @@ mod tests {
             },
             Error::VersionNotFound("1".into()),
             Error::JavaRequired { major: 21 },
+            Error::JavaDownloadFailed {
+                major: 21,
+                failures: vec![("Adoptium", "HTTP 403".into())],
+            },
             Error::GameAlreadyRunning,
             Error::InstanceRunning("a".into()),
             Error::InstanceNotFound("a".into()),
@@ -321,6 +327,7 @@ mod tests {
             | Error::HashMismatch { .. } => {}
             Error::VersionNotFound(_)
             | Error::JavaRequired { .. }
+            | Error::JavaDownloadFailed { .. }
             | Error::GameAlreadyRunning
             | Error::InstanceRunning(_) => {}
             Error::InstanceNotFound(_)

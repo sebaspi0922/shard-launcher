@@ -808,6 +808,12 @@ impl Core {
             let asked_here = core.inner.stopped.lock().unwrap().remove(&game_id);
             // Shard also closes it from another process (`stop_instance`).
             let asked = asked_here || core.stop_requested(&instance_id, pid, started_at).await;
+            // Detached, nobody reads its output: the real Java of a wrapper may still be saving.
+            if asked && let (Some(pid), Ok(dir)) = (pid, core.instance_game_dir(&instance_id)) {
+                while crate::sessions::game_in_group(pid, &dir) {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+            }
             // The code of a game Shard closed (1 from taskkill, 143 from a JVM) is not a failure.
             let code = if asked {
                 code.filter(|c| *c == 0)
@@ -1030,11 +1036,19 @@ pub(crate) fn ask_to_close(pid: u32) {
 /// leader (another program opened it), at least to the process.
 #[cfg(unix)]
 fn signal_group(pid: u32, signal: i32) {
+    let Some(pid) = signal_pid(pid) else { return };
     unsafe {
-        if libc::kill(-(pid as i32), signal) != 0 {
-            libc::kill(pid as i32, signal);
+        if libc::kill(-pid, signal) != 0 {
+            libc::kill(pid, signal);
         }
     }
+}
+
+/// `pid` as `kill` takes it. `None` if it is not one process: a damaged record may hold a number
+/// that turns negative, and `kill(-1)` reaches every program of the person.
+#[cfg(unix)]
+fn signal_pid(pid: u32) -> Option<libc::pid_t> {
+    libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 1)
 }
 
 /// Its result is ignored (the caller looks at whether the game is still there) and what it
@@ -1329,6 +1343,20 @@ mod tests {
         ))
         .unwrap();
         serde_json::from_str(&text).unwrap()
+    }
+
+    /// Only the conversion: with these numbers a real signal would close every program of the
+    /// person who runs the tests.
+    #[cfg(unix)]
+    #[test]
+    fn a_pid_that_is_not_one_process_never_gets_a_signal() {
+        const LARGEST: u32 = i32::MAX as u32;
+        for pid in [0, 1, LARGEST + 1, LARGEST + 2, u32::MAX - 1, u32::MAX] {
+            assert_eq!(signal_pid(pid), None, "{pid}");
+        }
+        for pid in [2, 4242, LARGEST] {
+            assert_eq!(signal_pid(pid), Some(pid as i32), "{pid}");
+        }
     }
 
     fn instance() -> Instance {

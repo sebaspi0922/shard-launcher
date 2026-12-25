@@ -317,6 +317,99 @@ async fn an_install_dropped_while_unpacking_leaves_the_build_whole() {
     assert!(names(&dir.path().join("horizon/downloads")).is_empty());
 }
 
+/// Shard is killed while it unpacks a build: a later start deletes the archive and what was
+/// unpacked, and leaves the installed builds alone.
+#[tokio::test]
+async fn an_install_killed_while_unpacking_is_swept_by_a_later_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = core(&dir.path().join("live"), false).await;
+    let server = release_server(ARCHIVE, &fake_archive(ARCHIVE), None).await;
+    point_to(&live, &server).await;
+    let (_, public) = test_key();
+    let keys = [public.as_str()];
+    let (horizon, killed) = (dir.path().join("live/horizon"), dir.path().join("killed"));
+    let builds = horizon.join("builds");
+    let unpacking = async {
+        while !builds.exists() || names(&builds).is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        // What the disk has if Shard is killed now.
+        let copied = std::process::Command::new("cp")
+            .arg("-R")
+            .arg(&horizon)
+            .arg(dir.path().join("cut"))
+            .status();
+        assert!(copied.is_ok());
+    };
+    tokio::select! {
+        _ = live.install_horizon_build_with("latest", false, Some(ARCHIVE), &keys) => {}
+        () = unpacking => {}
+    }
+    let left = |sub: &str| names(&killed.join("horizon").join(sub));
+    std::fs::create_dir_all(&killed).unwrap();
+    std::fs::rename(dir.path().join("cut"), killed.join("horizon")).unwrap();
+    assert!(left("builds")[0].ends_with(".tmp"), "{:?}", left("builds"));
+    assert_eq!(left("downloads").len(), 1);
+    std::fs::create_dir(killed.join("horizon/builds/installed")).unwrap();
+
+    // Days later, another start.
+    let old = std::process::Command::new("find")
+        .arg(killed.join("horizon"))
+        .args(["-exec", "touch", "-t", "202001010000", "{}", "+"])
+        .status();
+    assert!(old.unwrap().success());
+    core(&killed, true).await;
+    assert_eq!(
+        (left("builds"), left("downloads")),
+        (vec!["installed".to_owned()], vec![])
+    );
+}
+
+/// Dates everything in `dir` years ago.
+fn age(dir: &Path) {
+    let old = std::process::Command::new("find")
+        .arg(dir)
+        .args(["-exec", "touch", "-t", "202001010000", "{}", "+"])
+        .status();
+    assert!(old.unwrap().success());
+}
+
+/// The computer slept for days halfway through an install, or the folder is a link to one of the
+/// person: only what an install that was killed left is deleted.
+#[tokio::test]
+async fn the_sweep_leaves_what_is_in_use_and_what_is_not_of_shard() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = core(dir.path(), true).await;
+    let horizon = dir.path().join("horizon");
+    let (downloads, builds) = (horizon.join("downloads"), horizon.join("builds"));
+    let archive = format!("nightly-1-{ARCHIVE}");
+    std::fs::create_dir_all(builds.join(".nightly-1.0badf00d.tmp")).unwrap();
+    std::fs::create_dir_all(builds.join(".mine.tmp")).unwrap();
+    std::fs::create_dir_all(downloads.join("photos")).unwrap();
+    let mine = ["holidays.zip", ARCHIVE, "my-horizon-notes.zip"];
+    for name in mine.iter().chain([&archive.as_str()]) {
+        std::fs::write(downloads.join(name), "x").unwrap();
+    }
+    age(&horizon);
+    let left = || {
+        let mut all = [names(&downloads), names(&builds)].concat();
+        all.sort();
+        all
+    };
+    let all = left();
+
+    let turn = first.horizon_build_turn("nightly-1").await;
+    core(dir.path(), true).await;
+    assert_eq!(left(), all, "an install is using it");
+
+    drop(turn);
+    core(dir.path(), true).await;
+    let mut kept = vec![".mine.tmp", "photos"];
+    kept.extend(mine);
+    kept.sort();
+    assert_eq!(left(), kept);
+}
+
 #[tokio::test]
 async fn of_two_imports_with_the_same_tag_at_once_only_one_goes_in() {
     let dir = tempfile::tempdir().unwrap();
