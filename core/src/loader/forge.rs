@@ -1082,21 +1082,23 @@ fn without_client_option(output: &str) -> bool {
 /// its steps could not download a file. The exception alone is not enough: it also prints the ones
 /// of a mirror that it does without.
 fn lost_connection(output: &str) -> bool {
-    let cut = |line: &str| {
-        [
-            "java.net.UnknownHostException",
-            "java.net.ConnectException",
-            "java.net.NoRouteToHostException",
-            "java.net.SocketException",
-            "java.net.SocketTimeoutException",
-        ]
-        .iter()
-        .any(|e| line.contains(e))
-    };
     let libraries = output.contains("libraries failed to download");
     output
         .lines()
-        .any(|l| cut(l) && (libraries || l.contains("Failed to run processor")))
+        .any(|l| connection_exception(l) && (libraries || l.contains("Failed to run processor")))
+}
+
+/// A line of Java's output with the exception of a lost connection.
+pub(super) fn connection_exception(line: &str) -> bool {
+    [
+        "java.net.UnknownHostException",
+        "java.net.ConnectException",
+        "java.net.NoRouteToHostException",
+        "java.net.SocketException",
+        "java.net.SocketTimeoutException",
+    ]
+    .iter()
+    .any(|e| line.contains(e))
 }
 
 /// `fuzz_json_red`: `promotions_slim.json`. The promotions of a Minecraft come from
@@ -2593,6 +2595,16 @@ cat "$5" "$7" > "$9"
 
     #[cfg(unix)]
     async fn instala_sin_opcion(core: &Core, dir: &Path, patched: &str) -> Result<String> {
+        instala_con_java(core, dir, patched, JAVA_SIN_OPCION).await
+    }
+
+    #[cfg(unix)]
+    async fn instala_con_java(
+        core: &Core,
+        dir: &Path,
+        patched: &str,
+        script: &str,
+    ) -> Result<String> {
         use std::os::unix::fs::PermissionsExt;
         let installer = instalador_sin_opcion(core, patched);
         let vanilla = core.paths().versions_dir().join("1.20.1");
@@ -2611,7 +2623,7 @@ cat "$5" "$7" > "$9"
             .seed_cache(crate::meta::MANIFEST_URL, &manifest.to_string())
             .await;
         let java = dir.join("java");
-        std::fs::write(&java, JAVA_SIN_OPCION).unwrap();
+        std::fs::write(&java, script).unwrap();
         std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
         let src = Source::new(Flavor::Forge, "1.20.1").unwrap();
         for _ in 0..40 {
@@ -2833,6 +2845,30 @@ for i in 10 11 12 13 14 15 16 17 18 19; do echo "part $i"; sleep 0.1; done > "$7
             let core = core_un_intento(dir.path(), false).await;
             let second = core_un_intento(dir.path(), false).await;
             two_forge_builds_at_once(&core, &second, dir.path(), other).await;
+        }
+    }
+
+    /// Forge 1.17 to 1.20.3 have a step that downloads Mojang's mappings. Without a connection, the
+    /// error does not blame the input either; one of an earlier step does not count.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_step_without_network_does_not_blame_the_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_un_intento(dir.path(), false).await;
+        let lost =
+            "Exception in thread \"main\" java.net.UnknownHostException: piston-meta.mojang.com";
+        for (before, step, kind) in [
+            ("", lost, "network"),
+            (lost, "java.lang.OutOfMemoryError", "invalid_input"),
+        ] {
+            let java = JAVA_SIN_OPCION
+                .replace("  exit 1", &format!("  echo '{before}'\n  exit 1"))
+                .replace("mkdir -p", &format!("echo '{step}'\nexit 1\nmkdir -p"));
+            let err = instala_con_java(&core, dir.path(), "", &java)
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("a:parches:1:fatjar"), "{err}");
+            assert_eq!(err.kind(), kind, "{err}");
         }
     }
 

@@ -272,7 +272,16 @@ impl ClientInstall<'_> {
             }
         };
         if !status.success() {
-            return Err(self.failed(processor, &format!("failed ({status})")));
+            let error = self.failed(processor, &format!("failed ({status})"));
+            let log = tokio::fs::read(self.log).await.unwrap_or_default();
+            let log = String::from_utf8_lossy(&log);
+            // Only what this step wrote.
+            let output = log.rsplit("\n== ").next().unwrap_or_default();
+            return Err(if output.lines().any(super::forge::connection_exception) {
+                Error::ProgramNetwork(error.to_string())
+            } else {
+                error
+            });
         }
         if let Some(wrong) = self.wrong_output(&outputs).await {
             // A bad file must not be taken as good the next time.
