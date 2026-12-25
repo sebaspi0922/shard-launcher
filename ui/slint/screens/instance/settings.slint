@@ -30,6 +30,8 @@ export global InstSettingsState {
     in property <int> total-mb;
     // There are unsaved changes / saving.
     in property <bool> dirty;
+    // The name is not empty.
+    in property <bool> can-save: true;
     in property <bool> saving;
     // Error on save ("" = none).
     in property <string> error;
@@ -305,7 +307,7 @@ export component SettingsTab inherits Rectangle {
                     padding-top: 9px;
                     padding-bottom: 9px;
                     spacing: 8px;
-                    Txt { y: (parent.height - self.height) / 2; horizontal-stretch: 1; text: @tr("unsavedChanges"); }
+                    Txt { y: (parent.height - self.height) / 2; horizontal-stretch: 1; text: InstSettingsState.can-save ? @tr("unsavedChanges") : @tr("createNameRequired"); }
                     TextButton {
                         y: (parent.height - self.height) / 2;
                         text: @tr("discard");
@@ -315,7 +317,7 @@ export component SettingsTab inherits Rectangle {
                     FilledButton {
                         y: (parent.height - self.height) / 2;
                         text: @tr("save");
-                        enabled: !InstSettingsState.saving;
+                        enabled: InstSettingsState.can-save && !InstSettingsState.saving;
                         accessible-id: "save";
                         clicked => { InstSettingsState.save(); }
                     }

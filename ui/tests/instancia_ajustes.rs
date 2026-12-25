@@ -66,6 +66,49 @@ fn label(ui: &MainWindow, id: &str) -> String {
         .to_string()
 }
 
+/// The settings of one instance, with its own memory and arguments.
+fn open_settings(jvm: &str) -> (MainWindow, std::rc::Rc<InstSettings>, Recorder) {
+    let ui = MainWindow::new().unwrap();
+    ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 1100.0));
+    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
+    ui.set_animate_background(false);
+    ctl.set_instances(fixtures::sample_instances());
+    let rec = Recorder::default();
+    let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(rec.clone()));
+    let settings = InstSettings::new(&ui, &detail, Box::new(rec.clone()));
+    ui.set_route(Route::Instances);
+    ui.show().unwrap();
+    let id = "survival-amigos";
+    detail.open(id, Some(InstanceTab::Settings));
+    let mut sample = fixtures::detail::sample_detail(id).unwrap();
+    sample.instance.java.jvm_args = Some(jvm.split(' ').map(str::to_owned).collect());
+    detail.loaded(id, Ok(sample));
+    settings.globals_loaded(fixtures::logs::sample_globals());
+    rec.take();
+    (ui, settings, rec)
+}
+
+/// With an empty name, «Guardar» is off or says why it does not save.
+fn save_with_empty_name_answers() {
+    let (ui, _settings, rec) = open_settings("-XX:+UseG1GC");
+    let st = ui.global::<InstSettingsState>();
+    edit(&ui, "name-field", 40, "");
+    click(&one(&ui, "own-memory"));
+    assert!(st.get_name().is_empty() && st.get_dirty());
+    let on = one(&ui, "save").accessible_enabled() != Some(false);
+    click(&one(&ui, "save"));
+    assert!(rec.take().is_empty(), "it is not saved");
+    let says_why = !st.get_error().is_empty()
+        || !ui.get_toast_message().is_empty()
+        || !all_by_label(&ui, "Ponle un nombre.").is_empty();
+    assert!(
+        !on || says_why,
+        "«Guardar» is on, does nothing and says nothing"
+    );
+    ui.hide().unwrap();
+}
+
 #[test]
 fn ajustes_de_la_instancia() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -78,6 +121,7 @@ fn ajustes_de_la_instancia() {
     .unwrap();
     // The first window stays open: closing the last one asks to leave the loop.
     let _first = con_acciones_apuntadas();
+    save_with_empty_name_answers();
     con_el_nucleo_real();
 }
 
