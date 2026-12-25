@@ -348,6 +348,8 @@ pub struct InstContent {
     /// Image by URL (`None` = requested: the type's icon). One that failed is not here, so that
     /// it is asked for again with the next list of icons.
     images: RefCell<HashMap<String, Option<Image>>>,
+    /// URLs of the ones that failed: the `loaded` stamp does not wait for their new try.
+    failed_images: RefCell<HashSet<String>>,
     /// Instance that `images` belong to: when another is shown they are dropped.
     images_of: RefCell<Option<String>>,
     /// The icon list arrived and the `loaded` stamp is missing (see `stamp_loaded`).
@@ -392,6 +394,7 @@ impl InstContent {
             load: RefCell::new(Load::Loading),
             icons: RefCell::default(),
             images: RefCell::default(),
+            failed_images: RefCell::default(),
             images_of: RefCell::default(),
             loaded_due: Cell::new(false),
             updates: RefCell::default(),
@@ -497,6 +500,7 @@ impl InstContent {
         self.icons.borrow_mut().clear();
         if self.images_of.borrow().as_deref() != Some(id) {
             self.images.borrow_mut().clear();
+            self.failed_images.borrow_mut().clear();
             *self.images_of.borrow_mut() = Some(id.to_owned());
         }
         self.loaded_due.set(false);
@@ -604,10 +608,13 @@ impl InstContent {
         }
     }
 
-    /// `loaded` stamp: the icon list already arrived and no image is left to respond (right
+    /// `loaded` stamp: the icon list already arrived and every image has responded once (right
     /// away if there was nothing to request).
     fn stamp_loaded(&self) {
-        if self.loaded_due.get() && self.images.borrow().values().all(Option::is_some) {
+        let failed = self.failed_images.borrow();
+        let responded =
+            |(url, image): (&String, &Option<Image>)| image.is_some() || failed.contains(url);
+        if self.loaded_due.get() && self.images.borrow().iter().all(responded) {
             self.loaded_due.set(false);
             crate::stamp!("loaded", "tab=contenido n={}", self.icons.borrow().len());
         }
@@ -624,6 +631,8 @@ impl InstContent {
             self.images
                 .borrow_mut()
                 .insert(url.to_owned(), image.clone());
+        } else {
+            self.failed_images.borrow_mut().insert(url.to_owned());
         }
         self.paint_icon(url, image);
         if crate::timing::enabled() {
