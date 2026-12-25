@@ -144,13 +144,11 @@ pub fn registry_exe(exe: &str) -> String {
     }
 }
 
-/// `root` for the autostart (absolute, without a separator at the end), if it is not the folder
-/// that Shard opens on its own: one from `--data-dir` or from a variable that the session may not
-/// have.
+/// `root` for the autostart (without a separator at the end), if it is not the folder that Shard
+/// opens on its own: one from `--data-dir` or from a variable that the session may not have.
 fn own_data_dir(root: &Path) -> Option<PathBuf> {
-    let root = std::path::absolute(root).ok()?;
     let usual = lcore::paths::host_data_dir().map(|d| d.join(lcore::paths::APP_ID));
-    (Some(&root) != usual.as_ref()).then(|| root.components().collect())
+    (Some(root) != usual.as_deref()).then(|| root.components().collect())
 }
 
 /// Autostart with the session on Windows (registry) and macOS (LaunchAgent), with
