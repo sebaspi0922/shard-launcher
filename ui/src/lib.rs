@@ -44,6 +44,7 @@ pub mod fixtures;
 pub mod home;
 pub mod i18n;
 pub mod instances;
+pub mod join;
 pub mod launch;
 #[cfg(target_os = "linux")]
 pub mod libs_linux;

@@ -107,12 +107,12 @@ TLS and certificate errors are not retried: repeating does not fix them.
 |---|---|---|
 | 0 | ok | — |
 | 1 | internal or disk failure | `io`, `json`, `update_rejected`, `horizon_prepare_failed` |
-| 2 | usage or invalid input | `invalid_input`, `invalid_path`, `clap` errors |
+| 2 | usage or invalid input | `invalid_input`, `invalid_path`, `invite_damaged`, `invite_not_e4mc`, `clap` errors |
 | 3 | does not exist | `instance_not_found`, `account_not_found`, `version_not_found`, `server_not_found` |
 | 4 | ambiguous | `ambiguous_instance` |
-| 5 | network or download | `network`, `http_status`, `offline`, `hash_mismatch`, `signature_invalid` |
+| 5 | network or download | `network`, `http_status`, `offline`, `hash_mismatch`, `signature_invalid`, `invite_unreachable` |
 | 6 | account or credentials | `auth` errors (also `microsoft_required`), `curseforge_key_missing`, `secrets` |
-| 7 | requirement or state | `java_required`, `game_already_running`, `instance_running`, `horizon_incompatible`, `instance_id_case_conflict`, `import_running`, `lan_unsupported`, `consent_required`, `server_running`, `server_not_running` |
+| 7 | requirement or state | `java_required`, `game_already_running`, `instance_running`, `horizon_incompatible`, `instance_id_case_conflict`, `import_running`, `lan_unsupported`, `invite_world_closed`, `invite_unknown_version`, `consent_required`, `server_running`, `server_not_running` |
 
 ### `--offline`
 
@@ -484,7 +484,7 @@ when importing), and the play time starts from zero. The default name is
 worlds are in the engine's folder, which they share. It returns the new
 instance, like `instance show`.
 
-### `lan setup|status|link|off <inst>`
+### `lan setup|status|link|off <inst>`, `lan join <code>`
 
 Play with friends over e4mc (`docs/jugar-con-amigos.md`): e4mc publishes a world opened
 to LAN through a relay, and friends join with the domain it prints in the log. If the
@@ -505,8 +505,25 @@ each player could see the other's IP address.
 - `lan link <inst> [--wait S]` reads the domain from the log of the running game. With
   the game closed, before the world is opened to LAN or after e4mc stops publishing,
   `domain` is `null`. `--wait` keeps checking for up to S seconds while the game runs.
+  `invite` is what the friend passes to `lan join` or pastes in Shard: the domain and, only
+  if the world has mods that add blocks or items, the loader and the ids of those mods
+  (`quiet-otter.cl.e4mc.link neoforge create`, at most 12 and then how many more, `+3`). It is `null` whenever `domain` is.
 - `lan off <inst>` disables e4mc (`.disabled`) without deleting it and returns the same
   as `lan status`.
+- `lan join <code> [--prepare] [--anyway] [--dry-run]` joins the world of a friend's code. It
+  asks the world for its version, chooses the instance that fits and opens the game there,
+  detached. Without an instance for that world it opens nothing, unless `--prepare`, which
+  creates one with that version and loader. With mods missing or without a Microsoft account
+  (the world checks with Mojang that the player bought the game) it opens nothing either,
+  unless `--anyway`. No mod is ever installed. Only e4mc addresses are accepted.
+
+  Returns `{address, mc, loader, instance, missing_mods, unnamed_mods, account, dry_run,
+  ready, game}`: `instance` is `{id, name}` or `null`, `unnamed_mods` is how many mods more
+  are missing, at least (the code names 12 at most), `ready` is whether nothing is missing, and `game` is
+  what `launch` returns, or `null` if it was not opened.
+
+  Errors: `invite_damaged` and `invite_not_e4mc` (2), `invite_unreachable` (5),
+  `invite_world_closed` and `invite_unknown_version` (7).
 
 ```json
 {"instance_id": "mi-pack", "dry_run": false, "changed": true, "switched_to_fabric": false,

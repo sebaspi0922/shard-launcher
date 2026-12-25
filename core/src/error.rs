@@ -129,6 +129,11 @@ pub enum Error {
         mc: String,
         dependency: Option<String>,
     },
+
+    /// A friend's code that does not lead to a world (`lan::Invite`).
+    #[error(transparent)]
+    Invite(#[from] crate::lan::InviteError),
+
     /// Own server (`hosting`) that does not exist.
     #[error("hosted server {0} does not exist")]
     ServerNotFound(String),
@@ -174,6 +179,7 @@ impl Error {
             Error::HorizonIncompatible(_) => "horizon_incompatible",
             Error::HorizonPrepareFailed(_) => "horizon_prepare_failed",
             Error::LanUnsupported { .. } => "lan_unsupported",
+            Error::Invite(e) => e.kind(),
             Error::ServerNotFound(_) => "server_not_found",
             Error::ConsentRequired(_) => "consent_required",
             Error::ServerRunning(_) => "server_running",

@@ -1403,7 +1403,7 @@ fn lan_status_link_off_and_setup_offline() {
     assert_eq!(link.code, 0, "{}", link.stderr);
     assert_eq!(
         link.json,
-        json!({"instance_id": "humo", "running": false, "domain": null})
+        json!({"instance_id": "humo", "running": false, "domain": null, "invite": null})
     );
     let disabled = shard(data, &["lan", "off", "humo"]);
     assert_eq!(disabled.code, 0, "{}", disabled.stderr);
@@ -1412,6 +1412,31 @@ fn lan_status_link_off_and_setup_offline() {
     let setup = shard(data, &["lan", "setup", "humo", "--dry-run"]);
     assert_ne!(setup.code, 0);
     assert_eq!(setup.json["error"], "offline", "{}", setup.json);
+}
+
+/// `lan join` with codes that lead nowhere: each one has its error and its exit code, and nothing
+/// is created, not even with `--prepare --anyway`.
+#[test]
+fn lan_join_rejects_bad_codes_before_the_network() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    for (code, kind, exit) in [
+        ("hola", "invite_damaged", 2),
+        (
+            "quiet-otter.cl.e4mc.link fabric ../../x",
+            "invite_damaged",
+            2,
+        ),
+        ("play.example.org", "invite_not_e4mc", 2),
+        ("quiet-otter.cl.e4mc.link", "offline", 5),
+    ] {
+        let r = shard(data, &["lan", "join", code, "--prepare", "--anyway"]);
+        assert_eq!(r.json["error"], kind, "{code}: {}", r.json);
+        assert_eq!(r.code, exit, "{code}");
+    }
+    let list = shard(data, &["instance", "list"]);
+    assert_eq!(list.json, json!([]), "{}", list.stderr);
 }
 
 /// An instance that moved to a Minecraft version its active e4mc is not for: `lan status` does

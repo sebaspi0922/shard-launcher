@@ -35,6 +35,7 @@ import { TrashLayer, TrashState, TrashItem } from "screens/instance/trash.slint"
 import { CurseforgeKey, CurseforgeKeyLayer } from "components/curseforge_key.slint";
 import { ContentPage, ContentLayer, ContentState, ProjectItem, SheetVersion, ModpackPhase } from "screens/content.slint";
 import { ServersPage, ServersLayer, ServersState, ServerCard, ServerMenu } from "screens/servers.slint";
+import { JoinLayer, JoinState } from "screens/join.slint";
 import { FirstRunPage, FirstRunState, RoxyRow } from "screens/first_run.slint";
 import { DoctorLayer, DoctorState, DiagnosisItem } from "screens/doctor.slint";
 import { SettingsPage, SettingsState, StyleCard, JavaItem, JavaInstallItem } from "screens/settings.slint";
@@ -55,6 +56,7 @@ export { FriendsState, FriendsView }
 export { CreateInstanceState, PickerData, VersionRow, ChangeVersionState, TrashState, TrashItem }
 export { ContentState, ProjectItem, SheetVersion, ModpackPhase, CurseforgeKey }
 export { ServersState, ServerCard, ServerMenu }
+export { JoinState }
 export { SettingsState, StyleCard, JavaItem, JavaInstallItem, DoctorState, DiagnosisItem, FirstRunState, RoxyRow }
 
 // App background (backdrop.dart): the style's own or a custom image.
@@ -281,6 +283,7 @@ export component MainWindow inherits Window {
     FriendsLayer { }
     ContentLayer { covered: root.close-dialog-open; }
     ServersLayer { }
+    JoinLayer { }
     StopLayer { covered: root.close-dialog-open; }
     Snackbar {
         x: (parent.width - self.width) / 2;

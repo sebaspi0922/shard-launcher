@@ -393,6 +393,11 @@ fn main() {
         }),
         None => Box::new(NoCore),
     };
+    let join_actions: Box<dyn shard_ui::join::JoinActions> = match &backend {
+        Some(b) => Box::new(shard_ui::join::CoreJoin(b.clone())),
+        None => Box::new(NoCore),
+    };
+    let _join = shard_ui::join::JoinFriend::new(&ui, ctl.clone(), join_actions);
     let servers = Servers::new(&ui, ctl.clone(), accounts.clone(), server_actions);
     {
         let weak = std::rc::Rc::downgrade(&servers);
@@ -647,6 +652,7 @@ impl shard_ui::friends::FriendsActions for NoCore {
     fn setup(&self, _: &str, _: bool, _: &str) {}
     fn turn_off(&self, _: &str) {}
     fn read_link(&self, _: &str, _: u64) {}
+    fn invite(&self, _: &str, _: &str) {}
     fn copy(&self, _: &str) -> bool {
         false
     }
@@ -750,6 +756,11 @@ impl shard_ui::servers::ServerActions for NoCore {
     fn copy_address(&self, _: &str) -> bool {
         false
     }
+}
+
+impl shard_ui::join::JoinActions for NoCore {
+    fn plan(&self, _: &str, _: u64) {}
+    fn prepare(&self, _: &lcore::lan::JoinPlan, _: &str, _: u64) {}
 }
 
 /// `SHARD_FIRST_FRAME unix_ms=…` after painting the first frame (the software renderer

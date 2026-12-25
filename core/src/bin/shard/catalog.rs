@@ -379,6 +379,11 @@ pub const TABLE: &[Entry] = &[
     write("lan setup", r#"{"instance": "my-pack", "dry_run": true}"#).or("lan_setup"),
     read("lan status", r#"{"instance": "my-pack"}"#),
     read("lan link", r#"{"instance": "my-pack"}"#).or("lan_link"),
+    write(
+        "lan join",
+        r#"{"code": "word-word.cl.e4mc.link", "dry_run": true}"#,
+    )
+    .confirm("it opens the game and connects it to the address in the code"),
     write("lan off", r#"{"instance": "my-pack"}"#),
     write("host create", r#"{"instance": "my-pack", "dry_run": true}"#),
     read("host list", "{}"),
@@ -1332,6 +1337,7 @@ engines install: build dry_run engine\n\
 lan setup: dry_run instance switch_to_fabric\n\
 lan status: instance\n\
 lan link: instance wait\n\
+lan join: anyway code dry_run prepare\n\
 lan off: instance\n\
 host create: dry_run game[same,vanilla] instance name world\n\
 host list:\n\

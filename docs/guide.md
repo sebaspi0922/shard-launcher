@@ -34,6 +34,16 @@ Open the instance and choose **More options (…) → Diagnose**. The Doctor rea
 
 ![Doctor report with diagnoses and proposed fixes](capturas/guia/doctor.webp)
 
+## Play in a friend's world
+
+For Java worlds. Everyone needs a Microsoft account that owns Minecraft.
+
+**Whose world it is:** open the instance, go to **Friends** and press **Set up for friends**. Shard installs e4mc, a free mod, and says what that means first. Open the game, enter your world and press **Esc → Open to LAN**. The link shows up in **Friends**: press **Copy invite** and send it. It changes every time you open the world.
+
+**Who joins:** in **Servers → Join a friend**, paste the invite and press **Join**. Shard opens the game in the version of that world and goes into it. If you don't have that version, press **Set up and join**. If the world has mods you don't have, Shard says which ones, and you add them yourself.
+
+If your friend doesn't use Shard, send them only the address: press **…** next to **Copy invite** and then **Copy only the address**. They add it in **Multiplayer → Add Server**.
+
 ## Try Horizon
 
 Horizon is a Minecraft client written in Rust. It brings its own version of the game. To play you need a Microsoft account that owns Minecraft: Java Edition.

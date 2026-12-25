@@ -97,9 +97,12 @@ pub trait FriendsActions {
     fn setup(&self, instance: &str, switch_to_fabric: bool, backup_label: &str);
     /// «Desactivar e4mc» (`lan_off`) → [`Friends::turned_off`].
     fn turn_off(&self, instance: &str);
-    /// Link of the open game, read from its log (`lan_link`) → [`Friends::link_read`] with the
+    /// Link of the open game, read from its log (`lan_domain`) → [`Friends::link_read`] with the
     /// same `epoch` ([`Friends::epoch`] when requesting it).
     fn read_link(&self, instance: &str, epoch: u64);
+    /// The code for the friend: `domain` and, if they need mods, which ones (`lan_invite`) →
+    /// [`Friends::invited`].
+    fn invite(&self, instance: &str, domain: &str);
     /// Copies to the clipboard; `false` if it could not.
     fn copy(&self, text: &str) -> bool;
 }
@@ -167,6 +170,7 @@ impl Friends {
             }
         });
         on!(me, st, on_copy, |f| f.copy());
+        on!(me, st, on_copy_address, |f| f.copy_address());
         on!(me, st, on_turn_off, |f| f.turn_off());
         on!(me, st, on_about, |f| f
             .detail
@@ -343,21 +347,46 @@ impl Friends {
         self.actions.turn_off(&id);
     }
 
+    /// The open instance and the link of its world.
+    fn link(&self) -> Option<(String, String)> {
+        let id = self.id()?;
+        let link = self.links.borrow().get(&id).cloned()?;
+        Some((id, link))
+    }
+
     fn copy(&self) {
-        let Some(id) = self.id() else { return };
-        let Some(link) = self.links.borrow().get(&id).cloned() else {
-            return;
-        };
-        // Only the address: it is what the friend pastes in Multiplayer › Add Server.
-        let ok = self.actions.copy(&link);
-        let key = if ok {
-            "friendsCopied"
-        } else {
-            "friendsCopyFailed"
-        };
+        if let Some((id, link)) = self.link() {
+            self.actions.invite(&id, &link);
+        }
+    }
+
+    fn copy_address(&self) {
+        if let Some((_, link)) = self.link() {
+            self.copy_text(&link, "friendsCopiedAddress");
+        }
+    }
+
+    fn copy_text(&self, text: &str, copied: &str) {
+        let ok = self.actions.copy(text);
+        let key = if ok { copied } else { "friendsCopyFailed" };
         self.detail
             .controller()
             .toast(&i18n::text(&self.lang(), key), !ok);
+    }
+
+    /// Result of [`FriendsActions::invite`]: it is copied. If the mods could not be read, the
+    /// address alone also takes the friend to the world.
+    pub fn invited(&self, domain: &str, code: Result<String, Failure>) {
+        let code = code.unwrap_or_else(|f| {
+            tracing::debug!(error = %f.detail, "could not read the mods for the invite");
+            domain.to_owned()
+        });
+        let copied = if code == domain {
+            "friendsCopied"
+        } else {
+            "friendsCopiedMods"
+        };
+        self.copy_text(&code, copied);
     }
 
     /// Resultado de [`FriendsActions::check`].
@@ -547,8 +576,16 @@ impl FriendsActions for CoreFriends {
     fn read_link(&self, instance: &str, epoch: u64) {
         let (core, id) = (self.0.core.clone(), instance.to_owned());
         self.0.rt.spawn(async move {
-            let r = core.lan_link(&id).await.map(|l| l.domain);
+            let r = core.lan_domain(&id).await;
             post(move |f| f.link_read(&id, epoch, r.map_err(|e| fail(f, &e))));
+        });
+    }
+
+    fn invite(&self, instance: &str, domain: &str) {
+        let (core, id, domain) = (self.0.core.clone(), instance.to_owned(), domain.to_owned());
+        self.0.rt.spawn(async move {
+            let r = core.lan_invite(&id, &domain).await;
+            post(move |f| f.invited(&domain, r.map_err(|e| fail(f, &e))));
         });
     }
 
@@ -571,6 +608,9 @@ impl FriendsActions for crate::fixtures::Recorder {
     }
     fn read_link(&self, instance: &str, _epoch: u64) {
         self.push(format!("lan-link {instance}"));
+    }
+    fn invite(&self, instance: &str, domain: &str) {
+        self.push(format!("lan-invite {instance} {domain}"));
     }
     fn copy(&self, text: &str) -> bool {
         self.push(format!("copy {text}"));

@@ -579,15 +579,21 @@ impl Controller {
         let Some(id) = s.instance_id.clone() else {
             return;
         };
-        if self.model.borrow().by_id(&id).is_none() {
-            return;
+        self.enter(&id, &s.address, s.account_id.as_deref());
+    }
+
+    /// Opens the game of an instance in that address. `false`: the instance is not there, or it
+    /// is already open or opening.
+    pub fn enter(&self, instance: &str, address: &str, account: Option<&str>) -> bool {
+        if self.model.borrow().by_id(instance).is_none() {
+            return false;
         }
-        let begun = self.model.borrow_mut().launches.begin(&id);
+        let begun = self.model.borrow_mut().launches.begin(instance);
         if begun {
             self.refresh();
-            self.actions
-                .join_server(&id, &s.address, s.account_id.as_deref());
+            self.actions.join_server(instance, address, account);
         }
+        begun
     }
 
     /// Resultado de `Core::launch`.

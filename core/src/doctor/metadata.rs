@@ -683,6 +683,30 @@ pub fn fabric_side(path: &Path) -> Option<FabricSide> {
     })
 }
 
+/// Whether the jar brings blocks or items of its own: the game needs a model for each one, in
+/// `assets/<mod>/`. The world registers them, so whoever joins needs the mod too; libraries and
+/// mods that only change the interface or the performance have none. Models under `minecraft` are
+/// textures for what the game already has. Nested jars are not looked at.
+pub fn adds_blocks_or_items(path: &Path) -> bool {
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let Ok(zip) = zip::ZipArchive::new(file) else {
+        return false;
+    };
+    zip.file_names().flatten().any(|name| {
+        let Some((space, rest)) = name.strip_prefix("assets/").and_then(|n| n.split_once('/'))
+        else {
+            return false;
+        };
+        space != "minecraft"
+            && rest.ends_with(".json")
+            && ["blockstates/", "models/item/", "items/"]
+                .iter()
+                .any(|dir| rest.starts_with(dir))
+    })
+}
+
 /// Fabric accepts stray control characters in the JSON, also raw line breaks inside a text: they
 /// become spaces, which between values are the same.
 fn lenient_json(text: &str) -> Option<Value> {

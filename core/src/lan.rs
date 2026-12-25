@@ -24,8 +24,11 @@ use crate::instance::{GameVersion, Instance, LoaderKind};
 use crate::logs::{LogSource, strip_ansi};
 use crate::{Core, Error, Result};
 
+mod join;
 #[cfg(test)]
 mod tests;
+
+pub use join::{Invite, InviteError, JoinInstance, JoinPlan};
 
 /// Id de e4mc en Modrinth (slug `e4mc`).
 pub const E4MC_PROJECT: &str = "qANg5Jrr";
@@ -106,6 +109,9 @@ pub struct LanLink {
     /// Domain that is shared (`palabra-palabra.cl.e4mc.link`), without port. `None` if the game
     /// is closed, if it has not been opened to LAN yet or if publishing stopped.
     pub domain: Option<String>,
+    /// What the friend pastes in "Join a friend" ([`Core::lan_invite`]): the domain and, if the
+    /// world has mods that they need too, those mods. There is one whenever there is a domain.
+    pub invite: Option<String>,
 }
 
 fn unsupported(loader: LoaderKind, mc: &str, dependency: Option<&str>) -> Error {
@@ -508,22 +514,40 @@ impl Core {
         self.content().lan_status(instance).await
     }
 
-    /// The e4mc link of the open game, read from its log (`read_log`). It also works when the
-    /// game was opened detached and its lines do not go through the bus; with the game closed
-    /// there is no link, even if the last log has it.
+    /// The domain of the open game, read from its log (`read_log`). It also works when the game
+    /// was opened detached and its lines do not go through the bus; with the game closed there is
+    /// none, even if the last log has it. It does not open the mods: the app asks every few
+    /// seconds.
+    pub async fn lan_domain(&self, instance: &str) -> Result<Option<String>> {
+        let inst = self.find_instance(instance).await?;
+        if !self.is_instance_running(&inst.id).await {
+            return Ok(None);
+        }
+        let log = self.read_log(&inst.id, LogSource::Latest, 0).await?;
+        Ok(link_in(log.lines.iter().map(String::as_str)))
+    }
+
+    /// The e4mc link of the open game ([`Core::lan_domain`]) and what the friend receives.
     pub async fn lan_link(&self, instance: &str) -> Result<LanLink> {
         let inst = self.find_instance(instance).await?;
         let running = self.is_instance_running(&inst.id).await;
-        let domain = if running {
-            let log = self.read_log(&inst.id, LogSource::Latest, 0).await?;
-            link_in(log.lines.iter().map(String::as_str))
-        } else {
-            None
+        let domain = self.lan_domain(&inst.id).await?;
+        let invite = match &domain {
+            // Without being able to read the mods, the domain alone also leads to the world.
+            Some(domain) => Some(match self.lan_invite(&inst.id, domain).await {
+                Ok(code) => code,
+                Err(e) => {
+                    tracing::warn!(error = %e, "could not read the mods for the invite");
+                    domain.clone()
+                }
+            }),
+            None => None,
         };
         Ok(LanLink {
             instance_id: inst.id,
             running,
             domain,
+            invite,
         })
     }
 }

@@ -277,10 +277,30 @@ fn fabric(lang: &'static str) {
         2 * shard_ui::friends::LINK_POLL.as_millis() as u64,
     );
     assert!(a.rec.take().is_empty());
-    // «Copiar invitación» copies only the address.
+    // «Copiar invitación» asks which mods the friend needs. Without any, or if they could not
+    // be read, it copies only the address.
+    let invitar = format!("lan-invite {FABRIC} {DOMINIO}");
+    for code in [Ok(DOMINIO.to_owned()), Err(fail("io", "No se pudo leer"))] {
+        click(&a.one("friends-action"));
+        assert_eq!(a.rec.take(), std::slice::from_ref(&invitar));
+        a.friends.invited(DOMINIO, code);
+        assert_eq!(a.rec.take(), [format!("copy {DOMINIO}")]);
+        assert_eq!(a.toast(), a.t("friendsCopied"));
+    }
+    // With mods that the friend needs too, they go in the code and it says so.
+    let code = format!("{DOMINIO} fabric farmersdelight");
     click(&a.one("friends-action"));
+    assert_eq!(a.rec.take(), [invitar]);
+    a.friends.invited(DOMINIO, Ok(code.clone()));
+    assert_eq!(a.rec.take(), [format!("copy {code}")]);
+    assert_eq!(a.toast(), a.t("friendsCopiedMods"));
+    // For a friend without Shard, only the address.
+    click(&a.one("friends-more"));
+    a.snap("7-menu-mas-con-link");
+    click(&a.button(&a.t("friendsCopyAddress")));
+    assert!(!a.ui.global::<FriendsState>().get_menu_open());
     assert_eq!(a.rec.take(), [format!("copy {DOMINIO}")]);
-    assert_eq!(a.toast(), a.t("friendsCopied"));
+    assert_eq!(a.toast(), a.t("friendsCopiedAddress"));
 
     // The link of another instance does not get mixed in.
     a.event(Event::LanLinkEnded {

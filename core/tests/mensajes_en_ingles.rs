@@ -8,6 +8,7 @@ use std::process::Command;
 
 use lcore::Error;
 use lcore::auth::AuthError;
+use lcore::lan::InviteError;
 
 fn es_espanol(c: char) -> bool {
     "áéíóúüñÁÉÍÓÚÜÑ¿¡«»".contains(c)
@@ -127,6 +128,11 @@ fn muestras() -> Vec<Error> {
         Error::ConsentRequired("s".into()),
         Error::ServerRunning("s".into()),
         Error::ServerNotRunning("s".into()),
+        Error::Invite(InviteError::Damaged),
+        Error::Invite(InviteError::NotE4mc("a.example".into())),
+        Error::Invite(InviteError::WorldClosed),
+        Error::Invite(InviteError::Unreachable("x".into())),
+        Error::Invite(InviteError::UnknownVersion("x".into())),
     ]);
     // Disk: one text per cause, and the neutral one.
     use std::io::ErrorKind as K;
@@ -197,6 +203,13 @@ fn sin_variantes_olvidadas(e: &Error, a: &AuthError) {
         | Error::ConsentRequired(_)
         | Error::ServerRunning(_)
         | Error::ServerNotRunning(_)
+        | Error::Invite(
+            InviteError::Damaged
+            | InviteError::NotE4mc(_)
+            | InviteError::WorldClosed
+            | InviteError::Unreachable(_)
+            | InviteError::UnknownVersion(_),
+        )
         | Error::ImportRunning => {}
     }
     match a {

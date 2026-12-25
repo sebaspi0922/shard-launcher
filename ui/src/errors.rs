@@ -63,6 +63,11 @@ fn kind_key(kind: &str) -> &'static str {
         "horizon_incompatible" => "errHorizonIncompatible",
         "horizon_prepare_failed" => "errHorizonPrepareFailed",
         "lan_unsupported" => "errLanUnsupported",
+        "invite_damaged" => "errInviteDamaged",
+        "invite_not_e4mc" => "errInviteNotE4mc",
+        "invite_world_closed" => "errInviteWorldClosed",
+        "invite_unreachable" => "errInviteUnreachable",
+        "invite_unknown_version" => "errInviteUnknownVersion",
         "server_not_found" => "errServerNotFound",
         "consent_required" => "errConsentRequired",
         "server_running" => "errServerRunning",
@@ -205,6 +210,7 @@ mod tests {
 
     use lcore::Error;
     use lcore::auth::AuthError;
+    use lcore::lan::InviteError;
 
     /// One error of each variant of `lcore::Error` and `AuthError`. `Network` is not here: it
     /// needs a real request, and its `kind` goes separately.
@@ -286,6 +292,11 @@ mod tests {
                 mc: "1.21.1".into(),
                 dependency: None,
             },
+            Error::Invite(InviteError::Damaged),
+            Error::Invite(InviteError::NotE4mc("a.example".into())),
+            Error::Invite(InviteError::WorldClosed),
+            Error::Invite(InviteError::Unreachable("x".into())),
+            Error::Invite(InviteError::UnknownVersion("x".into())),
             Error::ServerNotFound("s".into()),
             Error::ConsentRequired("s".into()),
             Error::ServerRunning("s".into()),
@@ -322,7 +333,7 @@ mod tests {
             | Error::InvalidInput(_)
             | Error::SignatureInvalid { .. } => {}
             Error::HorizonIncompatible(_) | Error::HorizonPrepareFailed(_) => {}
-            Error::LanUnsupported { .. } => {}
+            Error::LanUnsupported { .. } | Error::Invite(_) => {}
             Error::ServerNotFound(_)
             | Error::ConsentRequired(_)
             | Error::ServerRunning(_)

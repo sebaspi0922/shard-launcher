@@ -1,0 +1,87 @@
+// "Unirme a un amigo" (docs/jugar-con-amigos.md, "Joining a friend"): one field for what the
+// friend sent and one button. If something is missing (the account, the version or the mods),
+// the same dialog says what and its button changes to the way to solve it.
+//
+// Rust (`join::JoinFriend`) fills in `JoinState` and serves its callbacks.
+
+import { Palette } from "../theme.slint";
+import { Para } from "../components/base.slint";
+import { FilledButton, TextButton } from "../components/buttons.slint";
+import { LabeledField } from "../components/inputs.slint";
+import { FormDialog, DialogActions } from "../components/feedback.slint";
+
+export global JoinState {
+    in property <bool> open;
+    // Asking the world, or creating the instance.
+    in property <bool> busy;
+    in-out property <string> code;
+    in property <string> error;
+    // What is missing, or "".
+    in property <string> note;
+    // The filled button and, if one can go on without solving it, the other.
+    in property <string> action;
+    in property <string> skip-label;
+    callback show;
+    callback close;
+    callback edited;
+    callback accept;
+    callback skip;
+}
+
+export component JoinLayer inherits Rectangle {
+    // The world can take a while to answer: one can leave. Not while the instance is created.
+    property <bool> preparing: JoinState.busy && JoinState.note != "";
+    if JoinState.open: FormDialog {
+        title: @tr("joinTitle");
+        panel-width: 480px;
+        dismissible: !root.preparing;
+        accessible-id: "join-dialog";
+        dismissed => { JoinState.close(); }
+        // The other button goes away with its step, and the focus with it, unless the player is
+        // writing in the field.
+        property <string> skip: JoinState.skip-label;
+        changed skip => { if !code.has-focus { self.take-focus(); } }
+        opened => {
+            code.focus-input();
+            code.select-all();
+        }
+        code := LabeledField {
+            label: @tr("joinCode");
+            placeholder: "quiet-otter.cl.e4mc.link";
+            helper: @tr("joinHelp");
+            error: JoinState.error;
+            enabled: !JoinState.busy;
+            text <=> JoinState.code;
+            accessible-id: "join-code";
+            edited => { JoinState.edited(); }
+            accepted => { JoinState.accept(); }
+        }
+        if JoinState.note != "": VerticalLayout {
+            padding-top: 16px;
+            Para { text: JoinState.note; color: Palette.text; accessible-id: "join-note"; }
+        }
+        DialogActions {
+            TextButton {
+                text: @tr("cancel");
+                height: 48px;
+                enabled: !root.preparing;
+                accessible-id: "join-cancel";
+                clicked => { JoinState.close(); }
+            }
+            if JoinState.skip-label != "": TextButton {
+                text: JoinState.skip-label;
+                height: 48px;
+                enabled: !JoinState.busy;
+                accessible-id: "join-skip";
+                clicked => { JoinState.skip(); }
+            }
+            FilledButton {
+                text: JoinState.action;
+                enabled: !JoinState.busy;
+                busy: JoinState.busy;
+                accessible-id: "join-accept";
+                clicked => { JoinState.accept(); }
+            }
+        }
+    }
+}

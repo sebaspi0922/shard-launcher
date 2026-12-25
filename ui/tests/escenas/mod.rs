@@ -22,6 +22,7 @@ use shard_ui::inst_content::{InstContent, Item};
 use shard_ui::inst_settings::InstSettings;
 use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Phase;
+use shard_ui::join::JoinFriend;
 use shard_ui::launch::Failure;
 use shard_ui::notices::CrashNotice;
 use shard_ui::prefs::UiPrefs;
@@ -55,6 +56,7 @@ pub struct Ctx<'a> {
     // Fase 4.
     pub content: &'a Content,
     pub servers: &'a Servers,
+    pub join: &'a JoinFriend,
     pub settings: &'a std::rc::Rc<Settings>,
     pub doctor: &'a Doctor,
     pub first_run: &'a FirstRun,
@@ -1019,6 +1021,33 @@ pub const SCENES: &[Scene] = &[
             c.servers.open_dialog(None);
         },
     },
+    // The friend's world has mods that the instance does not: what the dialog says at its longest.
+    Scene {
+        name: "join_mods_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            servers_ready(c);
+            let st = c.ui.global::<shard_ui::JoinState>();
+            st.invoke_show();
+            st.set_code("quiet-otter.cl.e4mc.link neoforge create farmersdelight".into());
+            c.join.planned(
+                c.join.attempt(),
+                Ok(lcore::lan::JoinPlan {
+                    address: "quiet-otter.cl.e4mc.link".into(),
+                    mc: "1.21.1".into(),
+                    loader: lcore::instance::LoaderKind::NeoForge,
+                    instance: Some(lcore::lan::JoinInstance {
+                        id: "create-aeronautica".into(),
+                        name: "Create: Aeronáutica".into(),
+                    }),
+                    missing_mods: vec!["create".into(), "farmersdelight".into()],
+                    unnamed_mods: 0,
+                    account: Some("nadia".into()),
+                }),
+            );
+        },
+    },
     // Fase 5.
     // First launch. Welcome: system language (in the test, Spanish, like the scene's name).
     Scene {
@@ -1193,6 +1222,7 @@ pub struct Montada {
     pub shots: Rc<shard_ui::screenshots::Screenshots>,
     pub content: Rc<Content>,
     pub servers: Rc<Servers>,
+    pub join: Rc<JoinFriend>,
     pub settings: Rc<Settings>,
     pub doctor: Rc<Doctor>,
     pub first_run: Rc<FirstRun>,
@@ -1210,6 +1240,7 @@ impl Montada {
             skins: &self.skins,
             content: &self.content,
             servers: &self.servers,
+            join: &self.join,
             detail: &self.detail,
             worlds: &self.worlds,
             shots: &self.shots,
@@ -1270,6 +1301,7 @@ pub fn montar(scene: &Scene, refs: &Path, viewport: Option<(u32, u32, f32)>) -> 
     let skins = Skins::new(&ui, ctl.clone(), acc.clone(), Box::new(rec.clone()));
     let content = Content::new(&ui, ctl.clone(), Box::new(rec.clone()));
     let servers = Servers::new(&ui, ctl.clone(), acc.clone(), Box::new(rec.clone()));
+    let join = JoinFriend::new(&ui, ctl.clone(), Box::new(rec.clone()));
     {
         let s = servers.clone();
         ctl.on_refresh(move |_| s.refresh());
@@ -1341,6 +1373,7 @@ pub fn montar(scene: &Scene, refs: &Path, viewport: Option<(u32, u32, f32)>) -> 
         shots,
         content,
         servers,
+        join,
         settings,
         doctor,
         first_run,

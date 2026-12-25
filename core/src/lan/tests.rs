@@ -802,6 +802,7 @@ async fn con_el_juego_cerrado_no_hay_link_aunque_el_log_lo_tenga() {
             instance_id: inst.id,
             running: false,
             domain: None,
+            invite: None,
         }
     );
 }

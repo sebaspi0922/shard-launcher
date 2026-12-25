@@ -15,6 +15,7 @@ import { ModalScope } from "../components/modal.slint";
 import { TipArea } from "../components/common.slint";
 import { SelectButton, SelectOption } from "../components/select.slint";
 import { InstanceIcon, InstanceItem } from "instances.slint";
+import { JoinState } from "join.slint";
 
 // A server ready to paint.
 export struct ServerCard {
@@ -395,6 +396,14 @@ export component ServersPage inherits Rectangle {
             clicked => { ServersState.refresh(); }
         }
         Rectangle { width: 8px; }
+        OutlinedButton {
+            text: @tr("joinTitle");
+            icon: Icons.group;
+            visible-height: 42px;
+            accessible-id: "join-friend";
+            clicked => { JoinState.show(); }
+        }
+        Rectangle { width: 12px; }
         import-btn := OutlinedButton {
             text: @tr("serversImport");
             icon: Icons.download;
