@@ -530,7 +530,7 @@ impl Doctor {
     }
 
     /// Result of the fix: notice and new analysis (memory, JVM or loader change the instance:
-    /// the list is reloaded in `CoreDoctor`).
+    /// the list and its page are reloaded in `CoreDoctor`).
     pub fn fixed(&self, instance_id: &str, r: Result<String, Failure>) {
         *self.applying.borrow_mut() = None;
         // It is only analyzed again if the dialog is still on that instance.
@@ -662,6 +662,20 @@ pub struct CoreDoctor {
     pub lang: i18n::Lang,
 }
 
+/// A fix or an undo changed `id`: the list is read again and, if its page is open behind the
+/// dialog, so are its settings and its content.
+fn instance_changed(b: &crate::backend::Backend, id: &str) {
+    b.load();
+    let id = id.to_owned();
+    crate::instance::post(move |d| {
+        if d.id().as_deref() == Some(id.as_str()) {
+            d.reload();
+        }
+        crate::inst_content::with(|c| c.changed_outside(&id));
+        crate::bedrock_content::with(|c| c.changed_outside(&id));
+    });
+}
+
 impl DoctorActions for CoreDoctor {
     fn diagnose(&self, instance_id: &str, seq: u64) {
         let (core, lang, id) = (
@@ -716,7 +730,7 @@ impl DoctorActions for CoreDoctor {
             .await
             .map_err(|e| Failure::new(&lang.get(), &e));
             if r.is_ok() {
-                b.load();
+                instance_changed(&b, &id);
             }
             post(move |d| d.fixed(&id, r.map(|fix| fix_text(&d.shell.lang(), &fix, true))));
         });
@@ -732,7 +746,7 @@ impl DoctorActions for CoreDoctor {
                 .await
                 .map_err(|e| Failure::new(&lang.get(), &e));
             if apply && r.is_ok() {
-                b.load();
+                instance_changed(&b, &id);
             }
             post(move |d| d.planned(seq, r.map(|p| Plan::localized(&p, &d.shell.lang()))));
         });
@@ -749,7 +763,7 @@ impl DoctorActions for CoreDoctor {
                 .map(|_| ())
                 .map_err(|e| Failure::new(&lang.get(), &e));
             if r.is_ok() {
-                b.load();
+                instance_changed(&b, &id);
             }
             post(move |d| d.undone(&id, r));
         });
