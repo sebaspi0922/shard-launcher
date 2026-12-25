@@ -521,7 +521,7 @@ impl Core {
                 .await?
                 .active_account()
                 .cloned()
-                .ok_or_else(|| Error::AccountNotFound("(activa)".into())),
+                .ok_or_else(|| Error::AccountNotFound(String::new())),
         }
     }
 

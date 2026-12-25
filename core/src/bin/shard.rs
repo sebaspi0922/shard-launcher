@@ -4121,7 +4121,7 @@ async fn account(core: &Core, out: &Out, cmd: AccountCmd) -> Result<()> {
                     .accounts()
                     .await?
                     .active
-                    .ok_or_else(|| Error::AccountNotFound("(activa)".into()))?,
+                    .ok_or_else(|| Error::AccountNotFound(String::new()))?,
             };
             let a = core.refresh_account(&id).await?;
             out.value(&a, || println!("Session of {} renewed.", a.name));

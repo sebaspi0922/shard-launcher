@@ -108,7 +108,8 @@ pub enum Error {
     #[error("another import is running in this data folder: wait for it to finish and try again")]
     ImportRunning,
 
-    #[error("account {0} does not exist")]
+    /// Empty: no account was asked for and none is active.
+    #[error("{}", account_not_found(.0))]
     AccountNotFound(String),
 
     #[error("the CurseForge API key is missing: save it with `shard settings set-curseforge-key`")]
@@ -531,6 +532,16 @@ fn os_cause(code: i32) -> Option<IoCause> {
 #[cfg(not(any(unix, windows)))]
 fn os_cause(_code: i32) -> Option<IoCause> {
     None
+}
+
+fn account_not_found(query: &str) -> String {
+    if query.is_empty() {
+        "no account is selected: add one with `shard account login` or `shard account add-offline \
+         <name>`"
+            .into()
+    } else {
+        format!("account {query} does not exist")
+    }
 }
 
 /// Neutral: it is not known whether the operation was reading or writing, nor whether `path`

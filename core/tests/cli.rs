@@ -1680,3 +1680,35 @@ fn horizon_import_dry_run_takes_a_relative_folder() {
         assert_eq!(json["build"]["info"]["minecraft"], "26.3", "{json}");
     }
 }
+
+/// Without an account the message says so and how to add one, all in English.
+#[test]
+fn without_an_account_the_error_says_how_to_add_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    seed_manifest(tmp.path());
+    let created = shard(
+        tmp.path(),
+        &["instance", "create", "Demo", "--mc", "1.21.1"],
+    );
+    assert_eq!(created.code, 0, "{}", created.stderr);
+    for args in [
+        &["launch", "demo"][..],
+        &["account", "refresh"],
+        &["account", "profile"],
+        &["skin", "reset"],
+    ] {
+        let r = shard(tmp.path(), args);
+        assert_eq!(
+            (r.code, &r.json["error"]),
+            (3, &json!("account_not_found")),
+            "{args:?}: {}",
+            r.json
+        );
+        let message = r.json["message"].as_str().unwrap();
+        assert!(!message.contains("activa)"), "{args:?}: {message}");
+        assert!(
+            message.contains("account add-offline"),
+            "{args:?}: {message}"
+        );
+    }
+}
