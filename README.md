@@ -12,6 +12,12 @@ Shard is an open-source (GPL-3.0) Minecraft launcher for Linux, Windows and macO
 
 The [user guide](docs/guide.md) covers installing Shard, creating an instance and using the Doctor. Design notes live in `docs/`.
 
+<!-- HOLD: Linux repositories. Hidden until they are on: docs/linux-repo.md#turn-them-on
+
+On Debian, Ubuntu and Fedora, Shard can [update with the rest of the system](docs/guide.md#update-it-with-the-system-debian-ubuntu-and-fedora).
+
+HOLD ends -->
+
 ## With AI agents
 
 Shard handles the three editions (Java, Bedrock and Horizon) with the same commands. Summary for agents: [llms.txt](llms.txt).
