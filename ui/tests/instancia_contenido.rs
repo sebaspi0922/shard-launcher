@@ -678,6 +678,36 @@ fn an_icon_that_failed_is_asked_for_again_in_the_tab() {
     assert_eq!(a.rec.take(), [format!("content-icon {url}")]);
 }
 
+/// «Actualizar todo» with one file already on its way: it takes the others, and that one is not
+/// asked for twice.
+fn update_all_skips_the_file_already_being_updated() {
+    let a = loaded("es");
+    click(&by_label(&a.ui, "Actualizar a 0.6.14+mc1.21.4")[0]);
+    let key = "mod/sodium-fabric-0.6.13+mc1.21.4.jar";
+    assert_eq!(a.rec.take(), [format!("content-update {ID} {key} Sodium")]);
+    click(&by_id(&a.ui, "update-all-play")[0]);
+    assert_eq!(
+        a.rec.take(),
+        [format!(
+            "content-update-all {ID} resourcepack/FreshAnimations_v1.9.3.zip"
+        )],
+        "Sodium is already being updated"
+    );
+
+    // With nothing else to update there is nothing to ask for.
+    let a = loaded("es");
+    let mut only = fx::sample_updates();
+    only.truncate(1);
+    a.content.updates_loaded(ID, Ok(only));
+    settle();
+    click(&by_label(&a.ui, "Actualizar a 0.6.14+mc1.21.4")[0]);
+    assert_eq!(a.rec.take(), [format!("content-update {ID} {key} Sodium")]);
+    if let Some(all) = by_id(&a.ui, "update-all-play").first() {
+        click(all);
+    }
+    assert!(a.rec.take().is_empty(), "Sodium is already being updated");
+}
+
 #[test]
 fn pestana_contenido() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -699,6 +729,7 @@ fn pestana_contenido() {
     identificar_desconocidos();
     vacio_error_e_ingles();
     a_file_being_updated_is_left_alone();
+    update_all_skips_the_file_already_being_updated();
     a_vanilla_instance_is_not_told_to_add_mods();
     an_icon_that_failed_is_asked_for_again_in_the_tab();
 }

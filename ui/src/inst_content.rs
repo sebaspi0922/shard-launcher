@@ -887,7 +887,9 @@ impl InstContent {
 
     fn update_all(&self) {
         let Some(id) = self.id() else { return };
-        let keys: Vec<String> = self.updates.borrow().iter().map(Update::key).collect();
+        let mut keys: Vec<String> = self.updates.borrow().iter().map(Update::key).collect();
+        // One already on its way would be downloaded twice, and the second one fails.
+        keys.retain(|k| !self.updating.borrow().contains(k));
         if self.updating_all.get() || keys.is_empty() {
             return;
         }
