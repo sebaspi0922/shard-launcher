@@ -773,7 +773,7 @@ impl InstContent {
         self.refresh();
     }
 
-    /// Notice of an update, with the required dependencies that could not be installed.
+    /// Notice of an update, with the required dependencies that are missing or disabled.
     fn toast_updated(&self, mut msg: String, error: bool, missing: usize) {
         if missing > 0 {
             msg.push_str(". ");
@@ -783,7 +783,7 @@ impl InstContent {
     }
 
     /// Result of [`ContentActions::update_all`]: how many were updated, how many failed and how
-    /// many required dependencies could not be installed.
+    /// many required dependencies are missing or disabled.
     pub fn updated_all(&self, id: &str, ok: usize, failed: usize, missing: usize) {
         self.updating_all.set(false);
         let lang = self.lang();

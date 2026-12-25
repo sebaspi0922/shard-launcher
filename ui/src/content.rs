@@ -351,7 +351,7 @@ pub fn offered<'a>(versions: &'a [Version], current: Option<&Version>) -> Option
 pub struct Outcome {
     /// Installed dependencies that were not there.
     pub new_dependencies: usize,
-    /// Required dependencies that could not be installed.
+    /// Required dependencies that could not be installed or are disabled.
     pub skipped: usize,
     /// Bedrock: packs of the project that could not be installed.
     pub skipped_packs: usize,
@@ -3407,7 +3407,7 @@ mod tests {
         assert!(error);
         assert_eq!(
             text,
-            "Sodium instalado en Survival, pero se omitió 1 dependencia"
+            "Sodium instalado en Survival, pero falta o está desactivada 1 dependencia obligatoria"
         );
         let two = Outcome {
             skipped: 2,
@@ -3415,7 +3415,7 @@ mod tests {
         };
         assert_eq!(
             install_toast("en", "Sodium", "Survival", &two).0,
-            "Sodium installed in Survival, but 2 dependencies were skipped"
+            "Sodium installed in Survival, but 2 required dependencies are missing or disabled"
         );
         let changed = Outcome {
             updated_to: Some("0.6.14".into()),

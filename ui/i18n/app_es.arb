@@ -671,7 +671,7 @@
       }
     }
   },
-  "contentUpdatedMissing": "{count, plural, =1{No se pudo instalar 1 dependencia obligatoria} other{No se pudieron instalar {count} dependencias obligatorias}}",
+  "contentUpdatedMissing": "{count, plural, =1{Falta o está desactivada 1 dependencia obligatoria} other{Faltan o están desactivadas {count} dependencias obligatorias}}",
   "@contentUpdatedMissing": {
     "placeholders": {
       "count": {
@@ -977,7 +977,7 @@
       }
     }
   },
-  "installPartial": "{name} instalado en {instance}, pero {count, plural, =1{se omitió 1 dependencia} other{se omitieron {count} dependencias}}",
+  "installPartial": "{name} instalado en {instance}, pero {count, plural, =1{falta o está desactivada 1 dependencia obligatoria} other{faltan o están desactivadas {count} dependencias obligatorias}}",
   "@installPartial": {
     "placeholders": {
       "name": {},

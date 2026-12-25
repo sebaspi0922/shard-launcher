@@ -300,7 +300,9 @@ with a URL, the pack itself).
 
 Several projects in one command: all or nothing. What is already installed is
 skipped (`skipped`), so repeating the command changes nothing. `--version`
-only works with one project.
+only works with one project. A required dependency that could not be installed,
+or that is there but disabled, does not stop the rest: `warnings` says so. A
+disabled one stays that way: `content enable` turns it on.
 
 ```json
 {
@@ -330,7 +332,7 @@ example, with the game open), nothing changes. With `--dry-run` it only lists.
 The required dependencies that a new version needs and are missing are
 installed before it, unless the file is disabled; `dependencies` lists them
 (with the shape of `installed` above) and `warnings` says which could not be
-installed. `--dry-run` does not look for them.
+installed or are disabled. `--dry-run` does not look for them.
 
 ```json
 {

@@ -60,7 +60,7 @@ pub struct InstallOutcome {
     pub installed: Vec<InstalledItem>,
     pub skipped: Vec<SkippedItem>,
     pub warnings: Vec<String>,
-    /// Required dependencies that could not be installed; `warnings` says why.
+    /// Required dependencies that could not be installed or are disabled; `warnings` says why.
     #[serde(skip)]
     pub missing_dependencies: usize,
 }
@@ -83,7 +83,7 @@ pub struct UpdatedContent {
     pub file: String,
     pub from_version: Option<String>,
     pub to_version: String,
-    /// Required dependencies of the new version that could not be installed.
+    /// Required dependencies of the new version that could not be installed or are disabled.
     #[serde(skip)]
     pub missing_dependencies: usize,
 }
@@ -100,7 +100,7 @@ pub struct UpdatesReport {
     pub applied: Vec<UpdatedContent>,
     /// The required dependencies of the new versions that were missing.
     pub dependencies: Vec<InstalledItem>,
-    /// Of installing them: which could not be, and why.
+    /// Of installing them: which could not be or are disabled, and why.
     pub warnings: Vec<String>,
 }
 
@@ -164,6 +164,15 @@ impl Plan {
             self.missing_dependencies += 1;
             Ok(())
         }
+    }
+
+    /// The game does not load a disabled dependency. It stays off, as the person left it, but
+    /// they are told.
+    fn disabled_dependency(&mut self, title: &str) -> Result<()> {
+        self.soft(
+            false,
+            format!("'{title}' is required and is disabled: enable it (`shard content enable`)"),
+        )
     }
 }
 
@@ -378,6 +387,20 @@ pub(super) async fn installed_on_disk(
         }
     }
     false
+}
+
+/// Is any file of the project active on disk?
+fn active_on_disk(
+    game_dir: &Path,
+    index: &super::ContentIndex,
+    source: &str,
+    project_id: &str,
+) -> bool {
+    index.files_of(source, project_id).any(|entry| {
+        ContentKind::parse(&entry.kind)
+            .and_then(|kind| content_path(game_dir, kind, &entry.file).ok())
+            .is_some_and(|path| path.exists())
+    })
 }
 
 /// Entries (type, file) of the project whose file is not on disk: when installing it they
@@ -716,6 +739,9 @@ impl Content {
             } else {
                 "already installed"
             };
+            if !root && !active_on_disk(game_dir, index, source.as_str(), &project.id) {
+                plan.disabled_dependency(&project.title)?;
+            }
             plan.skipped.push(SkippedItem {
                 project_id: project.id,
                 project_name: Some(project.title),
@@ -852,6 +878,9 @@ impl Content {
         };
         let dest = content_path(game_dir, kind, &entry_file)?;
         let state = check_dest(kind, &dest, file.sha1.as_deref()).await?;
+        if !root && matches!(state, DestState::Identical { disabled: true }) {
+            plan.disabled_dependency(&project.title)?;
+        }
         if file.fallback_url {
             plan.warnings.push(format!(
                 "{}: the author gives no download URL; using the CDN one, which may fail",
