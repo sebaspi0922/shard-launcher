@@ -1966,6 +1966,7 @@ fn a_damaged_settings_file_is_said_and_kept() {
     assert_eq!(r.json["error"], "json", "{}", r.json);
     assert_eq!(std::fs::read_to_string(file).unwrap(), damaged);
 }
+
 /// The help offers `default` for the settings of an instance: also for the two that are yes or no.
 #[test]
 fn instance_set_default_works_for_the_yes_or_no_settings() {
@@ -2007,3 +2008,48 @@ fn settings_set_language_rejects_a_language_shard_does_not_have() {
     }
 }
 
+/// In a terminal, `settings set-curseforge-key` asks for the key instead of waiting in silence.
+/// Piped, it says nothing.
+#[cfg(unix)]
+#[test]
+fn set_curseforge_key_asks_for_the_key_in_a_terminal() {
+    use std::io::{Read, Write};
+    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::process::Stdio;
+    let dir = tempfile::tempdir().unwrap();
+    let run = |stdin: Stdio| {
+        Command::new(env!("CARGO_BIN_EXE_shard"))
+            .arg("--data-dir")
+            .arg(dir.path())
+            .args(["settings", "set-curseforge-key"])
+            .env_remove("SHARD_DATA_DIR")
+            .env("RUST_LOG", "off")
+            .stdin(stdin)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let (mut ours, mut theirs) = (0, 0);
+    let null = std::ptr::null_mut();
+    let opened = unsafe { libc::openpty(&mut ours, &mut theirs, null, null as _, null as _) };
+    assert_eq!(opened, 0);
+    let (ours, theirs) = unsafe { (OwnedFd::from_raw_fd(ours), OwnedFd::from_raw_fd(theirs)) };
+    let mut child = run(theirs.into());
+    let mut stderr = child.stderr.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut start = [0; 5];
+        let _ = stderr.read_exact(&mut start);
+        let _ = tx.send(start);
+    });
+    let asked = rx.recv_timeout(std::time::Duration::from_secs(20));
+    // An empty line: the command ends.
+    std::fs::File::from(ours).write_all(b"\n").unwrap();
+    child.wait().unwrap();
+    assert_eq!(asked.as_ref(), Ok(b"Paste"));
+
+    let piped = run(Stdio::null()).wait_with_output().unwrap();
+    let piped = String::from_utf8_lossy(&piped.stderr);
+    assert!(!piped.contains("Paste"), "{piped}");
+}

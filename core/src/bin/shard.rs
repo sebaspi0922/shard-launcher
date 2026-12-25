@@ -1403,6 +1403,9 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
         }
         Command::Settings(SettingsCmd::SetCurseforgeKey) => {
             // The key is read only from stdin: never from argv, and it is never shown.
+            if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+                eprint!("Paste the CurseForge API key and press Enter: ");
+            }
             let mut key = String::new();
             std::io::stdin()
                 .read_line(&mut key)
