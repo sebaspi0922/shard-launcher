@@ -28,7 +28,9 @@ mod sources;
 use cache::ProbeCache;
 use sources::{Failure, SOURCES, Source};
 
-pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+/// A Java that does not answer in time counts as missing, and the first start from a busy hard disk
+/// is slow.
+pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Maximum depth when searching for `bin/java` inside a managed Java (on macOS it lives in
 /// `Contents/Home/bin/java`).
 const BIN_SEARCH_DEPTH: u32 = 3;
@@ -1831,6 +1833,50 @@ mod tests {
             return;
         }
         panic!("always ETXTBSY");
+    }
+
+    /// The first check of a healthy Java on a busy hard disk takes 11 s (of a simulated clock): Play
+    /// uses it, instead of taking it as missing and downloading it again.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_slow_installed_java_is_used_and_not_downloaded_again() {
+        let f = Fixture::new().await;
+        let bin = f.managed(21, "", "21.0.5");
+        let (started, go) = (f.root.join("started"), f.root.join("go"));
+        let wait = format!(
+            "#!/bin/sh\necho > '{}'\nwhile ! rm '{}' 2>/dev/null; do sleep 0.01; done\n",
+            started.display(),
+            go.display()
+        );
+        let script = std::fs::read_to_string(&bin).unwrap();
+        std::fs::write(&bin, script.replacen("#!/bin/sh\n", &wait, 1)).unwrap();
+        // Once without waiting, for the ETXTBSY. It is too recent for the probe cache.
+        std::fs::write(&go, "").unwrap();
+        probe_retry(&bin).await.unwrap();
+        std::fs::remove_file(&started).unwrap();
+
+        let _clock = crate::testutil::clock_by_hand();
+        let search = f.search();
+        // Without sources: a download would be an error.
+        let play = f
+            .core
+            .java_for_game_with(LoaderKind::Vanilla, 21, None, &search, &[]);
+        let disk = async {
+            loop {
+                while std::fs::remove_file(&started).is_err() {
+                    std::thread::sleep(Duration::from_millis(2));
+                    tokio::task::yield_now().await;
+                }
+                let _ = std::fs::remove_file(&go);
+                tokio::time::advance(Duration::from_secs(11)).await;
+                std::fs::write(&go, "").unwrap();
+            }
+        };
+        let java = tokio::select! {
+            java = play => java,
+            () = disk => unreachable!(),
+        };
+        assert_eq!(java.unwrap().path, bin);
     }
 
     /// The same from two processes (the app and the CLI), which do not wait for each other: the

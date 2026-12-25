@@ -62,6 +62,18 @@ pub(crate) async fn core_un_intento(dir: &Path, offline: bool) -> Core {
     .unwrap()
 }
 
+/// Pauses the clock of tokio: until the returned value is dropped it only moves with
+/// `tokio::time::advance`, also while a process is waited for.
+#[cfg(unix)]
+#[must_use]
+pub(crate) fn clock_by_hand() -> std::sync::mpsc::Sender<()> {
+    tokio::time::pause();
+    // With a blocking task alive, tokio does not move it by itself.
+    let (alive, end) = std::sync::mpsc::channel();
+    tokio::task::spawn_blocking(move || end.recv());
+    alive
+}
+
 /// The SHA-1 of `data` in lowercase hexadecimal.
 pub(crate) fn sha1_hex(data: &[u8]) -> String {
     hex::encode(<sha1::Sha1 as sha1::Digest>::digest(data))
