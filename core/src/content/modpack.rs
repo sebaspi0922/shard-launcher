@@ -15,7 +15,7 @@ use super::types::{ContentKind, Source};
 use super::{Content, ContentFile, ContentIndex, save_index};
 use crate::download::{DownloadTask, Verify, download_all, download_one, sha1_file};
 use crate::events::{Event, ProgressUnit, TaskGuard};
-use crate::fsutil::{blocking, sync_tree};
+use crate::fsutil::{BorraAlSoltar, blocking, sync_tree};
 use crate::install::next_task_id;
 use crate::instance::{GameVersion, Instance, LoaderKind, one_line_name, slugify};
 use crate::notice::{self, Notice, Warnings};
@@ -404,24 +404,32 @@ const PACK_CACHE_TTL: Duration = Duration::from_secs(24 * 3600);
 /// Un modpack en disco.
 struct FetchedPack {
     path: PathBuf,
-    /// It was downloaded to the cache (it is not a user path).
-    cached: bool,
+    /// It comes from a URL (it is not a user path).
+    cached: Option<CachedPack>,
     /// It was checked against a known SHA-1 (the one the API gives).
     verified: bool,
     /// Name of the URL's file (the cache one carries its own prefix).
     name: String,
 }
 
+/// The copy of a downloaded pack that only one install or preview uses: another one of the same
+/// URL that ends first does not take it away. It is deleted when dropped.
+struct CachedPack {
+    own: BorraAlSoltar,
+    /// Where a preview leaves it for the installation that usually follows.
+    shared: PathBuf,
+}
+
 impl FetchedPack {
     /// A URL without a known SHA-1 is downloaded without checking and a warning is given.
     fn aviso_sin_hash(&self) -> Option<Notice> {
-        (self.cached && !self.verified).then(|| notice::pack_no_hash(&self.name))
+        (self.cached.is_some() && !self.verified).then(|| notice::pack_no_hash(&self.name))
     }
 
-    /// After installing it (well or badly), the cache copy is no longer needed.
-    async fn done(self) {
-        if self.cached {
-            let _ = tokio::fs::remove_file(&self.path).await;
+    /// Leaves the cache copy for the next one that asks for the same URL.
+    fn keep(self) {
+        if let Some(CachedPack { own, shared }) = self.cached {
+            let _ = std::fs::rename(&own.0, shared);
         }
     }
 }
@@ -504,10 +512,11 @@ impl Content {
     }
 
     /// Brings the modpack to disk: a path is used as it is; a URL is downloaded to
-    /// `<datos>/cache/modpacks/`, with one name per URL so that the installation reuses what the
-    /// preview downloaded. What is older than `PACK_CACHE_TTL` in the cache is deleted. With
-    /// `sha1` (the API's) what is downloaded is checked and so is the cache copy before reusing
-    /// it; if it does not match, it is discarded and downloaded again.
+    /// `<datos>/cache/modpacks/`, or taken from there if a preview left it. That copy has one name
+    /// per URL and only one install gets it; the others download their own. What is older than
+    /// `PACK_CACHE_TTL` in the cache is deleted. With `sha1` (the API's) what is downloaded is
+    /// checked and so is the cache copy before reusing it; if it does not match, it is discarded
+    /// and downloaded again.
     async fn fetch_pack(&self, source: &str, sha1: Option<&str>) -> Result<FetchedPack> {
         if source.starts_with("http://") || source.starts_with("https://") {
             let url = url::Url::parse(source)
@@ -538,22 +547,25 @@ impl Content {
             prune_pack_cache(&dir).await;
             let key = hex::encode(&Sha1::digest(source.as_bytes())[..8]);
             let dest = dir.join(format!("{key}-{name}"));
+            // Only the extension changes: a pack without a name gives its file's to the instance.
+            let path = dest.with_extension(format!("{:08x}", fastrand::u32(..)));
+            let own = BorraAlSoltar(path.clone());
             let sha1 = sha1.map(str::trim).filter(|h| !h.is_empty());
+            let mut reused = std::fs::rename(&dest, &path).is_ok();
             if let Some(esperado) = sha1
-                && tokio::fs::try_exists(&dest).await.unwrap_or(false)
-                && !sha1_file(&dest)
-                    .await
-                    .is_ok_and(|h| h.eq_ignore_ascii_case(esperado))
+                && reused
             {
-                // The cache copy is not the one the API describes.
-                let _ = tokio::fs::remove_file(&dest).await;
+                // The cache copy may not be the one the API describes.
+                reused = sha1_file(&path)
+                    .await
+                    .is_ok_and(|h| h.eq_ignore_ascii_case(esperado));
             }
-            if !tokio::fs::try_exists(&dest).await.unwrap_or(false) {
+            if !reused {
                 download_one(
                     self.core.http(),
                     &DownloadTask {
                         url: source.to_owned(),
-                        dest: dest.clone(),
+                        dest: path.clone(),
                         sha1: sha1.map(str::to_owned),
                         size: None,
                     },
@@ -561,8 +573,8 @@ impl Content {
                 .await?;
             }
             Ok(FetchedPack {
-                path: dest,
-                cached: true,
+                path,
+                cached: Some(CachedPack { own, shared: dest }),
                 verified: sha1.is_some(),
                 name,
             })
@@ -576,7 +588,7 @@ impl Content {
             }
             Ok(FetchedPack {
                 path,
-                cached: false,
+                cached: None,
                 verified: false,
                 name: String::new(),
             })
@@ -607,7 +619,6 @@ impl Content {
             Err(e) => Err(e),
         };
         let aviso = pack.aviso_sin_hash();
-        pack.done().await;
         r.map(|mut out| {
             out.warnings.extend(aviso);
             out
@@ -621,24 +632,24 @@ impl Content {
         source: &str,
         name: Option<String>,
     ) -> Result<ModpackPreview> {
-        // The downloaded pack stays in the cache for the installation that usually follows.
         let fetched = self.fetch_pack(source, None).await?;
         let aviso = fetched.aviso_sin_hash();
-        let pack = fetched.path;
-        let format = detect_format(&pack).await?;
+        let pack = &fetched.path;
+        let format = detect_format(pack).await?;
         let (name, game, mut warnings, files): (_, _, Warnings, Vec<String>) = match format {
             PackFormat::Modrinth => {
-                let p = self.plan_mrpack(&pack, name).await?;
+                let p = self.plan_mrpack(pack, name).await?;
                 let files = p.files.iter().map(|(path, ..)| path.clone()).collect();
                 (p.name, p.game, p.warnings, files)
             }
             PackFormat::CurseForge => {
-                let (p, _) = self.plan_curseforge(&pack, name).await?;
+                let (p, _) = self.plan_curseforge(pack, name).await?;
                 let files = p.files.iter().map(|(path, ..)| path.clone()).collect();
                 (p.name, p.game, p.warnings, files)
             }
         };
         warnings.extend(aviso);
+        fetched.keep();
         Ok(ModpackPreview {
             dry_run: true,
             format,

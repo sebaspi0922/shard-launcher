@@ -14,6 +14,7 @@ pub mod api;
 pub mod graphics;
 pub mod release;
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -25,7 +26,8 @@ use tokio::process::Command;
 use crate::auth::{AccountKind, AuthError};
 use crate::download::{DownloadTask, Sha256File, Verify};
 use crate::events::{Event, ProgressUnit, TaskGuard};
-use crate::fsutil::{blocking, now_secs, read_json, write_json};
+use crate::file_lock::take_turn;
+use crate::fsutil::{BorraAlSoltar, blocking, now_secs, read_json, write_json};
 use crate::install::next_task_id;
 use crate::instance::{GameVersion, Instance, LoaderKind, NewInstance};
 use crate::launcher::Core;
@@ -113,6 +115,14 @@ impl Core {
             .horizon_dir()
             .join("builds")
             .join(format!("{}.json", single_segment(tag)?)))
+    }
+
+    /// The turn to install the build `tag`, in this process and between processes. It waits for as
+    /// long as the other install takes: a download has no known limit.
+    async fn horizon_build_turn(&self, tag: &str) -> Option<File> {
+        take_turn(self.paths().root(), &format!("horizon-{tag}"), None)
+            .await
+            .unwrap_or(None)
     }
 
     /// Prepared resources of a build.
@@ -221,6 +231,12 @@ impl Core {
             ))
         })?;
         single_segment(&tag)?;
+        // Before looking whether it is installed: the second of two installs finds the first one's.
+        let turn = if dry_run {
+            None
+        } else {
+            self.horizon_build_turn(&tag).await
+        };
         if let Ok(build) = self.horizon_build(&tag).await {
             return Ok(BuildInstall {
                 tag,
@@ -277,6 +293,7 @@ impl Core {
         let tarea = TaskGuard::new(&self.inner.events, task_id);
         let events = self.inner.events.clone();
         let result = async {
+            let file = BorraAlSoltar(file);
             crate::download::download_sha256(
                 self.http(),
                 &Sha256File {
@@ -284,7 +301,7 @@ impl Core {
                     sha256: &sha256,
                     size: (asset.size > 0).then_some(asset.size),
                 },
-                &file,
+                &file.0,
                 |done, total| {
                     events.emit(Event::Progress {
                         task_id,
@@ -297,11 +314,19 @@ impl Core {
                 },
             )
             .await?;
-            let result = self
-                .unpack_and_register(&file, &tag, BuildSource::Release, Some(sha256.clone()))
-                .await;
-            let _ = tokio::fs::remove_file(&file).await;
-            result
+            // In its own task, with the turn: dropping the install does not leave it half unpacked,
+            // and the next one waits for it to end.
+            let core = self.clone();
+            tokio::spawn(async move {
+                let build = core
+                    .unpack_and_register(&file.0, &tag, BuildSource::Release, Some(sha256))
+                    .await;
+                drop(file);
+                drop(turn);
+                build
+            })
+            .await
+            .unwrap_or_else(|e| Err(Error::InvalidInput(format!("install task: {e}"))))
         }
         .await;
         tarea.finish(&result);
@@ -333,6 +358,11 @@ impl Core {
             None => default_import_tag(path)?,
         };
         single_segment(&tag)?;
+        let _turn = if dry_run {
+            None
+        } else {
+            self.horizon_build_turn(&tag).await
+        };
         if self.horizon_build(&tag).await.is_ok() {
             return Err(Error::InvalidInput(format!(
                 "Horizon build {tag} already exists; pick another tag with --tag"

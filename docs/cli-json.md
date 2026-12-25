@@ -871,7 +871,8 @@ unpacks it and asks it for `--launch-api`. With `--dry-run` it resolves the
 release and checks the signature, without downloading the archive. `tag` is
 the version it is installed as: the nightly's comes from its title
 (`nightly-<fecha>-<commit>`), even though on GitHub it is called `nightly`;
-you can also ask for it that way.
+you can also ask for it that way. If another Shard is installing the same
+version, it waits for it to end and answers `already_installed: true`.
 
 ```json
 {"tag": "nightly-2026-12-13-7ec3f5b", "dry_run": true, "already_installed": false,

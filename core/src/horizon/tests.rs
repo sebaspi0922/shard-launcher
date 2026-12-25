@@ -254,6 +254,82 @@ async fn descarga_y_registra(archive: &str) {
     assert!(again.already_installed);
 }
 
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Two Shard processes (the app and the CLI) install the same build at once: one downloads it
+/// and the other finds it installed.
+#[tokio::test]
+async fn two_processes_installing_the_same_build_download_it_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, cli) = (core(dir.path(), false).await, core(dir.path(), false).await);
+    let server = release_server(ARCHIVE, &fake_archive(ARCHIVE), None).await;
+    point_to(&app, &server).await;
+    let (_, public) = test_key();
+    let keys = [public.as_str()];
+    let (a, b) = tokio::join!(
+        app.install_horizon_build_with("latest", false, Some(ARCHIVE), &keys),
+        cli.install_horizon_build_with("latest", false, Some(ARCHIVE), &keys),
+    );
+    let (a, b) = (a.unwrap(), b.unwrap());
+    assert!(a.already_installed != b.already_installed, "{a:?}\n{b:?}");
+    for install in [a, b] {
+        assert!(install.build.unwrap().dir.join("horizon-client").is_file());
+    }
+    let archive = format!("/dl/{ARCHIVE}");
+    let requests = server.received_requests().await.unwrap();
+    let downloads = requests.iter().filter(|r| r.url.path() == archive).count();
+    assert_eq!(downloads, 1);
+}
+
+/// An install dropped while it unpacks neither breaks the next one nor leaves anything behind.
+#[tokio::test]
+async fn an_install_dropped_while_unpacking_leaves_the_build_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), false).await;
+    let server = release_server(ARCHIVE, &fake_archive(ARCHIVE), None).await;
+    point_to(&core, &server).await;
+    let (_, public) = test_key();
+    let keys = [public.as_str()];
+    let builds = dir.path().join("horizon/builds");
+    let unpacking = async {
+        while !builds.exists() || names(&builds).is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    tokio::select! {
+        _ = core.install_horizon_build_with("latest", false, Some(ARCHIVE), &keys) => {}
+        () = unpacking => {}
+    }
+    let next = core
+        .install_horizon_build_with("latest", false, Some(ARCHIVE), &keys)
+        .await
+        .unwrap();
+    assert!(next.already_installed);
+    let json = format!("{}.json", next.tag);
+    assert_eq!(names(&builds), [next.tag, json]);
+    assert!(names(&dir.path().join("horizon/downloads")).is_empty());
+}
+
+#[tokio::test]
+async fn of_two_imports_with_the_same_tag_at_once_only_one_goes_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), true).await;
+    let src = tempfile::tempdir().unwrap();
+    fake_build(src.path());
+    let import = || core.import_horizon_build(src.path(), Some("mine".into()), false);
+    let (a, b) = tokio::join!(import(), import());
+    let (good, bad) = if a.is_ok() { (a, b) } else { (b, a) };
+    assert!(good.unwrap().dir.join("horizon-client").is_file());
+    assert_eq!(bad.unwrap_err().kind(), "invalid_input");
+}
+
 #[tokio::test]
 async fn sin_la_firma_de_horizon_no_se_instala() {
     let dir = tempfile::tempdir().unwrap();
