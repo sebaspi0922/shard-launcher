@@ -1909,7 +1909,13 @@ impl Content {
     /// World of the project page ("" = none, where it is optional).
     fn sheet_world(&self, world: &str) {
         if let Some(s) = self.sheet.borrow_mut().as_mut() {
-            s.world = Some(world.to_owned()).filter(|w| !w.is_empty());
+            let world = Some(world.to_owned()).filter(|w| !w.is_empty());
+            // As with another instance: the page no longer waits for the install it started.
+            if s.world != world {
+                s.installing = None;
+                s.installing_in = None;
+            }
+            s.world = world;
         }
         self.refresh();
     }
