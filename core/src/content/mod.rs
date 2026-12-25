@@ -149,6 +149,8 @@ pub(crate) async fn update_index<T>(
     let path = content.index_path(instance_id)?;
     let _guard = INDEX_LOCK.lock().await;
     let _turn = content.core.save_turn("content").await;
+    // Deleted meanwhile: saving would create its folder again.
+    content.core.get_instance(instance_id).await?;
     let mut index = load_index(&path).await?;
     let out = f(&mut index)?;
     save_index(&path, &index).await?;
