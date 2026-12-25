@@ -22,6 +22,20 @@ install -Dm644 -t "$licenses" LICENSE ui/fonts/Inter-LICENSE.txt ui/fonts/JetBra
 install -m644 /usr/share/common-licenses/Apache-2.0 "$licenses/ShardIcons-LICENSE.txt"
 mv "$root/usr/share/doc/shard-launcher/rust-crates.gz" "$licenses"
 rm -r "$root/usr/share/doc"
+# Same as in deb.sh: with SHARD_ADD_REPO=on, our dnf repository and its key.
+rm -rf "$root/etc"
+repo_files=
+if [[ "${SHARD_ADD_REPO-}" == on ]]; then
+    install -d "$root/etc/yum.repos.d" "$root/etc/pki/rpm-gpg"
+    if bash "$(dirname "$0")/linux-repo-source.sh" dnf > "$root/etc/yum.repos.d/shard-launcher.repo"; then
+        install -m644 "${SHARD_REPO_KEY:-$(dirname "$0")/linux-repo.asc}" "$root/etc/pki/rpm-gpg/RPM-GPG-KEY-shard-launcher"
+        repo_files='%config(noreplace) /etc/yum.repos.d/shard-launcher.repo
+/etc/pki/rpm-gpg/RPM-GPG-KEY-shard-launcher'
+    else
+        rm -r "$root/etc"
+        echo "::warning::the .rpm goes without the dnf repository"
+    fi
+fi
 
 cat > "$work/shard-launcher.spec" <<SPEC
 Name: shard-launcher
@@ -63,6 +77,7 @@ cp -a $root/. %{buildroot}
 /usr/bin/shard-ui
 /usr/share/applications/dev.shard.Shard.desktop
 /usr/share/icons/hicolor/512x512/apps/dev.shard.Shard.png
+$repo_files
 
 %changelog
 * $(LC_ALL=C date -ud "@$SOURCE_DATE_EPOCH" '+%a %b %d %Y') $(dpkg-deb -f "$deb" Maintainer) - $version-1
