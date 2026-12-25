@@ -906,6 +906,27 @@ fn launching_bedrock_rejects_server_and_account() {
     }
 }
 
+/// A game that ended with no Shard watching it (opened with `--detach`) counts as the last one
+/// played.
+#[cfg(target_os = "linux")]
+#[test]
+fn launching_by_edition_counts_a_detached_game() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    for name in ["Before", "Detached"] {
+        let create = ["instance", "create", name, "--bedrock", "bedrock_on_linux"];
+        let r = shard(data, &create);
+        assert_eq!(r.code, 0, "{}", r.stderr);
+    }
+    jugada(data, "before", 100);
+    std::fs::write(
+        data.join("instances/detached/.last_launch.json"),
+        json!({"started_at": 200, "running": true}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(elegida(data, &["--edition", "bedrock"]), "detached");
+}
+
 /// `launch --print` with a fake `bedrock-on-linux` in the PATH: the folder (`cwd`) of the
 /// instance it would open.
 fn elegida(data: &Path, flags: &[&str]) -> String {

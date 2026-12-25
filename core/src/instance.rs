@@ -500,6 +500,10 @@ impl Core {
     /// The instance of an edition that was played most recently; if none was played, the one
     /// created most recently. `NoInstanceOfEdition` if there is none.
     pub async fn latest_instance_of(&self, edition: Edition) -> Result<Instance> {
+        // A game that ended with no Shard watching it has not updated its `last_played` yet.
+        if let Err(e) = self.reconcile_sessions().await {
+            tracing::warn!(error = %e, "could not check the running games");
+        }
         self.list_instances()
             .await?
             .into_iter()
