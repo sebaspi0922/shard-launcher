@@ -353,6 +353,13 @@ impl Friends {
 
     fn turn_off(&self) {
         let Some(id) = self.id() else { return };
+        // An open game has loaded e4mc: its world would stay open to whoever has the link.
+        let phase = self.phase(&id);
+        if running(phase) || launching(phase) {
+            let msg = i18n::text(&self.lang(), "closeGameFirst");
+            self.detail.controller().toast(&msg, true);
+            return;
+        }
         if !self.busy.borrow_mut().insert(id.clone()) {
             return;
         }

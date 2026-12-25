@@ -305,6 +305,11 @@ fn fabric(lang: &'static str) {
     assert!(!a.ui.global::<FriendsState>().get_menu_open());
     assert_eq!(a.rec.take(), [format!("copy {DOMINIO}")]);
     assert_eq!(a.toast(), a.t("friendsCopiedAddress"));
+    // The open game keeps e4mc and its world published: turning it off waits for it to close.
+    click(&a.one("friends-more"));
+    click(&a.button(&a.t("friendsTurnOff")));
+    assert_eq!(a.rec.take(), [""; 0]);
+    assert_eq!(a.toast(), a.t("closeGameFirst"));
 
     // The link of another instance does not get mixed in.
     a.event(Event::LanLinkEnded {
