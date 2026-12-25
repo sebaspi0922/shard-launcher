@@ -1586,6 +1586,29 @@ fn turning_on_automatic_backups_says_when_they_are_made() {
     assert!(said.contains("open"), "{said}");
 }
 
+/// The date of a backup is in the time of the computer, like in the app, or says that it is UTC.
+#[cfg(unix)]
+#[test]
+fn the_date_of_a_backup_is_local_or_says_utc() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let made = shard(data, &["instance", "create", "Humo", "--mc", "1.21.1"]);
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    // 24 December 2026, 23:02 in Mexico City (UTC-6).
+    write(data.join("backups/humo/backup-1798174938.zip"), b"zip");
+    let said = plain(
+        data,
+        &["backup", "list", "humo"],
+        &[("TZ", "America/Mexico_City")],
+    );
+    assert!(said.contains("backup-1798174938"), "{said}");
+    assert!(
+        said.contains("2026-12-24 23:02") || said.contains("2026-12-25 05:02 UTC"),
+        "{said}"
+    );
+}
+
 /// `import prism` without a path uses the launcher folder found on the machine (here only
 /// Prism's Flatpak one); with two, it asks for one by name; with none, it says so.
 #[cfg(target_os = "linux")]

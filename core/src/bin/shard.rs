@@ -1578,7 +1578,8 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
                 for s in &list {
                     println!(
                         "{}  {:>9}  {}",
-                        s.modified.map_or_else(|| "-".into(), fmt_utc),
+                        s.modified
+                            .map_or_else(|| "-".into(), |t| format!("{} UTC", fmt_utc(t))),
                         fmt_bytes(s.size),
                         s.file
                     );
@@ -5071,7 +5072,7 @@ fn print_backup(b: &BackupEntry) {
         flags.push("auto");
     }
     println!(
-        "{:<22} {}  {:>9}  {:<11} {}",
+        "{:<22} {} UTC  {:>9}  {:<11} {}",
         b.id,
         fmt_utc(b.created_at),
         fmt_bytes(b.size_bytes),
@@ -5193,8 +5194,10 @@ fn print_world(w: &WorldInfo) {
         yes_no(w.hardcore),
         yes_no(w.cheats),
         fmt_bytes(w.size_bytes),
-        w.last_played_ms
-            .map_or_else(|| "never".into(), |ms| fmt_utc(ms / 1000)),
+        w.last_played_ms.map_or_else(
+            || "never".into(),
+            |ms| format!("{} UTC", fmt_utc(ms / 1000))
+        ),
     );
     if let Some(e) = &w.error {
         println!("  warning: {e}");
@@ -5261,7 +5264,7 @@ fn fmt_bytes(n: u64) -> String {
     }
 }
 
-/// `YYYY-MM-DD HH:MM` en UTC a partir de segundos Unix.
+/// `YYYY-MM-DD HH:MM` in UTC from Unix seconds. Print it with "UTC": the app shows local time.
 fn fmt_utc(secs: i64) -> String {
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
