@@ -146,13 +146,15 @@ pub async fn versions(host: &Host, d: &Detected) -> Result<Vec<GameBuild>> {
         .as_ref()
         .map(|o| String::from_utf8_lossy(&o.stdout))
         .unwrap_or_default();
-    if out.as_ref().is_some_and(|o| o.status.success()) {
+    if out.as_ref().is_ok_and(|o| o.status.success()) {
         return Ok(parse_versions(&text));
     }
+    // This command only waits for the network, and with a connection that hangs, longer than Shard.
+    let timed_out = matches!(&out, Err(e) if e.kind() == std::io::ErrorKind::TimedOut);
     let message =
         "BedrockOnLinux could not list the versions (no network? try `bedrock-on-linux versions`)"
             .into();
-    Err(if LOST_CONNECTION.is_match(&text) {
+    Err(if timed_out || LOST_CONNECTION.is_match(&text) {
         Error::ProgramNetwork(message)
     } else {
         Error::InvalidInput(message)

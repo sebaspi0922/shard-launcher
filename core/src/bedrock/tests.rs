@@ -2008,6 +2008,24 @@ async fn bol_versions_without_a_connection_say_so() {
     }
 }
 
+/// With a connection that hangs, BedrockOnLinux takes longer to give up than Shard waits.
+#[cfg(unix)]
+#[tokio::test]
+async fn bol_versions_that_never_answer_are_a_lost_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(Os::Linux, dir.path());
+    fake(
+        dir.path(),
+        bol::EXE,
+        "[ \"$1\" = --version ] && echo 'BedrockOnLinux 3.0.4' && exit 0\nexec sleep 60",
+    );
+    let d = bol::detect(&h).await.unwrap();
+    // The time limit passes at once.
+    tokio::time::pause();
+    let err = bol::versions(&h, &d).await.unwrap_err();
+    assert_eq!(err.kind(), "network", "{err}");
+}
+
 /// A BedrockOnLinux that Shard has just installed has no Minecraft: `play` never downloads the
 /// first one (3.0.2 to 3.0.4 say `No game — choose a Minecraft version first.` and end with 1);
 /// `setup` does. The dialog's default (`latest`) opens too, and downloads only once.
