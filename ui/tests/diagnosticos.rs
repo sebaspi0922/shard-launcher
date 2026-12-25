@@ -103,6 +103,7 @@ fn catalogo_del_doctor() {
             ("missing_dependency", ""),
             ("missing_dependency_list", "dependencies"),
             ("missing_dependency_by", "dependency expected required_by"),
+            ("dependency_renamed", "dependency installed required_by"),
             ("dependency_version_mismatch", "dependency"),
             ("forge_dependency_version_mismatch", "dependency"),
             ("dependency_version_mismatch_class", "class mod_file"),

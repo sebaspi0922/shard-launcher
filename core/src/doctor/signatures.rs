@@ -6,9 +6,9 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::fabric_messages;
 use super::version::Version;
 use super::{Category, Diagnosis, DoctorInput, FixAction, JarMeta, ModFile, Severity, settled};
+use super::{fabric_messages, metadata};
 use crate::instance::LoaderKind;
 
 macro_rules! re {
@@ -83,6 +83,57 @@ impl<'a> Ctx<'a> {
 
     fn mods(&self) -> &[ModFile] {
         &self.input.mods
+    }
+
+    /// The jar of an active mod declares that exact id.
+    fn has_mod_id(&self, id: &str) -> bool {
+        let jars = self.input.jars.iter().flatten();
+        jars.filter_map(|j| match j {
+            JarMeta::Mods { mods, .. } => Some(mods),
+            JarMeta::Corrupt { .. } => None,
+        })
+        .flatten()
+        .any(|m| m.id.eq_ignore_ascii_case(id))
+    }
+
+    /// The id of an active mod that is the same as `id` with other signs or the loader at the end.
+    fn renamed(&self, id: &str) -> Option<String> {
+        let plain = |x: &str| {
+            let x = x.to_lowercase().replace(['_', '-'], "");
+            if x == "fabric" {
+                return "fabricapi".to_owned();
+            }
+            x
+        };
+        let without_loader = |x: &str| {
+            let short = x.strip_suffix("neoforge").or(x.strip_suffix("forge"));
+            (short.or(x.strip_suffix("fabric")).unwrap_or(x)).to_owned()
+        };
+        let id = id.to_lowercase();
+        if PLATFORM_IDS.contains(&id.as_str()) || id == "java" {
+            return None;
+        }
+        // Names lost the loader at the end, not the other way round: what is there with it is old.
+        let asked = [plain(&id), without_loader(&plain(&id))];
+        let jars = self.input.jars.iter().flatten();
+        let mut mods = jars
+            .filter_map(|j| match j {
+                JarMeta::Mods { mods, .. } => Some(mods),
+                JarMeta::Corrupt { .. } => None,
+            })
+            .flatten()
+            .filter(|m| m.enabled);
+        if mods.clone().any(|m| m.id.eq_ignore_ascii_case(&id)) {
+            return None;
+        }
+        // The build for another loader has the same name too, and it does not count here.
+        let same = |m: &&metadata::ModMeta| {
+            let there = m.id.to_lowercase();
+            // The Fabric API was called `fabric` once.
+            there != "fabric" && asked.contains(&plain(&there))
+        };
+        mods.find(|m| same(m) && metadata::loads_here(self.input, m))
+            .map(|m| m.id.clone())
     }
 
     /// The active mods with that id: the one that the jars say, and only if none does, their names.
@@ -280,7 +331,6 @@ pub(crate) fn run_text(ctx: &Ctx) -> Vec<Diagnosis> {
     fabric_incompatible_mods(ctx, &mut out);
     duplicate_mods(ctx, &mut out);
     corrupted_archive(ctx, &mut out);
-    fallback_mod_loading(ctx, &mut out);
     corrupted_options(ctx, &mut out);
     corrupted_servers_dat(ctx, &mut out);
     session_lock(ctx, &mut out);
@@ -838,6 +888,12 @@ re!(PRESENT_VERSION, r"\bpresent: *v?(\d[^\s!,]*)");
 // After the quote that closes the name: «'LambDynamicLights (Runtime)' (lambdynlights_runtime)».
 re!(PAREN_ID, r"'\s*\(([a-z0-9_\-]+)\)");
 re!(WORD_ID, r"^(?:mod\s+)?'?([a-z0-9_\-]+)");
+// Fabric Loader before 0.12: «Could not find required mod: iris requires {minecraft @ [1.17]}»,
+// «(at: litematica requires {malilib @ [>=0.10.0]})», «Mod a depends on mod {b @ [*]}».
+re!(
+    OLD_FABRIC_DEP,
+    r"([a-z][a-z0-9_\-]*) (?:requires|depends on mod) \{([a-z][a-z0-9_\-]*) @ \[([^\n}]*)\]\}"
+);
 
 /// Dependency that is missing or does not meet the version, with whoever asks for it.
 struct DepIssue {
@@ -943,6 +999,7 @@ fn fabric_dep_issues(text: &str) -> (Vec<DepIssue>, Vec<DepIssue>) {
         let is_missing = line.contains("which is missing") || line.contains("is not installed");
         let is_wrong = line.contains("wrong version")
             || line.contains("but only")
+            || line.contains("but a non-matching version")
             || line.contains("which is present");
         if !(is_missing || is_wrong) {
             continue;
@@ -1130,6 +1187,20 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let (fm, fw) = fabric_dep_issues(&ctx.all);
     missing.extend(fm);
     wrong.extend(fw);
+    for c in OLD_FABRIC_DEP.captures_iter(&ctx.all) {
+        let issue = DepIssue {
+            dependency: c[2].to_owned(),
+            required_by: Some(c[1].to_owned()),
+            expected: Some(c[3].to_owned()),
+            actual: (ctx.input.loader_version.clone()).filter(|_| &c[2] == "fabricloader"),
+        };
+        // That Fabric says «could not find» for a mod that is there with another version too.
+        if &c[3] != "*" && (issue.actual.is_some() || ctx.has_mod_id(&c[2])) {
+            wrong.push(issue)
+        } else {
+            missing.push(issue)
+        }
+    }
     // Fabric also lists what an optional part of a mod asks for, and leaves that part out. If the
     // solution it proposes does not touch Java, what closed the game is the rest.
     let other = |i: &DepIssue| i.dependency != "java";
@@ -1154,6 +1225,31 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         if missing.len() + wrong.len() < before {
             ctx.settled.set(true);
         }
+    }
+
+    // It is there with another name: the mod that asks for it is of another time.
+    let renamed = missing.iter().find_map(|i| {
+        let now = ctx.renamed(&i.dependency)?;
+        Some((i.required_by.clone()?, i.dependency.clone(), now))
+    });
+    if let Some((by, asked, now)) = renamed {
+        missing.retain(|i| i.dependency != asked);
+        let file = ctx.files_of(&by).first().map(|m| m.file_name.clone());
+        out.push(
+            Diagnosis::new(
+                "dependency_renamed",
+                Category::MissingDependency,
+                Severity::Critical,
+                ctx.conf(90, &["requires", "dependencies"]),
+                "A mod asks for another by an old name",
+                format!("'{by}' asks for '{asked}', and here it is called '{now}'. Nothing is missing: update '{by}'."),
+            )
+            .culprit(&by)
+            .param("required_by", &by)
+            .param("dependency", asked)
+            .param("installed", now)
+            .fix(FixAction::UpdateMod { mod_id: by, file_name: file }),
+        );
     }
 
     // Java pedida por un mod: es un problema de Java, no de mods.
@@ -1571,23 +1667,19 @@ fn duplicate_mods(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
 }
 
 /// Generic mod-loading messages; only if there is no more specific cause.
-fn fallback_mod_loading(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
-    let specific = has_kind(
-        out,
-        &[
-            "java_version_mismatch",
-            "corrupted_archive",
-            "loader_too_old",
-            "missing_dependency",
-            "forge_dependency_version_mismatch",
-            "dependency_version_mismatch",
-            "duplicate_mods",
-            "incompatible_mods",
-            "mixin_crash_known",
-            "mixin_crash_unknown",
-        ],
-    );
-    if specific || ctx.settled.get() {
+pub(crate) fn fallback_mod_loading(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
+    use Category::{CorruptedFile, Java, Loader, MissingDependency, ModConflict, System};
+    let of_the_mods = [
+        CorruptedFile,
+        Java,
+        Loader,
+        MissingDependency,
+        ModConflict,
+        System,
+    ];
+    let explained =
+        (out.iter()).any(|d| d.severity == Severity::Critical && of_the_mods.contains(&d.category));
+    if explained || ctx.settled.get() {
         return;
     }
     if ctx.has_any(&["incompatible mod set", "incompatible mods found"]) {

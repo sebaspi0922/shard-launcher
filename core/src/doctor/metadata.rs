@@ -1171,6 +1171,25 @@ fn connector_alias(id: &str) -> Option<&'static str> {
     }
 }
 
+/// Can the loader of the instance read this mod?
+pub(crate) fn loads_here(input: &super::DoctorInput, meta: &ModMeta) -> bool {
+    let target = Target {
+        mc: input.mc.as_deref().unwrap_or(""),
+        loader: input.loader,
+        loader_version: input.loader_version.as_deref(),
+    };
+    let jars = input.jars.iter().flatten();
+    let all: Vec<&ModMeta> = jars
+        .filter_map(|j| match j {
+            JarMeta::Mods { mods, .. } => Some(mods),
+            JarMeta::Corrupt { .. } => None,
+        })
+        .flatten()
+        .filter(|m| m.enabled)
+        .collect();
+    format_loads(meta.format, &target, has_connector(&all, &target), meta)
+}
+
 /// Does the instance's loader load this format? `connector`: whether it has Connector.
 fn format_loads(format: MetaFormat, t: &Target, connector: bool, meta: &ModMeta) -> bool {
     let mc = Version::parse(t.mc);

@@ -1482,6 +1482,8 @@
   "diagMissingDependencyListBody": "Tus mods necesitan {dependencies} y no están instalados. Instálalos.",
   "diagMissingDependencyByTitle": "Falta {dependency}",
   "diagMissingDependencyByBody": "{required_by} necesita {dependency} ({expected}) y no está instalado. Instálalo o juega sin {required_by}.",
+  "diagDependencyRenamedTitle": "{required_by} quedó desactualizado",
+  "diagDependencyRenamedBody": "Busca {dependency}, y ese mod ya lo tienes con su nombre nuevo, {installed}. Actualiza {required_by}.",
   "diagDependencyVersionMismatchTitle": "{dependency} no es la versión correcta",
   "diagDependencyVersionMismatchBody": "Otro mod necesita otra versión de {dependency}. Cámbiala.",
   "diagForgeDependencyVersionMismatchTitle": "{dependency} no es la versión correcta",

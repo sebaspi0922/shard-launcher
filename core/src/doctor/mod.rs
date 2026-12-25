@@ -268,6 +268,7 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
             found.push(d);
         }
     }
+    signatures::fallback_mod_loading(&ctx, &mut found);
     let closed_badly = ctx.crashed || input.ending.is_some_and(|e| e.is_failure());
     if found.is_empty() && closed_badly && !input.applied.is_empty() {
         settled = true;

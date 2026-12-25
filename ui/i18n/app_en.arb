@@ -700,6 +700,8 @@
   "diagMissingDependencyListBody": "Your mods need {dependencies} and they are not installed. Install them.",
   "diagMissingDependencyByTitle": "{dependency} is missing",
   "diagMissingDependencyByBody": "{required_by} needs {dependency} ({expected}) and it is not installed. Install it, or play without {required_by}.",
+  "diagDependencyRenamedTitle": "{required_by} is out of date",
+  "diagDependencyRenamedBody": "It looks for {dependency}, which you have with its new name, {installed}. Update {required_by}.",
   "diagDependencyVersionMismatchTitle": "{dependency} is not the right version",
   "diagDependencyVersionMismatchBody": "Another mod needs a different version of {dependency}. Change it.",
   "diagForgeDependencyVersionMismatchTitle": "{dependency} is not the right version",
