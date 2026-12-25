@@ -99,7 +99,7 @@ component RecentRow inherits ListCell {
     accessible-label: item.name;
     accessible-description: line.text;
     accessible-action-default => { open(); }
-    ta := TipArea { tip: Fmt.dot(name.elided ? root.item.name : "", line.elided ? line.text : ""); mouse-cursor: pointer; clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); root.press(); } }
+    ta := TipArea { tip: Fmt.dot(name.elided ? root.item.name : "", line.elided ? line.text : ""); mouse-cursor: pointer; clicked => { root.press(); DoubleClick.hold-spot(self.absolute-position, self.mouse-x, self.mouse-y); } }
     HorizontalLayout {
         padding-left: 8px;
         padding-right: 4px;
@@ -173,6 +173,8 @@ component ServerIcon inherits Rectangle {
 component PickerMenu inherits Rectangle {
     in-out property <int> destination: -1;
     in property <string> current;
+    // Where the menu is in the window: in a popup `absolute-position` starts at the popup.
+    in property <Point> origin;
     callback picked(string);
     property <length> row-h: 38px;
     width: 300px;
@@ -203,7 +205,13 @@ component PickerMenu inherits Rectangle {
                 accessible-label: i.name;
                 accessible-id: "picker-item";
                 accessible-action-default => { root.picked(i.id); }
-                ita := TouchArea { mouse-cursor: pointer; clicked => { root.picked(i.id); } }
+                ita := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        DoubleClick.hold-spot({ x: root.origin.x + self.absolute-position.x, y: root.origin.y + self.absolute-position.y }, self.mouse-x, self.mouse-y);
+                        root.picked(i.id);
+                    }
+                }
                 row := HorizontalLayout {
                     padding-left: 12px;
                     padding-right: 12px;
@@ -366,9 +374,8 @@ component HeroCard inherits HeroFrame {
                         x: 0;
                         y: 0;
                         current: root.item.id;
+                        origin: { x: picker-btn.absolute-position.x, y: picker-btn.absolute-position.y + picker-btn.height + 6px };
                         picked(id) => {
-                            // In a popup `absolute-position` starts at the popup.
-                            DoubleClick.hold({ x: picker-btn.absolute-position.x, y: picker-btn.absolute-position.y + picker-btn.height + 6px }, picker.width, picker.height);
                             menu.close();
                             HomeState.select(id);
                         }

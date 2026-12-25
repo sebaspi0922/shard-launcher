@@ -736,6 +736,34 @@ fn a_double_click_on_a_thumbnail_opens_that_picture() {
     assert_eq!(st.get_viewer_index(), i as i32, "another picture");
 }
 
+/// Only that second click is ignored: one that goes to the arrow, far from the first, moves on.
+fn a_quick_click_on_the_arrow_after_opening_a_picture_moves_on() {
+    let a = viewer();
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    settle();
+    let next = edges(&by_id(&a.ui, "viewer-next")[0]);
+    let arrow = ((next[0] + next[2]) / 2.0, (next[1] + next[3]) / 2.0);
+    teclado::esc(&a.ui);
+    let (i, s) = by_id(&a.ui, "shot")
+        .iter()
+        .map(edges)
+        .enumerate()
+        .find(|(_, s)| arrow.0 > s[0] && arrow.0 < s[2] && arrow.1 > s[1] && arrow.1 < s[3])
+        .expect("a thumbnail under the arrow");
+    click_at(&a.ui, (s[0] + 20.0, s[1] + 20.0));
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(350);
+    let st = a.ui.global::<ScreenshotsState>();
+    assert_eq!(st.get_viewer_index(), i as i32);
+    click_at(&a.ui, arrow);
+    settle();
+    assert_eq!(
+        st.get_viewer_index(),
+        i as i32 + 1,
+        "the click on the arrow was lost"
+    );
+}
+
 #[test]
 fn mundos_y_capturas() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -760,4 +788,5 @@ fn mundos_y_capturas() {
     the_viewer_shows_the_picture_large();
     a_datapack_switch_keeps_the_focus();
     a_double_click_on_a_thumbnail_opens_that_picture();
+    a_quick_click_on_the_arrow_after_opening_a_picture_moves_on();
 }

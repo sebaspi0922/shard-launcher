@@ -9,7 +9,7 @@ import { Txt, Icon, Spinner } from "../../components/base.slint";
 import { TextButton } from "../../components/buttons.slint";
 import { EmptyState, ErrorNote, ConfirmDialog, DoubleClick } from "../../components/feedback.slint";
 import { TipArea } from "../../components/common.slint";
-import { ModalScope } from "../../components/modal.slint";
+import { ModalScope, Veil } from "../../components/modal.slint";
 import { FocusRing } from "../../components/focus.slint";
 import { ListCell } from "../../components/list.slint";
 
@@ -85,7 +85,7 @@ component Thumb inherits ListCell {
         border-color: root.hover ? Palette.accent.with-alpha(0.6) : Palette.border;
         animate border-color, border-width { duration: Theme.fast; }
     }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); root.press(); } }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); DoubleClick.hold-spot(self.absolute-position, self.mouse-x, self.mouse-y); } }
 }
 
 export component ScreenshotsTab inherits Rectangle {
@@ -201,7 +201,7 @@ component Viewer inherits ModalScope {
     covered: ScreenshotsState.confirm-delete;
     dismissed => { ScreenshotsState.viewer-open = false; }
     Rectangle { background: #000000D9; }  // color-ok: photo viewer: black veil whatever the style
-    TouchArea { }
+    Veil { }
     VerticalLayout {
         padding: 32px;
         HorizontalLayout {

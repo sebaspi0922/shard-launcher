@@ -12,7 +12,7 @@ use comun::{all_by_label as by_label, click_y_settle as click};
 
 use std::rc::Rc;
 
-use i_slint_backend_testing::AccessibleRole;
+use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use lcore::backup::BackupEntry;
 use lcore::instance::BackupSettings;
 use shard_ui::backups::{Backups, Step};
@@ -871,6 +871,72 @@ fn a_double_click_soon_after_the_dots_does_not_delete_a_backup() {
     assert!(a.st().get_delete_open(), "the question is still there");
 }
 
+/// ⋮ takes a click at once when its menu or a dialog of it has been used and closed: that is not the
+/// second click of a double click.
+fn the_dots_open_again_soon_after_their_menu_closes() {
+    let a = app("es");
+    let press = |e: &ElementHandle| {
+        let e = edges(e);
+        click_at(&a.ui, ((e[0] + e[2]) / 2.0, (e[1] + e[3]) / 2.0));
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(20);
+    };
+    let label = |text: &str| by_label(&a.ui, text).pop().unwrap();
+    let again = |how: &str| {
+        assert!(!a.st().get_menu_open(), "{how}");
+        press(&by_id(&a.ui, "dots")[0]);
+        assert!(a.st().get_menu_open(), "{how}: ⋮ does nothing");
+    };
+    again("first");
+    let text: slint::SharedString = Key::Escape.into();
+    a.ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    a.ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(20);
+    again("after Escape");
+    click_at(&a.ui, (20.0, 700.0));
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(20);
+    again("after a click outside");
+    press(&label("Cambiar etiqueta"));
+    assert!(a.st().get_rename_open());
+    press(&by_id(&a.ui, "filled").pop().unwrap());
+    assert!(!a.st().get_rename_open());
+    again("after saving the label");
+    press(&label("Cambiar etiqueta"));
+    click_at(&a.ui, (20.0, 700.0));
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(20);
+    assert!(!a.st().get_rename_open());
+    again("after leaving the label with a click outside");
+}
+
+/// With the menu of a backup open, the wheel does not move the list behind: the menu would end up
+/// beside another backup, and «Eliminar» there is still for the first one.
+fn the_wheel_does_not_leave_the_menu_beside_another_backup() {
+    let a = app("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    let list = (0..12).map(|i| BackupEntry {
+        id: format!("b{i}"),
+        ..entry("backup-1", false, Some("Base"))
+    });
+    a.b.listed(ID, Ok(list.collect()));
+    settle();
+    let top = || by_id(&a.ui, "backup")[0].absolute_position().y;
+    let at = top();
+    wheel(&a.ui, &by_id(&a.ui, "backup")[2], -300.0);
+    assert!(top() < at, "with nothing open the wheel moves it");
+    wheel(&a.ui, &by_id(&a.ui, "backup")[2], 5000.0);
+    assert_eq!(top(), at);
+    click(&by_id(&a.ui, "dots")[0]);
+    assert!(a.st().get_menu_open());
+    wheel(&a.ui, &by_id(&a.ui, "backup")[2], -300.0);
+    assert!(
+        !a.st().get_menu_open() || top() == at,
+        "the menu is still open and its backup went from {at} to {}",
+        top()
+    );
+}
+
 #[test]
 fn pestana_copias() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -899,6 +965,8 @@ fn pestana_copias() {
     a_double_click_does_not_delete_a_backup();
     a_double_click_soon_after_the_dots_does_not_delete_a_backup();
     a_double_click_on_the_dots_of_the_last_copy_chooses_nothing();
+    the_dots_open_again_soon_after_their_menu_closes();
     a_held_enter_does_not_create_the_backup();
     a_held_enter_does_not_close_the_rename_dialog();
+    the_wheel_does_not_leave_the_menu_beside_another_backup();
 }

@@ -14,7 +14,7 @@ import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton } from "../components/buttons.slint";
 import { TextField, LabeledField } from "../components/inputs.slint";
 import { EmptyState, ErrorNote, FormDialog, DialogActions, CloseButton } from "../components/feedback.slint";
-import { ModalScope } from "../components/modal.slint";
+import { ModalScope, Veil } from "../components/modal.slint";
 import { TipArea } from "../components/common.slint";
 import { SelectButton, SelectMenu, SelectOption } from "../components/select.slint";
 import { PillTabs, PillItem } from "../components/pills.slint";
@@ -845,7 +845,7 @@ component ProjectSheet inherits Rectangle {
     opacity: shown ? 1 : 0;
     animate opacity { duration: Theme.motion ? Theme.medium : 0ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
     accessible-role: none;
-    TouchArea { clicked => { ContentState.sheet-close(); } }
+    Veil { clicked => { ContentState.sheet-close(); } }
     // Fuera del panel, como en AccountPanel: no adelanta su animación.
     ModalScope {
         covered: root.covered || ContentState.modpack-open;

@@ -24,8 +24,9 @@ use shard_ui::instances::Record;
 use shard_ui::servers::Servers;
 use shard_ui::window::{Shell, quit_from_tray};
 use shard_ui::{
-    ContentState, CurseforgeKey, HomeState, MainWindow, ModpackNotice, ModpackPhase, Notices,
-    Route, SelectMenu, ServersState, Tips,
+    AccountsState, BackupsState, BedrockContentState, ContentState, CurseforgeKey, FriendsState,
+    HomeState, InstanceState, MainWindow, ModpackNotice, ModpackPhase, Notices, Route,
+    ScreenshotsState, SelectMenu, SelectOption, ServersState, ShotItem, Tips,
 };
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model};
@@ -2810,6 +2811,141 @@ fn a_double_click_on_the_dots_of_the_last_server_chooses_nothing() {
     assert_eq!(a.ui.get_toast_message(), "", "the second click copies it");
 }
 
+/// With a menu, a drop-down, a dialog or a project's page open, the wheel does not move the list
+/// behind: the menu of a server would end up beside another one.
+fn the_wheel_does_not_move_what_is_behind_a_menu_a_dialog_or_a_page() {
+    let top = |a: &App, id: &str| by_id(&a.ui, id)[0].absolute_position().y;
+    let mut moved = Vec::new();
+
+    let a = many_servers();
+    comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], 5000.0);
+    let at = top(&a, "server");
+    let st = a.ui.global::<ServersState>();
+    click(&by_id(&a.ui, "server-more")[0]);
+    assert_eq!(st.get_menu(), "m0");
+    comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], -300.0);
+    // A menu that closes when its list moves is not beside another server either.
+    if st.get_menu() == "m0" && top(&a, "server") != at {
+        moved.push("the servers behind the menu of one of them");
+    }
+    st.set_menu("".into());
+    comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], 5000.0);
+    assert_eq!(top(&a, "server"), at);
+    click(&by_id(&a.ui, "add")[0]);
+    assert!(st.get_dialog_open());
+    comun::wheel(&a.ui, &by_id(&a.ui, "server-icon")[1], -300.0);
+    if top(&a, "server") != at {
+        moved.push("the servers behind «Añadir servidor»");
+    }
+    st.set_dialog_open(false);
+    settle();
+    // The layers of the other screens are the same with any page behind.
+    type Open = fn(&MainWindow, bool);
+    let layers: [(&str, Open); 6] = [
+        ("the menu of an instance", |ui, on| {
+            ui.global::<InstanceState>().set_menu_open(on)
+        }),
+        ("the menu of a backup", |ui, on| {
+            ui.global::<BackupsState>().set_menu_open(on)
+        }),
+        ("the menu of «Amigos»", |ui, on| {
+            ui.global::<FriendsState>().set_menu_open(on)
+        }),
+        ("the menu of a Bedrock pack", |ui, on| {
+            let file = if on { "pack" } else { "" };
+            ui.global::<BedrockContentState>()
+                .set_menu_file(file.into())
+        }),
+        ("the accounts", |ui, on| {
+            ui.global::<AccountsState>().set_panel_open(on)
+        }),
+        ("the viewer of screenshots", |ui, on| {
+            let st = ui.global::<ScreenshotsState>();
+            st.set_items([ShotItem::default()].into());
+            st.set_viewer_open(on)
+        }),
+    ];
+    for (name, open) in layers {
+        open(&a.ui, true);
+        settle();
+        comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], -300.0);
+        if top(&a, "server") != at {
+            moved.push(name);
+        }
+        open(&a.ui, false);
+        settle();
+        comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], 5000.0);
+        assert_eq!(top(&a, "server"), at);
+    }
+    comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], -300.0);
+    assert!(
+        top(&a, "server") < at,
+        "with nothing open the wheel moves it"
+    );
+
+    let a = app("es");
+    a.ui.set_route(Route::Content);
+    a.ui.invoke_route_changed(Route::Content);
+    settle();
+    let g = a.content.search_state().generation();
+    a.content.page(g, Ok(forty(0, 20)));
+    settle();
+    let at = top(&a, "card");
+    let wheel = |delta| comun::wheel(&a.ui, &by_id(&a.ui, "card-icon")[0], delta);
+    wheel(-300.0);
+    assert!(top(&a, "card") < at, "with nothing open the wheel moves it");
+    wheel(5000.0);
+    assert_eq!(top(&a, "card"), at);
+    click(&by_id(&a.ui, "filter")[0]);
+    assert_eq!(by_id(&a.ui, "select-menu").len(), 1);
+    wheel(-300.0);
+    if by_id(&a.ui, "select-menu").len() == 1 && top(&a, "card") != at {
+        moved.push("the projects behind a drop-down");
+    }
+    key(&a.ui, Key::Escape.into());
+    settle();
+    // A long list inside it does move.
+    let many = (0..30).map(|i| SelectOption {
+        value: format!("v{i}").into(),
+        label: format!("Opción {i}").into(),
+        ..Default::default()
+    });
+    a.ui.global::<SelectMenu>().invoke_show(
+        -1,
+        many.collect::<Vec<_>>().as_slice().into(),
+        "v0".into(),
+        200.0,
+        400.0,
+        100.0,
+        200.0,
+        40.0,
+    );
+    settle();
+    let first = top(&a, "select-option");
+    comun::wheel(&a.ui, &by_id(&a.ui, "select-menu")[0], -100.0);
+    let after = by_label(&a.ui, "Opción 2")[0].absolute_position().y;
+    assert!(
+        after < first + 38.0,
+        "the wheel moves the list of a drop-down"
+    );
+    key(&a.ui, Key::Escape.into());
+    settle();
+    wheel(5000.0);
+    assert_eq!(top(&a, "card"), at);
+    a.content.open_sheet("p0");
+    settle();
+    wheel(-300.0);
+    if top(&a, "card") != at {
+        moved.push("the projects beside the page of one of them");
+    }
+    wheel(5000.0);
+    comun::wheel(&a.ui, &by_id(&a.ui, "sheet")[0], -300.0);
+    if top(&a, "card") != at {
+        moved.push("the projects behind the page of one of them");
+    }
+    assert!(moved.is_empty(), "the wheel moves {moved:#?}");
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2882,4 +3018,5 @@ fn contenido_y_servidores() {
     a_double_click_on_the_dots_of_the_last_server_chooses_nothing();
     a_quick_drag_moves_a_server_of_a_long_list();
     more_results_leave_the_focus_on_its_card();
+    the_wheel_does_not_move_what_is_behind_a_menu_a_dialog_or_a_page();
 }
