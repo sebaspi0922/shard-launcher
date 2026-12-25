@@ -68,12 +68,19 @@ pub struct Server {
     /// Account used to join; `None` = the active one.
     #[serde(default)]
     pub account_id: Option<String>,
+    /// Fields that this version does not know (written by a newer Shard); they are kept as they
+    /// are, like `Instance::extra`.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ServersFile {
     schema: u32,
     servers: Vec<Server>,
+    /// Like `Server::extra`, at the top level.
+    #[serde(flatten)]
+    extra: serde_json::Map<String, Value>,
 }
 
 impl Default for ServersFile {
@@ -81,6 +88,7 @@ impl Default for ServersFile {
         Self {
             schema: SERVERS_SCHEMA,
             servers: Vec::new(),
+            extra: Default::default(),
         }
     }
 }
@@ -150,6 +158,7 @@ impl Core {
             address,
             instance_id: new.instance_id.filter(|s| !s.is_empty()),
             account_id: new.account_id.filter(|s| !s.is_empty()),
+            extra: Default::default(),
         };
         let _guard = SERVERS_LOCK.lock().await;
         let _turn = self.save_turn("servers").await;
@@ -253,6 +262,7 @@ impl Core {
                 address,
                 instance_id: Some(instance.id.clone()),
                 account_id: None,
+                extra: Default::default(),
             });
             added += 1;
         }
@@ -1413,6 +1423,30 @@ mod tests {
             address: address.into(),
             ..NewServer::default()
         }
+    }
+
+    /// Like `accounts.json` and `settings.json`: what a newer Shard wrote in `servers.json` is
+    /// still there after this one saves, and the `schema` is not lowered.
+    #[tokio::test]
+    async fn saving_keeps_what_a_newer_shard_wrote() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let newer = json!({
+            "schema": 2,
+            "groups": [{"id": "g1", "name": "Friends"}],
+            "servers": [
+                {"id": "a", "name": "A", "address": "a.example.com",
+                 "instance_id": null, "account_id": null, "group": "g1"},
+            ],
+        });
+        std::fs::write(core.servers_file(), newer.to_string()).unwrap();
+        core.add_server(new("B", "b.example.com")).await.unwrap();
+        core.move_server("a", 1).await.unwrap();
+        let saved: Value =
+            serde_json::from_slice(&std::fs::read(core.servers_file()).unwrap()).unwrap();
+        assert_eq!(saved["schema"], 2);
+        assert_eq!(saved["groups"], newer["groups"]);
+        assert_eq!(saved["servers"][1], newer["servers"][0]);
     }
 
     #[tokio::test]
