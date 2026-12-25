@@ -106,3 +106,71 @@ pub fn capturas_respuesta_vieja() {
     let expected: Vec<String> = all[1..].iter().map(|s| s.file.clone()).collect();
     assert_eq!(shown, expected, "la respuesta vieja pisó la lista");
 }
+
+/// A read of Mundos is in progress while a world is deleted and another one edited: its answer,
+/// from before both, does not bring back the deleted world or the old value.
+pub fn mundos_lectura_anterior_al_cambio() {
+    let (ui, ctl) = comun::shell();
+    let detail = InstanceDetail::new(&ui, ctl, Box::new(Recorder::default()));
+    let rec = Rec::default();
+    let worlds = Worlds::new(
+        &ui,
+        &detail,
+        Box::new(rec.clone()),
+        Box::new(|| fixtures::NOW),
+    );
+    ui.show().unwrap();
+    let st = ui.global::<WorldsState>();
+    let all = fixtures::worlds::sample_worlds();
+    detail.open(ID, Some(InstanceTab::Worlds));
+    worlds.listed_seq(ID, rec.take()[0], Ok(all.clone()));
+
+    worlds.load();
+    let reading = rec.take()[0];
+    worlds.deleted(ID, &all[0].folder, &all[0].name, Ok(()));
+    worlds.listed_seq(ID, reading, Ok(all.clone()));
+    let deleted_is_back = st.get_items().iter().any(|w| w.folder == all[0].folder);
+
+    worlds.load();
+    let reading = rec.take().pop().unwrap();
+    let mut edited = all[1].clone();
+    edited.name = "Otro nombre".into();
+    worlds.changed(ID, Ok(edited));
+    worlds.listed_seq(ID, reading, Ok(all[1..].to_vec()));
+    let name = st
+        .get_items()
+        .iter()
+        .find(|w| w.folder == all[1].folder)
+        .map(|w| w.name.to_string());
+    assert_eq!(
+        (deleted_is_back, name.as_deref()),
+        (false, Some("Otro nombre")),
+        "(the deleted world is back, name of the edited one)"
+    );
+}
+
+/// The same in Capturas with a deleted screenshot.
+pub fn capturas_lectura_anterior_al_borrado() {
+    let (ui, ctl) = comun::shell();
+    let detail = InstanceDetail::new(&ui, ctl, Box::new(Recorder::default()));
+    let rec = Rec::default();
+    let shots = Screenshots::new(
+        &ui,
+        &detail,
+        Box::new(rec.clone()),
+        Box::new(|_| fixtures::screenshots::UTC_OFFSET),
+    );
+    ui.show().unwrap();
+    let all = fixtures::screenshots::sample_screenshots();
+    detail.open(ID, Some(InstanceTab::Screenshots));
+    shots.listed_seq(ID, rec.take()[0], Ok(all.clone()));
+    shots.load();
+    let reading = rec.take()[0];
+    shots.deleted(ID, &all[0].file, Ok(()));
+    shots.listed_seq(ID, reading, Ok(all.clone()));
+    let st = ui.global::<ScreenshotsState>();
+    assert!(
+        st.get_items().iter().all(|s| s.file != all[0].file),
+        "the deleted screenshot is back"
+    );
+}

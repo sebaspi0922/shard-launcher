@@ -528,8 +528,14 @@ impl Screenshots {
         self.no_caben.borrow_mut().remove(&removed.path);
         let left = self.list.borrow().len();
         self.refresh();
+        if st.get_loading() {
+            // A read already under way may still have it: its answer does not count.
+            self.request_list(instance);
+        }
         if self.viewing.borrow().as_deref() == Some(removed.path.as_path()) {
             *self.viewing.borrow_mut() = None;
+            // Asked about the one that is gone, not about the next one.
+            st.set_confirm_delete(false);
             match after_delete(index, left) {
                 Some(next) => self.view(next as i32),
                 None => st.set_viewer_open(false),
