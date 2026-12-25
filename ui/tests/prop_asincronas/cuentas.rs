@@ -255,7 +255,7 @@ pub fn login_caducar_no_aborta() {
                     }
                 }
                 LoginOp::Done(sel) => {
-                    a.acc.login_done(pick(last.unwrap(), sel), "NadiaK");
+                    a.acc.login_done(pick(last.unwrap(), sel), "a1", "NadiaK");
                     if live && sel == 0 {
                         shown = Shown::Closed;
                     }

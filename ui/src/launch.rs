@@ -368,6 +368,15 @@ impl Launches {
         }
     }
 
+    /// Dismisses the failures of these `Error::kind`; `true` if there was any.
+    pub fn dismiss_kinds(&mut self, kinds: &[&str]) -> bool {
+        let before = self.states.len();
+        self.states.retain(|_, s| {
+            !matches!(&s.failure, Some(Failure::Launch { kind, .. }) if kinds.contains(&kind.as_str()))
+        });
+        self.states.len() != before
+    }
+
     fn starting(&mut self, id: &str, game_id: u64) -> Vec<Timer> {
         self.set(
             id,
