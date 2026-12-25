@@ -11,6 +11,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use lcore::instance::{Instance, LoaderKind};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 use crate::backend::Backend;
@@ -352,6 +353,8 @@ pub struct InstContent {
     /// The icon list arrived and the `loaded` stamp is missing (see `stamp_loaded`).
     loaded_due: Cell<bool>,
     updates: RefCell<Vec<Update>>,
+    /// Instance, Minecraft and loader of the last detail that arrived: `updates` are for them.
+    game: RefCell<Option<(String, String, LoaderKind)>>,
     updates_loading: Cell<bool>,
     /// Number of the last check for updates: responses to others are ignored.
     updates_seq: Cell<u64>,
@@ -397,6 +400,7 @@ impl InstContent {
             inflight: RefCell::default(),
             loaded_due: Cell::new(false),
             updates: RefCell::default(),
+            game: RefCell::default(),
             updates_loading: Cell::new(false),
             updates_seq: Cell::new(0),
             updates_failed: Cell::new(false),
@@ -454,6 +458,7 @@ impl InstContent {
                     tab: InstanceTab::Content,
                 } if c.ctl.loader_of(id).as_deref() != Some("bedrock") => c.show(id),
                 DetailEvent::Shown { .. } | DetailEvent::Closed => *c.id.borrow_mut() = None,
+                DetailEvent::Loaded(d) => c.detail_loaded(&d.instance),
                 _ => {}
             }
         });
@@ -534,6 +539,17 @@ impl InstContent {
         self.actions.check_updates(&id, seq);
         self.actions.icons(&id);
         self.refresh();
+    }
+
+    /// With another Minecraft or loader («Cambiar versión», "Change version"), what is new is
+    /// not the same: it is looked for again.
+    fn detail_loaded(&self, i: &Instance) {
+        let now = (i.id.clone(), i.game.mc.clone(), i.game.loader);
+        let before = self.game.replace(Some(now.clone()));
+        if self.is_current(&i.id) && before.is_some_and(|b| b.0 == now.0 && b != now) {
+            self.updates.borrow_mut().clear();
+            self.check_updates();
+        }
     }
 
     /// After updating or identifying: everything again (list, versions, icons), without going

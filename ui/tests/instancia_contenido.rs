@@ -11,6 +11,7 @@ use comun::{all_by_label as by_label, click_y_settle as click};
 
 use std::rc::Rc;
 
+use shard_ui::change_version::{ChangeVersion, Current};
 use shard_ui::controller::Controller;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder, inst_content as fx};
@@ -682,6 +683,42 @@ fn vacio_error_e_ingles() {
     assert_eq!(toast(&a), "1 file updated");
 }
 
+/// «Cambiar versión» with this tab open: what was new for the old Minecraft is not what is new
+/// for the other one, so it is looked for again.
+fn cambiar_version_busca_otra_vez() {
+    let a = loaded("es");
+    let change = ChangeVersion::new(&a.ui, a.detail.clone(), Box::new(a.rec.clone()));
+    // Everything is up to date for the Minecraft it has.
+    a.content.updates_loaded(ID, Ok(vec![]));
+    settle();
+    let mut d = fixtures::detail::sample_detail(ID).unwrap();
+    change.open(Current::from_detail(&d));
+    a.rec.take();
+    change.done(change.attempt(), Ok(("1.21.5".into(), "fabric".into())));
+    settle();
+    assert_eq!(a.rec.take(), [format!("load-instance {ID}")]);
+    d.instance.game.mc = "1.21.5".into();
+    a.detail.loaded(ID, Ok(d.clone()));
+    settle();
+    let checked = [
+        format!("content-updates {ID}"),
+        format!("content-icons {ID}"),
+    ];
+    assert_eq!(a.rec.take(), checked);
+    // What was found for the old version is not offered while it looks.
+    a.content.updates_loaded(ID, Ok(fx::sample_updates()));
+    assert_eq!(st(&a).get_updates_count(), 2);
+    d.instance.game.mc = "1.21.6".into();
+    a.detail.loaded(ID, Ok(d.clone()));
+    settle();
+    assert_eq!(a.rec.take(), checked);
+    assert_eq!(st(&a).get_updates_count(), 0);
+    // Read again with the same version (its settings were saved): nothing to look for.
+    a.detail.loaded(ID, Ok(d));
+    settle();
+    assert!(a.rec.take().is_empty());
+}
+
 #[test]
 fn pestana_contenido() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -704,4 +741,5 @@ fn pestana_contenido() {
     actualizar_todo_sigue_al_cambiar_de_pestana();
     identificar_desconocidos();
     vacio_error_e_ingles();
+    cambiar_version_busca_otra_vez();
 }
