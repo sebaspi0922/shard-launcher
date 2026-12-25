@@ -1704,6 +1704,17 @@ fn two_accounts_with_the_same_name_are_not_reported_as_missing() {
     assert_ne!(r.json["error"], "account_not_found", "{}", r.json);
 }
 
+/// `purge` and `restore` give the same error for an id that is not in the trash.
+#[test]
+fn purge_of_an_id_that_is_not_in_the_trash_says_it_does_not_exist() {
+    let dir = tempfile::tempdir().unwrap();
+    for cmd in ["restore", "purge"] {
+        let r = shard(dir.path(), &["instance", cmd, "gone__1"]);
+        assert_eq!(r.json["error"], "instance_not_found", "{cmd}: {}", r.json);
+        assert_eq!(r.code, 3, "{cmd}");
+    }
+}
+
 /// Names are found without looking at the case, also with accents.
 #[test]
 fn instances_and_servers_are_found_by_name_in_any_case_with_accents() {

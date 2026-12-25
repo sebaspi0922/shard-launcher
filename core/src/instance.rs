@@ -1354,7 +1354,10 @@ impl Core {
         let dir = self.paths().trash_dir().join(single_segment(trash_id)?);
         tokio::fs::remove_dir_all(&dir)
             .await
-            .map_err(|e| Error::io(&dir, e))
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => Error::InstanceNotFound(trash_id.to_owned()),
+                _ => Error::io(&dir, e),
+            })
     }
 
     /// Deletes what has been in the trash for more than 30 days. Returns how many.
