@@ -1047,11 +1047,16 @@ async fn run_installer(
         }
         let lines: Vec<&str> = output.lines().rev().take(5).collect();
         let tail = lines.into_iter().rev().collect::<Vec<_>>().join(" | ");
-        return Err(Error::InvalidInput(format!(
+        let message = format!(
             "the {} installer failed ({status}): {tail} (log at {})",
             src.flavor.name(),
             log.display()
-        )));
+        );
+        return Err(if lost_connection(&output) {
+            Error::ProgramNetwork(message)
+        } else {
+            Error::InvalidInput(message)
+        });
     }
     Ok(())
 }
@@ -1062,6 +1067,27 @@ fn without_client_option(output: &str) -> bool {
     output
         .lines()
         .any(|l| l.contains("UnrecognizedOptionException") && l.contains("installClient"))
+}
+
+/// The installer gave up because of the connection: it could not download its libraries, or one of
+/// its steps could not download a file. The exception alone is not enough: it also prints the ones
+/// of a mirror that it does without.
+fn lost_connection(output: &str) -> bool {
+    let cut = |line: &str| {
+        [
+            "java.net.UnknownHostException",
+            "java.net.ConnectException",
+            "java.net.NoRouteToHostException",
+            "java.net.SocketException",
+            "java.net.SocketTimeoutException",
+        ]
+        .iter()
+        .any(|e| line.contains(e))
+    };
+    let libraries = output.contains("libraries failed to download");
+    output
+        .lines()
+        .any(|l| cut(l) && (libraries || l.contains("Failed to run processor")))
 }
 
 /// `fuzz_json_red`: `promotions_slim.json`. The promotions of a Minecraft come from
@@ -1873,6 +1899,101 @@ mod tests {
         // Finished: it is not run again.
         assert_eq!(install().await.unwrap(), id);
         assert_eq!(count(), 3);
+    }
+
+    /// The installer downloads the libraries of the loader on its own. When the connection drops
+    /// meanwhile, the error is one of the download, not "Some input is not valid.": nobody entered
+    /// anything.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_installer_without_network_does_not_blame_the_input() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core_un_intento(dir.path(), false).await;
+        let write = |path: PathBuf, bytes: &[u8]| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        let src = Source::new(Flavor::NeoForge, "1.21.1").unwrap();
+        let installer = core
+            .paths()
+            .installers_dir()
+            .join(src.installer_name("21.1.77"));
+        let version = r#"{"id":"neoforge-21.1.77","inheritsFrom":"1.21.1","libraries":[]}"#;
+        write(
+            installer.clone(),
+            &zip_bytes(&[("version.json", version.as_bytes())]),
+        );
+        let vanilla = core.paths().versions_dir().join("1.21.1");
+        write(
+            vanilla.join("1.21.1.json"),
+            br#"{"id":"1.21.1","downloads":{"client":{"url":"http://no-network.invalid/c.jar","size":4}}}"#,
+        );
+        write(vanilla.join("1.21.1.jar"), b"jar!");
+        let manifest = serde_json::json!({
+            "latest": {"release": "1.21.1", "snapshot": "1.21.1"},
+            "versions": [{"id": "1.21.1", "type": "release", "url": "http://no-network.invalid/v"}],
+        });
+        core.http()
+            .seed_cache(crate::meta::MANIFEST_URL, &manifest.to_string())
+            .await;
+        let java = dir.path().join("java");
+        write(
+            java.clone(),
+            b"#!/bin/sh\n\
+              echo 'Downloading library from https://maven.neoforged.net/releases/a/b/1/b-1.jar'\n\
+              echo 'java.net.UnknownHostException: maven.neoforged.net'\n\
+              echo 'These libraries failed to download. Try again.'\n\
+              echo 'a:b:1'\n\
+              echo 'There was an error during installation'\n\
+              exit 1\n",
+        );
+        std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut tries = 0;
+        let err = loop {
+            match install_from_jar(&core, &src, "21.1.77", &installer, &java).await {
+                // ETXTBSY: another test has forked with the file open for writing.
+                Err(Error::Io { source, .. }) if source.raw_os_error() == Some(26) => {
+                    tries += 1;
+                    assert!(tries < 40, "java busy");
+                    tokio::time::sleep(Duration::from_millis(25)).await
+                }
+                result => break result.unwrap_err(),
+            }
+        };
+        assert!(err.to_string().contains("UnknownHostException"), "{err}");
+        assert_eq!(err.kind(), "network", "{err}");
+        assert_eq!(err.cause(), Some("interrupted"), "{err}");
+    }
+
+    #[test]
+    fn only_a_lost_connection_is_taken_as_one() {
+        let libraries = "These libraries failed to download. Try again.\na:b:1";
+        for (output, expected) in [
+            (
+                format!("java.net.SocketException: Connection reset\n{libraries}"),
+                true,
+            ),
+            (
+                "Failed to run processor: java.net.UnknownHostException:piston-meta.mojang.com"
+                    .into(),
+                true,
+            ),
+            // A full disk.
+            (
+                format!("java.io.IOException: No space left on device\n{libraries}"),
+                false,
+            ),
+            // It went on without the mirrors, and a step failed later.
+            (
+                "java.net.ConnectException: Connection refused\n\
+                 Failed to run processor: java.lang.OutOfMemoryError"
+                    .into(),
+                false,
+            ),
+        ] {
+            assert_eq!(lost_connection(&output), expected, "{output}");
+        }
     }
 
     const OLD_ID: &str = "1.7.10-Forge10.13.4.1614-1.7.10";

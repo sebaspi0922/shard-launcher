@@ -28,6 +28,11 @@ pub enum Error {
     #[error("{}", net_message(.0))]
     Network(#[from] reqwest::Error),
 
+    /// A program that Shard ran lost the connection: there is no `reqwest::Error`. Same `kind` as
+    /// `Network`.
+    #[error("{0}")]
+    ProgramNetwork(String),
+
     #[error("{}", http_message(*.status, .url))]
     HttpStatus { status: u16, url: String },
 
@@ -167,7 +172,7 @@ impl Error {
         match self {
             Error::Io { .. } => "io",
             Error::Json { .. } => "json",
-            Error::Network(_) => "network",
+            Error::Network(_) | Error::ProgramNetwork(_) => "network",
             Error::HttpStatus { .. } => "http_status",
             Error::Offline { .. } => "offline",
             Error::InvalidPath(_) => "invalid_path",
@@ -205,6 +210,7 @@ impl Error {
     pub fn cause(&self) -> Option<&'static str> {
         match self {
             Error::Network(e) => classify_net(e).map(NetCause::as_str),
+            Error::ProgramNetwork(_) => Some(NetCause::Interrupted.as_str()),
             Error::HttpStatus { status, .. } => http_cause(*status),
             Error::Io { source, .. } => classify_io(source).map(IoCause::as_str),
             _ => None,

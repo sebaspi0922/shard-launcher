@@ -87,7 +87,7 @@ login`. With `--json` nothing changes; `engines status` carries the state
 | `network` | `dns` | the server was not found |
 | `network` | `timeout` | the server took too long |
 | `network` | `connect` | the connection failed (refused, network or host unreachable) |
-| `network` | `interrupted` | the response was cut off halfway |
+| `network` | `interrupted` | the response was cut off halfway, or the Forge/NeoForge installer lost the connection |
 | `http_status` | `server_error` | 5xx |
 | `http_status` | `rate_limited` | 429 |
 | `http_status` | `forbidden` | 401 or 403 |
