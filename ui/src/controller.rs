@@ -62,7 +62,7 @@ pub trait Actions {
     /// Open the new AppImage and exit.
     fn restart_update(&self, _path: &std::path::Path) {}
     fn open_url(&self, _url: &str) {}
-    /// Query the servers' status again (on entering Home).
+    /// Query the servers' status again (on entering Home and on coming back to the window).
     fn refresh_servers(&self) {}
     /// Save `ui.json` (the Library's edition filter).
     fn save_prefs(&self, _prefs: &UiPrefs) {}
@@ -411,6 +411,20 @@ impl Controller {
         ctl.refresh();
         ctl.refresh_notices();
         ctl
+    }
+
+    /// The person comes back to the window: meanwhile the hours have passed and the servers may
+    /// have changed (the core keeps each ping for 30 s).
+    pub fn came_back(&self) {
+        self.refresh();
+        let seen = self
+            .ui
+            .upgrade()
+            .is_some_and(|ui| matches!(ui.get_route(), Route::Home | Route::Servers));
+        // At startup the list is on its way, with its statuses.
+        if seen && self.servers.borrow().is_some() {
+            self.actions.refresh_servers();
+        }
     }
 
     /// Calls `f` every time the model changes (tray, etc.).

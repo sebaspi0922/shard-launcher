@@ -9,6 +9,7 @@
 mod comun;
 use comun::*;
 
+use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -21,7 +22,7 @@ use shard_ui::accounts_backend::CoreAccounts;
 use shard_ui::backend::{self, Backend, CoreActions};
 use shard_ui::content::Content;
 use shard_ui::content_backend::CoreContent;
-use shard_ui::controller::Controller;
+use shard_ui::controller::{Actions, Controller};
 use shard_ui::launch::Failure;
 use shard_ui::servers::{CoreServers, Servers};
 use shard_ui::{ContentState, MainWindow, Route, ServersState};
@@ -282,6 +283,7 @@ fn servidores_con_el_nucleo_real() {
 
     bedrock_opens_without_a_shard_account(&ui, &backend, &rt);
     ui.hide().unwrap();
+    coming_back_asks_for_the_statuses_again();
     opening_servers_reads_the_list_again(&rt);
     removing_a_server_that_is_gone_takes_its_row(&rt);
 }
@@ -401,4 +403,42 @@ fn removing_a_server_that_is_gone_takes_its_row(rt: &Runtime) {
         names(&w.unwrap()) == ["127.0.0.1:2"]
     });
     p.ui.hide().unwrap();
+}
+
+/// Counts how many times the statuses are asked for.
+#[derive(Clone, Default)]
+struct Asked(Rc<Cell<usize>>);
+
+impl Actions for Asked {
+    fn play(&self, _: &str) {}
+    fn refresh_servers(&self) {
+        self.0.set(self.0.get() + 1);
+    }
+}
+
+/// With Home or Servers open, a server that answered nothing at login, or one that is off now, is
+/// asked again when the person comes back to the window.
+fn coming_back_asks_for_the_statuses_again() {
+    let ui = MainWindow::new().unwrap();
+    ui.set_animate_background(false);
+    let asked = Asked::default();
+    let ctl = Controller::new(&ui, "es", Box::new(|| 0), Box::new(asked.clone()));
+    backend::install(ctl.clone());
+    let back = |route| {
+        ui.set_route(route);
+        shard_ui::window::came_back();
+        // What came back to the UI thread has already run when this does.
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let d = done.clone();
+        backend::post(move |_| d.store(true, std::sync::atomic::Ordering::SeqCst));
+        wait("back in the window", move || {
+            done.load(std::sync::atomic::Ordering::SeqCst)
+        });
+        asked.0.replace(0)
+    };
+    assert_eq!(back(Route::Home), 0, "at startup the list is on its way");
+    ctl.set_servers(shard_ui::fixtures::sample_servers());
+    assert_eq!(back(Route::Home), 1);
+    assert_eq!(back(Route::Servers), 1);
+    assert_eq!(back(Route::Settings), 0, "nobody sees them");
 }

@@ -56,10 +56,10 @@ pub fn apply_window_event(
     }
 }
 
-/// The person comes back to the window: meanwhile the hours have passed and a terminal may have
-/// changed the active account.
+/// The person comes back to the window: meanwhile the hours have passed, a server may have started
+/// or closed and a terminal may have changed the active account.
 pub fn came_back() {
-    crate::backend::post(|c| c.refresh());
+    crate::backend::post(|c| c.came_back());
     crate::accounts::post(|a| a.reload());
 }
 
