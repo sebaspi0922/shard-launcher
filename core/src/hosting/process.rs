@@ -380,6 +380,7 @@ pub struct ServerLog {
 impl Core {
     /// Adds `player` to the allowlist of the running server (`whitelist add`) and
     /// returns where to join. With the server off it fails with `server_not_running`;
+    /// while it is still starting, with `io`, and nobody is added;
     /// a name that is not a Minecraft name, or that has no account, with
     /// `invalid_input`.
     pub async fn invite_to_server(&self, id: &str, player: &str) -> Result<Invitation> {
@@ -798,7 +799,14 @@ impl Supervisor {
                         tokio::spawn(answer_list(answers, order.reply));
                     }
                     Request::Allow { player } => {
-                        if valid_player_name(&player) {
+                        if !self.record.ready {
+                            // The console would run it once the world loads, long after whoever
+                            // asks was told that it failed.
+                            let _ = order.reply.send(Reply::Error {
+                                message: "the server is still starting: invite when it is ready"
+                                    .into(),
+                            });
+                        } else if valid_player_name(&player) {
                             let answers = seen.subscribe();
                             send_line(&mut stdin, &format!("whitelist add {player}")).await;
                             tokio::spawn(answer_allow(answers, player, order.reply));
