@@ -1529,3 +1529,53 @@ fn worlds_at_any_depth_are_installed_with_their_packs() {
         assert!(!e.packs.join("behavior_packs").exists(), "{file}");
     }
 }
+
+/// The game that another Shard opened (the window, while the CLI or the MCP server changes content)
+/// counts too, although the arguments of `play` do not say which instance it is.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_bedrock_on_linux_opened_by_another_shard_blocks_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = host(Os::Linux, tmp.path());
+    let core = core(&tmp.path().join("datos")).await;
+    let open = instance(&core, EngineId::BedrockOnLinux, "latest").await;
+    let other = instance(&core, EngineId::BedrockOnLinux, "1.26.70.3").await;
+    std::fs::create_dir_all(tmp.path().join(
+        "home/.local/share/bedrock-on-linux/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock",
+    ))
+    .unwrap();
+    let pack = save(
+        tmp.path(),
+        "p.mcpack",
+        &mcpack(BP, "Pack", [1, 0, 0], "data"),
+    );
+    let mut play = crate::sessions::tests::Hijo(
+        std::process::Command::new("sh")
+            .args(["-c", "read x", "play"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let record = crate::sessions::LaunchRecord {
+        started_at: crate::fsutil::now_secs(),
+        pid: Some(play.0.id()),
+        running: true,
+        ended_at: None,
+        stop_requested: false,
+        ending: None,
+    };
+    core.write_launch_record(&open.id, &record).await.unwrap();
+
+    // Opening Shard or running the CLI does not take the game for a closed one.
+    assert_eq!(core.reconcile_sessions().await.unwrap(), 0);
+    for i in [&open, &other] {
+        let r = core.bedrock_import_content_with(&h, i, &pack, None).await;
+        assert_eq!(r.map_err(|e| e.kind()), Err("instance_running"));
+    }
+
+    play.0.kill().unwrap();
+    play.0.wait().unwrap();
+    core.bedrock_import_content_with(&h, &other, &pack, None)
+        .await
+        .unwrap();
+}

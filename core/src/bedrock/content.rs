@@ -1354,9 +1354,9 @@ impl Core {
         host::content_dirs(engine, host, detected.as_ref(), instance).await
     }
 
-    /// Fails with `instance_running` if Shard sees a game open on the instance's packs and worlds:
-    /// its own or, in BedrockOnLinux, one of any of its instances. They all share a prefix, and
-    /// one with `latest` may have opened either channel (the build the engine had selected).
+    /// Fails with `instance_running` if a game that a Shard opened is on the instance's packs and
+    /// worlds: its own or, in BedrockOnLinux, one of any of its instances. They all share a prefix,
+    /// and one with `latest` may have opened either channel (the build the engine had selected).
     pub(super) async fn ensure_bedrock_stopped(&self, instance: &Instance) -> Result<()> {
         self.ensure_instance_stopped(&instance.id).await?;
         let on_linux =
@@ -1364,11 +1364,12 @@ impl Core {
         if !on_linux(instance) {
             return Ok(());
         }
-        let games = self.inner.games.lock().await.clone();
-        for game in games.into_values() {
-            let other = self.get_instance(&game.instance_id).await;
+        let mut open = self.ids_vigilados().await;
+        open.extend(self.external_running_instances().await?);
+        for id in open {
+            let other = self.get_instance(&id).await;
             if other.is_ok_and(|i| on_linux(&i)) {
-                return Err(Error::InstanceRunning(game.instance_id));
+                return Err(Error::InstanceRunning(id));
             }
         }
         Ok(())
