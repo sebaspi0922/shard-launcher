@@ -647,13 +647,12 @@ impl Controller {
         };
         self.timers(timers);
         self.refresh();
-        // Home shows the reason; the other screens may not.
+        // Home shows the reason of its instance; the other screens may not.
         if failed
             && self.show_if_from_tray(id)
-            && self
-                .ui
-                .upgrade()
-                .is_some_and(|ui| ui.get_route() != Route::Home)
+            && self.ui.upgrade().is_some_and(|ui| {
+                ui.get_route() != Route::Home || self.home_instance_id().as_deref() != Some(id)
+            })
         {
             let f = self.launch_failure(id);
             self.toast(&format!("{}: {}", f.title, f.detail), true);

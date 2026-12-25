@@ -616,6 +616,23 @@ mod tests {
         assert!(!ui.window().is_visible());
     }
 
+    /// Home shows the reason of the chosen instance only: for another one, it goes in a notice.
+    #[test]
+    fn a_failed_launch_from_the_tray_is_seen_with_another_instance_on_home() {
+        let (ui, ctl, _shell, id) = playing_from_the_tray();
+        let other = ctl.model.borrow().all[2].id.clone();
+        ui.global::<crate::HomeState>()
+            .invoke_select(other.as_str().into());
+        ctl.launch_done(&id, Err(failure()));
+        assert!(ui.window().is_visible());
+        assert!(
+            ui.get_toast_shown(),
+            "the window came back and nothing says why the game did not start"
+        );
+        let reason = ctl.launch_failure(&id).detail;
+        assert!(ui.get_toast_message().ends_with(reason.as_str()));
+    }
+
     /// The notice of a Bedrock game that opened signed out of Xbox is seen too.
     #[test]
     fn a_signed_out_launch_from_the_tray_is_seen() {
