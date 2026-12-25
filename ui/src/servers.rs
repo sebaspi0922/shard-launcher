@@ -18,12 +18,14 @@ use crate::errors::Failure;
 use crate::home::{self, Server, Status};
 use crate::{MainWindow, ServerCard, ServerMenu, ServersState, i18n};
 
-/// `host`, `host:puerto` or a name with dots and hyphens (`_addressRe`).
+/// `host`, `host:puerto` or a name with dots and hyphens (`_addressRe`), with a port and
+/// brackets that the core accepts.
 pub fn valid_address(a: &str) -> bool {
     let a = a.trim();
     !a.is_empty()
         && a.chars()
             .all(|c| c.is_ascii_alphanumeric() || ".-_[]:".contains(c))
+        && lcore::servers::split_address(a).is_ok()
 }
 
 /// What is saved from the dialog.
@@ -633,5 +635,21 @@ mod tests {
         assert!(!valid_address("mi servidor"));
         assert!(!valid_address("http://x.net/"));
         assert!(!valid_address("ñandú.net"));
+    }
+
+    /// What the core will not accept is said under the field, before saving.
+    #[test]
+    fn an_address_with_a_wrong_port_is_not_valid() {
+        for bad in [
+            "mc.example.net:99999",
+            "mc.example.net:abc",
+            "mc.example.net:0",
+            "mc.example.net:",
+            ":25565",
+            "[::1",
+        ] {
+            assert!(lcore::servers::split_address(bad).is_err(), "{bad}");
+            assert!(!valid_address(bad), "{bad}");
+        }
     }
 }
