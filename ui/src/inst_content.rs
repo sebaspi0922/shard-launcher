@@ -303,7 +303,7 @@ pub trait ContentActions {
     fn remove(&self, id: &str, key: &str, name: &str);
     /// → [`InstContent::updated`].
     fn update(&self, id: &str, key: &str, name: &str);
-    /// One after another → [`InstContent::updated_all`].
+    /// One after another → [`InstContent::updated_all`] or [`InstContent::update_all_failed`].
     fn update_all(&self, id: &str, keys: &[String]);
     /// → [`InstContent::identified`].
     fn identify(&self, id: &str);
@@ -802,6 +802,13 @@ impl InstContent {
         self.refresh();
     }
 
+    /// Result of [`ContentActions::update_all`] when the backup could not be made, so none of the
+    /// files was updated: the notice says why instead of how many.
+    pub fn update_all_failed(&self, id: &str, failed: usize, f: &Failure) {
+        self.updated_all(id, 0, failed, 0);
+        self.toast_error(f);
+    }
+
     /// Result of [`ContentActions::identify`]: `(recognized, unrecognized)`.
     pub fn identified(&self, id: &str, result: Result<(usize, usize), Failure>) {
         self.identifying.set(false);
@@ -1121,7 +1128,12 @@ impl ContentActions for CoreContent {
         let (core, id, keys) = (self.0.core.clone(), id.to_owned(), keys.to_vec());
         self.0.rt.spawn(async move {
             let (mut ok, mut failed, mut missing) = (0, 0, 0);
-            let results = core.update_content_files(&id, &keys).await;
+            let results = match core.update_content_files(&id, &keys).await {
+                Ok(results) => results,
+                Err(e) => {
+                    return post(move |c| c.update_all_failed(&id, keys.len(), &fail(c, &e)));
+                }
+            };
             for (k, done) in keys.iter().zip(results) {
                 match done {
                     Ok(done) => {

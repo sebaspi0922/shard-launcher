@@ -1405,43 +1405,82 @@ impl Content {
         files: &[String],
         backup: &mut Option<BackupEntry>,
     ) -> Result<Option<UpdatedContent>> {
+        let Some((inst, u)) = self.applicable_update(instance, file).await? else {
+            return Ok(None);
+        };
+        self.apply_with_backup(&inst, &u, files, backup)
+            .await
+            .map(Some)
+    }
+
+    /// The update of a file, if there is one. It fails if it cannot be applied: it is looked at
+    /// before the backup, not to leave a zip of the whole instance for nothing.
+    async fn applicable_update(
+        &self,
+        instance: &str,
+        file: &str,
+    ) -> Result<Option<(Instance, UpdateAvailable)>> {
         let inst = self.core.find_instance(instance).await?;
         let list = self.list_disk(&inst.id).await?;
         let item = resolve_one(&list, file)?.clone();
-        let updates = self.updates_for(&inst, vec![item]).await?;
-        let Some(u) = updates.first() else {
+        let Some(u) = self
+            .updates_for(&inst, vec![item])
+            .await?
+            .into_iter()
+            .next()
+        else {
             return Ok(None);
         };
-        // Before the backup: an update that cannot be applied must not leave a zip of the whole
-        // instance.
-        check_update(self, &self.core.instance_game_dir(&inst.id)?, u).await?;
+        check_update(self, &self.core.instance_game_dir(&inst.id)?, &u).await?;
+        Ok(Some((inst, u)))
+    }
+
+    async fn apply_with_backup(
+        &self,
+        inst: &Instance,
+        u: &UpdateAvailable,
+        files: &[String],
+        backup: &mut Option<BackupEntry>,
+    ) -> Result<UpdatedContent> {
         self.backup_once(&inst.id, "antes de actualizar contenido", backup)
             .await?;
         // The game does not load a disabled file: it needs nothing yet.
         let (done, _) = self
-            .replace_file(&inst, u, u.enabled.then_some(files))
+            .replace_file(inst, u, u.enabled.then_some(files))
             .await?;
-        Ok(Some(done))
+        Ok(done)
     }
 
     /// Updates several `files` (`mod/a.jar`), one by one, with a single backup: one that fails does
     /// not stop the others. Like `update`, if nothing changed the backup is deleted.
+    /// It fails, without anything updated, if the backup cannot be made: it would fail again, after
+    /// copying the whole instance, for each of the other files.
     pub async fn update_files(
         &self,
         instance: &str,
         files: &[String],
-    ) -> Vec<Result<Option<UpdatedContent>>> {
+    ) -> Result<Vec<Result<Option<UpdatedContent>>>> {
         let before = self.list_disk(instance).await;
         let mut backup = None;
         let mut results = Vec::with_capacity(files.len());
         for file in files {
-            let done = self.update_with_backup(instance, file, files, &mut backup);
-            results.push(done.await);
+            let done = match self.applicable_update(instance, file).await {
+                Ok(Some((inst, u))) => {
+                    let applied = self.apply_with_backup(&inst, &u, files, &mut backup).await;
+                    match applied {
+                        // It was the backup that failed.
+                        Err(e) if backup.is_none() => return Err(e),
+                        applied => applied.map(Some),
+                    }
+                }
+                none => none.map(|_| None),
+            };
+            results.push(done);
         }
         if let (Ok(before), Some(made)) = (before, backup) {
             self.drop_unused_backup(instance, &before, &made).await;
         }
-        results
+        Ok(results)
     }
 
     /// Changes an installed file to another version of its project, newer or older (`install`

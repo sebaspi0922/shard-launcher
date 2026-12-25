@@ -524,7 +524,7 @@ impl Core {
         &self,
         instance: &str,
         files: &[String],
-    ) -> Vec<Result<Option<UpdatedContent>>> {
+    ) -> Result<Vec<Result<Option<UpdatedContent>>>> {
         self.content().update_files(instance, files).await
     }
 

@@ -525,6 +525,18 @@ fn actualizar_uno_y_todos() {
     settle();
     assert_eq!(toast(&a), "1 actualizados, 1 con error");
     assert!(a.ui.get_toast_error());
+
+    // Without the backup of before nothing is updated: the notice gives the reason.
+    a.content.updates_loaded(ID, Ok(fx::sample_updates()));
+    settle();
+    click(&by_id(&a.ui, "update-all-play")[0]);
+    assert!(st(&a).get_updating_all());
+    a.content
+        .update_all_failed(ID, 2, &failure("io", "No queda espacio en el disco"));
+    settle();
+    assert_eq!(toast(&a), "No queda espacio en el disco");
+    assert!(a.ui.get_toast_error());
+    assert!(!st(&a).get_updating_all());
 }
 
 fn identificar_desconocidos() {
