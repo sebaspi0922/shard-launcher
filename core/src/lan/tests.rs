@@ -582,6 +582,40 @@ async fn al_subir_de_version_cambia_la_build_que_no_sirve() {
     assert!(!otra.changed);
 }
 
+/// The old e4mc and Fabric API are removed before downloading the new ones: if the download fails,
+/// they are back as they were.
+#[tokio::test]
+async fn if_the_download_fails_the_old_files_stay() {
+    let env = env_con(false).await;
+    Mock::given(method("GET"))
+        .and(path("/files/fabric-api-0.140.0+26.1.jar"))
+        .respond_with(ResponseTemplate::new(503))
+        .with_priority(1)
+        .mount(&env.server)
+        .await;
+    modrinth(&env.server).await;
+    let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+    env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    env.content
+        .set_enabled(&inst.id, "mod/e4mc-fabric-6.2.3.jar", false)
+        .await
+        .unwrap();
+    cambiar_juego(&env, &inst, "26.1", LoaderKind::Fabric).await;
+    let before = mods(&env, &inst);
+    let listed = env.content.list(&inst.id).await.unwrap();
+
+    env.content
+        .lan_setup(&inst.id, todo(false))
+        .await
+        .unwrap_err();
+    assert_eq!(mods(&env, &inst), before);
+    let now = env.content.list(&inst.id).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(now).unwrap(),
+        serde_json::to_value(listed).unwrap()
+    );
+}
+
 /// 26.3 → 26.4: the active jar says `minecraft >=26.1-` and Fabric would load it, but its
 /// author does not list 26.4 and the game crashes with it.
 #[tokio::test]

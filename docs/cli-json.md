@@ -511,7 +511,7 @@ each player could see the other's IP address.
   fits. On a ready instance it changes nothing (`changed: false`). A Vanilla instance
   fails with `invalid_input` unless `--switch-to-fabric`, which moves it to Fabric after a
   backup. No build for that loader and version: `lan_unsupported` (7). It needs Modrinth:
-  offline, `offline`.
+  offline, `offline`. If the new files cannot be installed, the old ones stay.
 - `lan status <inst>`: whether e4mc is in `mods/` (`installed`) and would work
   (`enabled`). `compatible` says whether Modrinth lists the active build for the
   instance's loader and Minecraft version; with `false`, `enabled` is `false` too. It is
