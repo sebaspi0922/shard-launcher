@@ -2127,6 +2127,47 @@ fn a_double_click_in_the_picker_stays_on_home() {
     );
 }
 
+/// Once the menu closes, a quick click on a recent instance that was under it, away from the entry
+/// chosen, opens it.
+fn a_quick_click_on_a_recent_after_the_picker_opens_it() {
+    let a = home_app("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    let _detail = InstanceDetail::new(
+        &a.ui,
+        a.ctl.clone(),
+        Box::new(fixtures::Recorder::default()),
+    );
+    settle();
+    click(&by_id(&a.ui, "hero-picker-btn")[0]);
+    let button = edges(&by_id(&a.ui, "hero-picker-btn")[0]);
+    let (x, y) = (button[0], button[3] + 6.0);
+    let entries: Vec<_> = by_id(&a.ui, "picker-item").iter().map(edges).collect();
+    let menu = [x, y, x + entries[0][2], y + entries[4][3]];
+    let entry = (
+        x + entries[1][0] + 60.0,
+        y + (entries[1][1] + entries[1][3]) / 2.0,
+    );
+    comun::click_at(&a.ui, entry);
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(350);
+    assert_ne!(hero_id(&a.ui), "survival-amigos", "the entry is chosen");
+    let recent = by_id(&a.ui, "recent")
+        .iter()
+        .map(edges)
+        .rev()
+        .find_map(|r| shared_point(menu, r))
+        .expect("a recent instance under the menu");
+    let away = (recent.0 - entry.0).hypot(recent.1 - entry.1);
+    assert!(away > 60.0, "not the same place: {away}");
+    comun::click_at(&a.ui, recent);
+    settle();
+    assert_ne!(
+        a.ui.get_route(),
+        Route::Home,
+        "the click, {away} px away, was lost"
+    );
+}
+
 /// Only the second click of a double click is ignored: one that goes to a tab right after opening
 /// the instance chooses it, although the card or the row was there too.
 fn a_quick_click_on_a_tab_after_opening_chooses_it() {
@@ -2221,6 +2262,7 @@ fn interacciones() {
     a_double_click_on_a_card_does_not_change_the_tab();
     a_double_click_on_a_card_does_not_play();
     a_double_click_in_the_picker_stays_on_home();
+    a_quick_click_on_a_recent_after_the_picker_opens_it();
     jugar_visible_en_ventanas_bajas();
     sin_cuenta_una_linea();
     jugar_bedrock_y_horizon_desde_inicio();
