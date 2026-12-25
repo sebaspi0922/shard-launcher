@@ -60,8 +60,8 @@ export global SettingsState {
 
     // General. Language: 0 system, 1 Spanish, 2 English. Close: 0 ask,
     // 1 background, 2 quit.
-    in property <int> language;
-    in property <int> close-behavior;
+    in-out property <int> language;
+    in-out property <int> close-behavior;
     in-out property <bool> multiple-games;
     in property <bool> autostart-supported: true;
     in-out property <bool> autostart;
@@ -132,7 +132,7 @@ export global SettingsState {
     in-out property <bool> auto-updates;
     callback auto-updates-changed(bool);
     // 0 = stable, 1 = beta.
-    in property <int> update-channel;
+    in-out property <int> update-channel;
     callback update-channel-changed(int);
 
     // Acerca de.
@@ -222,6 +222,7 @@ component BackgroundOption inherits GroupItem {
                     y: (parent.height - self.height) / 2;
                     background: root.card.background;
                     if root.card.atmosphere: Atmosphere {
+                        ground: root.card.background;
                         width: 1280px;
                         height: 800px;
                         animate: false;
@@ -621,7 +622,7 @@ component SettingsBody inherits Rectangle {
                     description: @tr("settingsLanguageDesc");
                     SegmentedButton {
                         options: [@tr("languageSystem"), "Español", "English"];
-                        selected: SettingsState.language;
+                        selected <=> SettingsState.language;
                         label: @tr("settingsLanguage");
                         accessible-id: "seg";
                         changed(i) => { SettingsState.language-changed(i); }
@@ -633,7 +634,7 @@ component SettingsBody inherits Rectangle {
                     description: @tr("settingsCloseDesc");
                     SegmentedButton {
                         options: [@tr("closeAsk"), @tr("closeTray"), @tr("closeQuit")];
-                        selected: SettingsState.close-behavior;
+                        selected <=> SettingsState.close-behavior;
                         label: @tr("settingsClose");
                         accessible-id: "seg";
                         changed(i) => { SettingsState.close-changed(i); }
@@ -1031,7 +1032,7 @@ component SettingsBody inherits Rectangle {
                     description: @tr("settingsUpdateChannelDesc");
                     SegmentedButton {
                         options: [@tr("updateChannelStable"), @tr("updateChannelBeta")];
-                        selected: SettingsState.update-channel;
+                        selected <=> SettingsState.update-channel;
                         label: @tr("settingsUpdateChannel");
                         accessible-id: "seg";
                         changed(i) => { SettingsState.update-channel-changed(i); }

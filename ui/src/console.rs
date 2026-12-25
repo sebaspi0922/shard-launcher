@@ -278,13 +278,11 @@ impl Buffer {
         let mut prev = self.lines.back().map(|e| e.level);
         let mut dropped = 0;
         for l in lines {
-            let level = parse_level(&l.text, prev, l.stderr);
+            let text = lcore::logs::strip_ansi(&l.text);
+            let level = parse_level(&text, prev, l.stderr);
             prev = Some(level);
             self.counts[level.group() as usize] += 1;
-            self.lines.push_back(Entry {
-                text: l.text,
-                level,
-            });
+            self.lines.push_back(Entry { text, level });
             if self.lines.len() > self.capacity
                 && let Some(old) = self.lines.pop_front()
             {
@@ -375,6 +373,11 @@ pub struct Hub {
 enum Change {
     None,
     Added(usize, usize),
+    /// The console is full: the first `gone` rows left and there are `added` new ones at the end.
+    Moved {
+        gone: usize,
+        added: usize,
+    },
     Reset,
 }
 
@@ -409,8 +412,16 @@ impl Hub {
             return Change::None;
         }
         let before = b.len();
-        if b.push(lines) > 0 {
-            return self.refilter_if_shown(&id);
+        let dropped = b.push(lines);
+        if dropped > 0 {
+            let gone = self.rows.partition_point(|&i| i < dropped);
+            let kept = self.rows.len() - gone;
+            let change = self.refilter_if_shown(&id);
+            if change == Change::None || kept == 0 {
+                return change;
+            }
+            let added = self.rows.len() - kept;
+            return Change::Moved { gone, added };
         }
         if self.shown.as_deref() != Some(id.as_str()) {
             return Change::None;
@@ -601,10 +612,14 @@ impl Console {
         self.apply(c);
     }
 
-    /// Another instance may take the id of a deleted one: its console is not for it.
-    pub fn instance_deleted(&self, id: &str) {
-        self.hub.borrow_mut().buffers.remove(id);
-        let c = self.hub.borrow_mut().refilter_if_shown(id);
+    /// Forgets the lines of `id`: it was deleted and another instance may take its id, or its game
+    /// was opened outside this Shard, and the lines of the previous one are not its own.
+    pub fn forget(&self, id: &str) {
+        let c = {
+            let mut h = self.hub.borrow_mut();
+            h.buffers.remove(id);
+            h.refilter_if_shown(id)
+        };
         self.apply(c);
     }
 
@@ -658,13 +673,28 @@ impl Console {
 
     /// Avisa a la lista y copia contadores y filtro a `ConsoleState`.
     fn apply(&self, change: Change) {
+        let following = || {
+            let ui = self.ui.upgrade();
+            ui.is_none_or(|ui| ui.global::<ConsoleState>().get_follow())
+        };
+        let reset = change == Change::Reset;
         match change {
             Change::None => return,
             Change::Added(i, n) => self.model.notify.row_added(i, n),
-            Change::Reset => self.model.notify.reset(),
+            // Told row by row, the list keeps in place what is being read.
+            Change::Moved { gone, added } if !following() => {
+                self.model.notify.row_removed(0, gone);
+                self.model
+                    .notify
+                    .row_added(self.model.row_count() - added, added);
+            }
+            Change::Moved { .. } | Change::Reset => self.model.notify.reset(),
         }
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<ConsoleState>();
+        if reset {
+            st.set_down(false);
+        }
         let h = self.hub.borrow();
         let (total, counts) = h
             .shown_buffer()
@@ -692,6 +722,19 @@ mod tests {
 
     fn lvl(s: &str) -> Level {
         parse_level(s, None, false)
+    }
+
+    /// Colour codes are not text, and they do not hide the level.
+    #[test]
+    fn colour_codes_do_not_reach_the_console() {
+        let mut b = Buffer::default();
+        b.push([RawLine::new(
+            "\x1b[33m[12:00:03] [main/WARN]\x1b[0m: \x1b[1;31mcuidado\x1b[m",
+            false,
+        )]);
+        let e = b.get(0).unwrap();
+        assert_eq!(e.text, "[12:00:03] [main/WARN]: cuidado");
+        assert_eq!(e.level, Level::Warn);
     }
 
     #[test]
@@ -882,6 +925,13 @@ mod tests {
         assert_eq!(h.lines(1, many), Change::Reset);
         assert_eq!(h.rows.len(), CAPACITY);
         assert_eq!(h.row(0).unwrap().text, "[x/INFO] 10");
+        // The rows that were already there keep their place: only those that left are told.
+        let more = (0..3).map(|i| RawLine::new(format!("[x/INFO] new {i}"), false));
+        assert_eq!(
+            h.lines(1, more.collect()),
+            Change::Moved { gone: 3, added: 3 }
+        );
+        assert_eq!(h.row(0).unwrap().text, "[x/INFO] 13");
     }
 
     #[test]

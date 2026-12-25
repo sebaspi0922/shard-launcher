@@ -10,6 +10,9 @@ use crate::theme::Style;
 /// Maximum size that is read (like the bridge).
 const MAX_BYTES: u64 = 256 * 1024;
 
+/// Folder of the data one with the copy of the background photo.
+pub const BACKGROUNDS_DIR: &str = "backgrounds";
+
 const FIRST_RUN_DONE: &str = "first_run_done";
 
 /// Value of `library_edition` that does not filter.
@@ -265,9 +268,20 @@ pub fn load(root: &Path, has_data: impl FnOnce() -> bool) -> UiPrefs {
     if !meta.is_ok_and(|m| m.is_file() && m.len() <= MAX_BYTES) {
         return UiPrefs::default();
     }
-    std::fs::read_to_string(&path)
+    let mut p = std::fs::read_to_string(&path)
         .map(|s| parse(&s))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    // The path is absolute, and the data folder may have moved with its copy of the photo inside.
+    if let Some(photo) = p.background_path.as_mut().filter(|p| !p.exists()) {
+        let text = photo.to_string_lossy();
+        // It may come from another system.
+        let name = text.rsplit(['/', '\\']).next().unwrap_or_default();
+        let moved = root.join(BACKGROUNDS_DIR).join(name);
+        if moved.is_file() {
+            *photo = moved;
+        }
+    }
+    p
 }
 
 #[cfg(test)]
@@ -298,6 +312,35 @@ mod tests {
         assert!(j.get("background_path").is_none() && j.get("first_run_done").is_none());
         assert_eq!(j["style"], "shard");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The data folder goes to another disk or computer: its copy of the photo goes with it.
+    #[test]
+    fn the_background_moves_with_the_data_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("old"), dir.path().join("new"));
+        std::fs::create_dir_all(old.join("backgrounds")).unwrap();
+        let name = "backgrounds/fondo-1798182244898.jpg";
+        std::fs::write(old.join(name), "a photo").unwrap();
+        let mut p = UiPrefs {
+            background_image: true,
+            background_path: Some(old.join(name)),
+            ..UiPrefs::default()
+        };
+        save(&old, &p).unwrap();
+        std::fs::rename(&old, &new).unwrap();
+        let read = |p: &UiPrefs| {
+            save(&new, p).unwrap();
+            load(&new, || unreachable!("the file is there")).background_path
+        };
+        assert_eq!(read(&p), Some(new.join(name)));
+        // The one that Windows wrote, with its own separators.
+        p.background_path = Some(r"C:\Shard\backgrounds\fondo-1798182244898.jpg".into());
+        assert_eq!(read(&p), Some(new.join(name)));
+        // One that is not in the folder stays as it was.
+        let other = Some(dir.path().join("fondo-1.jpg"));
+        p.background_path = other.clone();
+        assert_eq!(read(&p), other);
     }
 
     /// Two windows share the file: each one keeps what the other saved of what is not its own.

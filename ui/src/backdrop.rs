@@ -453,6 +453,25 @@ pub fn landscape(w: f64, h: f64, scale: f64, sigma: f64) -> Pixels {
     p
 }
 
+/// The person's own image as it is meant to be seen: a phone stores its photos lying down and says
+/// in the EXIF data how to turn them.
+pub fn open_photo(path: &Path) -> Result<image::DynamicImage, image::ImageError> {
+    use image::ImageDecoder as _;
+    let mut dec = image::ImageReader::open(path)?
+        .with_guessed_format()?
+        .into_decoder()?;
+    // The memory limit of `ImageReader::decode`.
+    let mut limits = image::Limits::default();
+    limits.reserve(dec.total_bytes())?;
+    dec.set_limits(limits)?;
+    let turn = dec
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(dec)?;
+    img.apply_orientation(turn);
+    Ok(img)
+}
+
 /// Custom image cropped to cover the window (`BoxFit.cover`) and blurred.
 pub fn photo(
     path: &Path,
@@ -461,10 +480,7 @@ pub fn photo(
     scale: f64,
     sigma: f64,
 ) -> Result<Pixels, image::ImageError> {
-    let img = image::ImageReader::open(path)?
-        .with_guessed_format()?
-        .decode()?
-        .to_rgba8();
+    let img = open_photo(path)?.to_rgba8();
     let (pw, ph) = (physical(w, scale) as u32, physical(h, scale) as u32);
     let (iw, ih) = (img.width() as f64, img.height() as f64);
     let k = (pw as f64 / iw).max(ph as f64 / ih);
@@ -984,6 +1000,42 @@ impl Sphere {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A phone stores the photo lying down and says in its EXIF data how to turn it.
+    #[test]
+    fn a_phone_photo_is_seen_upright() {
+        use image::ImageEncoder;
+        // Orientation 6: a quarter turn to the right, so its left side is the top.
+        let stored = image::RgbImage::from_fn(64, 32, |x, _| {
+            image::Rgb(if x < 32 { [0, 0, 255] } else { [0, 255, 0] })
+        });
+        let exif = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("phone.jpg");
+        let mut jpeg = image::codecs::jpeg::JpegEncoder::new_with_quality(
+            std::fs::File::create(&path).unwrap(),
+            100,
+        );
+        jpeg.set_exif_metadata(exif.to_vec()).unwrap();
+        jpeg.write_image(stored.as_raw(), 64, 32, image::ColorType::Rgb8.into())
+            .unwrap();
+
+        let p = photo(&path, 32.0, 64.0, 1.0, 0.0).unwrap();
+        let is_blue = |x: usize, y: usize| {
+            let c = &p.px[(y * p.w + x) * 4..];
+            c[2] > c[1]
+        };
+        assert_eq!(
+            [
+                is_blue(4, 4),
+                is_blue(28, 4),
+                is_blue(4, 60),
+                is_blue(28, 60)
+            ],
+            [true, true, false, false],
+            "blue goes on top and green at the bottom"
+        );
+    }
 
     /// Brightest point of an image once the page's veil is on it.
     fn brightest(p: &Pixels, dim: f64) -> f64 {

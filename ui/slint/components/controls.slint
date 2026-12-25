@@ -338,8 +338,9 @@ export component MemorySlider inherits VerticalLayout {
     property <int> step: 512;
     property <int> low: 1024;
     property <int> high: max(low + step, floor(total-mb / step) * step);
+    // Where the slider is: the CLI can save values out of its range, and the box says the real one.
     property <int> shown: clamp(value-mb, low, high);
-    property <bool> warn: total-mb > 0 && shown > total-mb * 0.75;
+    property <bool> warn: total-mb > 0 && value-mb > total-mb * 0.75;
     // The slider changes its own value and loses the binding: when the memory goes back, it is told.
     changed shown => { slider.value = root.shown; }
     HorizontalLayout {
@@ -355,7 +356,7 @@ export component MemorySlider inherits VerticalLayout {
         }
         ValueBox {
             y: (parent.height - self.height) / 2;
-            text: Fmt.memory(root.shown);
+            text: Fmt.memory(root.value-mb);
             tint: root.warn ? Palette.warning : Palette.text;
         }
     }

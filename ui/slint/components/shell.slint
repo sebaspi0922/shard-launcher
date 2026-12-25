@@ -17,6 +17,8 @@ export component Atmosphere inherits Rectangle {
     // `false` = shapes still at `still-at`: the default, in the app and in the captures.
     in property <bool> animate: false;
     in property <duration> still-at: 0ms;
+    // The preview of Graphite has its own, whatever the style in use.
+    in property <color> ground: Palette.background;
     // Ventana oculta o sin foco: quietas donde estaban.
     in property <bool> paused;
     // Reloj propio a 10 Hz: las formas van a menos de 1 px por paso y
@@ -40,7 +42,7 @@ export component Atmosphere inherits Rectangle {
         { x: -210, fx: 1, y: -250, fy: 1, sx: 1, lx: 0, sy: 0, ly: -1, size: 260, c: #FFFFFF14, radius: -1, outline: true },
         // color-ok-end
     ];
-    background: Palette.background;
+    background: root.ground;
     clip: true;
     accessible-role: none;
     for s in shapes: Rectangle {

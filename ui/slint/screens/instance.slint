@@ -44,6 +44,8 @@ export global InstanceState {
     in property <string> loader-update;
     // Bedrock: worlds folder ("" = unknown, and then the line is not shown).
     in property <string> bedrock-worlds;
+    // Bedrock: its engine opens the game on its own and Shard does not follow it.
+    in property <bool> bedrock-handoff;
     // BedrockOnLinux: its last launch played signed out of Xbox Live, and the
     // sign-in it opens (its own Microsoft window) is running.
     in property <bool> xbox-signed-out;
@@ -434,7 +436,7 @@ export component InstancePage inherits Rectangle {
             if InstanceState.tab == InstanceTab.friends: FriendsTab { instance-id: InstanceState.id; }
             if InstanceState.tab == InstanceTab.screenshots: ScreenshotsTab { instance-id: InstanceState.id; }
             if InstanceState.tab == InstanceTab.backups: BackupsTab { instance-id: InstanceState.id; }
-            if InstanceState.tab == InstanceTab.logs: LogsTab { instance-id: InstanceState.id; outside: InstanceState.item.launch.outside; }
+            if InstanceState.tab == InstanceTab.logs: LogsTab { instance-id: InstanceState.id; outside: InstanceState.item.launch.outside; handoff: InstanceState.bedrock-handoff; }
             if InstanceState.tab == InstanceTab.settings: SettingsTab {
                 instance-id: InstanceState.id;
                 bedrock: InstanceState.item.loader == "bedrock";

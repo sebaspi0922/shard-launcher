@@ -36,6 +36,16 @@ fn saves() -> MutexGuard<'static, usize> {
     SAVES.0.lock().expect("saves")
 }
 
+/// Extensions for a file chooser, also in capitals (`IMG_2041.JPG`): on Linux it tells them apart.
+pub fn both_cases(extensions: &[&str]) -> Vec<String> {
+    let upper = extensions.iter().map(|e| e.to_uppercase());
+    extensions
+        .iter()
+        .map(|e| e.to_string())
+        .chain(upper)
+        .collect()
+}
+
 /// A save in progress, from when it is requested until this is dropped: its task holds it. The
 /// tasks die with the runtime, so closing waits for them ([`wait_saves`]).
 #[must_use]
