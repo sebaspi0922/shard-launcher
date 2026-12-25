@@ -24,6 +24,7 @@ const ID: &str = "survival-amigos";
 
 struct App {
     ui: MainWindow,
+    ctl: Rc<Controller>,
     detail: Rc<InstanceDetail>,
     content: Rc<InstContent>,
     rec: Recorder,
@@ -55,6 +56,7 @@ fn app(lang: &str) -> App {
     );
     App {
         ui,
+        ctl,
         detail,
         content,
         rec,
@@ -708,6 +710,74 @@ fn update_all_skips_the_file_already_being_updated() {
     assert!(a.rec.take().is_empty(), "Sodium is already being updated");
 }
 
+/// Turning a file off and on repaints its row, and only that: the line between it and the row
+/// above stays, also in a window whose scale is not a whole number.
+///
+/// A snapshot always paints the whole window. This paints like the app does: on top of the
+/// previous frame, and only what changed.
+fn the_line_over_a_row_survives_its_switch((width, height): (usize, usize)) {
+    use i_slint_core::renderer::RendererSealed;
+    use slint::platform::software_renderer::{RepaintBufferType, SoftwareRenderer};
+
+    let a = loaded("es");
+    a.ui.window()
+        .set_size(slint::PhysicalSize::new(width as u32, height as u32));
+    a.ctl.appearance.resized(width as f32, height as f32);
+    settle();
+    let scale = a.ui.window().scale_factor();
+    assert_ne!(scale.fract(), 0.0);
+
+    let adapter = i_slint_core::window::WindowInner::from_pub(a.ui.window()).window_adapter();
+    let screen = SoftwareRenderer::new_with_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
+    screen.set_window_adapter(&adapter);
+    let mut frame = vec![slint::Rgb8Pixel::default(); width * height];
+    screen.render(&mut frame, width);
+
+    let rows = by_id(&a.ui, "content-row");
+    let list = &by_id(&a.ui, "content-list")[0];
+    let (left, right) = (
+        list.absolute_position().x,
+        list.absolute_position().x + list.size().width,
+    );
+    let bottom = list.absolute_position().y + list.size().height;
+    // Asked for without the pointer: its hover would repaint the row too.
+    let mut broken = Vec::new();
+    for (i, shown) in rows.iter().enumerate().skip(1) {
+        let top = shown.absolute_position().y;
+        if top + 68.0 > bottom {
+            break;
+        }
+        let row = st(&a).get_rows().row_data(i).unwrap();
+        st(&a).invoke_set_enabled(row.key.clone(), !row.enabled);
+        for _ in 0..30 {
+            i_slint_backend_testing::testing_backend::mock_elapsed_time(16);
+            screen.render(&mut frame, width);
+        }
+        assert_ne!(st(&a).get_rows().row_data(i).unwrap().enabled, row.enabled);
+
+        screen.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+        let mut whole = vec![slint::Rgb8Pixel::default(); width * height];
+        screen.render(&mut whole, width);
+        screen.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
+
+        // The line is the last pixel or two over the row.
+        let y = (top * scale).round() as usize;
+        let columns = (left * scale) as usize..(right * scale) as usize;
+        let wrong = (y - 2..=y)
+            .flat_map(|y| columns.clone().map(move |x| y * width + x))
+            .filter(|&p| frame[p] != whole[p])
+            .count();
+        if wrong > 0 {
+            broken.push((row.name.to_string(), wrong));
+        }
+        frame = whole;
+    }
+    assert!(
+        broken.is_empty(),
+        "{width}x{height}: pixels missing from the line over these rows: {broken:?}"
+    );
+}
+
 #[test]
 fn pestana_contenido() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -730,6 +800,9 @@ fn pestana_contenido() {
     vacio_error_e_ingles();
     a_file_being_updated_is_left_alone();
     update_all_skips_the_file_already_being_updated();
+    for size in [(1280, 720), (1120, 640)] {
+        the_line_over_a_row_survives_its_switch(size);
+    }
     a_vanilla_instance_is_not_told_to_add_mods();
     an_icon_that_failed_is_asked_for_again_in_the_tab();
 }
