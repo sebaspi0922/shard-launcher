@@ -10,7 +10,7 @@
 //! speak it.
 
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex as StdMutex};
 use std::time::{Duration, Instant};
@@ -46,6 +46,8 @@ pub const MAX_FAVICON_BASE64_BYTES: usize = 256 * 1024;
 pub(crate) const DEFAULT_PORT: u16 = 25565;
 const PING_CONCURRENCY: usize = 8;
 const SRV_TIMEOUT: Duration = Duration::from_secs(4);
+/// How long an address of a server has to connect before the next one is tried too.
+const NEXT_ADDRESS: Duration = Duration::from_millis(250);
 /// Maximum wait for the pong once the status has been received.
 const PONG_GRACE: Duration = Duration::from_secs(2);
 /// Maximum size of `servers.dat` that is accepted.
@@ -595,10 +597,10 @@ pub async fn ping_server_with(address: &str, opts: &PingOptions) -> Result<Serve
     let (target_host, target_port) = resolve_endpoint(&host, port).await;
     let resolved = display_endpoint(&target_host, target_port);
     let started = Instant::now();
-    let connect = tokio::time::timeout(
-        opts.connect_timeout,
-        TcpStream::connect((target_host.as_str(), target_port)),
-    )
+    let connect = tokio::time::timeout(opts.connect_timeout, async {
+        let addresses = tokio::net::lookup_host((target_host.as_str(), target_port)).await?;
+        connect_first(addresses).await
+    })
     .await;
     let mut stream = match connect {
         Ok(Ok(s)) => s,
@@ -631,6 +633,28 @@ pub async fn ping_server_with(address: &str, opts: &PingOptions) -> Result<Serve
             Ok(status)
         }
         Err(e) => Ok(ServerStatus::failed(address, resolved, e)),
+    }
+}
+
+/// The first address that connects. Each one starts when the one before fails or has not answered
+/// in [`NEXT_ADDRESS`]: one that stays silent does not use up the time of the others.
+async fn connect_first(
+    mut addresses: impl Iterator<Item = SocketAddr>,
+) -> std::io::Result<TcpStream> {
+    let mut tries = tokio::task::JoinSet::new();
+    let mut failed = std::io::Error::other("the name has no addresses");
+    loop {
+        if let Some(address) = addresses.next() {
+            tries.spawn(TcpStream::connect(address));
+        } else if tries.is_empty() {
+            return Err(failed);
+        }
+        match tokio::time::timeout(NEXT_ADDRESS, tries.join_next()).await {
+            Ok(Some(Ok(Ok(stream)))) => return Ok(stream),
+            Ok(Some(Ok(Err(e)))) => failed = e,
+            Ok(Some(Err(e))) => failed = e.into(),
+            Ok(None) | Err(_) => {}
+        }
     }
 }
 
@@ -1558,6 +1582,31 @@ mod tests {
         assert_eq!(status.address, address);
         let (_, host, _, _) = fake.handshake.lock().unwrap().clone().unwrap();
         assert_eq!(host, "localhost");
+    }
+
+    /// A name often has an IPv6 address that the router drops without a word and an IPv4 one where
+    /// the server is.
+    #[tokio::test]
+    async fn a_silent_first_address_does_not_hide_the_server() {
+        // Nobody accepts here: once its queue is full, a new connection gets no answer.
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let silent = socket.local_addr().unwrap();
+        let _listener = socket.listen(0).unwrap();
+        let wait = Duration::from_millis(200);
+        let mut queue = Vec::new();
+        while let Ok(Ok(s)) = tokio::time::timeout(wait, TcpStream::connect(silent)).await {
+            queue.push(s);
+        }
+
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up = server.local_addr().unwrap();
+        let connect = connect_first([silent, up].into_iter());
+        let connected = tokio::time::timeout(Duration::from_secs(5), connect).await;
+        let stream = connected
+            .expect("only the first address was tried")
+            .unwrap();
+        assert_eq!(stream.peer_addr().unwrap(), up);
     }
 
     #[tokio::test]
