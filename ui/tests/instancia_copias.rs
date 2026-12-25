@@ -805,6 +805,26 @@ fn restore_only_worlds_with_keyboard() {
     );
 }
 
+/// A double click on ⋮ of the last copy in view does not choose an entry of the menu that opens
+/// over the button.
+fn a_double_click_on_the_dots_of_the_last_copy_chooses_nothing() {
+    let a = app("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    let list = (0..12).map(|i| BackupEntry {
+        id: format!("b{i}"),
+        ..entry("backup-1", false, Some("Base"))
+    });
+    a.b.listed(ID, Ok(list.collect()));
+    settle();
+    wheel(&a.ui, &by_id(&a.ui, "backup")[2], -5000.0);
+    let e = edges(&by_id(&a.ui, "dots").pop().unwrap());
+    double_click_at(&a.ui, ((e[0] + e[2]) / 2.0, (e[1] + e[3]) / 2.0));
+    let st = a.st();
+    assert!(!st.get_rename_open(), "the second click renames it");
+    assert!(!st.get_delete_open(), "the second click asks to delete it");
+}
+
 #[test]
 fn pestana_copias() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -830,6 +850,7 @@ fn pestana_copias() {
     the_menu_of_the_last_copy_is_inside_the_window();
     a_double_click_does_not_restore_a_backup();
     a_double_click_does_not_delete_a_backup();
+    a_double_click_on_the_dots_of_the_last_copy_chooses_nothing();
     a_held_enter_does_not_create_the_backup();
     a_held_enter_does_not_close_the_rename_dialog();
 }

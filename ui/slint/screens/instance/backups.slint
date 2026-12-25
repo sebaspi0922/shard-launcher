@@ -280,6 +280,7 @@ component BackupRow inherits ListCell {
                 tooltip: @tr("instanceMore");
                 accessible-id: "dots";
                 clicked => {
+                    DoubleClick.hold(self.absolute-position, self.width, self.height);
                     // MenuAnchor con alignmentOffset (-140, 4).
                     BackupsState.menu-item = root.item;
                     BackupsState.menu-x = self.absolute-position.x - 140px;

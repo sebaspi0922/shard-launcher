@@ -932,7 +932,8 @@ fn contenido_horizon(a: &App, out: &Path, lang: &str) {
 }
 
 /// With more worlds than fit, the worlds menu of a pack stays in the window and reaches all: the
-/// first one as it opens and the last one with the wheel.
+/// first one as it opens and the last one with the wheel. It opens over its button, and a double
+/// click there does not choose a world.
 fn the_worlds_menu_with_many_worlds_is_inside_the_window() {
     let a = montar("es");
     a.ui.window()
@@ -979,6 +980,13 @@ fn the_worlds_menu_with_many_worlds_is_inside_the_window() {
             "{asked:?}"
         );
     }
+    let e = comun::edges(&by_id(&a.ui, "bedrock-worlds-menu")[0]);
+    comun::double_click_at(&a.ui, ((e[0] + e[2]) / 2.0, (e[1] + e[3]) / 2.0));
+    let asked = a.rec.take();
+    assert!(asked.is_empty(), "the second click chooses: {asked:?}");
+    assert_ne!(st.get_menu_file(), "", "the menu stays open");
+    teclado::esc(&a.ui);
+    settle();
     // With the arrows, the entry that takes the focus comes into view.
     click(&by_id(&a.ui, "bedrock-worlds-menu")[0]);
     teclado::tab(&a.ui);

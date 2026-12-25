@@ -355,7 +355,7 @@ component ServerCardView inherits ListCell {
                     icon-size: 19px;
                     tooltip: @tr("instanceMore");
                     accessible-id: "server-more";
-                    clicked => { root.more(self.absolute-position.x, self.absolute-position.y + self.height); }
+                    clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); root.more(self.absolute-position.x, self.absolute-position.y + self.height); }
                 }
             }
         }
@@ -417,6 +417,7 @@ export component ServersPage inherits Rectangle {
                 if ServersState.menu == "import" {
                     ServersState.menu = "";
                 } else {
+                    DoubleClick.hold(self.absolute-position, self.width, self.height);
                     ServersState.menu-x = self.absolute-position.x;
                     ServersState.menu-y = self.absolute-position.y + self.height - 2px;
                     ServersState.menu = "import";

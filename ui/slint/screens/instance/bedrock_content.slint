@@ -123,6 +123,7 @@ component Row inherits ListCell {
             accessible-id: "bedrock-worlds-menu";
             y: (parent.height - self.height) / 2;
             clicked => {
+                DoubleClick.hold(self.absolute-position, self.width, self.height);
                 BedrockContentState.menu-x = self.absolute-position.x + self.width;
                 BedrockContentState.menu-y = self.absolute-position.y + self.height;
                 BedrockContentState.open-menu(root.item.file);

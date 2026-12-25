@@ -2112,6 +2112,25 @@ fn the_import_menu_with_many_instances_is_inside_the_window() {
     assert_eq!(a.rec.take(), [format!("import-servers {}", last.value)]);
 }
 
+/// With many instances the import menu opens over its button: a double click there does not
+/// choose the instance that appears under the pointer.
+fn a_double_click_on_import_chooses_nothing() {
+    let a = app("es");
+    let list = (0..30).map(|i| {
+        let mut r = fixtures::sample_instances()[0].clone();
+        r.id = format!("i{i}");
+        r
+    });
+    a.ctl.set_instances(list.collect());
+    open_servers(&a);
+    a.rec.take();
+    let e = comun::edges(&by_id(&a.ui, "import")[0]);
+    comun::double_click_at(&a.ui, ((e[0] + e[2]) / 2.0, (e[1] + e[3]) / 2.0));
+    let asked = a.rec.take();
+    assert!(asked.is_empty(), "the second click imports: {asked:?}");
+    assert_eq!(a.ui.global::<ServersState>().get_menu(), "import");
+}
+
 /// Without servers «Importar» is the last button on the right: its menu still fits.
 fn the_import_menu_without_servers_is_inside_the_window() {
     for (w, h) in [(1280.0, 720.0), (960.0, 600.0)] {
@@ -2200,6 +2219,24 @@ fn more_results_leave_the_focus_on_its_card() {
     assert_eq!(focus().as_deref(), Some("Proyecto 3"), "the focus is lost");
 }
 
+/// A double click on ⋮ of the last server in view does not choose an entry of the menu that
+/// opens over the button.
+fn a_double_click_on_the_dots_of_the_last_server_chooses_nothing() {
+    let a = many_servers();
+    comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], 5000.0);
+    let e = by_id(&a.ui, "server-more")
+        .iter()
+        .map(comun::edges)
+        .rfind(|e| e[3] <= 720.0)
+        .unwrap();
+    comun::double_click_at(&a.ui, ((e[0] + e[2]) / 2.0, (e[1] + e[3]) / 2.0));
+    let st = a.ui.global::<ServersState>();
+    let removing = st.get_confirm_id();
+    assert_eq!(removing, "", "the second click asks to remove it");
+    assert!(!st.get_dialog_open(), "the second click edits it");
+    assert_eq!(a.ui.get_toast_message(), "", "the second click copies it");
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2245,8 +2282,10 @@ fn contenido_y_servidores() {
     servidores_menu_importar_y_orden();
     the_menu_of_the_last_server_is_inside_the_window();
     the_import_menu_with_many_instances_is_inside_the_window();
+    a_double_click_on_import_chooses_nothing();
     the_import_menu_without_servers_is_inside_the_window();
     the_import_menu_with_a_long_name_is_inside_the_window();
+    a_double_click_on_the_dots_of_the_last_server_chooses_nothing();
     a_quick_drag_moves_a_server_of_a_long_list();
     more_results_leave_the_focus_on_its_card();
 }
