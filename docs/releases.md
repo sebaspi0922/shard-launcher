@@ -76,26 +76,26 @@ Every package ships the `shard` CLI next to the app. No package puts it on the P
 - **macOS.** The CLI is signed ad hoc like the app. If macOS blocks it when you run it from the terminal, open the app once from the Finder (see [Gatekeeper](#macos-gatekeeper)) or remove the quarantine: `xattr -dr com.apple.quarantine /Applications/Shard.app`.
 - If you copy the binary out of its package (for example into `~/.local/bin`), `shard update` no longer knows which package it came from and links the downloads page.
 
-## No code signing
+## Opening Shard for the first time
 
-Shard doesn't pay for code-signing certificates. minisign protects the updates (the app rejects a file the release key didn't sign), but Windows and macOS don't know that signature and warn the first time the app opens.
+The first time, Windows or macOS may show a warning because Shard doesn't have an official signature yet. If you downloaded it from [Releases](https://github.com/sebaspi0922/shard-launcher/releases) or [shardlauncher.com](https://shardlauncher.com), follow the steps for your system. If you got it somewhere else, download it again from one of those two pages.
 
 ### Windows: SmartScreen
 
-When you open the installer or the ZIP's `shard-ui.exe`, SmartScreen shows "Windows protected your PC" because the file has no Authenticode signature and no reputation.
+If you see "Windows protected your PC":
 
 - Click **More info → Run anyway**. It's needed only once per file.
 - If the browser blocks the download, choose **Keep**.
 - With the ZIP, if Windows flags the extracted files: right-click the ZIP → **Properties → Unblock** before extracting.
 
-A free option for later (step 5d): [SignPath Foundation](https://signpath.org/) signs open-source projects at no cost. It requires a public repository with an OSI license (GPLv3 qualifies), builds that come out of CI and signing from its GitHub action. With a certificate, SmartScreen keeps warning until the file earns reputation, but the warning shows the publisher.
-
 ### macOS: Gatekeeper
 
-The DMG has an ad hoc signature (Apple Silicon doesn't run binaries without any signature), but no Developer ID and no notarization. Gatekeeper says the app "can't be opened because Apple cannot check it for malicious software".
+If macOS says it can't open Shard:
 
 - **macOS 14 or earlier**: in Applications, right-click Shard → **Open** → **Open**.
 - **macOS 15 or later**: try to open it once, then go to **System Settings → Privacy & Security** and press **Open Anyway** next to Shard's notice.
 - From the terminal, without the menus: `xattr -dr com.apple.quarantine /Applications/Shard.app`.
 
-There is no free option: notarizing requires the Apple Developer Program (99 USD a year). Without that account, the DMG stays unnotarized.
+### What is signed today
+
+Every package has a minisign signature, and the app rejects an update that the release key didn't sign. Windows and macOS use their own systems: the Windows files don't have an Authenticode signature, and the DMG has an ad hoc signature, without Developer ID or notarization.

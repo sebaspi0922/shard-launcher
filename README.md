@@ -1,67 +1,121 @@
-English | [Español](README.es.md)
+<div align="center">
+
+<img src="ui/img/shard-512.png" alt="Shard" width="96">
 
 # Shard
 
-Shard is an open-source (GPL-3.0) Minecraft launcher for Linux, Windows and macOS, with a Rust core and a native Slint UI. Website: [shardlauncher.com](https://shardlauncher.com).
+**All your Minecraft, in one launcher.**
 
-- Microsoft accounts (device code) and offline accounts, plus Shard's own Yggdrasil-compatible auth server (Drasl, see `deploy/drasl/`).
-- Instances with Fabric, Quilt, Forge and NeoForge, managed Java, and mods and modpacks from Modrinth and CurseForge.
-- The Doctor diagnoses mod crashes: it names the broken mod, shows the log line that proves it and offers the fix, with a backup and undo. Bisection runs from the CLI: `shard doctor <instance> --bisect`.
-- A CLI with `--json` output and an MCP server for AI agents such as Claude Code or Codex: see [With AI agents](#with-ai-agents).
-- Imports instances from Prism Launcher, PolyMC, MultiMC, ATLauncher, the `.minecraft` of the official launcher (Flatpak builds included), TLauncher and SKlauncher, and Roxy Launcher.
+</div>
 
-The [user guide](docs/guide.md) covers installing Shard, creating an instance and using the Doctor. Design notes live in `docs/`.
+Play Java and Bedrock from the same list, on Windows, Linux and macOS. Install mods, modpacks and shaders, and if a mod breaks your game, the **Doctor** finds it and fixes it for you. Free and open source.
 
-## With AI agents
+<div align="center">
 
-Shard handles the three editions (Java, Bedrock and Horizon) with the same commands. Summary for agents: [llms.txt](llms.txt).
+**[Download](#download)** · [Guide](docs/guide.md) · [Website](https://shardlauncher.com) · [Report a problem](https://github.com/sebaspi0922/shard-launcher/issues)
 
-The `shard` CLI is meant for agents to use with `--json` (contract in
-`docs/cli-json.md`). It ships in every package next to the app, but none of them
-puts it on the PATH: in the AppImage it is `Shard-<v>-linux-x86_64.AppImage --cli`
-(or a link to the AppImage named `shard`), on Windows
-`%LOCALAPPDATA%\Programs\Shard\shard.exe` and on macOS
-`/Applications/Shard.app/Contents/MacOS/shard`. Details in [docs/releases.md](docs/releases.md#the-cli).
+**English** · [Español](README.es.md)
 
-The `skills/shard/SKILL.md` skill teaches an agent the usual workflows (why the
-game crashes, updating without breaking things, setting up a modpack), through
-the CLI and through MCP:
+<img src="docs/screenshots/instances.webp" alt="Shard's library: eight games in one list, six Java and two Bedrock" width="860">
+
+</div>
+
+## Download
+
+| Your system | Get this file from the [latest release](https://github.com/sebaspi0922/shard-launcher/releases/latest) |
+| --- | --- |
+| **Windows** | The installer, `…-windows-x86_64-setup.exe` |
+| **Linux** (x86_64) | The AppImage, `…-linux-x86_64.AppImage` |
+| **macOS** (Intel and Apple Silicon) | The disk image, `…-macos-universal.dmg` |
+
+There is also a portable ZIP for Windows and a `.tar.gz` for Linux.
+
+If something doesn't work, [tell us](https://github.com/sebaspi0922/shard-launcher/issues) and we'll look at it.
+
+**The first time**, Windows may show a warning because Shard doesn't have an official signature yet. If you downloaded it from this page, press **More info → Run anyway**. macOS needs one extra step too: [how to open it on each system](docs/releases.md#opening-shard-for-the-first-time).
+
+## Java and Bedrock together
+
+Each game you set up is an **instance**, with its own name and its own **Play** button.
+
+**Java.** Pick a Minecraft version and play it plain or with Fabric, Quilt, Forge or NeoForge, the programs that load mods (each mod says which one it needs). Shard also downloads the Java program the game needs to run. You can use a Microsoft account, or an offline one for single player. On Apple Silicon Macs, versions 1.18.2 and earlier may not start.
+
+**Bedrock.** What Shard uses to open the game depends on your system:
+
+| Your system | Bedrock opens with |
+| --- | --- |
+| Windows | Minecraft from the Microsoft Store |
+| Linux | [BedrockOnLinux](https://github.com/Wyze3306/BedrockOnLinux), which Shard can install |
+| macOS | [Blockintosh](https://blockintosh.multision.dev), which Shard can install |
+
+Shard never sees your Bedrock account: you sign in from the game or from that program's own window. The Doctor and the backups are only for Java.
+
+## The Doctor
+
+A mod doctor that actually works. If the game crashes, it reads the log and your mods, tells you what caused it and gives you the fix, ready to apply with one click.
+
+<p align="center"><img src="docs/screenshots/doctor.webp" alt="The Doctor: the problem, the line of the log it relies on and the fix, with an Apply button" width="640"></p>
+
+It can install a missing mod, swap one for the version that fits your game, turn off the one that fails, set up the right Java, reinstall the loader or remove a bad setting. If it has to touch the game files, it makes a backup first.
+
+We tried it on 62 real crashes reported by other players and it found the cause of 53, more than 8 out of 10 ([how we measure it](docs/doctor-bench.md#real-crashes-corpus)). Not all of them have a one-click fix. If it can't explain yours, [send it to us](https://github.com/sebaspi0922/shard-launcher/issues) so it learns to recognize it.
+
+The Doctor runs on your computer, with fixed rules and no AI.
+
+## Mods, modpacks and shaders
+
+In **Explore** you search Modrinth and install mods, modpacks, resource packs, shaders and datapacks. Shard picks the version that fits your instance and adds the other mods it requires. For modpacks, open Explore without choosing an instance: each one creates its own.
+
+When your Modrinth mods have updates, the instance shows them. You install them one by one or all together, and Shard makes a backup first.
+
+<p align="center"><img src="docs/screenshots/explore.webp" alt="Explore: mods from Modrinth, ready to install in the chosen instance" width="860"></p>
+
+- **CurseForge** works too, for Java and for Bedrock add-ons, with a personal key (an API key) that you request for free at [console.curseforge.com](https://console.curseforge.com) and add once in **Settings › Integrations**. Shard doesn't check CurseForge files for updates.
+- **Shaders on Java** need a mod that loads them, such as Iris. You'll find it in Explore as well.
+
+## Coming from another launcher
+
+The first time you open it, Shard looks for the official launcher, TLauncher, SKlauncher and Roxy Launcher and offers to bring over your worlds, mods and settings. It copies them: your old launcher stays as it was.
+
+Instances from **Prism Launcher, PolyMC, MultiMC and ATLauncher** can't be imported from the window yet: you bring them over [with one command in the terminal](docs/guide.md#import-from-prism-polymc-multimc-or-atlauncher).
+
+## Fast and light
+
+Shard is written in Rust and has no web browser inside. In our test on Linux, the window showed up in about two tenths of a second and Shard used about 73 MB of memory ([how we measured it](docs/performance.md)). Minecraft uses its own memory on top.
+
+The Windows installer and the Linux AppImage take less than 50 MB each. The macOS disk image takes less than 100, because it includes both the Intel and the Apple Silicon versions.
+
+## Make it yours
+
+Shard comes with five styles. You can also use your own picture as the background and choose how much to blur or darken it.
+
+<p align="center"><img src="docs/screenshots/styles.webp" alt="Settings: the five styles (Shard, Graphite, Sebaspi, Landscape and Aurora) and the option to use your own picture as the background" width="640"></p>
+
+## Backups and friends
+
+- **Backups.** Save a whole Java instance and later restore all of it or only its worlds. You can also turn on automatic backups, which run while Shard is open.
+- **Play with friends.** The **Friends** tab of a Java instance sets up [e4mc](https://modrinth.com/mod/e4mc), a free mod. You open your world to LAN, send your friends the link e4mc gives you and they join, without port forwarding. They don't need e4mc, only the same Minecraft version and, if your instance has other mods that add things to the game, those mods too. The connection usually goes through e4mc's servers. If you and your friend both have a recent version of the mod, it can be direct, and each of you could see the other's IP address. Anyone with the link can join while the world is open.
+
+## Horizon
+
+[Horizon](https://github.com/horizon-rust/horizon) is a client for Minecraft: Java Edition written in Rust by another project. Shard installs it and opens it like any other instance, and Explore has a section with the mods, shaders and packs made for it. You need a Microsoft account that owns Java Edition, and regular Java mods don't work in it.
+
+## For people who code
+
+Every download includes `shard`, a command line with JSON output, and an MCP server, so that a script or an AI agent can create instances, install mods or run the Doctor: [command line and AI agents](docs/ai-agents.md).
+
+To build the app you need a recent stable Rust. On Debian or Ubuntu:
 
 ```sh
-shard skill install          # into ~/.claude/skills
-shard skill install codex    # into ~/.codex/skills
-shard skill install <path>   # into any skills folder
+sudo apt install build-essential pkg-config libfontconfig1-dev \
+  libxkbcommon-dev libwayland-dev libdbus-1-dev
+cargo run --release -p shard-ui
 ```
 
-For MCP clients, `shard mcp` is a stdio server with tools over the core
-(diagnosis, content, updates, backups) and the skill as a resource:
-
-```json
-{"mcpServers": {"shard": {"command": "shard", "args": ["mcp"]}}}
-```
-
-Without `shard` on the PATH, put the full path in `command` (with the AppImage:
-`"command": "/path/to/Shard.AppImage", "args": ["--cli", "mcp"]`).
-The `Dockerfile` at the root packages the same server with the release binary
-(`docker build -t shard-mcp .` and `docker run -i --rm -v shard-data:/data shard-mcp`).
-
-### Glama listing
-
-[![Shard MCP server](https://glama.ai/mcp/servers/sebaspi0922/shard-launcher/badges/card.svg)](https://glama.ai/mcp/servers/sebaspi0922/shard-launcher)
-
-[Glama](https://glama.ai/mcp/servers/sebaspi0922/shard-launcher) shows the server's tools and its score, and you can try it online with the [MCP Inspector](https://glama.ai/mcp/inspector) before installing Shard.
-
-## Building
-
-```sh
-cargo build --release   # the app (shard-ui) and the CLI (shard)
-cargo test
-```
-
-## Contributing
-
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. It also covers which language goes where.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request.
 
 ## License
 
-GNU General Public License v3.0 (GPL-3.0). See `LICENSE`.
+[GPL-3.0](LICENSE). Shard is not an official Minecraft product. It is not approved by or associated with Mojang or Microsoft.
+
+<sub>The screenshots are from version 0.2.0, with sample data.</sub>

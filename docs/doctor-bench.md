@@ -147,7 +147,21 @@ Two metrics keep apart the two ways of not finding the culprit. In both corpora:
 - **Blames an innocent:** the first diagnosis names or proposes to change an installed mod that is not the culprit. This is the worst error, and the test fails if it rises.
 - **Not sure:** the case has a culprit and the first diagnosis names nobody.
 
-### Baseline
+### Results
+
+Version 0.2.0:
+
+| Set | Cases | Cause | Culprit | Fix | False positives | Unknown | Blames an innocent | Not sure |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| All | 62 | 85.5 % | 81.8 % | 59.7 % | 1.6 % | 9.7 % | 3.2 % | 15.9 % |
+| Tuning | 31 | 90.3 % | 87.5 % | 61.3 % | 3.2 % | 3.2 % | 0.0 % | 12.5 % |
+| Final | 31 | 80.6 % | 75.0 % | 58.1 % | 0.0 % | 16.1 % | 6.5 % | 20.0 % |
+
+In numbers of crashes, that is the cause of 53 out of 62, the right mod in 36 of the 44 that had one to blame, and the right type of fix in 37 of the 62. The bench checks the type of the fix; it does not start the game with it.
+
+`linea-base.json` still keeps the numbers from before #621, #624, #625 and #626 (82.3 %, 77.3 % and 54.8 %). The test fails only when a number gets worse than that. Five of the cases now also accept the two causes that #624 added (`loader_too_old` and `corrupted_config`).
+
+The first measurement, before #602, #603 and #604:
 
 | Set | Cases | Cause | Culprit | Fix | False positives | Unknown | Blames an innocent | Not sure |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
