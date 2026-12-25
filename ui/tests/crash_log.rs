@@ -30,30 +30,34 @@ fn a_panic_is_written_down() {
     assert!(text.contains("reading the account: (\"…\", 42)"), "{text}");
     assert!(!text.contains("Ana"), "{text}");
 
-    for _ in 0..40 {
-        panics(|| panic!("again"));
-        let size = std::fs::metadata(logs.join(FILE)).unwrap().len();
-        assert!(size <= MAX_FILE as u64, "{size}");
-    }
-    assert!(panics(|| panic!("the last one")).contains("the last one"));
+    // Full, it starts again with the new one.
+    std::fs::write(logs.join(FILE), "x".repeat(MAX_FILE)).unwrap();
+    let text = panics(|| panic!("the last one"));
+    assert!(text.len() < MAX_FILE / 2, "{}", text.len());
+    assert!(
+        text.starts_with("--- ") && text.contains("\nthe last one\n"),
+        "{text}"
+    );
 }
 
-/// The app itself, with no screen to open the window on.
+/// The app itself, with a screen that does not answer and with none.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_window_that_cannot_open_is_written_down() {
-    let data = tempfile::tempdir().unwrap();
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_shard-ui"))
-        .env_clear()
-        .env("PATH", "")
-        .env("HOME", data.path())
-        .env("DISPLAY", ":9999")
-        .arg("--data-dir")
-        .arg(data.path())
-        .output()
-        .unwrap();
-    assert!(!out.status.success());
-    let text = std::fs::read_to_string(data.path().join("logs").join(FILE))
-        .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stderr)));
-    assert!(text.contains("the window could not open\n"), "{text}");
+    for display in [":9999", ""] {
+        let data = tempfile::tempdir().unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_shard-ui"))
+            .env_clear()
+            .env("PATH", "")
+            .env("HOME", data.path())
+            .env("DISPLAY", display)
+            .arg("--data-dir")
+            .arg(data.path())
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        let text = std::fs::read_to_string(data.path().join("logs").join(FILE))
+            .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stderr)));
+        assert!(text.contains("the window could not open\n"), "{text}");
+    }
 }

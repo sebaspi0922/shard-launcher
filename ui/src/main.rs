@@ -206,6 +206,8 @@ fn main() {
             }
             d => {
                 let _ = rt.block_on(&mut abrir);
+                let why = format!("{d:?}").replace('"', "");
+                shard_ui::crash_log::record("the window could not open", &why);
                 libs_linux::avisar_y_salir(&d)
             }
         }
