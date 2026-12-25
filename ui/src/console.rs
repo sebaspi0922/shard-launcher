@@ -375,6 +375,11 @@ pub struct Hub {
 enum Change {
     None,
     Added(usize, usize),
+    /// The console is full: the first `gone` rows left and there are `added` new ones at the end.
+    Moved {
+        gone: usize,
+        added: usize,
+    },
     Reset,
 }
 
@@ -409,8 +414,16 @@ impl Hub {
             return Change::None;
         }
         let before = b.len();
-        if b.push(lines) > 0 {
-            return self.refilter_if_shown(&id);
+        let dropped = b.push(lines);
+        if dropped > 0 {
+            let gone = self.rows.partition_point(|&i| i < dropped);
+            let kept = self.rows.len() - gone;
+            let change = self.refilter_if_shown(&id);
+            if change == Change::None || kept == 0 {
+                return change;
+            }
+            let added = self.rows.len() - kept;
+            return Change::Moved { gone, added };
         }
         if self.shown.as_deref() != Some(id.as_str()) {
             return Change::None;
@@ -646,10 +659,21 @@ impl Console {
 
     /// Avisa a la lista y copia contadores y filtro a `ConsoleState`.
     fn apply(&self, change: Change) {
+        let following = || {
+            let ui = self.ui.upgrade();
+            ui.is_none_or(|ui| ui.global::<ConsoleState>().get_follow())
+        };
         match change {
             Change::None => return,
             Change::Added(i, n) => self.model.notify.row_added(i, n),
-            Change::Reset => self.model.notify.reset(),
+            // Told row by row, the list keeps in place what is being read.
+            Change::Moved { gone, added } if !following() => {
+                self.model.notify.row_removed(0, gone);
+                self.model
+                    .notify
+                    .row_added(self.model.row_count() - added, added);
+            }
+            Change::Moved { .. } | Change::Reset => self.model.notify.reset(),
         }
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<ConsoleState>();
@@ -870,6 +894,13 @@ mod tests {
         assert_eq!(h.lines(1, many), Change::Reset);
         assert_eq!(h.rows.len(), CAPACITY);
         assert_eq!(h.row(0).unwrap().text, "[x/INFO] 10");
+        // The rows that were already there keep their place: only those that left are told.
+        let more = (0..3).map(|i| RawLine::new(format!("[x/INFO] new {i}"), false));
+        assert_eq!(
+            h.lines(1, more.collect()),
+            Change::Moved { gone: 3, added: 3 }
+        );
+        assert_eq!(h.row(0).unwrap().text, "[x/INFO] 13");
     }
 
     #[test]
