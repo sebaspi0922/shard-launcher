@@ -107,6 +107,27 @@ async fn an_instance_goes_to_the_trash_and_back_between_two_disks() {
     }
 }
 
+/// With the disk of `instances/` unplugged there is no way to know what is in it: it is an error,
+/// not a list without instances. They are there again when the disk is.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_unplugged_instances_disk_is_not_an_empty_list() {
+    let (dir, disk) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mounted, away) = (disk.path().join("mounted"), disk.path().join("away"));
+    std::fs::create_dir(&mounted).unwrap();
+    std::os::unix::fs::symlink(&mounted, dir.path().join("instances")).unwrap();
+    let id = instance(&core(dir.path()).await, "Survival").await;
+
+    std::fs::rename(&mounted, &away).unwrap();
+    // Opening does not fail for it: the app has to be able to say so.
+    let core = core(dir.path()).await;
+    let listed = core.list_instances().await;
+    assert!(listed.is_err(), "{listed:?}");
+
+    std::fs::rename(&away, &mounted).unwrap();
+    assert_eq!(core.list_instances().await.unwrap()[0].id, id);
+}
+
 /// The copies on a single disk, for the systems where the test cannot use two.
 #[tokio::test]
 async fn the_copy_is_the_same_as_a_move() {

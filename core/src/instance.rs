@@ -1439,7 +1439,8 @@ fn leer_instancias(dir: &Path) -> Result<Vec<Instance>> {
     let mut out = Vec::new();
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+        // A link whose disk is not there is not an empty folder.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !dir.is_symlink() => return Ok(out),
         Err(e) => return Err(Error::io(dir, e)),
     };
     for entry in entries {
