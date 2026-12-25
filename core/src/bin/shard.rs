@@ -3153,8 +3153,17 @@ async fn lan(core: &Core, out: &Out, cmd: LanCmd) -> Result<()> {
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             };
+            // Without e4mc, opening the world to LAN gives no link.
+            let no_e4mc = !out.json
+                && link.invite.is_none()
+                && link.running
+                && core.lan_status(&id).await.is_ok_and(|st| !st.enabled);
             out.value(&link, || match (&link.invite, link.running) {
                 (Some(code), _) => println!("{code}"),
+                (None, true) if no_e4mc => println!(
+                    "No link: e4mc, which makes it, is not installed, is off or is not for this \
+                     version of the game: `shard lan setup {id}`."
+                ),
                 (None, true) => {
                     println!("No link yet: open the world to LAN in the game (Esc → Open to LAN).")
                 }
