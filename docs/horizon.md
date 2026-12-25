@@ -116,6 +116,10 @@ publishes today, and the careful choice is not to offer another one blindly. Wit
    `"source": "horizon"`. If anything fails, nothing is left behind: not the file, nor the
    line, nor the entry.
 
+**Dependencies.** Shard does not install the mods that a mod needs: if a required one is not
+in `horizon-mods/`, the install warns and names it, because Horizon leaves out of the game
+a mod without the ones it needs. The version of the one that is there is not checked.
+
 **Enable and disable.** A `.hmod` is not renamed: enabling it writes
 `mod.<id>:true` in `horizon-mods.txt` and disabling it removes that line (Horizon
 leaves every mod without it turned off). The `<id>` is, as in Horizon, the one in its
