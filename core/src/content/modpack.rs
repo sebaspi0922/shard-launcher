@@ -13,7 +13,7 @@ use sha1::{Digest, Sha1};
 use super::manage::{DISABLED_SUFFIX, classify};
 use super::types::{ContentKind, Source};
 use super::{Content, ContentFile, ContentIndex, save_index};
-use crate::download::{DownloadTask, Verify, download_all, download_one, sha1_file};
+use crate::download::{DownloadTask, Mirrors, Verify, download_all_with, download_one, sha1_file};
 use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::fsutil::{BorraAlSoltar, blocking, sync_tree};
 use crate::install::next_task_id;
@@ -89,6 +89,10 @@ impl std::fmt::Display for OriginRejected {
         )
     }
 }
+
+/// What an install downloads, with the other addresses of each file, and its `content.json`
+/// entries by path.
+type PackDownloads = (Vec<DownloadTask>, Mirrors, Vec<(String, ContentFile)>);
 
 /// A modpack read and validated, before creating the instance.
 struct PackPlan<T> {
@@ -673,7 +677,7 @@ impl Content {
         plan: PackPlan<T>,
         pack: &Path,
         override_prefixes: Vec<String>,
-        armar: impl FnOnce(&Path, &[T]) -> Result<(Vec<DownloadTask>, Vec<(String, ContentFile)>)>,
+        armar: impl FnOnce(&Path, &[T]) -> Result<PackDownloads>,
     ) -> Result<ModpackInstall> {
         let PackPlan {
             name,
@@ -698,8 +702,8 @@ impl Content {
             tokio::fs::create_dir(&game_dir)
                 .await
                 .map_err(|e| Error::io(&game_dir, e))?;
-            let (tasks, entries) = armar(&game_dir, &planned)?;
-            self.fill_pack(task_id, &staged, pack, tasks, entries, override_prefixes)
+            let downloads = armar(&game_dir, &planned)?;
+            self.fill_pack(task_id, &staged, pack, downloads, override_prefixes)
                 .await
         }
         .await;
@@ -746,16 +750,22 @@ impl Content {
         let prefixes = vec!["overrides".to_owned(), "client-overrides".to_owned()];
         self.run_pack_install(plan, &pack, prefixes, |game_dir, planned| {
             let mut tasks = Vec::new();
+            let mut mirrors = Mirrors::new();
             let mut entries: Vec<(String, ContentFile)> = Vec::new();
-            for (path, f, url) in planned {
+            for (path, f) in planned {
                 let sha1 = f.hashes.get("sha1").cloned();
+                let dest = safe_join(game_dir, path)?;
+                mirrors.insert(dest.clone(), f.downloads[1..].to_vec());
                 tasks.push(DownloadTask {
-                    url: url.clone(),
-                    dest: safe_join(game_dir, path)?,
+                    url: f.downloads[0].clone(),
+                    dest,
                     sha1: sha1.clone(),
                     size: f.file_size,
                 });
                 if let Some((kind, file, enabled)) = classify_path(path) {
+                    // Any of them may be the one that works; Modrinth's says which mod it is.
+                    let known = f.downloads.iter().find(|u| modrinth_ids(u).is_some());
+                    let url = known.unwrap_or(&f.downloads[0]);
                     let (project_id, version_id, source) = match modrinth_ids(url) {
                         Some((p, v)) => (Some(p), v, Source::Modrinth.as_str()),
                         None => (None, None, super::SOURCE_UNKNOWN),
@@ -778,7 +788,7 @@ impl Content {
                     ));
                 }
             }
-            Ok((tasks, entries))
+            Ok((tasks, mirrors, entries))
         })
         .await
     }
@@ -820,17 +830,18 @@ impl Content {
                     ));
                 }
             }
-            Ok((tasks, entries))
+            Ok((tasks, Mirrors::new(), entries))
         })
         .await
     }
 
-    /// Reads and validates a `.mrpack` without creating anything.
+    /// Reads and validates a `.mrpack` without creating anything. The files keep only their
+    /// allowed addresses, at least one.
     async fn plan_mrpack(
         &self,
         pack: &Path,
         name: Option<String>,
-    ) -> Result<PackPlan<(String, MrFile, String)>> {
+    ) -> Result<PackPlan<(String, MrFile)>> {
         let raw = {
             let pack = pack.to_path_buf();
             blocking(move || read_zip_entry(&pack, "modrinth.index.json")).await?
@@ -853,9 +864,9 @@ impl Content {
 
         // Everything is validated before creating anything.
         let mut warnings = Warnings::default();
-        let mut planned: Vec<(String, MrFile, String)> = Vec::new();
+        let mut planned: Vec<(String, MrFile)> = Vec::new();
         let mut seen_paths = HashSet::new();
-        for f in index.files {
+        for mut f in index.files {
             safe_join(Path::new("/"), &f.path).map_err(|_| {
                 Error::InvalidPath(format!("the modpack has an unsafe path: {:?}", f.path))
             })?;
@@ -884,16 +895,13 @@ impl Content {
                     f.path
                 )));
             }
-            let Some(url) = f
-                .downloads
-                .iter()
-                .find(|u| self.host_allowed(u, MRPACK_HOSTS, &[]))
-                .cloned()
-            else {
+            f.downloads
+                .retain(|u| self.host_allowed(u, MRPACK_HOSTS, &[]));
+            if f.downloads.is_empty() {
                 warnings.push(notice::pack_file_no_allowed_url(&f.path));
                 continue;
-            };
-            planned.push((f.path.clone(), f, url));
+            }
+            planned.push((f.path.clone(), f));
         }
 
         let display_name = name
@@ -1070,15 +1078,15 @@ impl Content {
         task_id: u64,
         staged: &Path,
         pack: &Path,
-        tasks: Vec<DownloadTask>,
-        entries: Vec<(String, ContentFile)>,
+        (tasks, mirrors, entries): PackDownloads,
         override_prefixes: Vec<String>,
     ) -> Result<(usize, usize)> {
         let events = self.core.inner.events.clone();
         let concurrency = self.core.settings().await.max_concurrent_downloads;
-        let downloaded = download_all(
+        let downloaded = download_all_with(
             self.core.http(),
             tasks,
+            mirrors,
             concurrency,
             // Popular packs declare a wrong size with the right hash.
             Verify::Hash,

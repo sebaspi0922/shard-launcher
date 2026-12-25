@@ -1623,6 +1623,37 @@ async fn a_modpack_with_a_long_non_latin_file_name_installs_from_its_url() {
         .expect("install");
 }
 
+/// `downloads` lists every address of the same file: one that is gone does not lose the pack.
+#[tokio::test]
+async fn a_mrpack_file_is_downloaded_from_its_second_address() {
+    let env = env().await;
+    // Only this one is served: `gone.jar` answers 404.
+    mount_file(&env.server, "a.jar", b"mod").await;
+    let base = format!("{}/files", env.server.uri());
+    let mut file = mr_file("mods/a.jar", "", b"mod", None);
+    file["downloads"] = json!([format!("{base}/gone.jar"), format!("{base}/a.jar")]);
+    // The first one works, and the one of Modrinth says which mod it is.
+    let mut known = mr_file("mods/b.jar", "", b"mod", None);
+    known["downloads"] = json!([
+        format!("{base}/a.jar"),
+        "https://cdn.modrinth.com/data/AANobbMI/versions/ABCD1234/b.jar"
+    ]);
+    let zip = build_zip(&[("modrinth.index.json", &mr_index(vec![file, known]))]);
+    let pack = env.dir.path().join("pack.mrpack");
+    std::fs::write(&pack, zip).unwrap();
+
+    let out = env
+        .content
+        .install_modpack(pack.to_str().unwrap(), None)
+        .await
+        .unwrap();
+    let game = game_dir(&env, &out.instance);
+    assert_eq!(std::fs::read(game.join("mods/a.jar")).unwrap(), b"mod");
+    let mods = env.content.list(&out.instance.id).await.unwrap();
+    let b = mods.iter().find(|m| m.file == "b.jar").unwrap();
+    assert_eq!(b.project_id.as_deref(), Some("AANobbMI"));
+}
+
 /// A URL does not publish the pack's hash: whoever downloads it sees that in the
 /// warnings (installation and preview); a local file does not warn.
 #[tokio::test]

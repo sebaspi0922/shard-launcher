@@ -1,5 +1,6 @@
 //! Parallel downloads with hash verification, `.part` + rename and retries.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -28,6 +29,9 @@ pub struct DownloadTask {
     pub sha1: Option<String>,
     pub size: Option<u64>,
 }
+
+/// Other addresses of the same file, by the `dest` of its task.
+pub(crate) type Mirrors = HashMap<PathBuf, Vec<String>>;
 
 /// How an existing file is judged to be valid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -546,6 +550,19 @@ pub async fn download_all(
     verify: Verify,
     progress: impl Fn(u64, u64) + Send + Sync + 'static,
 ) -> Result<usize> {
+    download_all_with(http, tasks, Mirrors::new(), concurrency, verify, progress).await
+}
+
+/// [`download_all`], where a file that fails is downloaded from the next of its `mirrors`; it
+/// only fails if none works.
+pub(crate) async fn download_all_with(
+    http: &Http,
+    tasks: Vec<DownloadTask>,
+    mut mirrors: Mirrors,
+    concurrency: usize,
+    verify: Verify,
+    progress: impl Fn(u64, u64) + Send + Sync + 'static,
+) -> Result<usize> {
     let r = crate::settings::Settings::DESCARGAS_SIMULTANEAS;
     let concurrency = concurrency.clamp(*r.start(), *r.end());
     let mut tasks = tasks;
@@ -563,7 +580,8 @@ pub async fn download_all(
     let semaphore = Arc::new(Semaphore::new(concurrency));
     let mut set = JoinSet::new();
 
-    for task in pendientes {
+    for mut task in pendientes {
+        let others = mirrors.remove(&task.dest).unwrap_or_default();
         let http = http.clone();
         let semaphore = semaphore.clone();
         let done = done.clone();
@@ -573,7 +591,15 @@ pub async fn download_all(
             let downloaded = if is_valid(&task, verify).await {
                 false
             } else {
-                download_one_with(&http, &task, verify).await?;
+                let mut result = download_one_with(&http, &task, verify).await;
+                for url in others {
+                    if result.is_ok() {
+                        break;
+                    }
+                    task.url = url;
+                    result = download_one_with(&http, &task, verify).await;
+                }
+                result?;
                 true
             };
             let n = done.fetch_add(1, Ordering::Relaxed) + 1;
