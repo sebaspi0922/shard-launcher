@@ -682,6 +682,11 @@ impl Controller {
         self.refresh();
         // The e4mc link (`LanLink`, `LanLinkEnded`) belongs to the Friends tab.
         crate::friends::with(|f| f.on_event(e));
+        // The first game of Bedrock creates the folder of its worlds, and any of them can leave
+        // new ones.
+        if let Event::GameExited { instance_id, .. } = e {
+            crate::bedrock_content::with(|b| b.game_ended(instance_id));
+        }
         // BedrockOnLinux's Xbox sign-in, on the detail of whichever of its instances is open.
         if let Event::BedrockSignIn {
             instance_id,
