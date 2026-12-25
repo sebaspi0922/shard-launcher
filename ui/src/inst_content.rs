@@ -152,9 +152,12 @@ pub fn matches(c: &Item, filter: Filter, query: &str) -> bool {
 }
 
 /// Its origin is unknown and «Identificar» ("Identify") can look for it on Modrinth and
-/// CurseForge: a Horizon `.hmod` is not there, and the core skips folders.
+/// CurseForge: a Horizon `.hmod` or `.hshader` is not there, and the core skips folders.
 fn identifiable(c: &Item) -> bool {
-    c.source == "unknown" && !c.is_dir && !c.file.ends_with(".hmod")
+    c.source == "unknown"
+        && !c.is_dir
+        && !c.file.ends_with(".hmod")
+        && !c.file.ends_with(".hshader")
 }
 
 /// Files that «Identificar» would try to recognize.
@@ -1220,7 +1223,10 @@ mod tests {
         // «Identificar» can try this one: it is said apart, in amber.
         let j = item("mod", "x.jar", None, "unknown");
         assert_eq!(details("es", &j, "modrinth"), "0 B");
-        assert_eq!(unknown(&[d, h, j]), 1);
+        let s = item("shader", "x.hshader", None, "unknown");
+        assert_eq!(details("en", &s, "horizon"), "0 B · Unknown source");
+        let z = item("shader", "x.zip", None, "unknown");
+        assert_eq!(unknown(&[d, h, j, s, z]), 2);
     }
 
     #[test]
