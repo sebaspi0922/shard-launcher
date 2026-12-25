@@ -975,7 +975,7 @@ files.
   null`).
 - `content install`: the same `InstallOutcome`; a mod's `file` is `<id>.hmod`
   (in `horizon-mods/`), without dependencies. `warnings` says which projects
-  their author does not sign and names each required mod that is not installed.
+  their author does not sign.
 - `content list`: the `.hmod` files are `kind: "mod"`, `source: "horizon"` if
   Shard installed them, and `enabled` is what `horizon-mods.txt` says.
 

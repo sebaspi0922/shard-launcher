@@ -60,9 +60,6 @@ pub struct InstallOutcome {
     pub installed: Vec<InstalledItem>,
     pub skipped: Vec<SkippedItem>,
     pub warnings: Vec<String>,
-    /// Horizon: required mods that are not installed; `warnings` names them.
-    #[serde(skip)]
-    pub missing_dependencies: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -463,7 +460,6 @@ fn outcome(instance_id: String, dry_run: bool, plan: Plan) -> InstallOutcome {
         installed,
         skipped: plan.skipped,
         warnings: plan.warnings,
-        missing_dependencies: 0,
     }
 }
 
