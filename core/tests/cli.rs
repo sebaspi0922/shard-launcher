@@ -1656,6 +1656,40 @@ fn instance_set_mc_rejects_a_version_that_does_not_exist() {
     assert_eq!((r.code, &r.json["error"]), (3, &json!("version_not_found")));
 }
 
+/// The text of `instance show` has every setting of the instance that is not the default one.
+#[test]
+fn instance_show_prints_the_window_the_java_and_the_dev_console() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let java = data.join("my-jdk").join("java");
+    write(&java, "");
+    let java = java.to_str().unwrap();
+    let r = shard(data, &["instance", "create", "Pack", "--mc", "1.21.1"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    for (key, value) in [
+        ("java-path", java),
+        ("width", "1921"),
+        ("height", "1083"),
+        ("fullscreen", "true"),
+        ("dev-console", "true"),
+    ] {
+        let r = shard(data, &["instance", "set", "pack", key, value]);
+        assert_eq!(r.code, 0, "{key}: {}", r.json);
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_shard"))
+        .arg("--data-dir")
+        .arg(data)
+        .args(["--offline", "instance", "show", "pack"])
+        .env_remove("SHARD_DATA_DIR")
+        .env("RUST_LOG", "off")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_lowercase();
+    for expected in ["my-jdk", "1921", "1083", "fullscreen", "console"] {
+        assert!(text.contains(expected), "no {expected} in:\n{text}");
+    }
+}
+
 /// Offline names keep their case, so `Steve` and `steve` are two accounts: the name as written
 /// picks one.
 #[test]
