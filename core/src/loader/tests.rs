@@ -1463,3 +1463,35 @@ mod mc_id_with_spaces {
         assert_eq!(profile.unwrap(), format!("fabric-loader-{LOADER}-{MC}"));
     }
 }
+
+/// With a Minecraft that they do not support, Fabric answers 400 and Quilt 404, not an empty list.
+#[tokio::test]
+async fn a_minecraft_without_fabric_or_quilt_is_a_version_not_found() {
+    use super::fabric::base_de_prueba;
+    use wiremock::matchers::path;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    base_de_prueba(&server.uri());
+    for (mc, status, body) in [
+        ("1.8.9", 400, "[]"),
+        ("1.12.2", 404, r#"{"message":"not found"}"#),
+        ("1.21.1", 403, "[]"),
+    ] {
+        Mock::given(path(format!("/versions/loader/{mc}")))
+            .respond_with(ResponseTemplate::new(status).set_body_string(body))
+            .mount(&server)
+            .await;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let core = abrir_con_red(dir.path()).await;
+    for (loader, mc, kind) in [
+        (LoaderKind::Fabric, "1.8.9", "version_not_found"),
+        (LoaderKind::Quilt, "1.12.2", "version_not_found"),
+        // Any other answer says nothing about the version.
+        (LoaderKind::Fabric, "1.21.1", "http_status"),
+    ] {
+        let err = core.loader_versions(loader, mc).await.unwrap_err();
+        assert_eq!(err.kind(), kind, "{mc}: {err}");
+    }
+}

@@ -77,7 +77,13 @@ struct EntryLoader {
 /// Loader versions for `mc`, newest first.
 pub async fn versions(core: &Core, flavor: Flavor, mc: &str) -> Result<Vec<LoaderVersion>> {
     let url = format!("{}/versions/loader/{}", flavor.base(), urlencode(mc));
-    let entries: Vec<Entry> = core.http().get_json_cached(&url, LIST_TTL).await?;
+    let entries: Vec<Entry> = match core.http().get_json_cached(&url, LIST_TTL).await {
+        // How Fabric and Quilt say that they have nothing for that Minecraft.
+        Err(Error::HttpStatus {
+            status: 400 | 404, ..
+        }) => Vec::new(),
+        result => result?,
+    };
     if entries.is_empty() {
         return Err(Error::VersionNotFound(format!("{mc} with {flavor:?}")));
     }
