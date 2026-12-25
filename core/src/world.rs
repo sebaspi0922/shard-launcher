@@ -5,6 +5,7 @@
 //! tolerant: what is missing is `None`.
 
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -298,7 +299,11 @@ impl Core {
         let name = datapack_name(name)?;
         blocking(move || {
             let active = packs.join(&name);
-            match (enabled, exists(&active), datapack_off(&packs, &name)) {
+            match (
+                enabled,
+                exists(&active),
+                datapack_off(&packs, name.as_ref()),
+            ) {
                 // The active one wins: it is already in the requested state.
                 (true, true, None) => Ok(()),
                 // With the exact same name the list shows the active one; with different
@@ -317,7 +322,7 @@ impl Core {
                     "a disabled copy of datapack {name} already exists"
                 ))),
                 (false, true, None) => {
-                    let [to, _] = datapack_disabled_paths(&packs, &name);
+                    let [to, _] = datapack_disabled_paths(&packs, name.as_ref());
                     fs::create_dir_all(packs.join(DISABLED_DIR))
                         .map_err(|e| Error::io(&packs, e))?;
                     fs::rename(&active, &to).map_err(|e| Error::io(&active, e))
@@ -333,7 +338,7 @@ impl Core {
         self.ensure_instance_stopped(instance_id).await?;
         let name = datapack_name(name)?;
         blocking(move || {
-            let off = datapack_off(&packs, &name);
+            let off = datapack_off(&packs, name.as_ref());
             for path in std::iter::once(packs.join(&name)).chain(off) {
                 match fs::symlink_metadata(&path) {
                     Ok(m) if m.is_dir() => {
@@ -377,7 +382,7 @@ impl Core {
                     source.display()
                 )));
             }
-            if exists(&packs.join(&name)) || datapack_off(&packs, &name).is_some() {
+            if exists(&packs.join(&name)) || datapack_off(&packs, name.as_ref()).is_some() {
                 return Err(Error::InvalidInput(format!(
                     "a datapack named {name} already exists"
                 )));
@@ -846,21 +851,22 @@ fn exists(path: &Path) -> bool {
 
 /// Where the disabled datapack `name` of `packs` can be: first `.disabled/<name>` (where it is
 /// written) and then `<name>.disabled` (the old form).
-pub(crate) fn datapack_disabled_paths(packs: &Path, name: &str) -> [PathBuf; 2] {
-    [
-        packs.join(DISABLED_DIR).join(name),
-        packs.join(format!("{name}{DISABLED_SUFFIX}")),
-    ]
+pub(crate) fn datapack_disabled_paths(packs: &Path, name: &OsStr) -> [PathBuf; 2] {
+    let mut old = name.to_os_string();
+    old.push(DISABLED_SUFFIX);
+    [packs.join(DISABLED_DIR).join(name), packs.join(old)]
 }
 
 /// The disabled copy of the datapack `name` on disk, if there is one: first `.disabled/<name>`
 /// and then the file `<name>.disabled`, if it is a `.zip` (the same as [`list_packs`] shows).
-pub(crate) fn datapack_off(packs: &Path, name: &str) -> Option<PathBuf> {
+pub(crate) fn datapack_off(packs: &Path, name: &OsStr) -> Option<PathBuf> {
     let [subdir, suffix] = datapack_disabled_paths(packs, name);
     if exists(&subdir) {
         return Some(subdir);
     }
-    let old = name.to_ascii_lowercase().ends_with(".zip")
+    let old = Path::new(name)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
         && fs::metadata(&suffix).is_ok_and(|m| m.is_file());
     old.then_some(suffix)
 }

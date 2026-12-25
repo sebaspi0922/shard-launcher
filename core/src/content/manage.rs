@@ -82,11 +82,7 @@ pub(crate) fn disabled_path(path: &Path) -> PathBuf {
 /// `datapacks/.disabled/`, as in Worlds: Minecraft loads a folder `<nombre>.disabled`, so
 /// that form is not written.
 pub(crate) fn disabled_paths(kind: ContentKind, active: &Path) -> Vec<PathBuf> {
-    match (
-        kind,
-        active.parent(),
-        active.file_name().and_then(|n| n.to_str()),
-    ) {
+    match (kind, active.parent(), active.file_name()) {
         (ContentKind::Datapack, Some(packs), Some(name)) => {
             datapack_disabled_paths(packs, name).to_vec()
         }
@@ -94,16 +90,58 @@ pub(crate) fn disabled_paths(kind: ContentKind, active: &Path) -> Vec<PathBuf> {
     }
 }
 
+/// Where the disabled copy `off` goes back to: the inverse of [`disabled_paths`].
+fn enabled_path(kind: ContentKind, off: &Path) -> PathBuf {
+    match (off.parent(), off.file_name()) {
+        (Some(dir), Some(name))
+            if kind == ContentKind::Datapack && dir.ends_with(DATAPACK_DISABLED_DIR) =>
+        {
+            dir.with_file_name(name)
+        }
+        _ => off.with_extension(""),
+    }
+}
+
 /// The disabled copy of `active` that is on disk, if there is one.
 pub(crate) fn existing_off(kind: ContentKind, active: &Path) -> Option<PathBuf> {
-    match (
-        kind,
-        active.parent(),
-        active.file_name().and_then(|n| n.to_str()),
-    ) {
+    match (kind, active.parent(), active.file_name()) {
         (ContentKind::Datapack, Some(packs), Some(name)) => datapack_off(packs, name),
         _ => Some(disabled_path(active)).filter(|p| p.symlink_metadata().is_ok()),
     }
+}
+
+/// Finds in `game_dir` the file that the list shows as `path`: a name that is not UTF-8 is shown
+/// with a `�` for what cannot be read, so it is not the one on disk. If two are shown the same,
+/// there is no telling which one it is. What is not found stays as it is.
+fn real_path(game_dir: &Path, path: PathBuf) -> Result<PathBuf> {
+    let Ok(shown) = path.strip_prefix(game_dir) else {
+        return Ok(path);
+    };
+    let mut real = game_dir.to_path_buf();
+    for part in shown {
+        let name = part.to_string_lossy();
+        if !name.contains(char::REPLACEMENT_CHARACTER) {
+            real.push(part);
+            continue;
+        }
+        let mut same = std::fs::read_dir(&real)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name())
+            .filter(|n| n.to_string_lossy() == name);
+        match (same.next(), same.next()) {
+            (Some(found), None) => real.push(found),
+            (None, _) => return Ok(path),
+            _ => {
+                return Err(Error::InvalidInput(format!(
+                    "several files show up as {}: rename one of them first",
+                    real.join(part).display()
+                )));
+            }
+        }
+    }
+    Ok(real)
 }
 
 /// Real path on disk depending on whether it is active or not. A disabled datapack may be in
@@ -116,9 +154,16 @@ pub(crate) fn disk_path(
 ) -> Result<PathBuf> {
     let p = content_path(game_dir, kind, file)?;
     if enabled {
-        return Ok(p);
+        return real_path(game_dir, p);
     }
-    Ok(existing_off(kind, &p).unwrap_or_else(|| disabled_paths(kind, &p).swap_remove(0)))
+    let mut off = disabled_paths(kind, &p);
+    for shown in &off {
+        let real = real_path(game_dir, shown.clone())?;
+        if real != *shown && real.symlink_metadata().is_ok() {
+            return Ok(real);
+        }
+    }
+    Ok(existing_off(kind, &p).unwrap_or_else(|| off.swap_remove(0)))
 }
 
 /// Folder entry: is it content? Returns the base name and whether it is active.
@@ -520,16 +565,16 @@ impl Content {
             .await?;
             return Ok(item);
         }
-        let active = content_path(&game_dir, item.kind, &item.file)?;
-        let (from, to, taken) = if enabled {
-            let from = disk_path(&game_dir, item.kind, &item.file, false)?;
-            let taken = Some(active.clone()).filter(|p| p.symlink_metadata().is_ok());
-            (from, active, taken)
+        // The other path comes from the one on disk, whose name may not be the one shown.
+        let from = disk_path(&game_dir, item.kind, &item.file, !enabled)?;
+        let (to, taken) = if enabled {
+            let to = enabled_path(item.kind, &from);
+            let taken = Some(to.clone()).filter(|p| p.symlink_metadata().is_ok());
+            (to, taken)
         } else {
             // No other disabled copy: it is neither overwritten nor duplicated.
-            let to = disabled_paths(item.kind, &active).swap_remove(0);
-            let taken = existing_off(item.kind, &active);
-            (active, to, taken)
+            let to = disabled_paths(item.kind, &from).swap_remove(0);
+            (to, existing_off(item.kind, &from))
         };
         if let Some(p) = taken {
             return Err(Error::InvalidInput(format!(

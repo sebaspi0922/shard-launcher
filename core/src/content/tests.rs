@@ -4078,6 +4078,8 @@ mod indice_huerfano;
 mod instalar_a_la_vez;
 mod lista_grande;
 mod no_bajar_canal;
+#[cfg(target_os = "linux")]
+mod non_utf8_names;
 mod origen;
 mod props;
 mod props_backups;

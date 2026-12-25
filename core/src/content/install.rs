@@ -1275,10 +1275,11 @@ impl Content {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let list = self.list_disk(&inst.id).await?;
-        let archivos: Vec<InstalledContent> = list
+        // A file whose path cannot be told from its name does not stop the others.
+        let (archivos, lost): (Vec<InstalledContent>, Vec<InstalledContent>) = list
             .into_iter()
             .filter(|i| i.source == SOURCE_UNKNOWN && !i.is_dir)
-            .collect();
+            .partition(|i| disk_path(&game_dir, i.kind, &i.file, i.enabled).is_ok());
         // This hash is stored in `content.json`: it is always read from disk, so that an error in
         // the hash cache is never persisted.
         let hashes = self
@@ -1301,6 +1302,7 @@ impl Content {
             .collect();
 
         let mut report = IdentifyReport::default();
+        report.unmatched.extend(lost.into_iter().map(|i| i.file));
         let mut entries = Vec::new();
         for (item, hash) in targets {
             let Some(version) = versions.get(&hash) else {
