@@ -3,6 +3,7 @@
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icon, Txt, Wrapped } from "base.slint";
 import { FocusRings } from "focus.slint";
+import { Fmt } from "../fmt.slint";
 
 // Horizontal scroll of a single-line TextInput inside a clip of width
 // `view`, like Slint 1.19's LineEditBase (TextInput does not scroll by itself).
@@ -92,7 +93,14 @@ export component TextField inherits Rectangle {
             single-line: true;
             accessible-role: none;
             cursor-position-changed(p) => { self.computed-x = TextScroll.follow(self.computed-x, p.x, self.text-cursor-width, parent.width); }
-            edited => { root.edited(self.text); }
+            edited => {
+                let line = Fmt.one-line(self.text, self.cursor-position-byte-offset);
+                if line.changed {
+                    self.text = line.text;
+                    self.set-selection-offsets(line.cursor, line.cursor);
+                }
+                root.edited(self.text);
+            }
             accepted => { root.accepted(self.text); }
             changed has-focus => { if self.has-focus { FocusRings.focused = false; } }
         }
@@ -200,7 +208,14 @@ export component LabeledField inherits VerticalLayout {
                 enabled: root.enabled;
                 accessible-role: none;
                 cursor-position-changed(p) => { self.computed-x = TextScroll.follow(self.computed-x, p.x, self.text-cursor-width, parent.width); }
-                edited => { root.edited(self.text); }
+                edited => {
+                    let line = Fmt.one-line(self.text, self.cursor-position-byte-offset);
+                    if line.changed {
+                        self.text = line.text;
+                        self.set-selection-offsets(line.cursor, line.cursor);
+                    }
+                    root.edited(self.text);
+                }
                 // Without repeat: an Enter that was left pressed on open does not accept.
                 key-pressed(e) => { e.text == Key.Return && e.repeat ? accept : reject }
                 accepted => { root.accepted(self.text); }

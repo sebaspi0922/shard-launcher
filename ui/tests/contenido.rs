@@ -2398,6 +2398,54 @@ fn a_click_on_the_edge_of_a_field_puts_the_cursor_in_it() {
     assert!(lost.is_empty(), "typing after a click is lost on {lost:#?}");
 }
 
+/// The clipboard of Windows ends a copied cell or line with «\r\n». A one-line field keeps none of
+/// it: the «\r» draws a second line inside the box.
+fn a_pasted_line_break_does_not_split_a_one_line_field() {
+    use i_slint_core::platform::Clipboard;
+    use i_slint_core::window::WindowInner;
+
+    let a = app("es");
+    open_servers(&a);
+    click(&by_id(&a.ui, "add")[0]);
+    WindowInner::from_pub(a.ui.window())
+        .context()
+        .platform()
+        .set_clipboard_text("uno\r\ndos\r\n", Clipboard::DefaultClipboard);
+    let paste = || {
+        teclado::pulsar_texto(&a.ui, &[teclado::Mod::Ctrl], "v");
+        settle();
+    };
+    click(&by_id(&a.ui, "field-2")[0]);
+    paste();
+    let name = a.ui.global::<ServersState>().get_dialog_name();
+    a.ui.global::<ServersState>().invoke_dialog_close();
+    open_content(&a);
+    click(&by_id(&a.ui, "search")[0]);
+    paste();
+    let search = by_id(&a.ui, "search")[0].accessible_value().unwrap();
+    assert_eq!(
+        [name.trim_end(), search.trim_end()],
+        ["uno dos"; 2],
+        "the name of a server and the search box"
+    );
+
+    // The cursor stays after what has been pasted.
+    let set = |text: &str| {
+        WindowInner::from_pub(a.ui.window())
+            .context()
+            .platform()
+            .set_clipboard_text(text, Clipboard::DefaultClipboard)
+    };
+    set("1\r\n2");
+    teclado::pulsar_texto(&a.ui, &[teclado::Mod::Ctrl], "a");
+    type_text(&a.ui, "ab");
+    teclado::izquierda(&a.ui, &[]);
+    paste();
+    type_text(&a.ui, "z");
+    let search = by_id(&a.ui, "search")[0].accessible_value().unwrap();
+    assert_eq!(search, "a1 2zb");
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2451,4 +2499,5 @@ fn contenido_y_servidores() {
     more_results_leave_the_focus_on_its_card();
     the_wheel_does_not_move_what_is_behind_a_menu_a_dialog_or_a_page();
     a_click_on_the_edge_of_a_field_puts_the_cursor_in_it();
+    a_pasted_line_break_does_not_split_a_one_line_field();
 }
