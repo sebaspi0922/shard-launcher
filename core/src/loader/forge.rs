@@ -432,7 +432,11 @@ pub(crate) async fn sembrar_cache(core: &Core, versiones: &[&str]) {
 /// Text GET with a disk cache (30 min); without a network it serves the copy even if it is old.
 async fn fetch_text_cached(core: &Core, url: &str) -> Result<String> {
     let path = xml_cache_path(core, url);
-    let cached = tokio::fs::read_to_string(&path).await.ok();
+    let cached = tokio::fs::read_to_string(&path)
+        .await
+        .ok()
+        // An older Shard could save a web page here: it does not count as a copy.
+        .filter(|body| !parse_maven_versions(body).is_empty());
     if let Some(body) = &cached {
         if cache_vale(core, &path).await {
             return Ok(body.clone());
@@ -452,10 +456,16 @@ async fn fetch_text_cached(core: &Core, url: &str) -> Result<String> {
     }
 }
 
-/// Requests `url` (without looking at the cache) and saves the response in `path`.
+/// Requests `url` (without looking at the cache) and saves the list of versions in `path`.
 async fn descargar_y_guardar(core: &Core, url: &str, path: &Path) -> Result<String> {
     let resp = core.http().send(|c| c.get(url)).await?;
     let body = crate::net::leer_texto(check_status(resp)?).await?;
+    // A 200 can be a web page (maintenance, a captive portal): it must not replace the copy.
+    if parse_maven_versions(&body).is_empty() {
+        return Err(Error::InvalidInput(format!(
+            "the response from {url} is not a list of versions"
+        )));
+    }
     if let Err(e) = write_atomic(path, body.as_bytes()).await {
         tracing::warn!(%url, error = %e, "could not save to the cache");
     }
@@ -1072,9 +1082,7 @@ mod tests {
     use super::*;
     use crate::Options;
     use crate::secrets::MemoryStore;
-    #[cfg(unix)]
-    use crate::testutil::core_un_intento;
-    use crate::testutil::{core, sha1_hex, zip_bytes};
+    use crate::testutil::{core, core_un_intento, sha1_hex, zip_bytes};
 
     #[test]
     fn xml_de_versiones() {
@@ -1093,6 +1101,79 @@ mod tests {
                 "1.7.10-10.13.4.1614-1.7.10"
             ]
         );
+    }
+
+    const WEB_PAGE: &str = "<html><body>Down for maintenance</body></html>";
+    const GOOD_LIST: &str = "<version>1.20.1-47.2.0</version>";
+
+    /// A fake Forge Maven that answers 200 with `body` to the list of versions.
+    async fn maven_answering(body: &str) -> (wiremock::MockServer, String) {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        maven_de_prueba(&server.uri());
+        let url = Source::new(Flavor::Forge, "1.20.1").unwrap().metadata_url();
+        Mock::given(method("GET"))
+            .and(path(url.strip_prefix(&server.uri()).unwrap()))
+            .respond_with(ResponseTemplate::new(200).set_body_string(body))
+            .mount(&server)
+            .await;
+        (server, url)
+    }
+
+    #[tokio::test]
+    async fn a_web_page_does_not_replace_the_cached_list() {
+        let (_server, url) = maven_answering(WEB_PAGE).await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_un_intento(dir.path(), false).await;
+        let copy = xml_cache_path(&core, &url);
+        write_atomic(&copy, GOOD_LIST.as_bytes()).await.unwrap();
+
+        // Asked again although the copy is recent (a version it does not list).
+        let refreshed = refreshed_versions(&core, Flavor::Forge, "1.20.1").await;
+        assert_eq!(refreshed, None);
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), GOOD_LIST);
+
+        // And once the copy is old.
+        std::fs::File::options()
+            .write(true)
+            .open(&copy)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - LIST_TTL * 2)
+            .unwrap();
+        assert_eq!(fetch_text_cached(&core, &url).await.unwrap(), GOOD_LIST);
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), GOOD_LIST);
+    }
+
+    #[tokio::test]
+    async fn a_web_page_without_a_cached_list_is_an_error() {
+        let (_server, url) = maven_answering(WEB_PAGE).await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_un_intento(dir.path(), false).await;
+
+        let err = versions(&core, Flavor::Forge, "1.20.1").await.unwrap_err();
+        assert_eq!(err.kind(), "invalid_input", "{err}");
+        assert!(err.to_string().contains(&url), "{err}");
+        assert!(!xml_cache_path(&core, &url).exists());
+    }
+
+    /// An older Shard saved whatever came with a 200.
+    #[tokio::test]
+    async fn a_web_page_left_in_the_cache_is_not_used() {
+        let (_server, url) = maven_answering(GOOD_LIST).await;
+        let dir = tempfile::tempdir().unwrap();
+        let offline = core_un_intento(dir.path(), true).await;
+        let copy = xml_cache_path(&offline, &url);
+        write_atomic(&copy, WEB_PAGE.as_bytes()).await.unwrap();
+
+        let err = fetch_text_cached(&offline, &url).await.unwrap_err();
+        assert_eq!(err.kind(), "offline", "{err}");
+
+        // With a network it is requested again, although the file is recent.
+        let core = core_un_intento(dir.path(), false).await;
+        assert_eq!(fetch_text_cached(&core, &url).await.unwrap(), GOOD_LIST);
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), GOOD_LIST);
     }
 
     #[test]
