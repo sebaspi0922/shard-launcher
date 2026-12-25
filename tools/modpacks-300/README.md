@@ -96,6 +96,9 @@ half is played once, with the lab as it ends here.
 - Minecraft 26 asks for an sRGB window, which the virtual screen does not have: SDL is told not to insist.
 - A map brings its own world and can refuse a new one. If the new one fails, that start opens the world of the
   pack from a clean copy (`own_world`).
+- The button to go on after the warnings of NeoForge is known in every language of the loader, not only English.
+- FancyMenu moves the buttons without changing their fields: the probe asks the button where it is. Before,
+  half of the packs with it needed the lab to open the list of worlds.
 - A mod can load a second copy of the classes of the game that never runs: the probe takes the one that runs.
 - The Windows machine has no Vulkan: the loader of LunarG and the driver of Mesa are added.
 - A mod can finish its own installation in the first start and ask to open the game again. After the failed

@@ -324,10 +324,27 @@ public class Probe {
             } else if (t == boolean.class && flags.size() < 4) flags.add(String.valueOf(get(w, f)));
             else if (label == null && (isText(t) || t == String.class)) label = get(w, f);
         }
+        // Mods that rearrange the menus change what the game asks for, not the fields.
+        box[2] = asked(w, box[2], "getX", "method_46426", "m_252754_");
+        box[3] = asked(w, box[3], "getY", "method_46427", "m_252907_");
         String s = text(label);
         return "{\"c\":" + quote(w.getClass().getName()) + ",\"d\":" + depth + ",\"x\":" + box[2] + ",\"y\":" + box[3]
             + ",\"w\":" + box[0] + ",\"h\":" + box[1] + ",\"id\":" + id + ",\"flags\":" + flags
             + ",\"key\":" + quote(key(label, 0)) + ",\"text\":" + quote(s == null ? null : s.replaceAll("\u00a7.", "")) + "}";
+    }
+
+    /** The number that a method of the button gives, by the names of each kind of game (since 1.19.4). */
+    static int asked(Object w, int otherwise, String... names) {
+        for (Method m : widgetClass.getDeclaredMethods()) {
+            if (m.getReturnType() != int.class || m.getParameterTypes().length != 0 || !Arrays.asList(names).contains(m.getName())) continue;
+            try {
+                m.setAccessible(true);
+                return (Integer) m.invoke(w);
+            } catch (Throwable e) {
+                note = String.valueOf(e);
+            }
+        }
+        return otherwise;
     }
 
     // --- the only thing that it does by itself ------------------------------------------------

@@ -17,6 +17,7 @@ import subprocess
 import sys
 import time
 import traceback
+import zipfile
 from pathlib import Path
 
 import psutil
@@ -150,7 +151,7 @@ class Player(marathon.Marathon):
         if not WINDOWS:
             # Minecraft 26 asks for a window in sRGB, which the virtual screen does not have and a real one does.
             self.env.setdefault("SDL_OPENGL_FORCE_SRGB_FRAMEBUFFER", "skip")
-        self.eyes, self.own_world = self.work / "eyes", False
+        self.eyes, self.own_world, self.goes_on = self.work / "eyes", False, None
         jdk = os.environ.get("LAB_JDK")
         self.jdk = Path(jdk) / "bin" if jdk else None
 
@@ -293,6 +294,23 @@ class Player(marathon.Marathon):
             self.idle_since = now
         return game, now - self.idle_since if self.idle_since else 0
 
+    def go_on(self):
+        """The button to go on after the warnings of the loader, in the languages that the loader has: it carries
+        only its text."""
+        if self.goes_on is None:
+            texts = set()
+            for jar in (self.data / "libraries").glob("net/*/*forge/*/*-universal.jar"):
+                with zipfile.ZipFile(jar) as z:
+                    for n in z.namelist():
+                        if re.fullmatch(r"assets/\w+/lang/\w+\.json", n):
+                            try:
+                                texts.add(json.loads(z.read(n).decode("utf-8-sig")).get("fml.button.continue.launch"))
+                            except ValueError:
+                                pass
+            known = [re.escape(re.sub("\u00a7.", "", t).strip()) for t in texts if t]
+            self.goes_on = re.compile("|".join(["proceed to main menu.*", "continue.*", *known]), re.I)
+        return self.goes_on
+
     def to_menu(self, p, log, started, limit, out):
         """`menu`, `closed`, `error_screen` (open, with nothing to play) or `stuck` (the time was over)."""
         legacy = self.mc.startswith("1.") and int(self.mc.split(".")[1]) <= 12
@@ -319,7 +337,7 @@ class Player(marathon.Marathon):
                         return "menu"
                     if BROKEN.search(state["screen"][0]):
                         # Forge shows the same screen for warnings, with a button to go on.
-                        go = self.button(state, LEAVE_KEYS, re.compile(r"proceed to main menu.*|continue.*", re.I))
+                        go = self.button(state, LEAVE_KEYS, self.go_on())
                         out["loader_screen"] = short(state)
                         if not go or notices > 3:
                             return "error_screen"
