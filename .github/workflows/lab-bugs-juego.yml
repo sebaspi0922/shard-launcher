@@ -21,6 +21,7 @@ jobs:
           echo "== Mojang natives"; M=https://launchermeta.mojang.com/mc/game/version_manifest_v2.json
           for v in 1.17.1 1.18 1.18.2 1.19 1.19.2; do u=$(curl -s $M | jq -r --arg v $v '.versions[]|select(.id==$v).url'); echo "$v java=$(curl -s $u | jq -r .javaVersion.majorVersion) $(curl -s $u | jq -r '[.libraries[]|.name|select(test("org.lwjgl:lwjgl:"))]|unique|join(" ")') osx-arm: $(curl -s $u | jq -r '[.libraries[]|.name|select(test("arm64"))]|unique|length')"; done
   windows:
+    if: false
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -36,24 +37,10 @@ jobs:
           bash tools/release/test-installer-folder.sh; echo "without the fix: exit $?"
           exit 0
   mac:
-    if: false
-    runs-on: macos-15-intel
-    timeout-minutes: 10
+    runs-on: macos-15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with: { distribution: zulu, java-version: 8 }
-      - name: LWJGL 2 with and without the first-thread flag
-        run: |
-          set +e; java -version; B=https://libraries.minecraft.net/org/lwjgl/lwjgl; V=2.9.4-nightly-20150209
-          curl -fsSO $B/lwjgl/$V/lwjgl-$V.jar; curl -fsSO $B/lwjgl_util/$V/lwjgl_util-$V.jar; curl -fsSO $B/lwjgl-platform/$V/lwjgl-platform-$V-natives-osx.jar
-          mkdir -p n out; unzip -qo lwjgl-platform-*.jar -d n; ls n
-          javac -cp lwjgl-$V.jar -d out lab/Lwjgl2.java
-          for m in plain frame; do for f in "" "-XstartOnFirstThread"; do
-            echo "== $m, flag: '$f'"
-            java $f -Dorg.lwjgl.opengl.Display.allowSoftwareOpenGL=true -Djava.library.path=n -cp out:lwjgl-$V.jar Lwjgl2 $m > log.txt 2>&1 & p=$!
-            for i in $(seq 30); do kill -0 $p 2>/dev/null || break; sleep 1; done
-            if kill -0 $p 2>/dev/null; then echo "STILL RUNNING after 30 s"; jstack $p | grep -A14 '"main"'; kill -9 $p; else wait $p; echo "exit $?"; fi
-            grep -v 'locate symbol' log.txt | head -30
-          done; done
-          exit 0
+        with: { ref: fix/bedrock-and-horizon }
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test -p lcore --locked --lib -- bedrock:: horizon::
