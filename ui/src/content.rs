@@ -1215,6 +1215,7 @@ impl Content {
         if let Some(g) = generation {
             self.fetch(g, 0);
         }
+        self.forget_failed_icons();
         self.refresh();
     }
 
@@ -1352,6 +1353,7 @@ impl Content {
             result.as_ref().map_or(0, |p| p.items.len())
         );
         if self.search.borrow_mut().page(generation, result) {
+            self.forget_failed_icons();
             self.request_icons();
             // All the icons were already in memory: there is nothing to wait for.
             if crate::timing::enabled() && self.icons_pending() == 0 {
@@ -2156,6 +2158,14 @@ impl Content {
         }
         urls.retain(|u| !u.is_empty());
         urls
+    }
+
+    /// The icons that could not be downloaded are asked for again when a page of results arrives
+    /// or the screen is opened, not on every refresh.
+    fn forget_failed_icons(&self) {
+        self.icons
+            .borrow_mut()
+            .retain(|_, i| i.loading || i.scaled.is_some());
     }
 
     /// Requests the icons that are shown and are missing, or were made at another scale

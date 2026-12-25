@@ -343,12 +343,12 @@ pub struct InstContent {
     load: RefCell<Load>,
     /// Icon URL by `key`.
     icons: RefCell<HashMap<String, String>>,
-    /// Image by URL (`None` = requested or without an image: the type's icon).
+    /// Image by URL (`None` = requested: the type's icon). One that failed is not here, so the
+    /// next list of icons asks for it again.
     images: RefCell<HashMap<String, Option<Image>>>,
     /// Instance that `images` belong to: when another is shown they are dropped.
     images_of: RefCell<Option<String>>,
-    /// Image URLs requested that have not responded yet (`images` does not distinguish
-    /// "requested" from "without an image"). Only for the `loaded` stamp.
+    /// Image URLs requested that have not responded yet. Only for the `loaded` stamp.
     inflight: RefCell<HashSet<String>>,
     /// The icon list arrived and the `loaded` stamp is missing (see `stamp_loaded`).
     loaded_due: Cell<bool>,
@@ -642,6 +642,9 @@ impl InstContent {
         match self.images.borrow_mut().get_mut(url) {
             Some(slot) => *slot = image.clone(),
             None => return,
+        }
+        if image.is_none() {
+            self.images.borrow_mut().remove(url);
         }
         self.paint_icon(url, image);
         if crate::timing::enabled() {

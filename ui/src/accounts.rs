@@ -145,7 +145,7 @@ pub struct Accounts {
     login: RefCell<Login>,
     attempt: Cell<u64>,
     credentials_attempt: Cell<u64>,
-    /// Skin faces by URL (`None` = it could not be fetched: generated face).
+    /// Skin faces by URL (`None` = on its way: generated face).
     faces: RefCell<HashMap<String, Option<Image>>>,
     tick: slint::Timer,
     items: Rc<VecModel<AccountItem>>,
@@ -322,9 +322,16 @@ impl Accounts {
     }
 
     pub fn face_loaded(&self, url: &str, face: Option<Vec<u8>>) {
-        self.faces
-            .borrow_mut()
-            .insert(url.to_owned(), face.map(|px| rgba_image(&px, 8, 8)));
+        match face {
+            Some(px) => {
+                let face = Some(rgba_image(&px, 8, 8));
+                self.faces.borrow_mut().insert(url.to_owned(), face);
+            }
+            // The next time the accounts are read it is asked for again.
+            None => {
+                self.faces.borrow_mut().remove(url);
+            }
+        }
         self.refresh();
     }
 
