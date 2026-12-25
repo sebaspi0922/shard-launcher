@@ -2298,3 +2298,40 @@ fn a_server_name_wins_over_the_id_prefix_of_another() {
     let left = shard(data, &["servers", "list"]).json;
     assert_eq!(left[0]["name"], "Friends", "{left}");
 }
+
+/// Playing again a BedrockOnLinux instance whose first game is still open does not lose the time
+/// of the first one: its record is overwritten by the new one.
+#[cfg(unix)]
+#[test]
+fn relaunching_an_open_bedrock_on_linux_game_keeps_the_time_of_the_first() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let bin = data.join("bin-falso");
+    std::fs::create_dir_all(&bin).unwrap();
+    let exe = bin.join("bedrock-on-linux");
+    let play = "#!/bin/sh\n[ \"$1\" = play ] || { echo 'BedrockOnLinux 3.0.2'; exit 0; }\n\
+                i=0; while [ $i -lt 12 ]; do echo tick; /bin/sleep 1; i=$((i+1)); done\n";
+    std::fs::write(&exe, play).unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let args = [
+        "instance",
+        "create",
+        "Roca",
+        "--edition",
+        "bedrock",
+        "--engine",
+        "bedrock_on_linux",
+    ];
+    assert_eq!(shard(data, &args).code, 0);
+    let first = run(data, &["launch", "roca", "--detach"], Some(&bin));
+    assert_eq!(first.code, 0, "{} {}", first.json, first.stderr);
+    std::thread::sleep(std::time::Duration::from_secs(6));
+    let second = run(data, &["launch", "roca", "--detach"], Some(&bin));
+    assert_eq!(second.code, 0, "{} {}", second.json, second.stderr);
+    let played = shard(data, &["instance", "show", "roca"]).json["playtime_seconds"].clone();
+    assert!(
+        played.as_u64().unwrap() >= 4,
+        "the first game had 6 s: {played}"
+    );
+}
