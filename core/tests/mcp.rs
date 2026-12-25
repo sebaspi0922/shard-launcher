@@ -2257,6 +2257,24 @@ fn read_logs_y_stop_instance() {
     assert_eq!(r["stopped"], false);
 }
 
+/// `diagnose` with `log_lines: 0` does not bring the whole log.
+#[test]
+fn diagnose_with_zero_log_lines_does_not_bring_the_whole_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _) = Servidor::con_humo(dir.path());
+    let logs = dir.path().join("instances/humo/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let log = "[12:00:00] [Render thread/INFO]: line\n".repeat(3000);
+    std::fs::write(logs.join("latest.log"), log).unwrap();
+    for (asked, given) in [(5, 5), (0, 1), (2500, 2000)] {
+        let args = json!({"instance": "humo", "log_lines": asked});
+        let (err, r) = s.herramienta("diagnose", args);
+        assert!(!err, "{r}");
+        let lines = r["latest_log"]["lines"].as_array().unwrap().len();
+        assert_eq!(lines, given, "log_lines {asked}");
+    }
+}
+
 /// `lan_setup` asks for `confirm` only to move a Vanilla instance to Fabric, never for a
 /// dry run, and without network fails with `offline` before changing anything.
 #[test]

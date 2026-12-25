@@ -206,7 +206,7 @@ pub struct InstanceArg {
 pub struct DiagnoseArgs {
     #[doc = instance_doc!()]
     pub instance: String,
-    /// How many lines from the end of latest.log to include.
+    /// How many lines from the end of latest.log to include; values outside 1-2000 are clamped.
     #[serde(default)]
     #[schemars(extend("default" = 150))]
     pub log_lines: Option<usize>,
@@ -791,12 +791,11 @@ impl Shard {
     async fn diagnose(&self, Parameters(a): Parameters<DiagnoseArgs>) -> ToolResult {
         let r = async {
             let id = self.id(&a.instance).await?;
+            // 0 would be the whole file.
+            let lines = a.log_lines.unwrap_or(150).clamp(1, 2000);
             let report = self.core.diagnose(&id).await?;
             let crash = self.core.read_log(&id, LogSource::Crash, 200).await?;
-            let log = self
-                .core
-                .read_log(&id, LogSource::Latest, a.log_lines.unwrap_or(150))
-                .await?;
+            let log = self.core.read_log(&id, LogSource::Latest, lines).await?;
             Ok(serde_json::json!({
                 "instance_id": id,
                 "doctor": report,
