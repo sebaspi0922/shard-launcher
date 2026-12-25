@@ -371,11 +371,23 @@ impl Core {
     /// Saves the next free port when the server's own is taken (by another program, or
     /// another server of Shard that is on).
     async fn free_server_port(&self, server: HostedServer) -> Result<HostedServer> {
+        // A server opens its port some seconds after it starts: until then only its
+        // `server.json` says which one it is.
+        let mut in_use = Vec::new();
+        for other in self.hosted_servers().await? {
+            if self
+                .hosted_server_status(&other.id)
+                .await
+                .is_ok_and(|s| s.state != HostState::Stopped)
+            {
+                in_use.push(other.port);
+            }
+        }
         let port = server.port;
         let free = blocking(move || {
             Ok((0..PORT_TRIES)
                 .filter_map(|n| port.checked_add(n))
-                .find(|&p| port_is_free(p)))
+                .find(|p| !in_use.contains(p) && port_is_free(*p)))
         })
         .await?;
         match free {

@@ -673,3 +673,40 @@ async fn a_server_that_is_all_on_disk_does_not_need_the_network() {
         assert_eq!(files.unwrap(), first);
     }
 }
+
+/// A server that is on but still loading has not opened its port yet: the next one that is
+/// started does not get the same.
+#[tokio::test]
+async fn the_port_of_a_server_that_is_still_loading_is_taken() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core_un_intento(dir.path(), true).await;
+    let a = hosted(&core, ServerKind::Vanilla, None).await;
+    let b = hosted(&core, ServerKind::Vanilla, None).await;
+    // Both have the same port, as every new server does; one that is free on this machine.
+    let port = {
+        let free = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        free.local_addr().unwrap().port()
+    };
+    for id in [&a.id, &b.id] {
+        core.update_hosted_server(id, |s| s.port = port)
+            .await
+            .unwrap();
+    }
+    // What the supervisor of `a` leaves while its game loads: the lock and the record.
+    let folder = core.hosted_server_dir(&a.id).unwrap();
+    let lock = std::fs::File::create(folder.join(".run.lock")).unwrap();
+    lock.lock().unwrap();
+    let record = json!({
+        "supervisor_pid": std::process::id(), "started_at": crate::fsutil::now_secs(),
+        "server_pid": std::process::id(), "control": folder.join("control.sock"),
+        "state": "running", "ready": false,
+    });
+    std::fs::write(folder.join(".run.json"), record.to_string()).unwrap();
+    let on = core.hosted_server_status(&a.id).await.unwrap();
+    assert_eq!((on.state, on.ready), (HostState::Running, false), "{on:?}");
+    assert!(port_is_free(port), "nobody listens on it yet");
+
+    let b = core.hosted_server(&b.id).await.unwrap();
+    let b = core.free_server_port(b).await.unwrap();
+    assert_ne!(b.port, port, "both servers would open the same port");
+}
