@@ -586,13 +586,25 @@ impl Controller {
         self.toast(&i18n::text(&self.lang(), "settingsSaveFailed"), true);
     }
 
-    pub fn automatic_backup_failed(&self, id: &str, e: &lcore::Error) {
-        let name = self.model.borrow().by_id(id).map(|r| r.name.clone());
-        let (error, _) = errors::describe(&self.lang(), e);
+    /// Those of one pass, in a single notice: each one would take the place of the previous one.
+    pub fn automatic_backups_failed(&self, failed: &[(String, lcore::Error)]) {
+        let (mut names, mut errors) = (Vec::new(), Vec::new());
+        for (id, e) in failed {
+            let name = self.model.borrow().by_id(id).map(|r| r.name.clone());
+            names.push(name.unwrap_or_else(|| id.clone()));
+            let (error, _) = errors::describe(&self.lang(), e);
+            if !errors.contains(&error) {
+                errors.push(error);
+            }
+        }
+        let (key, arg) = match names.len() {
+            1 => ("backupAutoFailed", "name"),
+            _ => ("backupAutoFailedMany", "names"),
+        };
         self.toast(
             &fill(
-                i18n::text(&self.lang(), "backupAutoFailed"),
-                &[("name", name.as_deref().unwrap_or(id)), ("error", &error)],
+                i18n::text(&self.lang(), key),
+                &[(arg, &names.join(", ")), ("error", &errors.join(" "))],
             ),
             true,
         );

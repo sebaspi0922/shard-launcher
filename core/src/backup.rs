@@ -854,16 +854,17 @@ impl Core {
     }
 
     /// Launches the scheduler in the background: one pass now and another every `every`.
-    /// `failed` receives each instance whose backup could not be made, and why. To stop it,
-    /// `abort()` on the handle.
+    /// `failed` receives the instances of a pass whose backup could not be made, and why. To stop
+    /// it, `abort()` on the handle.
     pub fn spawn_backup_scheduler(
         &self,
         every: Duration,
-        failed: impl Fn(String, Error) + Send + 'static,
+        failed: impl Fn(Vec<(String, Error)>) + Send + 'static,
     ) -> tokio::task::JoinHandle<()> {
         let core = self.clone();
         tokio::spawn(async move {
             loop {
+                let mut errors = Vec::new();
                 for (id, result) in core.run_backup_scheduler_once().await {
                     match result {
                         Ok(entry) => {
@@ -871,9 +872,20 @@ impl Core {
                         }
                         Err(e) => {
                             tracing::warn!(instance = %id, error = %e, "automatic backup failed");
-                            failed(id, e);
+                            // Its game was opened, which skips it like at the start of the
+                            // pass, or it was deleted: that is no failure to tell.
+                            let deleted = matches!(
+                                core.get_instance(&id).await,
+                                Err(Error::InstanceNotFound(_))
+                            );
+                            if !deleted && !matches!(e, Error::InstanceRunning(_)) {
+                                errors.push((id, e));
+                            }
                         }
                     }
+                }
+                if !errors.is_empty() {
+                    failed(errors);
                 }
                 tokio::time::sleep(every).await;
             }
@@ -4332,6 +4344,51 @@ mod tests {
         }
     }
 
+    /// While a pass copies the first instance, the person deletes another one and opens the game of
+    /// a third: nothing of that is a failure to tell, unlike a folder that cannot be written.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_pass_only_tells_the_backups_that_failed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let mut made = Vec::new();
+        for name in ["A copied", "B deleted", "C broken", "D played"] {
+            let id = instance(&core, name).await;
+            put(&core.instance_game_dir(&id).unwrap().join("a"), "a");
+            let settings = BackupSettings {
+                auto: true,
+                ..Default::default()
+            };
+            core.update_backup_settings(&id, settings).await.unwrap();
+            made.push(id);
+        }
+        let [_, deleted, broken, played] = &made[..] else {
+            unreachable!()
+        };
+        put(&core.paths().backups_dir().join(broken), "not a folder");
+        let turn = core.copy_turn(played).await.unwrap().1.unwrap();
+
+        // The first copy cannot end while this is held.
+        let index = INDEX_LOCK.lock().await;
+        let mut events = core.subscribe();
+        let (tx, mut told) = tokio::sync::mpsc::unbounded_channel();
+        let handle = core.spawn_backup_scheduler(Duration::from_secs(3600), move |errors| {
+            let _ = tx.send(errors);
+        });
+        while !matches!(events.recv().await.unwrap(), Event::Progress { .. }) {}
+        core.delete_instance(deleted).await.unwrap();
+        drop(index);
+        // The pass now waits for the turn of the last one.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        fake_game(&core, "1", played);
+        drop(turn);
+
+        let told = tokio::time::timeout(Duration::from_secs(20), told.recv()).await;
+        handle.abort();
+        let told: Vec<_> = told.unwrap().unwrap();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert_eq!(&told[0].0, broken);
+    }
+
     #[tokio::test]
     async fn planificador_en_segundo_plano_se_puede_abortar() {
         let tmp = tempfile::tempdir().unwrap();
@@ -4346,7 +4403,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let handle = core.spawn_backup_scheduler(Duration::from_secs(3600), |_, _| {});
+        let handle = core.spawn_backup_scheduler(Duration::from_secs(3600), |_| {});
         for _ in 0..100 {
             if !core.list_backups(&id).await.unwrap().is_empty() {
                 break;

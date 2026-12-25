@@ -318,8 +318,8 @@ impl Backend {
             }
             // One pass now and another every `cada`; each instance's setting decides whether there
             // is a backup. Each pass that fails says so: the window may be hidden during the first.
-            core.spawn_backup_scheduler(cada, |id, e| {
-                post(move |c| c.automatic_backup_failed(&id, &e));
+            core.spawn_backup_scheduler(cada, |errors| {
+                post(move |c| c.automatic_backups_failed(&errors));
             });
         });
     }

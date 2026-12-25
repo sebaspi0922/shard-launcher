@@ -818,6 +818,13 @@
       "error": {}
     }
   },
+  "backupAutoFailedMany": "No se pudieron hacer estas copias automáticas: {names}. {error}",
+  "@backupAutoFailedMany": {
+    "placeholders": {
+      "names": {},
+      "error": {}
+    }
+  },
   "backupInterval": "Frecuencia",
   "backupDaily": "A diario",
   "backupWeekly": "Semanal",

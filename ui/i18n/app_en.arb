@@ -400,6 +400,7 @@
   "backupAutoTitle": "Automatic backups",
   "backupAutoDesc": "While the app is open and the game is closed.",
   "backupAutoFailed": "Couldn't make the automatic backup of “{name}”. {error}",
+  "backupAutoFailedMany": "Couldn't make these automatic backups: {names}. {error}",
   "backupInterval": "Frequency",
   "backupDaily": "Daily",
   "backupWeekly": "Weekly",
