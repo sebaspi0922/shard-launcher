@@ -192,6 +192,12 @@ impl Shell {
             crate::terminate::on_terminate(move || {
                 may_terminate(weak.upgrade().as_ref(), &shown, &end)
             });
+            let (weak, shown) = (ui.as_weak(), shell.shown.clone());
+            crate::terminate::on_reopen(move || {
+                if let Some(u) = weak.upgrade() {
+                    bring_to_front(&u, &shown);
+                }
+            });
         }
         if close == CloseBehavior::Tray {
             shell.ensure_tray();

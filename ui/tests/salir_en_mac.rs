@@ -3,6 +3,9 @@
 //! with what was just changed on disk, with what was being written finished (a backup), and asking
 //! first while a modpack installs, also if the app was hidden.
 //!
+//! And clicking the Dock icon, or opening Shard again, brings back the window kept in the
+//! background.
+//!
 //! Each case is a process of its own with the real backend and a data folder of its own. It needs
 //! the main thread, so it has no harness.
 
@@ -47,9 +50,13 @@ mod mac {
     const DIR: &str = "SHARD_TEST_QUIT_DIR";
     const ASKED: &str = "asked";
     const WRITTEN: &str = "written";
+    const REOPEN: &str = "reopen";
 
     pub fn main() {
         if let (Ok(case), Some(dir)) = (std::env::var(CASE), std::env::var_os(DIR)) {
+            if case == REOPEN {
+                return reopen();
+            }
             return session(&case, Path::new(&dir));
         }
         // cargo-nextest asks for the names of the tests first.
@@ -82,7 +89,47 @@ mod mac {
             let written = dir.path().join(WRITTEN);
             assert!(written.exists(), "{case}: a write was cut");
         }
+        the_dock_brings_the_window_back();
         println!("salir_en_mac ok");
+    }
+
+    fn the_dock_brings_the_window_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .env(CASE, REOPEN)
+            .env(DIR, dir.path())
+            .status()
+            .unwrap();
+        assert!(status.success(), "{REOPEN}: {status}");
+    }
+
+    /// The Dock icon, Finder, Launchpad and Spotlight tell an app that is already open the same
+    /// way: AppKit asks its delegate.
+    fn reopen() {
+        let ui = MainWindow::new().unwrap();
+        ui.set_animate_background(false);
+        let shell = Shell::new(&ui, CloseBehavior::Tray, None);
+        ui.show().unwrap();
+        let w = ui.as_weak();
+        wait("window", move || window_out(&w.unwrap()));
+        shell.to_background();
+        let w = ui.as_weak();
+        wait("in the background", move || !window_out(&w.unwrap()));
+        let app = nsapp();
+        // SAFETY: on the main thread, and with the types these messages have in AppKit.
+        unsafe {
+            let delegate: Retained<AnyObject> = msg_send![&app, delegate];
+            let reopen = sel!(applicationShouldHandleReopen:hasVisibleWindows:);
+            let answers: bool = msg_send![&delegate, respondsToSelector: reopen];
+            assert!(answers, "nobody answers when the app is opened again");
+            let _: bool = msg_send![
+                &delegate,
+                applicationShouldHandleReopen: &*app,
+                hasVisibleWindows: false,
+            ];
+        }
+        let w = ui.as_weak();
+        wait("window back", move || window_out(&w.unwrap()));
     }
 
     async fn open(dir: &Path) -> Core {
