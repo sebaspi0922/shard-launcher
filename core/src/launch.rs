@@ -1257,6 +1257,24 @@ pub(crate) fn detach(command: &mut Command) {
     {
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+        keep_own_output();
+    }
+}
+
+/// On Windows a child gets a copy of every inheritable handle, and the stdin, stdout and stderr
+/// that Shard received are: whoever reads its output would not see the end until the game closes.
+/// A child that is told to use them still can, `Command` makes it its own copy.
+#[cfg(windows)]
+fn keep_own_output() {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    for handle in [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ] {
+        // SAFETY: it only changes a flag of the handle; a null one (no output) just fails.
+        unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
     }
 }
 
