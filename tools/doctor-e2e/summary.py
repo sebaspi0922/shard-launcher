@@ -19,6 +19,7 @@ MEANS = {
     "missing_dependency": {"missing_dependency"},
     "dependency_version_mismatch": {"wrong_version", "loader_version"},
     "forge_dependency_version_mismatch": {"wrong_version", "loader_version"},
+    "dependency_renamed": {"wrong_version"},
     "loader_too_old": {"loader_version"},
     "java_version_mismatch": {"java"},
     "out_of_memory": {"memory"},
