@@ -432,3 +432,56 @@ async fn changing_version_keeps_the_dependency_when_the_copy_by_hand_is_too_old(
     assert_eq!(added, [DEPENDENCIA], "in mods/: {:?}", ids_activos(&mods));
     assert!(mods.join(ARCHIVO_DEPENDENCIA).is_file());
 }
+
+/// A library of the previous loader is not a copy: the game does not load it, so the one that was
+/// just downloaded stays.
+#[tokio::test]
+async fn a_library_for_another_loader_does_not_replace_the_dependency() {
+    let env = env().await;
+    let inst = instance(&env, "1.20.1", LoaderKind::Forge).await;
+    let mods = game_dir(&env, &inst).join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    let forge = crate::doctor::metadata::tests::jar(&[(
+        "META-INF/mods.toml",
+        b"modLoader=\"javafml\"\nloaderVersion=\"[46,)\"\nlicense=\"LGPL-3\"\n[[mods]]\nmodId=\"architectury\"\nversion=\"9.2.14\"\n",
+    )]);
+    std::fs::write(mods.join("architectury-9.2.14-forge.jar"), forge).unwrap();
+    // "Change version" to Fabric: the mods stay.
+    env.core
+        .update_instance(&inst.id, |i| {
+            i.game.loader = LoaderKind::Fabric;
+            i.game.loader_version = Some("0.16.10".into());
+        })
+        .await
+        .unwrap();
+
+    let good = "architectury-9.2.14-fabric.jar";
+    let library = fabric_mod("architectury", "9.2.14", json!({}));
+    let asked = fabric_mod(
+        "mod-a",
+        "1.0.0",
+        json!({"depends": {"architectury": ">=9.0.0"}}),
+    );
+    let mut a = Ver::new("v-A", "A", "a.jar", &asked);
+    a.game = "1.20.1";
+    a.deps = vec![("ARCH", "required")];
+    let mut arch = Ver::new("v-ARCH", "ARCH", good, &library);
+    arch.game = "1.20.1";
+    for (v, file, data) in [(a, "a.jar", &asked), (arch, good, &library)] {
+        mount_project(&env.server, v.project, "mod").await;
+        mount_versions(&env.server, v.project, vec![v.json(&env.server)]).await;
+        mount_file(&env.server, file, data).await;
+    }
+
+    let out = env
+        .content
+        .install(&inst.id, Source::Modrinth, "A", None, None)
+        .await
+        .unwrap();
+    assert!(
+        mods.join(good).is_file(),
+        "skipped: {:?}, in mods/: {:?}",
+        out.skipped,
+        ids_activos(&mods)
+    );
+}

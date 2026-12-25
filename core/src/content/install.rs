@@ -19,8 +19,8 @@ use super::{
     modrinth, pick_best, update_index,
 };
 use crate::backup::{BackupEntry, BackupRequest};
-use crate::doctor::metadata::{JarMeta, ModMeta, read_jar};
-use crate::doctor::{ModFile, list_mods, read_jars};
+use crate::doctor::metadata::{JarMeta, ModMeta, Target, only_loaded, read_jar};
+use crate::doctor::{ModFile, list_mods, read_jars, read_jars_for};
 use crate::download::{DownloadTask, Verify, download_all, download_one, sha1_file};
 use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::fsutil::blocking;
@@ -192,10 +192,15 @@ fn mods_de(jars: Vec<JarMeta>) -> Vec<Vec<ModMeta>> {
 
 /// With the dependencies already downloaded: removes (from the plan and from disk) those
 /// that the user had put by hand in `mods/` with another file name. The mod is recognized by
-/// the id its jar declares. If `mods/` cannot be read or the file cannot be deleted, the
-/// dependency stays as it was. `asking` are mods that need those dependencies and are not in the
-/// plan: a copy has to be good for them too.
-async fn quitar_puestas_a_mano(game_dir: &Path, asking: &[ModMeta], plan: &mut Plan) {
+/// the id its jar declares, and a jar for another loader does not count. If `mods/` cannot be
+/// read or the file cannot be deleted, the dependency stays as it was. `asking` are mods that
+/// need those dependencies and are not in the plan: a copy has to be good for them too.
+async fn quitar_puestas_a_mano(
+    inst: &Instance,
+    game_dir: &Path,
+    asking: &[ModMeta],
+    plan: &mut Plan,
+) {
     let nuevas: Vec<(usize, String)> = plan
         .planned
         .iter()
@@ -222,12 +227,17 @@ async fn quitar_puestas_a_mano(game_dir: &Path, asking: &[ModMeta], plan: &mut P
         })
         .collect();
     let (Ok(presentes), Ok(bajadas)) = (
-        read_jars(&dir, presentes).await,
+        read_jars_for(inst, &dir, presentes).await,
         read_jars(&dir, bajadas).await,
     ) else {
         return;
     };
-    let presentes: Vec<ModMeta> = mods_de(presentes).into_iter().flatten().collect();
+    let target = Target {
+        mc: &inst.game.mc,
+        loader: inst.game.loader,
+        loader_version: inst.game.loader_version.as_deref(),
+    };
+    let presentes = only_loaded(mods_de(presentes).concat(), &target);
     let bajadas = mods_de(bajadas);
     let todos: Vec<ModMeta> = bajadas.iter().flatten().chain(asking).cloned().collect();
 
@@ -745,7 +755,7 @@ impl Content {
                 download_all(self.core.http(), gone, concurrency, Verify::Size, |_, _| {}).await;
         }
         if result.is_ok() {
-            quitar_puestas_a_mano(&game_dir, asking, &mut plan).await;
+            quitar_puestas_a_mano(&inst, &game_dir, asking, &mut plan).await;
         }
         let recorded = match result {
             Ok(_) => {

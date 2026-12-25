@@ -36,7 +36,7 @@ pub(crate) use fixes::REGENERABLE_FILES;
 pub use identify::{Identification, IdentifiedFile, Origin};
 pub use metadata::{JarMeta, ModMeta};
 pub use resolve::PlannedChange;
-pub(crate) use resolve::read_jars;
+pub(crate) use resolve::{read_jars, read_jars_for};
 pub use rules::Evidence;
 
 use crate::instance::LoaderKind;

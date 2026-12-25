@@ -1192,6 +1192,13 @@ pub(crate) fn loads_here(input: &super::DoctorInput, meta: &ModMeta) -> bool {
     format_loads(meta.format, &target, has_connector(&all, &target), meta)
 }
 
+/// Those of `mods` that the loader of the instance can read.
+pub(crate) fn only_loaded(mut mods: Vec<ModMeta>, t: &Target) -> Vec<ModMeta> {
+    let connector = has_connector(&mods.iter().collect::<Vec<_>>(), t);
+    mods.retain(|m| format_loads(m.format, t, connector, m));
+    mods
+}
+
 /// Does the instance's loader load this format? `connector`: whether it has Connector.
 fn format_loads(format: MetaFormat, t: &Target, connector: bool, meta: &ModMeta) -> bool {
     let mc = Version::parse(t.mc);
