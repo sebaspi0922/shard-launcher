@@ -97,6 +97,11 @@ fn loads_mods(r: &Record) -> bool {
     record_edition(r) != Edition::Java || FILTER_LOADERS.contains(&r.loader.as_str())
 }
 
+/// Whether content of `kind` can go into this instance (of the edition of the content).
+fn takes(r: &Record, kind: &str) -> bool {
+    kind != "mod" || loads_mods(r)
+}
+
 /// Version line of an instance: «1.21.4 · Fabric» in Java; in Bedrock and Horizon, the
 /// Library's (the engine, the build).
 pub fn record_line(lang: &str, r: &Record) -> String {
@@ -1675,7 +1680,7 @@ impl Content {
                     .model
                     .borrow()
                     .by_id(id)
-                    .is_some_and(|r| record_edition(r) == edition)
+                    .is_some_and(|r| record_edition(r) == edition && takes(r, p.kind()))
             })
         });
         *self.sheet.borrow_mut() = Some(Sheet {
@@ -1700,7 +1705,8 @@ impl Content {
         let record = s
             .instance
             .as_deref()
-            .and_then(|id| self.shell.model.borrow().by_id(id).cloned());
+            .and_then(|id| self.shell.model.borrow().by_id(id).cloned())
+            .filter(|r| takes(r, kind));
         let ask =
             |mc: Option<String>, loader: Option<String>, instance: Option<String>| VersionsQuery {
                 edition: s.edition,
@@ -2504,7 +2510,7 @@ impl Content {
                 m.all
                     .iter()
                     .filter(|x| record_edition(x) == record_edition(r))
-                    .filter(|x| f.kind != "mod" || loads_mods(x))
+                    .filter(|x| takes(x, &f.kind))
                     .map(option),
             );
             drop(m);
@@ -2560,16 +2566,18 @@ impl Content {
         st.set_sheet_pack(pack);
         let m = self.shell.model.borrow();
         // One that is not in the list is not chosen: the dropdown would be blank.
-        let instance = s.instance.clone().filter(|id| m.by_id(id).is_some());
+        let chosen = s.instance.as_deref().and_then(|id| m.by_id(id));
+        let chosen = chosen.filter(|r| takes(r, kind));
+        let instance = chosen.map(|r| r.id.clone());
         let mut opts = vec![];
         if instance.is_none() {
             opts.push(plain_option("", &t("chooseInstance")));
         }
-        // Only the instances of the project's edition.
+        // Only the instances of the project's edition that take it.
         opts.extend(
             m.all
                 .iter()
-                .filter(|r| record_edition(r) == s.edition)
+                .filter(|r| record_edition(r) == s.edition && takes(r, kind))
                 .map(|r| SelectOption {
                     lead_image: self.shell.instance_icon(&r.id, 20.0),
                     ..instance_option(lang, r)
@@ -2577,11 +2585,7 @@ impl Content {
         );
         st.set_sheet_instance_options(ModelRc::from(Rc::new(VecModel::from(opts))));
         st.set_sheet_instance(instance.unwrap_or_default().into());
-        let used = s
-            .instance
-            .as_deref()
-            .and_then(|id| m.by_id(id))
-            .map(|r| (r.mc.clone(), r.loader.clone()));
+        let used = chosen.map(|r| (r.mc.clone(), r.loader.clone()));
         let has_instance = used.is_some();
         drop(m);
         let worlds = s

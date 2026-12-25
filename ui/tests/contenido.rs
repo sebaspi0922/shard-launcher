@@ -2036,6 +2036,51 @@ fn modpack_avisos_en_el_idioma_de_la_interfaz() {
     }
 }
 
+/// An instance without a loader does not take mods: the page of a mod does not offer it, as the
+/// target selector already does.
+fn a_mod_page_does_not_offer_an_instance_without_a_loader() {
+    let a = app("es");
+    open_content(&a);
+    click(&by_id(&a.ui, "card")[0]);
+    let options: Vec<String> =
+        a.ui.global::<ContentState>()
+            .get_sheet_instance_options()
+            .iter()
+            .map(|o| o.value.to_string())
+            .collect();
+    assert!(
+        options.contains(&"survival-amigos".to_owned()),
+        "{options:?}"
+    );
+    assert!(!options.contains(&"vanilla-puro".to_owned()), "{options:?}");
+}
+
+/// With an instance without a loader chosen in Home, the page of a mod has nothing to install.
+fn a_mod_page_cannot_install_in_an_instance_without_a_loader() {
+    let a = app("es");
+    a.ui.global::<HomeState>()
+        .invoke_select("vanilla-puro".into());
+    open_content(&a);
+    click(&by_id(&a.ui, "card")[0]);
+    // What the core answers without a loader to filter by: the versions of every loader.
+    let mut all = fixtures::sample_versions("sodium", Some("1.21.4"), Some("fabric"));
+    all.extend(fixtures::sample_versions(
+        "sodium",
+        Some("1.21.4"),
+        Some("neoforge"),
+    ));
+    a.content.versions_loaded(a.content.versions_seq(), Ok(all));
+    settle();
+    a.rec.take();
+    if let Some(play) = by_id(&a.ui, "latest-play").first() {
+        click(play);
+    }
+    assert!(
+        installs(&a.rec).is_empty(),
+        "a mod was sent to an instance that cannot load it"
+    );
+}
+
 /// The answer to the versions of the sheet, all of them installable.
 fn sodium_versions(a: &App) {
     a.content.versions_loaded(
@@ -2145,6 +2190,8 @@ fn contenido_y_servidores() {
     servidores_estrecho_con_nombres_largos();
     servidores_dialogo();
     servidores_menu_importar_y_orden();
+    a_mod_page_does_not_offer_an_instance_without_a_loader();
+    a_mod_page_cannot_install_in_an_instance_without_a_loader();
     closing_a_page_does_not_forget_its_install();
     a_page_knows_the_install_started_from_its_card();
 }
