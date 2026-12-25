@@ -1355,3 +1355,26 @@ fn a_pack_with_comments_already_in_the_game_is_not_marketplace_and_can_be_remove
     remove_sync(&e.dirs, "resource_packs/FromTheGame").unwrap();
     assert!(!dir.exists());
 }
+
+/// Windows PowerShell 5.1 (`Compress-Archive`) writes the paths with `\`.
+#[test]
+fn a_mcworld_with_backslash_paths_is_a_world_even_with_packs_inside() {
+    let e = env();
+    let f = e.input(
+        "M.mcworld",
+        &zip_bytes(&[
+            ("W\\level.dat", b"nbt"),
+            ("W\\levelname.txt", b"My world"),
+            ("W\\db\\CURRENT", b"MANIFEST-000001"),
+            (
+                "W\\behavior_packs\\bp\\manifest.json",
+                &manifest(BP, "Its pack", [1, 0, 0], "data", &[]),
+            ),
+        ]),
+    );
+    let r = import(&e, &f, None).unwrap();
+    assert_eq!(kinds(&r), [(ContentType::World, "My world".into())]);
+    let world = e.worlds.join(&r.installed[0].file);
+    assert!(world.join("db/CURRENT").is_file());
+    assert!(world.join("behavior_packs/bp/manifest.json").is_file());
+}

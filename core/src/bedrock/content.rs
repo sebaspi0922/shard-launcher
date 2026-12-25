@@ -788,12 +788,14 @@ fn has_ext(path: &Path, ext: &str) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case(ext))
 }
 
+/// Names of the entries, with `/` also where the zip has `\` (Windows PowerShell writes it), which
+/// is how they are extracted.
 fn zip_names(path: &Path) -> Result<Vec<String>> {
     let file = std::fs::File::open(path).map_err(|e| Error::io(path, e))?;
     let zip = zip::ZipArchive::new(file)
         .map_err(|e| Error::InvalidInput(format!("{} is not a valid zip: {e}", path.display())))?;
     zip.file_names()
-        .map(|n| n.map(|n| n.into_owned()))
+        .map(|n| n.map(|n| n.replace('\\', "/")))
         .collect::<std::result::Result<_, _>>()
         .map_err(|e| Error::InvalidInput(format!("{} is not a valid zip: {e}", path.display())))
 }
