@@ -40,7 +40,8 @@ const DEFAULT_JAVA: u32 = 8;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct JavaServerFiles {
     pub java_major: u32,
-    /// JVM arguments that Fabric's profile asks for.
+    /// JVM arguments that Fabric's profile asks for, and the one for Log4j if its jar could not be
+    /// corrected.
     pub jvm_args: Vec<String>,
     pub entry: Entry,
 }
@@ -176,11 +177,11 @@ impl Core {
     }
 
     /// Makes the server of `plan`: its folder and `server.json`, the instance's mods
-    /// (Fabric) and the world to copy. The EULA stays to be accepted. If the mods or
-    /// the world fail, the half-made server goes to the trash.
+    /// (Fabric) and the world to copy. The EULA stays to be accepted. It is only listed
+    /// once it is whole: if it fails or is cut halfway, there is no server.
     pub async fn create_server(&self, plan: ServerPlan) -> Result<CreatedServer> {
-        let server = self
-            .create_hosted_server(super::NewHostedServer {
+        let (staged, server) = self
+            .stage_hosted_server(super::NewHostedServer {
                 name: plan.name,
                 instance_id: Some(plan.instance_id),
                 kind: plan.kind,
@@ -196,19 +197,20 @@ impl Core {
             Ok::<_, Error>(mods)
         }
         .await;
-        match filled {
-            Ok(mods) => Ok(CreatedServer {
-                server,
-                mods,
-                world: plan.world,
-            }),
+        let mut mods = match filled {
+            Ok(mods) => mods,
             Err(e) => {
-                if let Err(e2) = self.remove_hosted_server(&server.id).await {
-                    tracing::warn!(error = %e2, id = %server.id, "could not put away a half-made server");
-                }
-                Err(e)
+                staged.discard().await;
+                return Err(e);
             }
-        }
+        };
+        let server = self.place_hosted_server(staged, server).await?;
+        mods.server_id.clone_from(&server.id);
+        Ok(CreatedServer {
+            server,
+            mods,
+            world: plan.world,
+        })
     }
 
     /// Downloads what a Java server needs (checked), makes sure Java is there, writes
@@ -271,14 +273,14 @@ impl Core {
             .as_ref()
             .map_or(DEFAULT_JAVA, |j| j.major_version);
         let work = self.hosted_server_dir(&server.id)?.join(WORK_DIR);
-        let game_jar = work.join(SERVER_JAR);
+        let mut game_jar = work.join(SERVER_JAR);
         let mut tasks = vec![DownloadTask {
             url: download.url.clone(),
             dest: game_jar.clone(),
             sha1: download.sha1.clone(),
             size: download.size,
         }];
-        let (entry, jvm_args) = match server.kind {
+        let fabric = match server.kind {
             ServerKind::Fabric => {
                 let profile = self.fabric_server_profile(server, fabric_meta).await?;
                 let libs: Vec<_> = profile
@@ -298,19 +300,28 @@ impl Core {
                             ))
                         })?);
                 }
-                let classpath = lib_tasks.iter().map(|t| t.dest.clone()).collect();
+                let classpath: Vec<_> = lib_tasks.iter().map(|t| t.dest.clone()).collect();
                 tasks.append(&mut lib_tasks);
-                let entry = Entry::Fabric {
-                    classpath,
-                    main_class: profile.main_class,
-                    game_jar,
-                };
-                (entry, profile.arguments.jvm)
+                Some((classpath, profile))
             }
-            _ => (Entry::Jar(game_jar), Vec::new()),
+            _ => None,
         };
         let concurrency = self.settings().await.max_concurrent_downloads.max(1);
         download_all(self.http(), tasks, concurrency, Verify::Size, |_, _| {}).await?;
+        let mut jvm_args = self
+            .literal_log_server(&mut game_jar, &version, &work)
+            .await?;
+        let entry = match fabric {
+            Some((classpath, profile)) => {
+                jvm_args.extend(profile.arguments.jvm);
+                Entry::Fabric {
+                    classpath,
+                    main_class: profile.main_class,
+                    game_jar,
+                }
+            }
+            None => Entry::Jar(game_jar),
+        };
         Ok(JavaServerFiles {
             java_major,
             jvm_args,
@@ -399,7 +410,7 @@ impl Core {
             .hosted_server_dir(&server.id)?
             .join(WORK_DIR)
             .join(MODS_DIR);
-        let e4mc = self.lan_status(instance).await?.file;
+        let e4mc = self.content().lan_file(instance).await?;
         let (copied, left_out) = blocking(move || copy_mods(&from, &to, e4mc.as_deref())).await?;
         out.copied = copied;
         out.left_out = left_out;

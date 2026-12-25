@@ -4,6 +4,7 @@ use serde_json::json;
 
 use super::*;
 
+mod connector;
 mod nested_and_lenient;
 
 /// An in-memory jar with those files.
@@ -689,6 +690,38 @@ fn old_forge_does_not_judge_a_jar_with_mcmod_info_by_its_mods_toml() {
     }
 }
 
+/// `CustomSkinLoader_Universal-15.0.1.jar` (ahznb-modpack, 1.12.2): outside it only has
+/// `fabric.mod.json`, and the manifest names the class that old Forge starts.
+#[test]
+fn old_forge_loads_a_fabric_jar_whose_manifest_names_its_coremod() {
+    let meta = json!({"id": "customskinloader-bootstrap", "version": "15.0.1"}).to_string();
+    let meta = ("fabric.mod.json", meta.as_bytes());
+    let coremod = (
+        "META-INF/MANIFEST.MF",
+        &b"Manifest-Version: 1.0\r\nFMLCorePlugin: skin.forge.LoadingPlugin\r\n"[..],
+    );
+    let plain = (
+        "META-INF/MANIFEST.MF",
+        &b"Manifest-Version: 1.0\r\nFabric-Loom-Version: 1.6\r\n"[..],
+    );
+    let t = Target {
+        mc: "1.16.5",
+        loader_version: Some("36.2.39"),
+        ..FORGE_1_12_2
+    };
+    for (entries, t, expected) in [
+        (vec![meta, coremod], &FORGE_1_12_2, &[][..]),
+        // A Fabric mod, with or without a manifest, is still for another loader.
+        (vec![meta, plain], &FORGE_1_12_2, &["wrong_loader_mod"]),
+        (vec![meta], &FORGE_1_12_2, &["wrong_loader_mod"]),
+        // Forge 1.13 or later does not read that attribute.
+        (vec![meta, coremod], &t, &["wrong_loader_mod"]),
+    ] {
+        let jars = [read_for("skin.jar", &entries, t)];
+        assert_eq!(kinds(&check(&jars, t, &[])), expected, "{}", t.mc);
+    }
+}
+
 /// Real case: `entityculling-forge-mc1.8.9-1.5.0.jar` has no `mcmod.info`, only a `mods.toml`
 /// that asks for 1.17.1. Its class says that it is for old Forge.
 #[test]
@@ -893,4 +926,36 @@ fn old_forge_does_not_read_classes_without_end() {
     assert!(only_modern_forge(&mut zip, 2 << 20));
     assert!(!only_modern_forge(&mut zip, 1 << 20));
     assert!(!only_modern_forge(&mut zip, modern.len() as u64));
+}
+
+/// Distant Horizons only accepts Oculus 1.8 or later, if it is there. The doctor «updated» Oculus
+/// from 1.6.9a to 1.6.9 because it did not look at optional dependencies.
+#[test]
+fn an_optional_dependency_in_another_version() {
+    let toml = |deps: &str| {
+        format!(
+            "modLoader=\"javafml\"\n[[mods]]\nmodId=\"distanthorizons\"\nversion=\"2.3.6\"\n{deps}"
+        )
+    };
+    let dep = |range: &str| {
+        let deps = format!(
+            "[[dependencies.distanthorizons]]\nmodId=\"oculus\"\nmandatory=false\nversionRange=\"{range}\"\n"
+        );
+        parse_mods_toml(&toml(&deps), MetaFormat::Forge, None, &mut Budget::new())
+            .remove(0)
+            .breaks
+    };
+    let breaks_with = |range: &str, version: &str| {
+        dep(range).first().and_then(|r| r.matches(version)) == Some(true)
+    };
+    assert!(breaks_with("[1.8.0,)", "1.6.9"));
+    assert!(!breaks_with("[1.8.0,)", "1.8.0"));
+    assert!(breaks_with("(1.8.0,)", "1.8.0"));
+    assert!(breaks_with("[1.0,2.0)", "2.0") && breaks_with("[1.0,2.0)", "0.9"));
+    assert!(!breaks_with("[1.0,2.0)", "1.5"));
+    assert!(breaks_with("[1.0]", "1.1") && !breaks_with("[1.0]", "1.0"));
+    // Any version, a recommendation, or more than one range: nothing is said.
+    for range in ["", "*", "1.8.0", "(,)", "[1.0,1.5),[2.0,)"] {
+        assert_eq!(dep(range), [], "{range}");
+    }
 }

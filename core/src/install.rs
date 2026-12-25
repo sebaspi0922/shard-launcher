@@ -11,7 +11,7 @@ use tokio::task::JoinSet;
 
 use crate::download::{DownloadTask, Verify, download_all, is_valid, maven_sha1, sha1_file};
 use crate::events::{Event, NoticeKind, ProgressUnit, TaskGuard};
-use crate::fsutil::{blocking, read_json, write_atomic};
+use crate::fsutil::{BorraAlSoltar, blocking, read_json, sync_tree, write_atomic};
 use crate::launcher::Core;
 use crate::meta::VersionInfo;
 use crate::meta::library::{LibraryKind, ResolvedLibrary};
@@ -158,7 +158,25 @@ impl Core {
             sha1: client.sha1.clone(),
             size: client.size,
         }];
-        let mut lib_tasks = self.library_downloads(&libs)?;
+        // An empty library is what a power cut leaves. The ones without a size used to pass for
+        // good, so without a network, where they cannot be replaced, the game starts as always.
+        let (mut empty, mut lib_tasks): (Vec<_>, Vec<_>) =
+            self.library_downloads(&libs)?.into_iter().partition(|t| {
+                t.size.is_none() && std::fs::metadata(&t.dest).is_ok_and(|m| m.len() == 0)
+            });
+        let replaced = async {
+            self.fill_maven_sha1(&mut empty, verify, task_id).await?;
+            download_all(self.http(), empty, concurrency, verify, |_, _| {}).await
+        }
+        .await;
+        match replaced {
+            Err(e @ (Error::Offline { .. } | Error::Network(_))) => {
+                tracing::warn!(error = %e, "an empty library could not be downloaded again");
+            }
+            r => {
+                r?;
+            }
+        }
 
         self.fill_maven_sha1(&mut lib_tasks, verify, task_id)
             .await?;
@@ -199,7 +217,7 @@ impl Core {
         };
 
         let natives_dir = paths.natives_dir().join(&version.id);
-        self.extract_natives(&libs, &natives_dir).await?;
+        self.extract_natives(&libs, &natives_dir, verify).await?;
         let assets = self
             .install_assets(owner, &version, verify, task_id)
             .await?;
@@ -315,8 +333,14 @@ impl Core {
         Ok(current)
     }
 
-    /// Extracts the old natives (LWJGL 2) only once per version.
-    async fn extract_natives(&self, libs: &[ResolvedLibrary], natives_dir: &Path) -> Result<()> {
+    /// Extracts the old natives (LWJGL 2) only once per version, and again with `Verify::Full`
+    /// (repair).
+    async fn extract_natives(
+        &self,
+        libs: &[ResolvedLibrary],
+        natives_dir: &Path,
+        verify: Verify,
+    ) -> Result<()> {
         let natives: Vec<(PathBuf, Vec<String>)> = libs
             .iter()
             .filter_map(|l| match &l.kind {
@@ -337,15 +361,27 @@ impl Core {
             stamp.push('\n');
         }
         let stamp_path = natives_dir.join(".extracted");
-        if tokio::fs::read_to_string(&stamp_path).await.ok().as_deref() == Some(stamp.as_str()) {
+        // The stamp says which jars were extracted, not that the files are still whole.
+        if verify != Verify::Full
+            && tokio::fs::read_to_string(&stamp_path).await.ok().as_deref() == Some(stamp.as_str())
+        {
             return Ok(());
         }
         let dir = natives_dir.to_path_buf();
         blocking(move || {
-            for (jar, exclude) in natives {
-                extract_zip(&jar, &dir, &exclude)?;
-            }
-            Ok(())
+            // Apart first: another game of this version may have loaded the ones that are there.
+            let tmp = crate::download::part_path(&dir);
+            let extracted = (|| {
+                std::fs::create_dir_all(&tmp).map_err(|e| Error::io(&tmp, e))?;
+                for (jar, exclude) in natives {
+                    extract_zip(&jar, &tmp, &exclude)?;
+                }
+                // The stamp is flushed: they have to reach the disk before it.
+                sync_tree(&tmp)?;
+                move_changed(&tmp, &dir)
+            })();
+            let _ = std::fs::remove_dir_all(&tmp);
+            extracted
         })
         .await?;
         write_atomic(&stamp_path, stamp.as_bytes()).await
@@ -365,7 +401,7 @@ impl Core {
             .ok_or_else(|| Error::InvalidInput(format!("{} has no asset index", version.id)))?;
         let index_path = root.join("indexes").join(format!("{}.json", index_ref.id));
         let concurrency = self.settings().await.max_concurrent_downloads;
-        download_all(
+        let downloaded = download_all(
             self.http(),
             vec![DownloadTask {
                 url: index_ref.url.clone(),
@@ -377,7 +413,18 @@ impl Core {
             Verify::Full,
             |_, _| {},
         )
-        .await?;
+        .await;
+        match downloaded {
+            // Without a network, the one that another version refreshed is better than nothing.
+            Err(e @ (Error::Offline { .. } | Error::Network(_)))
+                if matches!(read_json::<AssetIndex>(&index_path).await, Ok(Some(_))) =>
+            {
+                tracing::warn!(error = %e, index = %index_ref.id, "using the asset index on disk");
+            }
+            r => {
+                r?;
+            }
+        }
         let index: AssetIndex = read_json(&index_path)
             .await?
             .ok_or_else(|| Error::InvalidInput("asset index missing".into()))?;
@@ -511,12 +558,26 @@ async fn link_or_copy(src: &Path, dst: &Path) -> Result<()> {
             .map_err(|e| Error::io(parent, e))?;
     }
     let _ = tokio::fs::remove_file(dst).await;
-    if tokio::fs::hard_link(src, dst).await.is_err() {
-        tokio::fs::copy(src, dst)
-            .await
-            .map_err(|e| Error::io(dst, e))?;
+    #[cfg(test)]
+    tests::other_process_links(src, dst);
+    // Straight to its name: Windows does not rename a link to a jar that an open game is using.
+    if tokio::fs::hard_link(src, dst).await.is_ok() {
+        return Ok(());
     }
-    Ok(())
+    // Copied under its own name and then a rename: another process may have linked `dst` first,
+    // and copying over that link would empty `src`, which is the same file.
+    let tmp = crate::download::part_path(dst);
+    let _guard = BorraAlSoltar(tmp.clone());
+    tokio::fs::copy(src, &tmp)
+        .await
+        .map_err(|e| Error::io(&tmp, e))?;
+    match tokio::fs::rename(&tmp, dst).await {
+        // Windows may refuse to replace the one that another process has just put there.
+        Err(e) if sha1_file(src).await? != sha1_file(dst).await.unwrap_or_default() => {
+            Err(Error::io(dst, e))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Same file on disk (a hard link still in force). Outside Unix it is not known and the
@@ -573,6 +634,21 @@ async fn refresh_object(
         return Ok(());
     }
     copy_object(objects, &obj.hash, dest).await
+}
+
+/// Moves to `to` the files under `from` that are missing there or have other content.
+fn move_changed(from: &Path, to: &Path) -> Result<()> {
+    std::fs::create_dir_all(to).map_err(|e| Error::io(to, e))?;
+    for entry in std::fs::read_dir(from).map_err(|e| Error::io(from, e))? {
+        let new = entry.map_err(|e| Error::io(from, e))?.path();
+        let dest = to.join(new.file_name().unwrap_or_default());
+        if new.is_dir() {
+            move_changed(&new, &dest)?;
+        } else if std::fs::read(&dest).ok() != std::fs::read(&new).ok() {
+            std::fs::rename(&new, &dest).map_err(|e| Error::io(&dest, e))?;
+        }
+    }
+    Ok(())
 }
 
 fn dedup(paths: Vec<PathBuf>) -> Vec<PathBuf> {
@@ -1044,6 +1120,27 @@ mod tests {
         );
     }
 
+    /// Several versions share an assets index (1.20 and 1.20.1 use `5`) and Mojang republishes
+    /// it. Playing one of them online refreshes the index for both, and the other, whose JSON
+    /// still names the previous SHA-1, has to keep starting without a network.
+    #[tokio::test]
+    async fn offline_works_with_an_assets_index_that_another_version_refreshed() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        preparar_versiones(&core);
+        core.install_version("1.0-loader", Verify::Size)
+            .await
+            .unwrap();
+
+        let index = core.paths().assets_dir().join("indexes/legacy.json");
+        let mut nuevo = std::fs::read(&index).unwrap();
+        nuevo.push(b'\n');
+        write(&index, &nuevo);
+
+        let r = core.install_version("1.0-loader", Verify::Size).await;
+        assert!(r.is_ok(), "{:?}", r.unwrap_err());
+    }
+
     #[tokio::test]
     async fn natives_se_extraen_una_sola_vez_por_sello() {
         let dir = tempfile::tempdir().unwrap();
@@ -1075,6 +1172,93 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(std::fs::read(&so).unwrap(), b"nativo v2");
+    }
+
+    /// A power cut can leave the natives empty and the stamp (which is flushed) in place: every
+    /// launch of an old version dies with a broken `.so`. Repairing has to extract them again.
+    #[tokio::test]
+    async fn repairing_extracts_the_natives_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        preparar_versiones(&core);
+        let natives = core.paths().natives_dir();
+        let so = natives.join("1.0-loader/libnativo.so");
+        core.install_version("1.0-loader", Verify::Size)
+            .await
+            .unwrap();
+        std::fs::write(&so, b"").unwrap();
+
+        core.install_version("1.0-loader", Verify::Full)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&so).unwrap(), b"nativo");
+        let left = std::fs::read_dir(&natives).unwrap().count();
+        assert_eq!(left, 1, "temporary files were left");
+    }
+
+    /// Repairing with another game of the same version open: its natives are loaded, so the good
+    /// ones are not touched and a broken one is replaced by another file, never written over.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn repairing_does_not_write_over_natives_in_use() {
+        use std::io::Read;
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        preparar_versiones(&core);
+        let so = core.paths().natives_dir().join("1.0-loader/libnativo.so");
+        let inode = || std::fs::metadata(&so).unwrap().ino();
+        core.install_version("1.0-loader", Verify::Size)
+            .await
+            .unwrap();
+        let before = inode();
+        core.install_version("1.0-loader", Verify::Full)
+            .await
+            .unwrap();
+        assert_eq!(inode(), before, "a good one was replaced");
+
+        std::fs::write(&so, b"broken").unwrap();
+        let mut in_use = std::fs::File::open(&so).unwrap();
+        core.install_version("1.0-loader", Verify::Full)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&so).unwrap(), b"nativo");
+        let mut seen = Vec::new();
+        in_use.read_to_end(&mut seen).unwrap();
+        assert_eq!(seen, b"broken");
+    }
+
+    /// An empty library of unknown size cannot be downloaded again without a network, in offline
+    /// mode or not: the game may do without it, so it starts as always.
+    #[tokio::test]
+    async fn an_empty_library_does_not_stop_a_launch_without_a_network() {
+        for offline in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = crate::testutil::core_un_intento(dir.path(), offline).await;
+            // Nobody listens there, and Mojang knows none of these versions.
+            let url = "http://127.0.0.1:1/";
+            let manifest = r#"{"latest":{"release":"x","snapshot":"x"},"versions":[]}"#;
+            core.http()
+                .seed_cache(crate::meta::MANIFEST_URL, manifest)
+                .await;
+            preparar_versiones(&core);
+            let profile = json!({
+                "id": "1.0-quilt",
+                "inheritsFrom": "1.0-base",
+                "libraries": [{ "name": "org.q:lib:1", "url": url }],
+            });
+            core.save_version_json(&serde_json::to_vec(&profile).unwrap())
+                .await
+                .unwrap();
+            let lib = core.paths().libraries_dir().join("org/q/lib/1/lib-1.jar");
+            write(&lib, b"");
+
+            let installed = core.install_version("1.0-quilt", Verify::Size).await;
+            assert!(
+                installed.is_ok_and(|i| i.classpath.contains(&lib)),
+                "offline {offline}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -1119,6 +1303,57 @@ mod tests {
         std::fs::remove_file(&dst).unwrap();
         link_or_copy(&src, &dst).await.unwrap();
         assert_eq!(std::fs::read(&dst).unwrap(), b"bueno");
+    }
+
+    /// Destinations that another process links just before `link_or_copy` puts its own there.
+    static LINKED_BY_ANOTHER: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+    pub(super) fn other_process_links(src: &Path, dst: &Path) {
+        if LINKED_BY_ANOTHER.lock().unwrap().iter().any(|d| d == dst) {
+            let _ = std::fs::remove_file(dst);
+            std::fs::hard_link(src, dst).unwrap();
+        }
+    }
+
+    /// Two processes prepare the same loader at once and the other one links the client first:
+    /// copying over that link would empty the client itself, which is the same file.
+    #[tokio::test]
+    async fn two_processes_do_not_empty_the_client() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("base.jar");
+        let dst = dir.path().join("loader").join("loader.jar");
+        write(&src, CLIENTE);
+        write(&dst, b"old");
+        LINKED_BY_ANOTHER.lock().unwrap().push(dst.clone());
+
+        link_or_copy(&src, &dst).await.unwrap();
+        assert_eq!(std::fs::read(&src).unwrap(), CLIENTE);
+        assert_eq!(std::fs::read(&dst).unwrap(), CLIENTE);
+        let left = std::fs::read_dir(dst.parent().unwrap()).unwrap().count();
+        assert_eq!(left, 1, "temporary files were left");
+    }
+
+    /// Preparing a loader while the game is open without it: Java opens its jars without letting
+    /// anyone delete or rename them, nor their links.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn the_client_of_an_open_game_is_linked() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("base.jar");
+        let dst = dir.path().join("loader").join("loader.jar");
+        write(&src, CLIENTE);
+        // FILE_SHARE_READ | FILE_SHARE_WRITE, without FILE_SHARE_DELETE.
+        let _game = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .open(&src)
+            .unwrap();
+
+        link_or_copy(&src, &dst).await.unwrap();
+        assert_eq!(std::fs::read(&dst).unwrap(), CLIENTE);
+        let left = std::fs::read_dir(dst.parent().unwrap()).unwrap().count();
+        assert_eq!(left, 1, "temporary files were left");
     }
 
     /// An assets index with odd hashes (short, non-ASCII or with `..`) gives an error, not a

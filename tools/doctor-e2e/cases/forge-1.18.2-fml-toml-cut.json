@@ -1,0 +1,28 @@
+{
+  "name": "forge-1.18.2-fml-toml-cut",
+  "family": "damaged_data",
+  "story": "The disk was full when Forge saved its configuration and the file ends in the middle of a line.",
+  "mc": "1.18.2",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "jei",
+      "with_required": true
+    }
+  ],
+  "warm_up": true,
+  "files": [
+    {
+      "path": "config/fml.toml",
+      "text": "#Early window splash screen\nsplashscreen = true\n#max threads for early initialization parallelism,  -1 is based on processor count\nmaxThreads = -1\n#Enable forge global version checking\nversionCheck = true\n#Default config path for servers\ndefaultConfigPath = \"defaultcon"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "damaged_config"
+    ],
+    "culprits": [],
+    "why": "`config/fml.toml` ends inside a string that is never closed. Forge stops with `Failed to load FML config from ...`: https://github.com/MinecraftForge/MinecraftForge/blob/1.18.x/fmlloader/src/main/java/net/minecraftforge/fml/loading/FMLConfig.java",
+    "repair": "delete or move aside config/fml.toml, Forge writes it again"
+  }
+}

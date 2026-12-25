@@ -9,6 +9,7 @@
 //! `tools/shard-release`.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -157,11 +158,34 @@ pub enum Package {
     Unpackaged,
 }
 
+/// The `.AppImage` file this process runs from. `APPIMAGE` alone does not say so: a terminal inside
+/// another AppImage (an editor) passes its own on to whatever is started there, and updating would
+/// replace that program.
+pub fn own_appimage() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    own_appimage_from(
+        std::env::var_os("APPIMAGE"),
+        std::env::var_os("APPDIR"),
+        &exe,
+    )
+}
+
+fn own_appimage_from(
+    appimage: Option<OsString>,
+    appdir: Option<OsString>,
+    exe: &Path,
+) -> Option<PathBuf> {
+    let appimage = appimage.filter(|p| !p.is_empty())?;
+    let mount = std::fs::canonicalize(appdir.filter(|d| !d.is_empty())?).ok()?;
+    let exe = std::fs::canonicalize(exe).ok()?;
+    exe.starts_with(mount).then(|| appimage.into())
+}
+
 impl Package {
     /// Detects the package from the environment and the executable path.
     pub fn detect() -> Self {
-        if let Some(path) = std::env::var_os("APPIMAGE").filter(|p| !p.is_empty()) {
-            return Package::AppImage { path: path.into() };
+        if let Some(path) = own_appimage() {
+            return Package::AppImage { path };
         }
         if std::env::var_os("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").exists() {
             return Package::Flatpak;
@@ -863,6 +887,28 @@ mod tests {
 
     fn test_key() -> String {
         fixture_str("test.pub").trim().to_owned()
+    }
+
+    /// `APPIMAGE` inherited from another program is not this one's package.
+    #[test]
+    fn only_the_appimage_that_holds_the_executable_is_ours() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mount, other) = (tmp.path().join("mount"), tmp.path().join("other"));
+        let exe = mount.join("usr/bin/shard");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(&exe, "").unwrap();
+        let image = || Some(OsString::from("/apps/Program.AppImage"));
+        let from = |appdir: Option<&Path>| {
+            own_appimage_from(image(), appdir.map(|d| d.as_os_str().to_owned()), &exe)
+        };
+        assert_eq!(from(Some(&mount)), image().map(PathBuf::from));
+        assert_eq!(from(Some(&other)), None, "another program's mount");
+        assert_eq!(from(Some(&tmp.path().join("gone"))), None);
+        assert_eq!(from(Some(Path::new(""))), None);
+        assert_eq!(from(None), None);
+        let mounted = Some(mount.clone().into_os_string());
+        assert_eq!(own_appimage_from(Some("".into()), mounted, &exe), None);
     }
 
     #[test]

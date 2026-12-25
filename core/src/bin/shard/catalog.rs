@@ -1610,4 +1610,24 @@ update: channel[stable,beta] current install\n";
             assert_eq!(confirm_required(ruta, &args(a)), pide, "{ruta} {a}");
         }
     }
+
+    /// `dry_run` only previews `auto`: with another mode of `doctor`, which would write anyway, it
+    /// is an error and not a preview, with or without `confirm`.
+    #[test]
+    fn a_doctor_dry_run_never_goes_with_a_mode_that_writes() {
+        for mode in [
+            r#""fix": "missing_dependency""#,
+            r#""undo": true"#,
+            r#""bisect": true"#,
+            r#""identify": true"#,
+        ] {
+            let a = format!(r#"{{"instance": "x", {mode}, "dry_run": true}}"#);
+            for confirm in [false, true] {
+                let r = parse("doctor", &args(&a), confirm);
+                assert!(matches!(r, Err(Error::InvalidInput(_))), "{a}: accepted");
+            }
+        }
+        let a = args(r#"{"instance": "x", "auto": true, "dry_run": true}"#);
+        assert!(parse("doctor", &a, false).is_ok());
+    }
 }

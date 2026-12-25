@@ -1,0 +1,31 @@
+{
+  "name": "fabric-1.21.1-sodium-for-neoforge-under-iris",
+  "family": "other_loader",
+  "story": "The player downloads Sodium and picks the NeoForge file for a Fabric instance.",
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    },
+    {
+      "p": "iris"
+    },
+    {
+      "p": "sodium",
+      "loader": "neoforge"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "other_loader",
+      "missing_dependency"
+    ],
+    "culprits": [
+      "sodium",
+      "iris"
+    ],
+    "why": "The NeoForge jar has no fabric.mod.json, so Fabric Loader only lists it as a non-fabric mod and skips it. Iris declares `depends: sodium` and does not find it.",
+    "repair": "replace sodium with its fabric file"
+  }
+}

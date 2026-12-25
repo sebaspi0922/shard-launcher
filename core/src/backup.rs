@@ -8,25 +8,28 @@
 //! files outside are omitted. Zips inherited from Roxy carry the whole instance directory
 //! at the root (without `game/`).
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex as StdMutex;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard};
 use zip::CompressionMethod;
 use zip::write::SimpleFileOptions;
 
 use crate::events::{Event, EventBus, ProgressUnit};
+use crate::file_lock::{Busy, take_turn};
 use crate::fsutil::{mtime_secs, now_secs, read_json, write_json};
 use crate::install::next_task_id;
-use crate::instance::{BackupSettings, GameVersion, JavaSettings};
+use crate::instance::{BackupSettings, GameVersion, Instance, JavaSettings};
 use crate::launcher::Core;
 use crate::paths::{is_plain_relative, single_segment};
+use crate::restos::RestoreMarker;
 use crate::{Error, Result};
 
 pub const BACKUP_SCHEMA: u32 = 1;
@@ -35,8 +38,20 @@ pub const DEFAULT_MAX_AUTOMATIC: u32 = 5;
 /// Hours between automatic copies if the instance does not set `interval_hours`.
 pub const DEFAULT_INTERVAL_HOURS: u32 = 24;
 
-/// Serializes the read-modify cycles of all the `backups.json` files.
+/// Serializes the read-modify cycles of all the `backups.json` files in this process (see
+/// `Core::index_turn`).
 static INDEX_LOCK: Mutex<()> = Mutex::const_new(());
+
+/// How long to wait for another process to finish with a `backups.json`: it only takes a moment.
+const INDEX_WAIT: Duration = Duration::from_secs(10);
+
+/// How long a backup or a restore waits for another one of the same instance: a big world takes
+/// minutes. Then it goes on without its turn, rather than never.
+const COPY_WAIT: Duration = Duration::from_secs(15 * 60);
+
+/// The turns `restore-<id>` between a safety copy and its restore, which are two calls. The key is
+/// the backups folder of the instance.
+static RESTORING: StdMutex<BTreeMap<PathBuf, fs::File>> = StdMutex::new(BTreeMap::new());
 
 /// Directories and files that do not go into a backup (relative to `game/`).
 const EXCLUDED_TOP_LEVEL: [&str; 2] = ["logs", "crash-reports"];
@@ -114,7 +129,7 @@ fn same_entry_name(a: &str, b: &str) -> bool {
 }
 
 /// Is the path (relative to `game/`) one of the [`settings_entries`] or inside one?
-fn is_settings_entry(rel: &str) -> bool {
+pub(crate) fn is_settings_entry(rel: &str) -> bool {
     let top = rel.split('/').next().unwrap_or("");
     settings_entries().any(|n| same_entry_name(n, top))
 }
@@ -178,7 +193,8 @@ impl Core {
     /// [`Core::restore_backup`] makes, for whoever restores with
     /// [`Core::restore_backup_without_safety_copy`] (UI, MCP). It is automatic and unpinned
     /// (it counts toward retention), but pruning never touches `backup_id`, which is exactly
-    /// the one about to be restored.
+    /// the one about to be restored: until that restore ends, no other copy prunes in the
+    /// instance.
     ///
     /// A restore in `mode` that could not start (an unsafe path, worlds only without `saves/`,
     /// a saved version that is no longer valid) fails here, before the copy: a manual copy
@@ -191,20 +207,55 @@ impl Core {
         label: String,
     ) -> Result<BackupEntry> {
         let instance = self.get_instance(instance_id).await?;
+        // Before looking for the zip: someone may be pruning now.
+        let turn = self.restore_turn(&instance.id, COPY_WAIT).await;
         let zip = self.existing_backup_zip(&instance.id, backup_id).await?;
         let path = zip.clone();
         blocking(move || check_restorable(&path, mode), &zip).await?;
         self.backup_game(&zip, mode, &instance.game).await?;
-        self.create_backup_protegiendo(
-            instance_id,
-            BackupRequest {
-                label: Some(label),
-                pinned: false,
-                automatic: true,
-            },
-            Some(backup_id),
-        )
-        .await
+        let safety = self
+            .create_backup_protegiendo(
+                instance_id,
+                BackupRequest {
+                    label: Some(label),
+                    pinned: false,
+                    automatic: true,
+                },
+                Some(backup_id),
+            )
+            .await?;
+        if let Ok(Some(turn)) = turn {
+            let dir = self.backups_dir_of(&instance.id)?;
+            RESTORING.lock().unwrap().insert(dir, turn);
+        }
+        Ok(safety)
+    }
+
+    /// The instance, with the turn to copy or replace its files: a backup made while another one is
+    /// restored would mix two states. The turns of the index and of `instance.json` are taken after
+    /// this one, never before; and the safety copy leaves it before its restore begins.
+    async fn copy_turn(&self, instance_id: &str) -> Result<(Instance, Option<fs::File>)> {
+        let id = self.get_instance(instance_id).await?.id;
+        let name = format!("backup-{id}");
+        let turn = match take_turn(self.paths().root(), &name, Some(COPY_WAIT)).await {
+            Ok(turn) => turn,
+            Err(Busy) => {
+                tracing::warn!(instance = %id, "another backup or restore does not finish; not waiting more");
+                None
+            }
+        };
+        // Read again: the restore that has just ended may have changed its version.
+        Ok((self.get_instance(&id).await?, turn))
+    }
+
+    /// Whoever has this turn is restoring a backup of the instance, and nobody else prunes.
+    async fn restore_turn(
+        &self,
+        instance_id: &str,
+        wait: Duration,
+    ) -> std::result::Result<Option<fs::File>, Busy> {
+        let name = format!("restore-{instance_id}");
+        take_turn(self.paths().root(), &name, Some(wait)).await
     }
 
     /// Like [`Core::create_backup`]; retention does not prune `protegido`.
@@ -214,76 +265,111 @@ impl Core {
         request: BackupRequest,
         protegido: Option<&str>,
     ) -> Result<BackupEntry> {
-        let instance = self.get_instance(instance_id).await?;
+        let (instance, turn) = self.copy_turn(instance_id).await?;
         self.ensure_instance_stopped(&instance.id).await?;
-        let label = clean_label(request.label);
 
         let dir = self.backups_dir_of(&instance.id)?;
         tokio::fs::create_dir_all(&dir)
             .await
             .map_err(|e| Error::io(&dir, e))?;
-        let epoch = unique_epoch(&dir);
-        let id = format!("backup-{epoch}");
-        let final_path = dir.join(format!("{id}.zip"));
-        let part_path = dir.join(format!("{id}.zip.part"));
+        let id = reserve_id(&dir)?;
+        let part = dir.join(format!("{id}.zip.part"));
 
         let job = ZipJob {
             instance_dir: self.instance_dir(&instance.id)?,
             game_dir: self.instance_game_dir(&instance.id)?,
-            part: part_path,
-            dest: final_path.clone(),
+            part: part.clone(),
             task_id: next_task_id(),
             events: self.inner.events.clone(),
         };
         let task_id = job.task_id;
-        if let Err(e) = blocking(move || job.run(), &final_path).await {
-            self.inner.events.emit(Event::TaskFinished {
-                task_id,
-                ok: false,
-                message: Some(e.to_string()),
+        let core = self.clone();
+        let protegido = protegido.map(str::to_owned);
+        // The entry goes in the same job as the zip: closing Shard drops whoever waits for the
+        // backup, but not its thread, and a zip without an entry reads as a manual backup.
+        let work = move || {
+            let _turn = turn;
+            let made = job.build().and_then(|()| {
+                run_to_end(
+                    &dir,
+                    core.publish_backup(&instance, id, request, protegido.as_deref()),
+                )
             });
-            return Err(e);
-        }
-        let size_bytes = tokio::fs::metadata(&final_path)
-            .await
-            .map_err(|e| Error::io(&final_path, e))?
-            .len();
+            if made.is_err() {
+                let _ = fs::remove_file(&job.part);
+            }
+            made
+        };
+        let made = blocking(work, &part).await;
+        self.inner.events.emit(Event::TaskFinished {
+            task_id,
+            ok: made.is_ok(),
+            message: made.as_ref().err().map(|e| e.to_string()),
+        });
+        made
+    }
 
+    /// Writes the entry of a finished `.part`, turns it into the zip and, if it is an automatic
+    /// one, prunes the old ones.
+    async fn publish_backup(
+        &self,
+        instance: &Instance,
+        id: String,
+        request: BackupRequest,
+        protegido: Option<&str>,
+    ) -> Result<BackupEntry> {
+        let dir = self.backups_dir_of(&instance.id)?;
+        let final_path = dir.join(format!("{id}.zip"));
+        let part = dir.join(format!("{id}.zip.part"));
+        let size_bytes = tokio::fs::metadata(&part)
+            .await
+            .map_err(|e| Error::io(&part, e))?
+            .len();
         let entry = BackupEntry {
             id,
             created_at: now_secs(),
             size_bytes,
             pinned: request.pinned,
-            label,
+            label: clean_label(request.label),
             automatic: request.automatic,
         };
-        {
-            let _guard = INDEX_LOCK.lock().await;
-            let mut entries = self.load_entries(&instance.id).await?;
-            // The zip is already on disk, so the listing picks it up as an orphan.
-            entries.retain(|e| e.id != entry.id);
-            entries.push(entry.clone());
-            if request.automatic {
-                let max = instance
-                    .backups
-                    .max_count
-                    .unwrap_or(DEFAULT_MAX_AUTOMATIC)
-                    .max(1);
-                // `now` is taken here, inside the lock: `entry.created_at` was set before waiting
-                // for it and another copy may have come in meanwhile.
-                let now = now_secs().max(entry.created_at);
-                let keep: Vec<&str> = std::iter::once(entry.id.as_str())
-                    .chain(protegido)
-                    .collect();
-                apply_retention(&dir, &mut entries, max as usize, &keep, now).await;
+        let _turn = self.index_turn().await;
+        let mut entries = self.load_entries(&instance.id).await?;
+        entries.push(entry.clone());
+        // Before the zip: an entry without one does not count, so a cut here leaves no trace.
+        self.save_entries(&instance.id, entries.clone()).await?;
+        tokio::fs::rename(&part, &final_path)
+            .await
+            .map_err(|e| Error::io(&final_path, e))?;
+        // With a restore under way it is left for the next copy, or this one could delete the
+        // backup being restored. The safety copy already protects it.
+        let turn = match protegido {
+            None if request.automatic => self.restore_turn(&instance.id, Duration::ZERO).await,
+            _ => Ok(None),
+        };
+        if request.automatic && turn.is_ok() {
+            let max = instance
+                .backups
+                .max_count
+                .unwrap_or(DEFAULT_MAX_AUTOMATIC)
+                .max(1);
+            // `now` is taken here, inside the lock: `entry.created_at` was set before waiting
+            // for it and another copy may have come in meanwhile.
+            let now = now_secs().max(entry.created_at);
+            let mut keep = vec![entry.id.clone()];
+            keep.extend(protegido.map(str::to_owned));
+            // This copy has no worlds, so it does not replace the ones that do.
+            if worlds_disk_is_away(&self.instance_game_dir(&instance.id)?) {
+                tracing::warn!(instance = %instance.id, "the disk of the worlds is not there: the backups that have them are kept");
+                let with_worlds = entries
+                    .iter()
+                    .filter(|e| e.automatic && has_worlds(&dir.join(format!("{}.zip", e.id))));
+                keep.extend(with_worlds.map(|e| e.id.clone()));
             }
+            let keep: Vec<&str> = keep.iter().map(String::as_str).collect();
+            apply_retention(&dir, &mut entries, max as usize, &keep, now).await;
             self.save_entries(&instance.id, entries).await?;
         }
-        self.inner.events.emit(Event::TaskFinished {
-            task_id,
-            ok: true,
-            message: None,
-        });
         Ok(entry)
     }
 
@@ -296,7 +382,7 @@ impl Core {
     pub async fn delete_backup(&self, instance_id: &str, backup_id: &str) -> Result<()> {
         let dir = self.backups_dir_of(instance_id)?;
         let zip = backup_zip(&dir, backup_id)?;
-        let _guard = INDEX_LOCK.lock().await;
+        let _turn = self.index_turn().await;
         let mut entries = self.load_entries(instance_id).await?;
         let before = entries.len();
         entries.retain(|e| e.id != backup_id);
@@ -403,42 +489,33 @@ impl Core {
         backup_id: &str,
         mode: RestoreMode,
     ) -> Result<RestoreReport> {
-        let instance = self.get_instance(instance_id).await?;
+        let (instance, copy) = self.copy_turn(instance_id).await?;
+        let restoring = RESTORING
+            .lock()
+            .unwrap()
+            .remove(&self.backups_dir_of(&instance.id)?);
         self.ensure_instance_stopped(&instance.id).await?;
         let zip = self.existing_backup_zip(&instance.id, backup_id).await?;
         let game = self.backup_game(&zip, mode, &instance.game).await?;
         let job = RestoreJob {
+            core: self.clone(),
+            instance_id: instance.id.clone(),
             backup_id: backup_id.to_owned(),
             archive: zip.clone(),
             instance_dir: self.instance_dir(&instance.id)?,
             game_dir: self.instance_game_dir(&instance.id)?,
             mode,
+            game_before: instance.game,
+            game,
+            _turns: [copy, restoring],
             task_id: next_task_id(),
             events: self.inner.events.clone(),
         };
         let task_id = job.task_id;
-        let report = match blocking(move || job.run(), &zip).await {
-            Ok((mut report, Some(java))) => {
-                // The version and the loader come back with the files: the copy's mods are no good
-                // on another Minecraft. `backup_game` already checked them before extracting.
-                if let Some(g) = &game {
-                    report.notes.push(format!(
-                        "restoring the Minecraft version and loader from the backup: {} {:?}",
-                        g.mc, g.loader
-                    ));
-                }
-                self.update_instance(&instance.id, |i| {
-                    i.java = java;
-                    if let Some(g) = game {
-                        i.game = g;
-                    }
-                })
-                .await
-                .map(|_| report)
-            }
-            Ok((report, None)) => Ok(report),
-            Err(e) => Err(e),
-        };
+        let report = blocking(move || job.run(), &zip).await;
+        if report.is_ok() && mode != RestoreMode::WorldsOnly {
+            self.forget_applied_fixes(&instance.id).await;
+        }
         self.inner.events.emit(Event::TaskFinished {
             task_id,
             ok: report.is_ok(),
@@ -588,6 +665,20 @@ impl Core {
 
     // -- index -----------------------------------------------------------
 
+    /// To read and change a `backups.json` without anyone else doing it at the same time: first
+    /// the tasks of this process and then the other ones.
+    async fn index_turn(&self) -> (Option<fs::File>, MutexGuard<'static, ()>) {
+        let here = INDEX_LOCK.lock().await;
+        let all = match take_turn(self.paths().root(), "backups", Some(INDEX_WAIT)).await {
+            Ok(turn) => turn,
+            Err(Busy) => {
+                tracing::warn!("another Shard does not finish changing the list of backups");
+                None
+            }
+        };
+        (all, here)
+    }
+
     /// `backups.json` combined with what is on disk, from newest to oldest.
     async fn load_entries(&self, instance_id: &str) -> Result<Vec<BackupEntry>> {
         let dir = self.backups_dir_of(instance_id)?;
@@ -668,7 +759,7 @@ impl Core {
         f: impl FnOnce(&mut BackupEntry),
     ) -> Result<BackupEntry> {
         single_segment(backup_id)?;
-        let _guard = INDEX_LOCK.lock().await;
+        let _turn = self.index_turn().await;
         let mut entries = self.load_entries(instance_id).await?;
         let entry = entries
             .iter_mut()
@@ -691,6 +782,23 @@ fn backup_zip(dir: &Path, backup_id: &str) -> Result<PathBuf> {
 
 fn clean_label(label: Option<String>) -> Option<String> {
     label.map(|l| l.trim().to_owned()).filter(|l| !l.is_empty())
+}
+
+/// The id of a new backup. Its `.part` is created here, so that no other process takes the same.
+fn reserve_id(dir: &Path) -> Result<String> {
+    loop {
+        let id = format!("backup-{}", unique_epoch(dir));
+        let part = dir.join(format!("{id}.zip.part"));
+        match fs::File::create_new(&part).map(drop) {
+            // Another process may have just turned its `.part` into the zip.
+            Ok(()) if dir.join(format!("{id}.zip")).exists() => {
+                let _ = fs::remove_file(&part);
+            }
+            Ok(()) => return Ok(id),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(Error::io(&part, e)),
+        }
+    }
 }
 
 /// Free start epoch in `dir`: it never repeats one already given in this process (even if
@@ -718,11 +826,37 @@ fn es_futura(created_at: i64, now: i64) -> bool {
     created_at > now.saturating_add(TOLERANCIA_FUTURO_SECS)
 }
 
+/// `game/` or `saves/` is a link to another disk that is not there now (unplugged, dead).
+fn worlds_disk_is_away(game_dir: &Path) -> bool {
+    [game_dir.to_owned(), game_dir.join("saves")]
+        .iter()
+        .any(|p| p.is_symlink() && !p.exists())
+}
+
+/// Whether the zip of a backup has any world. One that cannot be read may have them.
+fn has_worlds(path: &Path) -> bool {
+    let archive = fs::File::open(path)
+        .ok()
+        .and_then(|f| zip::ZipArchive::new(io::BufReader::new(f)).ok());
+    archive.is_none_or(|zip| {
+        zip.file_names().any(|n| {
+            // Those of Roxy do not have `game/`.
+            n.is_ok_and(|n| {
+                n.strip_prefix("game/")
+                    .unwrap_or(&n)
+                    .strip_prefix("saves/")
+                    .is_some_and(|world| !world.is_empty())
+            })
+        })
+    })
+}
+
 /// Leaves at most `max` unpinned automatic ones (the newest). Manual and pinned ones are
 /// never touched, nor are those in `keep` (the copy just made and, if there is one, the
-/// backup about to be restored). A future date (see `es_futura`) counts as the oldest: this
-/// way it does not make the one just made look old or take up one of the `max` slots
-/// forever. A zip it cannot delete stays in `entries`, so the next copy tries again.
+/// backup about to be restored, and those with worlds while their disk is not there). A
+/// future date (see `es_futura`) counts as the oldest: this way it does not make the one
+/// just made look old or take up one of the `max` slots forever. A zip it cannot delete stays
+/// in `entries`, so the next copy tries again.
 async fn apply_retention(
     dir: &Path,
     entries: &mut Vec<BackupEntry>,
@@ -777,6 +911,16 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| Error::io(path, io::Error::other(format!("task interrupted: {e}"))))?
 }
 
+/// Runs `work` to its end on a blocking thread, with a runtime of its own: by then the one of the
+/// app may be closing.
+fn run_to_end<T>(dir: &Path, work: impl Future<Output = Result<T>>) -> Result<T> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .map_err(|e| Error::io(dir, e))?
+        .block_on(work)
+}
+
 fn zip_error(path: &Path, e: zip::result::ZipError) -> Error {
     match e {
         zip::result::ZipError::Io(e) => Error::io(path, e),
@@ -817,7 +961,6 @@ struct ZipJob {
     instance_dir: PathBuf,
     game_dir: PathBuf,
     part: PathBuf,
-    dest: PathBuf,
     task_id: u64,
     events: EventBus,
 }
@@ -835,14 +978,7 @@ struct Item {
 }
 
 impl ZipJob {
-    fn run(self) -> Result<()> {
-        let result = self.build();
-        if result.is_err() {
-            let _ = fs::remove_file(&self.part);
-        }
-        result
-    }
-
+    /// Leaves the whole zip in `part`.
     fn build(&self) -> Result<()> {
         let mut items = Vec::new();
         // Metadatos de la instancia.
@@ -907,9 +1043,7 @@ impl ZipJob {
         let file = writer
             .into_inner()
             .map_err(|e| Error::io(&self.part, e.into_error()))?;
-        file.sync_all().map_err(|e| Error::io(&self.part, e))?;
-        drop(file);
-        fs::rename(&self.part, &self.dest).map_err(|e| Error::io(&self.dest, e))
+        file.sync_all().map_err(|e| Error::io(&self.part, e))
     }
 }
 
@@ -959,6 +1093,12 @@ fn omitted_by_backup(
         tracing::warn!(path = %path.display(), "non-UTF-8 name: left out of the backup");
         return true;
     };
+    // Linux and macOS allow it, but in a zip it reads as a folder separator: the file would come
+    // back on top of another one, or as an unsafe path that stops the whole restore.
+    if name.contains('\\') {
+        tracing::warn!(path = %path.display(), "name with a backslash: left out of the backup");
+        return true;
+    }
     if (top_level && EXCLUDED_TOP_LEVEL.contains(&name)) || name.ends_with(".tmp") {
         return true;
     }
@@ -1074,11 +1214,20 @@ impl Walk<'_> {
 // ---------------------------------------------------------------------------
 
 struct RestoreJob {
+    core: Core,
+    instance_id: String,
     backup_id: String,
     archive: PathBuf,
     instance_dir: PathBuf,
     game_dir: PathBuf,
     mode: RestoreMode,
+    /// The version and loader of the instance, those that the backup was compared with.
+    game_before: GameVersion,
+    /// The version and loader that come back, if they change (see `Core::backup_game`).
+    game: Option<GameVersion>,
+    /// Those of `Core::copy_turn` and `Core::restore_turn`: closing Shard drops whoever waits for
+    /// the restore, but its thread goes on, and nobody else may copy or restore until it ends.
+    _turns: [Option<fs::File>; 2],
     task_id: u64,
     events: EventBus,
 }
@@ -1090,8 +1239,7 @@ struct Extracted {
 }
 
 impl RestoreJob {
-    /// It also returns the Java settings from the backup's `instance.json`, if it carries them.
-    fn run(self) -> Result<(RestoreReport, Option<JavaSettings>)> {
+    fn run(self) -> Result<RestoreReport> {
         let open = || -> Result<zip::ZipArchive<fs::File>> {
             let file = fs::File::open(&self.archive).map_err(|e| Error::io(&self.archive, e))?;
             zip::ZipArchive::new(file).map_err(|e| zip_error(&self.archive, e))
@@ -1106,7 +1254,7 @@ impl RestoreJob {
             let entry = zip
                 .by_index_raw(i)
                 .map_err(|e| zip_error(&self.archive, e))?;
-            let Some(rel) = entry.enclosed_name().filter(|r| is_plain_relative(r)) else {
+            let Some(rel) = entry_path(&entry) else {
                 return Err(Error::InvalidInput(format!(
                     "the backup contains an unsafe path ({:?}); not restored",
                     String::from_utf8_lossy(entry.name_raw())
@@ -1122,7 +1270,9 @@ impl RestoreJob {
         }
         drop(zip);
 
-        let epoch = now_secs();
+        // Until this function returns, whoever opens Shard leaves the folders of this epoch alone.
+        let marker = RestoreMarker::new(&self.instance_dir)?;
+        let epoch = marker.epoch();
         let mut notes = Vec::new();
         let mut ticker = Ticker {
             events: self.events.clone(),
@@ -1212,68 +1362,134 @@ impl RestoreJob {
             ));
         }
 
+        // The doctor's fixes change `java` (memory, JVM arguments): the backup must be able to undo
+        // them.
+        let java = instance_json.map(|b| backup_java(&b));
+
         // What the backup never stores (logs, `*.tmp`, omitted links…) is looked at before the
         // swap, with the same criterion as the backup. If it cannot be seen, it is not restored:
         // a backup could not be made either.
-        let omitted = match self.mode {
-            RestoreMode::Full | RestoreMode::ModsAndSettings => {
-                collect_game_items(&self.game_dir, &mut Vec::new()).inspect_err(|_| {
-                    let _ = fs::remove_dir_all(&staging);
-                })?
+        let mut omitted =
+            collect_game_items(&self.game_dir, &mut Vec::new()).inspect_err(|_| {
+                let _ = fs::remove_dir_all(&staging);
+            })?;
+        // Only what is omitted inside what gets replaced matters: the rest of `game/` does not
+        // move.
+        match self.mode {
+            RestoreMode::Full => {}
+            RestoreMode::WorldsOnly => omitted.retain(|p| p != &target && p.starts_with(&target)),
+            RestoreMode::ModsAndSettings => omitted.retain(|p| {
+                p.strip_prefix(&self.game_dir)
+                    .is_ok_and(|rel| is_settings_entry(&path_to_slash(rel)))
+            }),
+        }
+
+        // Extracting can take minutes: another window, the CLI or a shortcut may have opened the
+        // game meanwhile, and its folder is not moved from under it. Or it may have deleted the
+        // instance, or changed its version, which would stay with the files of the other one. The
+        // turn is kept until everything is in place: no game opens in between.
+        #[cfg(test)]
+        tests::pause(&self.instance_dir);
+        let core = &self.core;
+        let turn = run_to_end(&self.instance_dir, async {
+            let turn = core.sessions_turn().await;
+            let now = core.get_instance(&self.instance_id).await?.game;
+            core.ensure_instance_stopped(&self.instance_id).await?;
+            let before = &self.game_before;
+            if (&now.mc, now.loader) != (&before.mc, before.loader) {
+                return Err(Error::InvalidInput(
+                    "the instance changed version or loader meanwhile: nothing was restored".into(),
+                ));
             }
-            RestoreMode::WorldsOnly => Vec::new(),
-        };
-        // In "mods and settings" only what is omitted inside what gets replaced matters: the
-        // rest of `game/` does not move.
-        let omitted: Vec<PathBuf> = if self.mode == RestoreMode::ModsAndSettings {
-            omitted
-                .into_iter()
-                .filter(|p| {
-                    p.strip_prefix(&self.game_dir)
-                        .is_ok_and(|rel| is_settings_entry(&path_to_slash(rel)))
-                })
-                .collect()
-        } else {
-            omitted
-        };
+            Ok(turn)
+        })
+        .inspect_err(|_| {
+            let _ = fs::remove_dir_all(&staging);
+        })?;
 
         // Swap: the current one is set aside, the restored one goes in and only then is the old one
         // deleted. In "mods and settings" only the settings entries are swapped.
+        // If going back fails too, what was extracted stays: with it, the next start tries again.
+        let discard_staging = || {
+            let set_aside = parent.join(format!("{target_name}.old-{epoch}"));
+            if fs::symlink_metadata(set_aside).is_err() {
+                let _ = fs::remove_dir_all(&staging);
+            }
+        };
         let (old, moved) = if self.mode == RestoreMode::ModsAndSettings {
             swap_in_settings(&target, &staging, epoch)
         } else {
             swap_in(&target, &staging, epoch).map(|old| (old, SettingsSwap::default()))
         }
-        .inspect_err(|_| {
-            let _ = fs::remove_dir_all(&staging);
-        })?;
+        .inspect_err(|_| discard_staging())?;
         let rollback = || {
             if self.mode == RestoreMode::ModsAndSettings {
-                rollback_swap_settings(&target, old.as_deref(), &moved);
+                rollback_swap_settings(&target, old.as_deref(), &moved, &staging);
             } else {
-                rollback_swap(&target, old.as_deref());
+                rollback_swap(&target, old.as_deref(), &staging);
             }
+            discard_staging();
         };
         let mut content_restored = false;
+        let content_json = self.instance_dir.join("content.json");
+        // Another Shard may be adding to it what it has just installed.
+        let content_turn = run_to_end(&self.instance_dir, async {
+            Ok(core.save_turn("content").await)
+        })
+        .inspect_err(|_| rollback())?;
+        let previous_content = fs::read(&content_json).ok();
         if let Some(bytes) = content {
-            let dest = self.instance_dir.join("content.json");
             // Only `mods/` comes back: the rest of the records (packs, shaders, datapacks, the
             // modpack) stay as they are now, like their files.
             let bytes = if self.mode == RestoreMode::ModsAndSettings {
-                with_mods_from(&bytes, fs::read(&dest).ok().as_deref())
+                with_mods_from(&bytes, previous_content.as_deref())
             } else {
                 bytes
             };
-            if let Err(e) = write_atomic_std(&dest, &bytes) {
+            if let Err(e) = write_atomic_std(&content_json, &bytes) {
                 rollback();
                 return Err(e);
             }
             content_restored = true;
         }
+        drop(content_turn);
+        // The version and the loader come back with the files: the copy's mods are no good on
+        // another Minecraft. They are saved here, and before deleting the previous files, so that
+        // closing Shard does not leave one without the other. The version, also if the Java
+        // settings next to it cannot be read; `backup_game` already checked it.
+        let java_restored = matches!(java, Some(Ok(_)));
+        if java_restored || self.game.is_some() {
+            let update = |i: &mut Instance| {
+                if let Some(Ok(java)) = &java {
+                    i.java = java.clone();
+                }
+                if let Some(g) = &self.game {
+                    i.game = g.clone();
+                }
+            };
+            #[cfg(test)]
+            tests::pause(&self.instance_dir.join("instance.json"));
+            let saved = run_to_end(
+                &self.instance_dir,
+                core.update_instance_checking(&self.instance_id, false, update),
+            );
+            if let Err(e) = saved {
+                if content_restored {
+                    let _ = match &previous_content {
+                        Some(bytes) => write_atomic_std(&content_json, bytes),
+                        None => remove_any(&content_json),
+                    };
+                }
+                rollback();
+                return Err(e);
+            }
+        }
         if let Some(old) = &old {
             // What the backup never stores is kept. If something does not go back in its place, the
             // previous copy stays so as not to lose it.
-            let failed = bring_back_omitted(old, &target, &self.game_dir, &omitted);
+            let failed = bring_back_omitted(old, &target, &omitted);
+            // Deleting a big folder takes a while, and nothing uses it any more.
+            drop(turn);
             if !failed.is_empty() {
                 notes.extend(failed);
                 notes.push(format!("the previous copy is kept at {}", old.display()));
@@ -1286,21 +1502,14 @@ impl RestoreJob {
         }
 
         let instance_settings_kept = layout == BackupLayout::Current && has_instance_json;
-        // The doctor's fixes change `java` (memory, JVM arguments): the backup must be able to undo
-        // them.
-        let java = match instance_json.map(|b| backup_java(&b)) {
-            Some(Ok(java)) => Some(java),
-            Some(Err(e)) => {
-                notes.push(format!(
-                    "could not read the Java settings from the backup: {e}; keeping the current ones"
-                ));
-                None
-            }
-            None => None,
-        };
+        if let Some(Err(e)) = java {
+            notes.push(format!(
+                "could not read the Java settings from the backup: {e}; keeping the current ones"
+            ));
+        }
         match (layout, self.mode) {
             (BackupLayout::Current, RestoreMode::Full | RestoreMode::ModsAndSettings) => {
-                if java.is_some() {
+                if java_restored {
                     notes.push(
                         "restoring the Java settings from the backup; the rest of the instance settings are kept"
                             .into(),
@@ -1310,7 +1519,7 @@ impl RestoreJob {
                     notes.push("the backup has no content.json: keeping the current one".into());
                 }
                 if self.mode == RestoreMode::ModsAndSettings {
-                    notes.push(settings_only_note(java.is_some()));
+                    notes.push(settings_only_note(java_restored));
                 }
             }
             (BackupLayout::LegacyRoxy, RestoreMode::Full | RestoreMode::ModsAndSettings) => {
@@ -1327,18 +1536,21 @@ impl RestoreJob {
                     .push("only saves/ was restored; the rest of the instance is unchanged".into());
             }
         }
-        Ok((
-            RestoreReport {
-                backup_id: self.backup_id,
-                mode: self.mode,
-                layout,
-                files: extracted.files,
-                content_restored,
-                instance_settings_kept,
-                notes,
-            },
-            java,
-        ))
+        if let Some(g) = &self.game {
+            notes.push(format!(
+                "restoring the Minecraft version and loader from the backup: {} {:?}",
+                g.mc, g.loader
+            ));
+        }
+        Ok(RestoreReport {
+            backup_id: self.backup_id,
+            mode: self.mode,
+            layout,
+            files: extracted.files,
+            content_restored,
+            instance_settings_kept,
+            notes,
+        })
     }
 }
 
@@ -1361,18 +1573,13 @@ fn settings_only_note(instance_settings: bool) -> String {
     )
 }
 
-/// Returns from `old` (the `game/` set aside) to `target` what the backup left out:
-/// `omitted` are paths under `game_dir`, seen before the swap.
+/// Returns from `old` (the `game/` or `saves/` set aside) to `target` what the backup left
+/// out: `omitted` are paths under `target`, seen before the swap.
 /// It returns the failures: what does not go back stays in `old`.
-fn bring_back_omitted(
-    old: &Path,
-    target: &Path,
-    game_dir: &Path,
-    omitted: &[PathBuf],
-) -> Vec<String> {
+fn bring_back_omitted(old: &Path, target: &Path, omitted: &[PathBuf]) -> Vec<String> {
     let mut failed = Vec::new();
     for path in omitted {
-        if let Ok(rel) = path.strip_prefix(game_dir) {
+        if let Ok(rel) = path.strip_prefix(target) {
             bring_back(&old.join(rel), &target.join(rel), &mut failed);
         }
     }
@@ -1425,7 +1632,7 @@ fn check_restorable(archive: &Path, mode: RestoreMode) -> Result<()> {
     let (mut current, mut game_saves, mut saves) = (false, false, false);
     for i in 0..zip.len() {
         let entry = zip.by_index_raw(i).map_err(|e| zip_error(archive, e))?;
-        let Some(rel) = entry.enclosed_name().filter(|r| is_plain_relative(r)) else {
+        let Some(rel) = entry_path(&entry) else {
             return Err(Error::InvalidInput(format!(
                 "the backup contains an unsafe path ({:?}); not restored",
                 String::from_utf8_lossy(entry.name_raw())
@@ -1446,6 +1653,23 @@ fn check_restorable(archive: &Path, mode: RestoreMode) -> Result<()> {
     Ok(())
 }
 
+/// Where an entry of a backup goes inside its destination; `None` if it would leave it.
+fn entry_path<R: Read>(entry: &zip::read::ZipFile<'_, R>) -> Option<PathBuf> {
+    if let Some(rel) = entry.enclosed_name() {
+        return is_plain_relative(&rel).then_some(rel);
+    }
+    // `enclosed_name` reads names with the rules of Windows everywhere: `c:ores.json`, an ordinary
+    // file on Linux and macOS, is a drive to it. The backup carries it, so it has to come back.
+    if cfg!(windows) {
+        return None;
+    }
+    let name = std::str::from_utf8(entry.name_raw()).ok()?;
+    if name.contains('\0') {
+        return None;
+    }
+    crate::paths::safe_join(Path::new(""), name).ok()
+}
+
 fn read_backup_game(archive: &Path) -> Result<Option<GameVersion>> {
     #[derive(Deserialize)]
     struct OnlyGame {
@@ -1457,9 +1681,8 @@ fn read_backup_game(archive: &Path) -> Result<Option<GameVersion>> {
     let mut nuevo = false;
     for i in 0..zip.len() {
         let entry = zip.by_index_raw(i).map_err(|e| zip_error(archive, e))?;
-        nuevo |= entry
-            .enclosed_name()
-            .is_some_and(|r| path_to_slash(&r).split('/').next() == Some("game"));
+        nuevo |=
+            entry_path(&entry).is_some_and(|r| path_to_slash(&r).split('/').next() == Some("game"));
     }
     if !nuevo {
         return Ok(None);
@@ -1527,7 +1750,7 @@ fn extract_filtered(
     let strip_dir = strip.trim_end_matches('/');
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| zip_error(archive, e))?;
-        let Some(rel) = entry.enclosed_name().filter(|r| is_plain_relative(r)) else {
+        let Some(rel) = entry_path(&entry) else {
             return Err(Error::InvalidInput(
                 "the backup contains an unsafe path; not restored".into(),
             ));
@@ -1593,7 +1816,7 @@ pub(crate) fn extraer_para_fuzz(archive: &Path, dest: &Path, strip: &str) {
     let _ = extract_filtered(&mut zip, archive, dest, strip, |_| true, &mut ticker);
 }
 
-fn remove_any(path: &Path) -> Result<()> {
+pub(crate) fn remove_any(path: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
         Ok(m) if m.is_dir() => fs::remove_dir_all(path).map_err(|e| Error::io(path, e)),
         Ok(_) => fs::remove_file(path).map_err(|e| Error::io(path, e)),
@@ -1747,6 +1970,8 @@ fn swap_in_settings(
             fs::rename(&from, dir.join(&name)).map_err(|e| Error::io(&from, e))?;
             moved.set_aside.push(name);
         }
+        #[cfg(test)]
+        tests::pause(game);
         for name in incoming {
             let to = game.join(&name);
             fs::rename(new.join(&name), &to).map_err(|e| Error::io(&to, e))?;
@@ -1755,19 +1980,23 @@ fn swap_in_settings(
         Ok(())
     })();
     if let Err(e) = result {
-        rollback_swap_settings(game, old.as_deref(), &moved);
+        rollback_swap_settings(game, old.as_deref(), &moved, new);
         return Err(e);
     }
     let _ = fs::remove_dir_all(new);
     Ok((old, moved))
 }
 
-/// Undoes [`swap_in_settings`]: removes what was put in place and brings back what was set
-/// aside, with its own name.
-fn rollback_swap_settings(game: &Path, old: Option<&Path>, moved: &SettingsSwap) {
+/// Undoes [`swap_in_settings`]: takes what was put in place back to `new`, for the caller to
+/// delete, and brings back what was set aside, with its own name. While `new` has something, the
+/// next start finishes this if it is cut (see `restos`).
+fn rollback_swap_settings(game: &Path, old: Option<&Path>, moved: &SettingsSwap, new: &Path) {
+    let _ = fs::create_dir_all(new);
     for name in &moved.placed {
-        let _ = remove_any(&game.join(name));
+        take_away(&game.join(name), &new.join(name));
     }
+    #[cfg(test)]
+    tests::pause(&game.join("mods"));
     if let Some(old) = old {
         for name in &moved.set_aside {
             let _ = fs::rename(old.join(name), game.join(name));
@@ -1776,11 +2005,20 @@ fn rollback_swap_settings(game: &Path, old: Option<&Path>, moved: &SettingsSwap)
     }
 }
 
-/// Undoes [`swap_in`] when something afterwards fails.
-fn rollback_swap(current: &Path, old: Option<&Path>) {
-    let _ = remove_any(current);
+/// Undoes [`swap_in`] when something afterwards fails. What was restored goes back to `new`, for
+/// the caller to delete.
+fn rollback_swap(current: &Path, old: Option<&Path>, new: &Path) {
+    take_away(current, new);
     if let Some(old) = old {
         let _ = fs::rename(old, current);
+    }
+}
+
+/// Moves `path` to `to`, in one step: deleting it takes a while and, cut there, half of it would
+/// stay in the place of the previous one. It is only deleted if it cannot be moved.
+fn take_away(path: &Path, to: &Path) {
+    if fs::rename(path, to).is_err() {
+        let _ = remove_any(path);
     }
 }
 
@@ -1847,6 +2085,36 @@ mod tests {
                 started_at: 0,
             },
         );
+    }
+
+    /// Folders where [`pause`] stops, each with the way to say that it got there and to wait.
+    type Pauses = Vec<(
+        PathBuf,
+        std::sync::mpsc::Sender<()>,
+        std::sync::mpsc::Receiver<()>,
+    )>;
+    static PAUSES: std::sync::Mutex<Pauses> = std::sync::Mutex::new(Vec::new());
+
+    /// The next [`pause`] of a restore in `dir` stops there. It returns what tells that it
+    /// arrived and what lets it go on (also when dropped).
+    fn pause_at(dir: &Path) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (arrived, wait_arrival) = std::sync::mpsc::channel();
+        let (go_on, wait) = std::sync::mpsc::channel();
+        PAUSES.lock().unwrap().push((dir.to_owned(), arrived, wait));
+        (wait_arrival, go_on)
+    }
+
+    /// Test pause in the blocking part of a restore.
+    pub(super) fn pause(dir: &Path) {
+        let found = {
+            let mut pauses = PAUSES.lock().unwrap();
+            let i = pauses.iter().position(|(d, ..)| d == dir);
+            i.map(|i| pauses.swap_remove(i))
+        };
+        if let Some((_, arrived, wait)) = found {
+            let _ = arrived.send(());
+            let _ = wait.recv();
+        }
     }
 
     fn write_zip(path: &Path, files: &[(&str, &str)]) {
@@ -2354,6 +2622,508 @@ mod tests {
         }
     }
 
+    /// A worlds-only restore replaces `saves/`, but what the backup never stores (here a world
+    /// whose folder ends in `.tmp` and, on Linux, one with a non-UTF-8 name) is in no copy, not
+    /// even in the safety one: it has to stay, as in a full restore.
+    #[tokio::test]
+    async fn a_worlds_only_restore_keeps_what_the_backup_leaves_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let game = core.instance_game_dir(&id).unwrap();
+        let saves = game.join("saves");
+        put(&saves.join("normal/level.dat"), "v1");
+        let mut left_out = vec![saves.join("prueba.tmp")];
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            left_out.push(saves.join(OsStr::from_bytes(b"Caba\xf1a")));
+        }
+        for world in &left_out {
+            put(&world.join("level.dat"), "hours of play");
+        }
+        let backup = core
+            .create_backup(&id, BackupRequest::default())
+            .await
+            .unwrap();
+        put(&saves.join("normal/level.dat"), "v2");
+
+        let report = core
+            .restore_backup(&id, &backup.id, RestoreMode::WorldsOnly)
+            .await
+            .unwrap();
+        assert_eq!(leer(&saves.join("normal/level.dat")), "v1");
+        let lost: Vec<_> = left_out
+            .iter()
+            .filter(|w| !w.join("level.dat").exists())
+            .collect();
+        assert!(lost.is_empty(), "worlds lost: {lost:?}; {:?}", report.notes);
+        assert_eq!(nombres(&game, "saves"), ["saves"]);
+    }
+
+    /// On Linux and macOS a name can have a `\` (mods that build paths the Windows way). The
+    /// backup does not take it for a file of that folder, nor for a way out of `game/`: each one
+    /// stays with its own content and the backup can be restored.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_name_with_a_backslash_does_not_spoil_the_backup() {
+        for odd in ["config\\m.cfg", "..\\..\\config\\m.cfg"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let core = core(tmp.path()).await;
+            let id = instance(&core, "Pruebas").await;
+            let game = core.instance_game_dir(&id).unwrap();
+            put(&game.join("config/m.cfg"), "the real one");
+            put(&game.join(odd), "the odd one");
+            put(&game.join("saves/m").join(odd), "the odd one of a world");
+            let before = snapshot(&game);
+            let backup = core
+                .create_backup(&id, BackupRequest::default())
+                .await
+                .unwrap();
+            for mode in [RestoreMode::Full, RestoreMode::WorldsOnly] {
+                core.restore_backup(&id, &backup.id, mode).await.unwrap();
+                assert_eq!(snapshot(&game), before, "{odd} {mode:?}");
+            }
+        }
+    }
+
+    /// Extracting takes minutes with big worlds. If the game opens meanwhile, its folder is not
+    /// swapped nor deleted under it: the restore fails and changes nothing.
+    #[tokio::test]
+    async fn a_game_opened_while_restoring_keeps_its_folder() {
+        for mode in [
+            RestoreMode::Full,
+            RestoreMode::WorldsOnly,
+            RestoreMode::ModsAndSettings,
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let core = core(tmp.path()).await;
+            let id = instance(&core, "Pruebas").await;
+            let dir = core.instance_dir(&id).unwrap();
+            put(&dir.join("game/saves/m/level.dat"), "old");
+            put(&dir.join("game/options.txt"), "old");
+            let backup = core
+                .create_backup(&id, BackupRequest::default())
+                .await
+                .unwrap();
+            put(&dir.join("game/saves/m/level.dat"), "being played");
+            put(&dir.join("game/options.txt"), "being played");
+            let before = snapshot(&dir);
+
+            let (extracted, go_on) = pause_at(&dir);
+            let restore = tokio::spawn({
+                let (core, id) = (core.clone(), id.clone());
+                async move {
+                    core.restore_backup_without_safety_copy(&id, &backup.id, mode)
+                        .await
+                }
+            });
+            tokio::task::spawn_blocking(move || extracted.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            fake_game(&core, "1", &id);
+            go_on.send(()).unwrap();
+
+            let r = restore.await.unwrap();
+            assert_eq!(snapshot(&dir), before, "{mode:?}: {r:?}");
+            assert!(matches!(r, Err(Error::InstanceRunning(_))), "{r:?}");
+        }
+    }
+
+    /// If the version cannot be saved, the files do not stay with the wrong one: everything goes
+    /// back as it was.
+    #[tokio::test]
+    async fn a_restore_that_cannot_save_the_version_changes_nothing() {
+        for previous_content in [Some(r#"{"files":[]}"#), None] {
+            let tmp = tempfile::tempdir().unwrap();
+            let core = core(tmp.path()).await;
+            let id = instance(&core, "Pruebas").await;
+            let dir = core.instance_dir(&id).unwrap();
+            put(&dir.join("game/mods/m.jar"), "for 1.21");
+            if let Some(content) = previous_content {
+                put(&dir.join("content.json"), content);
+            }
+            let backups = core.paths().backups_dir().join(&id);
+            fs::create_dir_all(&backups).unwrap();
+            write_zip(
+                &backups.join("backup-1700000000.zip"),
+                &[
+                    (
+                        "instance.json",
+                        r#"{"game":{"mc":"1.20.1","loader":"vanilla"}}"#,
+                    ),
+                    ("content.json", r#"{"files":[{"type":"mod"}]}"#),
+                    ("game/mods/m.jar", "for 1.20.1"),
+                ],
+            );
+            let mut before = snapshot(&dir);
+            let (swapped, go_on) = pause_at(&dir.join("instance.json"));
+            let restore = tokio::spawn({
+                let (core, id) = (core.clone(), id.clone());
+                async move {
+                    core.restore_backup_without_safety_copy(
+                        &id,
+                        "backup-1700000000",
+                        RestoreMode::Full,
+                    )
+                    .await
+                }
+            });
+            tokio::task::spawn_blocking(move || swapped.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            put(&dir.join("instance.json"), "broken");
+            before.insert("instance.json".into(), Some("broken".into()));
+            go_on.send(()).unwrap();
+
+            let r = restore.await.unwrap();
+            assert!(matches!(r, Err(Error::Json { .. })), "{r:?}");
+            assert_eq!(snapshot(&dir), before);
+        }
+    }
+
+    /// The doctor's undo, going back because the version could not be saved and killed when the
+    /// restored mods are out and the previous ones are not in yet: the next start puts them back.
+    #[tokio::test]
+    async fn an_undo_cut_while_going_back_is_put_back_too() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let dir = core.instance_dir(&id).unwrap();
+        put(&dir.join("game/mods/m.jar"), "old");
+        let request = BackupRequest::default();
+        let backup = core.create_backup(&id, request).await.unwrap();
+        put(&dir.join("game/mods/m.jar"), "current");
+        put(&dir.join("game/config/m.toml"), "current");
+        let before = snapshot(&dir.join("game"));
+
+        let (swapped, save) = pause_at(&dir.join("instance.json"));
+        let (going_back, go_on) = pause_at(&dir.join("game/mods"));
+        let undo = tokio::spawn({
+            let (core, id) = (core.clone(), id.clone());
+            let mode = RestoreMode::ModsAndSettings;
+            async move {
+                core.restore_backup_without_safety_copy(&id, &backup.id, mode)
+                    .await
+            }
+        });
+        let killed = tempfile::tempdir().unwrap();
+        let killed_dir = killed.path().join("instances").join(&id);
+        tokio::task::spawn_blocking({
+            let (dir, killed_dir) = (dir.clone(), killed_dir.clone());
+            move || {
+                swapped.recv().unwrap();
+                put(&dir.join("instance.json"), "broken");
+                save.send(()).unwrap();
+                going_back.recv().unwrap();
+                copy_as_left(&dir, &killed_dir);
+                go_on.send(()).unwrap();
+            }
+        })
+        .await
+        .unwrap();
+        assert!(undo.await.unwrap().is_err());
+        assert_eq!(snapshot(&dir.join("game")), before);
+
+        crate::testutil::core(killed.path()).await;
+        assert_eq!(snapshot(&killed_dir.join("game")), before);
+        for left in ["game.", ".restoring-"] {
+            assert_eq!(nombres(&dir, left), [""; 0]);
+            assert_eq!(nombres(&killed_dir, left), [""; 0]);
+        }
+    }
+
+    /// Changing the version from another window while the backup is extracted: its files are not
+    /// left with that other version.
+    #[tokio::test]
+    async fn a_version_changed_while_restoring_stops_the_restore() {
+        for mode in [RestoreMode::Full, RestoreMode::ModsAndSettings] {
+            let tmp = tempfile::tempdir().unwrap();
+            let core = core(tmp.path()).await;
+            let id = instance(&core, "Pruebas").await;
+            let dir = core.instance_dir(&id).unwrap();
+            put(&dir.join("game/mods/m.jar"), "old");
+            let request = BackupRequest::default();
+            let backup = core.create_backup(&id, request).await.unwrap();
+            put(&dir.join("game/mods/m.jar"), "current");
+
+            let (extracted, go_on) = pause_at(&dir);
+            let restore = tokio::spawn({
+                let (core, id) = (core.clone(), id.clone());
+                async move {
+                    core.restore_backup_without_safety_copy(&id, &backup.id, mode)
+                        .await
+                }
+            });
+            tokio::task::spawn_blocking(move || extracted.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            core.update_instance(&id, |i| i.game.mc = "1.20.1".into())
+                .await
+                .unwrap();
+            go_on.send(()).unwrap();
+            let r = restore.await.unwrap();
+            assert!(matches!(r, Err(Error::InvalidInput(_))), "{mode:?}: {r:?}");
+            assert_eq!(leer(&dir.join("game/mods/m.jar")), "current", "{mode:?}");
+            assert_eq!(core.get_instance(&id).await.unwrap().game.mc, "1.20.1");
+            for left in ["game.", ".restoring-"] {
+                assert_eq!(nombres(&dir, left), [""; 0]);
+            }
+        }
+    }
+
+    /// Another Shard is saving in `content.json` a shader it has just installed while the doctor's
+    /// undo brings back the records of the mods: both stay.
+    #[tokio::test]
+    async fn an_undo_does_not_lose_what_another_shard_installs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let dir = core.instance_dir(&id).unwrap();
+        let content = dir.join("content.json");
+        put(&dir.join("game/mods/m.jar"), "old");
+        put(&content, r#"{"files":[{"type":"mod","file":"m.jar"}]}"#);
+        let request = BackupRequest::default();
+        let backup = core.create_backup(&id, request).await.unwrap();
+        put(&content, r#"{"files":[]}"#);
+
+        let other = core.save_turn("content").await;
+        let undo = tokio::spawn({
+            let (core, id) = (core.clone(), id.clone());
+            let mode = RestoreMode::ModsAndSettings;
+            async move {
+                core.restore_backup_without_safety_copy(&id, &backup.id, mode)
+                    .await
+            }
+        });
+        // The current mods are set aside right before.
+        while nombres(&dir, "game.old-").is_empty() && !undo.is_finished() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        put(
+            &content,
+            r#"{"files":[{"type":"shader","file":"new.zip"}]}"#,
+        );
+        drop(other);
+        undo.await.unwrap().unwrap();
+        let saved = leer(&content);
+        assert!(
+            saved.contains("m.jar") && saved.contains("new.zip"),
+            "{saved}"
+        );
+    }
+
+    /// From the last check until the files and the version are in place, no Shard opens a game;
+    /// and until the restore ends, even if whoever waited for it is gone, none copies the instance.
+    #[tokio::test]
+    async fn a_restore_keeps_its_turns_until_it_ends() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let dir = core.instance_dir(&id).unwrap();
+        put(&dir.join("game/saves/m/level.dat"), "old");
+        let request = BackupRequest::default();
+        let backup = core.create_backup(&id, request).await.unwrap();
+        let mode = RestoreMode::Full;
+        let safety = core.create_backup_before_restore(&id, &backup.id, mode, "s".into());
+        safety.await.unwrap();
+
+        let (swapped, go_on) = pause_at(&dir.join("instance.json"));
+        let restore = tokio::spawn({
+            let (core, id) = (core.clone(), id.clone());
+            async move {
+                core.restore_backup_without_safety_copy(&id, &backup.id, mode)
+                    .await
+            }
+        });
+        tokio::task::spawn_blocking(move || swapped.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        restore.abort();
+        assert!(restore.await.unwrap_err().is_cancelled());
+        let names = [
+            "sessions".to_owned(),
+            format!("backup-{id}"),
+            format!("restore-{id}"),
+        ];
+        for name in &names {
+            let turn = take_turn(tmp.path(), name, Some(Duration::ZERO)).await;
+            assert!(turn.is_err(), "{name} is free");
+        }
+        go_on.send(()).unwrap();
+        for name in &names {
+            let turn = take_turn(tmp.path(), name, Some(Duration::from_secs(30))).await;
+            assert!(turn.is_ok(), "{name} is not released");
+        }
+    }
+
+    /// The version is checked before touching anything and not again with the files half changed:
+    /// for Forge that can ask the network, and without one it waits up to a minute.
+    #[tokio::test]
+    async fn the_version_is_not_checked_again_with_the_files_already_moved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let dir = core.instance_dir(&id).unwrap();
+        put(&dir.join("game/mods/m.jar"), "for 1.21");
+        let backups = core.paths().backups_dir().join(&id);
+        fs::create_dir_all(&backups).unwrap();
+        write_zip(
+            &backups.join("backup-1700000000.zip"),
+            &[
+                (
+                    "instance.json",
+                    r#"{"game":{"mc":"1.20.1","loader":"forge","loader_version":"47.4.10"}}"#,
+                ),
+                ("game/mods/m.jar", "for 1.20.1"),
+            ],
+        );
+        let (extracted, go_on) = pause_at(&dir);
+        let restore = tokio::spawn({
+            let (core, id) = (core.clone(), id.clone());
+            async move {
+                core.restore_backup_without_safety_copy(&id, "backup-1700000000", RestoreMode::Full)
+                    .await
+            }
+        });
+        tokio::task::spawn_blocking(move || extracted.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        // A second check would read this list, which does not have that version, and reject it.
+        crate::loader::forge::sembrar_cache(&core, &["1.20.1-47.1.0"]).await;
+        go_on.send(()).unwrap();
+
+        restore.await.unwrap().unwrap();
+        let game = core.get_instance(&id).await.unwrap().game;
+        assert_eq!(game.loader_version.as_deref(), Some("47.4.10"));
+        assert_eq!(leer(&dir.join("game/mods/m.jar")), "for 1.20.1");
+    }
+
+    /// A broken `java` block does not take the version with it: the mods of the backup would stay
+    /// on another Minecraft.
+    #[tokio::test]
+    async fn the_version_comes_back_even_if_the_java_settings_cannot_be_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let java = core
+            .update_instance(&id, |i| i.java.memory_mb = Some(3000))
+            .await
+            .unwrap()
+            .java;
+        let dir = core.paths().backups_dir().join(&id);
+        fs::create_dir_all(&dir).unwrap();
+        write_zip(
+            &dir.join("backup-1700000000.zip"),
+            &[
+                (
+                    "instance.json",
+                    r#"{"game":{"mc":"1.20.1","loader":"vanilla"},"java":"broken"}"#,
+                ),
+                ("game/mods/m.jar", "for 1.20.1"),
+            ],
+        );
+        let report = core
+            .restore_backup_without_safety_copy(&id, "backup-1700000000", RestoreMode::Full)
+            .await
+            .unwrap();
+        let now = core.get_instance(&id).await.unwrap();
+        assert_eq!(now.game.mc, "1.20.1", "{:?}", report.notes);
+        assert_eq!(now.java, java);
+        let notes = report.notes.join("\n");
+        assert!(
+            notes.contains("version and loader from the backup"),
+            "{notes}"
+        );
+    }
+
+    /// Copies an instance as a killed Shard would leave it on the disk: nobody holds its files.
+    fn copy_as_left(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for e in fs::read_dir(from).unwrap() {
+            let e = e.unwrap();
+            let dest = to.join(e.file_name());
+            if e.path().is_dir() {
+                copy_as_left(&e.path(), &dest);
+            } else if e.metadata().unwrap().len() == 0 {
+                // Windows does not let a locked file be read.
+                fs::write(&dest, "").unwrap();
+            } else {
+                fs::copy(e.path(), &dest).unwrap();
+            }
+        }
+    }
+
+    /// The doctor's undo, stopped when the current mods are set aside and the restored ones are
+    /// not in yet. If Shard is killed there, opening it again right away brings the mods back. If
+    /// it is still alive, another Shard that opens leaves it alone and the undo ends well.
+    #[tokio::test]
+    async fn an_undo_cut_halfway_is_put_back_and_a_live_one_is_not_touched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let dir = core.instance_dir(&id).unwrap();
+        put(&dir.join("game/saves/m/level.dat"), "world");
+        put(&dir.join("game/mods/m.jar"), "old");
+        put(&dir.join("game/config/m.toml"), "old");
+        let backup = core
+            .create_backup(&id, BackupRequest::default())
+            .await
+            .unwrap();
+        put(&dir.join("game/mods/m.jar"), "current");
+        put(&dir.join("game/config/m.toml"), "current");
+        let before = snapshot(&dir);
+
+        let (set_aside, go_on) = pause_at(&dir.join("game"));
+        let undo = tokio::spawn({
+            let (core, id) = (core.clone(), id.clone());
+            async move {
+                core.restore_backup_without_safety_copy(
+                    &id,
+                    &backup.id,
+                    RestoreMode::ModsAndSettings,
+                )
+                .await
+            }
+        });
+        tokio::task::spawn_blocking(move || set_aside.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!dir.join("game/mods").exists());
+
+        // Killed there and opened again at once.
+        let killed = tempfile::tempdir().unwrap();
+        let killed_dir = killed.path().join("instances").join(&id);
+        copy_as_left(&dir, &killed_dir);
+        crate::testutil::core(killed.path()).await;
+        assert_eq!(snapshot(&killed_dir), before);
+
+        // Alive: another Shard opens.
+        let state = || {
+            let copy = tempfile::tempdir().unwrap();
+            copy_as_left(&dir, copy.path());
+            snapshot(copy.path())
+        };
+        let halfway = state();
+        crate::testutil::core(tmp.path()).await;
+        assert_eq!(state(), halfway);
+        go_on.send(()).unwrap();
+        undo.await.unwrap().unwrap();
+        assert_eq!(leer(&dir.join("game/mods/m.jar")), "old");
+        assert_eq!(leer(&dir.join("game/config/m.toml")), "old");
+        assert_eq!(leer(&dir.join("game/saves/m/level.dat")), "world");
+        for left in ["game.", ".restoring-"] {
+            assert_eq!(nombres(&dir, left), [""; 0]);
+        }
+    }
+
     #[tokio::test]
     async fn restaura_formato_heredado_de_roxy() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2445,6 +3215,30 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    /// `c:` is an ordinary name outside Windows. The backup carries it, so restoring has to give it
+    /// back: refusing it left the worlds of the whole backup out of reach.
+    #[cfg(not(windows))]
+    #[tokio::test]
+    async fn restores_names_that_look_like_a_drive() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let game = core.instance_game_dir(&id).unwrap();
+        put(&game.join("config/c:ores.json"), "ores");
+        put(&game.join("C:/Users/foto.png"), "foto");
+        put(&game.join("saves/M/a:b"), "mundo");
+        let before = snapshot(&game);
+        let backup = core
+            .create_backup(&id, BackupRequest::default())
+            .await
+            .unwrap();
+        for mode in [RestoreMode::Full, RestoreMode::WorldsOnly] {
+            fs::remove_dir_all(game.join("saves/M")).unwrap();
+            core.restore_backup(&id, &backup.id, mode).await.unwrap();
+            assert_eq!(snapshot(&game), before, "{mode:?}");
+        }
     }
 
     #[tokio::test]
@@ -2607,6 +3401,34 @@ mod tests {
             .await
             .is_err()
         );
+    }
+
+    /// Another process (the CLI, the MCP) is changing the index: pinning waits for its turn and
+    /// keeps what that process saved.
+    #[tokio::test]
+    async fn pinning_while_another_shard_saves_the_index_keeps_both_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let request = BackupRequest::default;
+        let a = core.create_backup(&id, request()).await.unwrap();
+        let b = core.create_backup(&id, request()).await.unwrap();
+
+        let other = crate::file_lock::take_turn(tmp.path(), "backups", None);
+        let other = other.await.unwrap();
+        let mut entries = core.load_entries(&id).await.unwrap();
+        let pin = {
+            let (core, id, a) = (core.clone(), id.clone(), a.id.clone());
+            tokio::spawn(async move { core.set_backup_pinned(&id, &a, true).await })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        entries.iter_mut().find(|e| e.id == b.id).unwrap().pinned = true;
+        core.save_entries(&id, entries).await.unwrap();
+        drop(other);
+        pin.await.unwrap().unwrap();
+
+        let list = core.list_backups(&id).await.unwrap();
+        assert!(list.iter().all(|e| e.pinned), "a pin was lost: {list:#?}");
     }
 
     #[tokio::test]
@@ -2826,9 +3648,31 @@ mod tests {
         let new = carpeta(tmp.path(), "staging", "nuevo");
         let old = swap_in(&current, &new, 7).unwrap();
         assert!(old.is_some());
-        rollback_swap(&current, old.as_deref());
+        rollback_swap(&current, old.as_deref(), &new);
         assert_eq!(leer(&current.join("marca.txt")), "viejo");
         assert_eq!(nombres(tmp.path(), "game"), vec!["game".to_owned()]);
+    }
+
+    /// What was restored may take long to delete, or not be deletable at all (here a folder
+    /// without write permission): the previous one goes back whole all the same.
+    #[cfg(unix)]
+    #[test]
+    fn rollback_swap_does_not_depend_on_deleting_what_was_restored() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let current = carpeta(tmp.path(), "game", "old");
+        let new = carpeta(tmp.path(), "staging", "restored");
+        carpeta(&new, "locked", "restored");
+        let mode = |dir: &Path, mode| {
+            fs::set_permissions(dir.join("locked"), fs::Permissions::from_mode(mode)).unwrap()
+        };
+        mode(&new, 0o555);
+        let old = swap_in(&current, &new, 7).unwrap();
+        rollback_swap(&current, old.as_deref(), &new);
+        let locked = if new.exists() { &new } else { &current };
+        mode(locked, 0o755);
+        assert_eq!(leer(&current.join("marca.txt")), "old");
+        assert!(!current.join("locked").exists());
     }
 
     #[test]
@@ -2838,11 +3682,11 @@ mod tests {
         let new = carpeta(tmp.path(), "staging", "nuevo");
         let old = swap_in(&current, &new, 7).unwrap();
         assert_eq!(old, None);
-        rollback_swap(&current, None);
+        rollback_swap(&current, None, &new);
         assert!(fs::symlink_metadata(&current).is_err());
         // Also with a loose file instead of a folder.
         fs::write(&current, "x").unwrap();
-        rollback_swap(&current, None);
+        rollback_swap(&current, None, &new);
         assert!(fs::symlink_metadata(&current).is_err());
     }
 
@@ -2909,7 +3753,7 @@ mod tests {
         let (old, moved) = swap_in_settings(&game, &new, 7).unwrap();
         if cfg!(any(windows, target_os = "macos")) {
             assert_eq!(moved.set_aside, ["Mods"]);
-            rollback_swap_settings(&game, old.as_deref(), &moved);
+            rollback_swap_settings(&game, old.as_deref(), &moved, &new);
         } else {
             assert!(moved.set_aside.is_empty() && old.is_none());
         }
@@ -2992,7 +3836,7 @@ mod tests {
         fs::write(new.join("options.txt"), "nuevas").unwrap();
         let (old, moved) = swap_in_settings(&game, &new, 7).unwrap();
 
-        rollback_swap_settings(&game, old.as_deref(), &moved);
+        rollback_swap_settings(&game, old.as_deref(), &moved, &new);
 
         assert_eq!(leer(&game.join("mods/marca.txt")), "viejo");
         assert_eq!(leer(&game.join("config/marca.txt")), "ajustes");
@@ -3014,6 +3858,177 @@ mod tests {
         assert!(!tmp.path().join(format!("backup-{b}.zip")).exists());
         // A folder that does not exist does not leave the loop hanging.
         assert!(unique_epoch(&tmp.path().join("no-existe")) > b);
+    }
+
+    /// Closing Shard drops the backup at any point, but its thread finishes the zip. It has to be
+    /// what it was: as a manual one without a name, nobody recognizes it and retention never
+    /// deletes it.
+    #[test]
+    fn a_backup_that_ends_while_closing_keeps_its_entry() {
+        let runtime = || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+        };
+        let mut wrong = Vec::new();
+        for k in 1..20 {
+            let tmp = tempfile::tempdir().unwrap();
+            let rt = runtime();
+            let id = rt.block_on(async {
+                let core = core(tmp.path()).await;
+                let id = instance(&core, "Pruebas").await;
+                let request = BackupRequest {
+                    label: Some("Before Create".into()),
+                    pinned: true,
+                    automatic: true,
+                };
+                let backup = core.create_backup(&id, request);
+                crate::testutil::hasta_k_consultas(backup, k).await;
+                id
+            });
+            // As on exit: what the blocking pool had in hand finishes.
+            drop(rt);
+            let list = runtime().block_on(async { core(tmp.path()).await.list_backups(&id).await });
+            for b in list.unwrap() {
+                if b.label.as_deref() != Some("Before Create") || !b.pinned || !b.automatic {
+                    wrong.push((k, b));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "dropped at poll k: {wrong:#?}");
+    }
+
+    /// `saves` linked to another disk that is not there now (unplugged, dead): the automatic
+    /// copies made meanwhile have no worlds, and must not push out the last ones that do.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn copies_without_the_worlds_disk_do_not_push_out_those_with_worlds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(&tmp.path().join("datos")).await;
+        let id = instance(&core, "Pruebas").await;
+        let game = core.instance_game_dir(&id).unwrap();
+        let (disk, away) = (tmp.path().join("usb"), tmp.path().join("away"));
+        put(&disk.join("saves/m/level.dat"), "hours of play");
+        fs::create_dir_all(&game).unwrap();
+        let _ = fs::remove_dir_all(game.join("saves"));
+        std::os::unix::fs::symlink(disk.join("saves"), game.join("saves")).unwrap();
+        let dir = core.paths().backups_dir().join(&id);
+        let count = async || {
+            let list = core.list_backups(&id).await.unwrap();
+            let zips = list.iter().map(|b| dir.join(format!("{}.zip", b.id)));
+            let with = zips.filter(|z| zip_names(z).iter().any(|n| n.ends_with("level.dat")));
+            (with.count(), list.len())
+        };
+        let max = DEFAULT_MAX_AUTOMATIC as usize;
+        for _ in 0..max {
+            core.create_backup(&id, auto()).await.unwrap();
+        }
+        fs::rename(&disk, &away).unwrap();
+        for _ in 0..max {
+            core.create_backup(&id, auto()).await.unwrap();
+        }
+        // Those without worlds replace each other: they do not pile up either.
+        assert_eq!(count().await, (max, max + 1), "(with worlds, all)");
+        // The disk comes back: retention is the usual one.
+        fs::rename(&away, &disk).unwrap();
+        for _ in 0..max {
+            core.create_backup(&id, auto()).await.unwrap();
+        }
+        assert_eq!(count().await, (max, max), "(with worlds, all)");
+    }
+
+    /// Between the safety copy and the restore, a scheduled copy that was already under way ends
+    /// and prunes. The backup that the user chose is not the one it deletes.
+    #[tokio::test]
+    async fn another_automatic_copy_does_not_prune_the_backup_being_restored() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let level = core
+            .instance_game_dir(&id)
+            .unwrap()
+            .join("saves/m/level.dat");
+        put(&level, "the good one");
+        let chosen = core.create_backup(&id, auto()).await.unwrap();
+        put(&level, "broken");
+        for _ in 1..DEFAULT_MAX_AUTOMATIC {
+            core.create_backup(&id, auto()).await.unwrap();
+        }
+
+        // What the UI and the MCP do, with the scheduler's copy ending in the middle.
+        core.create_backup_before_restore(&id, &chosen.id, RestoreMode::Full, "antes".into())
+            .await
+            .unwrap();
+        core.create_backup(&id, auto()).await.unwrap();
+        core.restore_backup_without_safety_copy(&id, &chosen.id, RestoreMode::Full)
+            .await
+            .unwrap();
+        assert_eq!(fs::read_to_string(&level).unwrap(), "the good one");
+        // Once restored, it counts for retention like the others.
+        core.create_backup(&id, auto()).await.unwrap();
+        let left = core.list_backups(&id).await.unwrap().len();
+        assert_eq!(left, DEFAULT_MAX_AUTOMATIC as usize);
+    }
+
+    /// The window and the MCP restore two backups of the same instance at once, and the first one
+    /// takes minutes. The safety copy of the second one does not delete the backup of the first.
+    #[tokio::test(start_paused = true)]
+    async fn a_second_restore_does_not_prune_the_backup_of_the_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let mut old = Vec::new();
+        for _ in 0..DEFAULT_MAX_AUTOMATIC {
+            old.push(core.create_backup(&id, auto()).await.unwrap().id);
+        }
+
+        // The safety copy of the first one deletes old[0], so old[1] is the next to go.
+        core.create_backup_before_restore(&id, &old[1], RestoreMode::Full, "antes".into())
+            .await
+            .unwrap();
+        let second = {
+            let (core, id, last) = (core.clone(), id.clone(), old[4].clone());
+            tokio::spawn(async move { core.restore_backup(&id, &last, RestoreMode::Full).await })
+        };
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        core.restore_backup_without_safety_copy(&id, &old[1], RestoreMode::Full)
+            .await
+            .unwrap();
+        second.await.unwrap().unwrap();
+    }
+
+    /// A scheduled backup is under way when another one is restored: the zip has one state of the
+    /// instance or the other, never half of each (a world made of two is a broken world).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_backup_made_during_a_restore_does_not_mix_two_states() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let region = core.instance_game_dir(&id).unwrap().join("saves/m/region");
+        put(&region.join("a.mca"), "one");
+        let one = core
+            .create_backup(&id, BackupRequest::default())
+            .await
+            .unwrap();
+        // More than one progress notice, so the first one arrives halfway.
+        for i in 0..2000 {
+            put(&region.join(format!("r.{i}.mca")), "two");
+        }
+        let mut events = core.subscribe();
+        let copy = {
+            let (core, id) = (core.clone(), id.clone());
+            tokio::spawn(async move { core.create_backup(&id, auto()).await })
+        };
+        while !matches!(events.recv().await.unwrap(), Event::Progress { .. }) {}
+        core.restore_backup_without_safety_copy(&id, &one.id, RestoreMode::Full)
+            .await
+            .unwrap();
+        let copy = copy.await.unwrap().unwrap();
+        let dir = core.paths().backups_dir().join(&id);
+        let names = zip_names(&dir.join(format!("{}.zip", copy.id)));
+        let regions = names.iter().filter(|n| n.contains("/r.")).count();
+        assert!(regions == 0 || regions == 2000, "{regions} regions of 2000");
     }
 
     fn entrada(id: &str, created_at: i64, automatic: bool, pinned: bool) -> BackupEntry {

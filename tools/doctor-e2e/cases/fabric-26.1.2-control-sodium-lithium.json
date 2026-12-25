@@ -1,0 +1,33 @@
+{
+  "name": "fabric-26.1.2-control-sodium-lithium",
+  "family": "mixin",
+  "story": "A healthy instance of a recent version with popular mods.",
+  "control": true,
+  "mc": "26.1.2",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    },
+    {
+      "p": "sodium"
+    },
+    {
+      "p": "lithium"
+    },
+    {
+      "p": "entityculling"
+    },
+    {
+      "p": "ferrite-core"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "none"
+    ],
+    "culprits": [],
+    "why": "The game opens.",
+    "repair": "nothing"
+  }
+}

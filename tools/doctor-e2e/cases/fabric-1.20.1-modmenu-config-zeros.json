@@ -1,0 +1,32 @@
+{
+  "name": "fabric-1.20.1-modmenu-config-zeros",
+  "family": "damaged_data",
+  "story": "The computer lost power with the game open and the options of Mod Menu were left full of zeros.",
+  "mc": "1.20.1",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    },
+    {
+      "p": "modmenu"
+    }
+  ],
+  "warm_up": true,
+  "files": [
+    {
+      "path": "config/modmenu.json",
+      "garbage": 1024
+    }
+  ],
+  "truth": {
+    "causes": [
+      "damaged_config"
+    ],
+    "culprits": [
+      "modmenu"
+    ],
+    "why": "`config/modmenu.json` is only zeros. Mod Menu for 1.20.1 reads it at start and only catches `FileNotFoundException` and `IllegalAccessException`, so the JSON error closes the game (the versions for 1.21.11 and later do catch it). https://github.com/TerraformersMC/ModMenu/blob/1.20.1/src/main/java/com/terraformersmc/modmenu/config/ModMenuConfigManager.java",
+    "repair": "delete or move aside config/modmenu.json, Mod Menu writes it again"
+  }
+}

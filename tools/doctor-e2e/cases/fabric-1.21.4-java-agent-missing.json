@@ -1,0 +1,23 @@
+{
+  "name": "fabric-1.21.4-java-agent-missing",
+  "family": "no_report",
+  "story": "The player copies the arguments of another launcher, which loads authlib-injector, but not its file.",
+  "mc": "1.21.4",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    }
+  ],
+  "set": {
+    "jvm-args": "-javaagent:authlib-injector-1.2.5.jar"
+  },
+  "truth": {
+    "causes": [
+      "jvm_args"
+    ],
+    "culprits": [],
+    "why": "`-javaagent` points to a jar that does not exist, so Java dies with `Error opening zip file or JAR manifest missing` before the game writes any log. Checked with Java 21.",
+    "repair": "remove the -javaagent argument"
+  }
+}

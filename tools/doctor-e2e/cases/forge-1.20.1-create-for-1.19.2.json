@@ -1,0 +1,23 @@
+{
+  "name": "forge-1.20.1-create-for-1.19.2",
+  "family": "wrong_version",
+  "story": "The player picks the wrong file in the list and downloads Create for 1.19.2.",
+  "mc": "1.20.1",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "create",
+      "mc": "1.19.2"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "wrong_version"
+    ],
+    "culprits": [
+      "create"
+    ],
+    "why": "Create for 1.19.2 declares `minecraft [1.19.2,1.20)` as mandatory and the instance is 1.20.1.",
+    "repair": "install the create for 1.20.1"
+  }
+}

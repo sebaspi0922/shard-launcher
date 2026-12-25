@@ -11,6 +11,7 @@ pub mod download;
 pub mod engines;
 pub mod error;
 pub mod events;
+mod file_lock;
 pub mod fsutil;
 #[cfg(fuzzing)]
 #[doc(hidden)]
@@ -27,6 +28,7 @@ pub mod lan;
 pub mod launch;
 pub mod launcher;
 pub mod loader;
+mod log4j;
 pub mod logs;
 pub mod meta;
 mod nbt;

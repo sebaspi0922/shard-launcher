@@ -123,6 +123,9 @@ caller asked not to use it). What does not need it keeps working. When what is
 not done is running a program and not a request (`horizon-prepare
 --prepare`), `message` names that program instead of a URL.
 
+It covers Shard, not the game it launches: Minecraft, its mods, `--server` and
+authlib-injector can still open connections.
+
 With Microsoft accounts, the network errors of the login and of the token
 refresh (SISU) used to come out as `network` and now come out as `offline`;
 calls to the Minecraft services are no longer made with `--offline`. The exit
@@ -484,7 +487,9 @@ instance, like `instance show`.
 ### `lan setup|status|link|off <inst>`
 
 Play with friends over e4mc (`docs/jugar-con-amigos.md`): e4mc publishes a world opened
-to LAN through a relay, and friends join with the domain it prints in the log.
+to LAN through a relay, and friends join with the domain it prints in the log. If the
+friend also has the mod (6.0 or newer on both sides), the connection can be direct and
+each player could see the other's IP address.
 
 - `lan setup <inst> [--switch-to-fabric] [--dry-run]` installs or re-enables e4mc with
   the build for the instance's loader (Fabric, Quilt, Forge or NeoForge) and Minecraft
@@ -493,7 +498,10 @@ to LAN through a relay, and friends join with the domain it prints in the log.
   fails with `invalid_input` unless `--switch-to-fabric`, which moves it to Fabric after a
   backup. No build for that loader and version: `lan_unsupported` (7). It needs Modrinth:
   offline, `offline`.
-- `lan status <inst>` reads the disk only: whether e4mc is in `mods/` and loaded.
+- `lan status <inst>`: whether e4mc is in `mods/` (`installed`) and would work
+  (`enabled`). `compatible` says whether Modrinth lists the active build for the
+  instance's loader and Minecraft version; with `false`, `enabled` is `false` too. It is
+  `null` when it is not known: offline, a build Modrinth does not have, or e4mc not active.
 - `lan link <inst> [--wait S]` reads the domain from the log of the running game. With
   the game closed, before the world is opened to LAN or after e4mc stops publishing,
   `domain` is `null`. `--wait` keeps checking for up to S seconds while the game runs.
@@ -504,7 +512,7 @@ to LAN through a relay, and friends join with the domain it prints in the log.
 {"instance_id": "mi-pack", "dry_run": false, "changed": true, "switched_to_fabric": false,
  "reenabled": false, "install": {"...": "..."},
  "status": {"instance_id": "mi-pack", "installed": true, "enabled": true,
-            "file": "e4mc-fabric-6.2.3.jar", "version": "6.2.3"}}
+            "compatible": true, "file": "e4mc-fabric-6.2.3.jar", "version": "6.2.3"}}
 {"instance_id": "mi-pack", "running": true, "domain": "lobo-gris.cl.e4mc.link"}
 ```
 
@@ -1069,7 +1077,7 @@ extension get the same guidance from the tools and `shard://skill/SKILL.md`.
 | `create_backup` | manual backup of an instance (optional `label`), like `backup create` | writes, not destructive |
 | `restore_backup` | goes back to a backup; asks for `confirm: true` | saves the current state first, destructive |
 | `read_logs` | end of `latest.log` of the running game or the last one (`lines`, 200 by default, up to 2000) or, with `crash`, of the most recent crash report; the same as `logs` (session tokens as `***`), without following the file | read-only |
-| `stop_instance` | closes the running game of an instance, whoever opened it (BedrockOnLinux: only if this server did); the same as `instance stop`; it can take 65 s (almost two minutes with BedrockOnLinux) and goes on even if the client times out; asks for `confirm: true` | destructive |
+| `stop_instance` | closes the running game of an instance, whoever opened it (BedrockOnLinux: only if this server did; the other Bedrock engines: never); the same as `instance stop`; it can take 65 s (almost two minutes with BedrockOnLinux) and goes on even if the client times out; asks for `confirm: true` | destructive |
 | `find_command` | searches the catalog of CLI commands that `run_command` runs (by text with `query` or a whole group with `group`; with neither, the groups) and returns each one's schema | read-only |
 | `run_command` | runs a command from the catalog in the process and returns its `--json` JSON; destructive ones ask for `confirm: true` | worst-case annotations: destructive, not idempotent, network |
 

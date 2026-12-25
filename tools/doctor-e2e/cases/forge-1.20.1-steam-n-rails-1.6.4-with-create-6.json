@@ -1,0 +1,27 @@
+{
+  "name": "forge-1.20.1-steam-n-rails-1.6.4-with-create-6",
+  "family": "wrong_version",
+  "story": "The player updates Create to version 6 and keeps an addon made for Create 0.5.1.",
+  "mc": "1.20.1",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "create"
+    },
+    {
+      "p": "create-steam-n-rails",
+      "v": "1.6.4+forge-mc1.20.1"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "wrong_version"
+    ],
+    "culprits": [
+      "railways",
+      "create"
+    ],
+    "why": "Steam 'n' Rails 1.6.4 was built for Create 0.5.1. A Create collaborator confirms that it had not been updated for Create 6 and that any code addon that was not updated is broken: https://github.com/Creators-of-Create/Create/issues/8485. Support for Create 6 came with later versions.",
+    "repair": "update steam 'n' rails, remove it, or go back to create 0.5.1"
+  }
+}

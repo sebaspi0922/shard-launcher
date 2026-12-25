@@ -4,9 +4,12 @@
 //!
 //! A single `#[test]`: Slint's test backend starts once per process.
 
+mod comun;
+use comun::NoActions;
+
 use std::rc::Rc;
 
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::inst_content::{ICON_PX, InstContent, Item};
 use shard_ui::instance::InstanceDetail;
@@ -15,15 +18,6 @@ use slint::{ComponentHandle, Model, Rgba8Pixel, SharedPixelBuffer};
 
 const ID: &str = "survival-amigos";
 const N: usize = 150;
-
-struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
-}
 
 struct App {
     ui: MainWindow,

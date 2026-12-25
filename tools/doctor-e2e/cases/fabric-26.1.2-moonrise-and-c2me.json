@@ -1,0 +1,29 @@
+{
+  "name": "fabric-26.1.2-moonrise-and-c2me",
+  "family": "clash",
+  "story": "The player collects optimization mods and adds two that rewrite how chunks load.",
+  "mc": "26.1.2",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    },
+    {
+      "p": "moonrise-opt"
+    },
+    {
+      "p": "c2me-fabric"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "mods_clash"
+    ],
+    "culprits": [
+      "moonrise",
+      "c2me"
+    ],
+    "why": "Moonrise replaces the chunk system that C2ME modifies. Its README says that this makes them \"fundamentally incompatible\", and it declares `breaks: c2me *`: https://github.com/Tuinity/Moonrise#known-compatibility-issues",
+    "repair": "remove moonrise or c2me"
+  }
+}

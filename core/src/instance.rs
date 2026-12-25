@@ -15,12 +15,13 @@ pub const TRASH_RETENTION_SECS: i64 = 30 * 24 * 3600;
 const TRASH_SEPARATOR: &str = "__";
 /// Folder, inside the instance in the trash, with its backups.
 const TRASH_BACKUPS: &str = ".backups";
-/// Prefix of the folders of `instances/` (and `backups/`) where an import or a modpack is prepared.
+/// Prefix of the folders of `instances/` (and `backups/`) where an import or a modpack is prepared,
+/// and of `hosting/` for a new server.
 const IMPORT_STAGING: &str = ".importando-";
 /// After this, that folder belongs to an import or a modpack that was interrupted.
 const IMPORT_STAGING_MAX_SECS: i64 = 24 * 3600;
 /// Inside that folder: whoever fills it keeps this file locked (see `Staging`).
-const IMPORT_STAGING_LOCK: &str = ".in-use";
+pub(crate) const IMPORT_STAGING_LOCK: &str = ".in-use";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -225,6 +226,21 @@ pub struct Instance {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
+/// The most characters of a name that comes in with a new instance or with `servers.dat`.
+pub(crate) const MAX_NAME: usize = 200;
+
+/// A name from outside (a modpack, another launcher, `servers.dat`) as it is shown and saved: one
+/// line, without control characters and at most [`MAX_NAME`] characters.
+pub(crate) fn one_line_name(name: &str) -> String {
+    let clean: String = name
+        .trim()
+        .chars()
+        .take(MAX_NAME)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    clean.trim().to_owned()
+}
+
 /// Data to create an instance.
 #[derive(Debug, Clone)]
 pub struct NewInstance {
@@ -386,11 +402,12 @@ impl Staging {
     /// Lets go of the lock: Windows does not move a folder with an open file inside. The file
     /// gets today's date first, so the sweep does not take the folder for an old one before it
     /// is moved.
-    fn release(&self) {
-        if let Some(file) = self.lock.lock().unwrap().take()
-            && let Err(e) = file.set_modified(std::time::SystemTime::now())
-        {
-            tracing::warn!(error = %e, "could not date the staging folder");
+    pub(crate) fn release(&self) {
+        if let Some(file) = self.lock.lock().unwrap().take() {
+            if let Err(e) = file.set_modified(std::time::SystemTime::now()) {
+                tracing::warn!(error = %e, "could not date the staging folder");
+            }
+            let _ = file.unlock();
         }
     }
 
@@ -399,6 +416,16 @@ impl Staging {
         self.release();
         let _ = tokio::fs::remove_dir_all(&self.backups).await;
         let _ = tokio::fs::remove_dir_all(&self.dir).await;
+    }
+}
+
+/// Closing the file is not enough: a process that another thread starts at that moment has a copy
+/// of it until its own program begins, and the folder would still look in use.
+impl Drop for Staging {
+    fn drop(&mut self) {
+        if let Ok(Some(file)) = self.lock.get_mut() {
+            let _ = file.unlock();
+        }
     }
 }
 
@@ -639,15 +666,19 @@ impl Core {
     /// placing it with `place_imported`. It is never listed and no id starts with a dot, so if it
     /// is interrupted it takes up no id; a later start deletes it.
     pub(crate) async fn import_staging_dir(&self) -> Result<Staging> {
+        self.staging_dir_in(&self.paths().instances_dir()).await
+    }
+
+    /// `import_staging_dir` in `parent`, a folder that `purge_stale_imports` sweeps.
+    pub(crate) async fn staging_dir_in(&self, parent: &Path) -> Result<Staging> {
         static SIGUIENTE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let instances = self.paths().instances_dir();
-        tokio::fs::create_dir_all(&instances)
+        tokio::fs::create_dir_all(parent)
             .await
-            .map_err(|e| Error::io(&instances, e))?;
+            .map_err(|e| Error::io(parent, e))?;
         loop {
             let n = SIGUIENTE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let nombre = format!("{IMPORT_STAGING}{}-{}-{n}", now_secs(), std::process::id());
-            let dir = instances.join(&nombre);
+            let dir = parent.join(&nombre);
             match tokio::fs::create_dir(&dir).await {
                 Ok(()) => return Staging::new(dir, self.paths().backups_dir().join(nombre)),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -686,6 +717,10 @@ impl Core {
             .and_then(|k| k.checked_add(1))
             .unwrap_or(2);
         instance.id = planned.to_owned();
+        instance.name = match one_line_name(&instance.name) {
+            name if name.is_empty() => planned.to_owned(),
+            name => name,
+        };
         loop {
             let (de, a) = (staged.to_path_buf(), self.instance_dir(&instance.id)?);
             let backups = self.paths().backups_dir().join(&instance.id);
@@ -726,15 +761,19 @@ impl Core {
         }
     }
 
-    /// Deletes the folders of interrupted imports and modpacks (`import_staging_dir`) older than
-    /// a day at `ahora`: by the name they belong to one of them and by the lock none is still
-    /// running, neither here nor in another process.
+    /// Deletes the folders of interrupted imports, modpacks and new servers (`staging_dir_in`)
+    /// older than a day at `ahora`: by the name they belong to one of them and by the lock none is
+    /// still running, neither here nor in another process.
     pub(crate) async fn purge_stale_imports(&self, ahora: i64) {
         let (instances, backups) = (self.paths().instances_dir(), self.paths().backups_dir());
+        let hosting = self.paths().hosting_dir();
         let _ = blocking(move || {
             let entradas = |dir| std::fs::read_dir(dir).into_iter().flatten().flatten();
             // The lock is in `instances/`: backups are left over once that folder is gone.
-            for e in entradas(&instances).chain(entradas(&backups)) {
+            for e in entradas(&instances)
+                .chain(entradas(&backups))
+                .chain(entradas(&hosting))
+            {
                 let nombre = e.file_name().to_string_lossy().into_owned();
                 let creada = nombre
                     .strip_prefix(IMPORT_STAGING)
@@ -755,7 +794,8 @@ impl Core {
     }
 
     pub async fn create_instance(&self, new: NewInstance) -> Result<Instance> {
-        let name = new.name.trim();
+        let name = one_line_name(&new.name);
+        let name = name.as_str();
         if name.is_empty() {
             return Err(Error::InvalidInput("the name cannot be empty".into()));
         }
@@ -794,6 +834,7 @@ impl Core {
     /// worlds live in the engine's folder, which both share.
     pub async fn duplicate_instance(&self, id: &str, name: Option<&str>) -> Result<Instance> {
         let original = self.get_instance(id).await?;
+        let last_game = self.last_game_opened(&original.id).await;
         self.ensure_instance_stopped(&original.id).await?;
         let name = match name.map(str::trim) {
             Some("") => return Err(Error::InvalidInput("the name cannot be empty".into())),
@@ -811,6 +852,7 @@ impl Core {
             let propios = [
                 crate::sessions::RECORD_FILE,
                 crate::doctor::autofix::UNDO_FILE,
+                crate::doctor::settled::APPLIED_FILE,
                 crate::doctor::bisect::SNAPSHOT_DIR,
                 TRASH_BACKUPS,
                 IMPORT_STAGING_LOCK,
@@ -838,6 +880,17 @@ impl Core {
             Ok(())
         })
         .await;
+        #[cfg(test)]
+        crate::sessions::tests::pausa(&self.instance_dir(&original.id)?).await;
+        // Copying takes a while: a game that opened meanwhile, even if it already ended, may have
+        // been saving the worlds.
+        let copiada = match copiada {
+            Ok(()) if self.last_game_opened(&original.id).await != last_game => {
+                Err(Error::InstanceRunning(original.id.clone()))
+            }
+            Ok(()) => self.ensure_instance_stopped(&original.id).await,
+            e => e,
+        };
         let copia = Instance {
             name,
             created_at: now_secs(),
@@ -857,6 +910,13 @@ impl Core {
             staged.discard().await;
         }
         colocada
+    }
+
+    /// Which game was the last one to open, by its record (`None`: there is none or it cannot be
+    /// read).
+    async fn last_game_opened(&self, id: &str) -> Option<(i64, Option<u32>)> {
+        let record = self.last_launch(id).await.ok()??;
+        Some((record.started_at, record.pid))
     }
 
     pub async fn save_instance(&self, instance: &Instance) -> Result<()> {
@@ -879,16 +939,35 @@ impl Core {
         id: &str,
         f: impl FnOnce(&mut Instance),
     ) -> Result<Instance> {
+        self.update_instance_checking(id, true, f).await
+    }
+
+    /// Like [`Core::update_instance`]. Without `check_game`, for whoever already checked the new
+    /// version and cannot wait now: checking one of Forge can ask the network.
+    pub(crate) async fn update_instance_checking(
+        &self,
+        id: &str,
+        check_game: bool,
+        f: impl FnOnce(&mut Instance),
+    ) -> Result<Instance> {
         let _guard = self.inner.instances_lock.lock().await;
-        let mut instance = self.get_instance(id).await?;
+        let mut _turn = self.save_turn("instances").await;
+        let saved = self.get_instance(id).await?;
+        let mut instance = saved.clone();
         // `get_instance` already returns the folder id (on disks that do not distinguish case
         // `Survival` opens `survival`); `f` does not change it.
         let id_carpeta = instance.id.clone();
-        let before = instance.game.clone();
         f(&mut instance);
         // Only what changes: an already saved instance can still be edited.
-        if instance.game != before {
+        if check_game && instance.game != saved.game {
+            // It can ask the network: the other processes do not wait for that.
+            drop(_turn);
             self.validate_game(&instance.game).await?;
+            _turn = self.save_turn("instances").await;
+            let now = self.get_instance(&id_carpeta).await?;
+            if now != saved {
+                instance = with_changes(&saved, &instance, &now)?;
+            }
         }
         instance.id = id_carpeta;
         // A file from a newer version keeps its `schema` (lowering it would make it pass for one of
@@ -932,6 +1011,9 @@ impl Core {
     /// Sends the instance to the trash.
     /// Its backups go with it (`trash/<trash_id>/.backups`).
     pub async fn delete_instance(&self, id: &str) -> Result<TrashedInstance> {
+        // A save halfway would create the folder again after the move, with only `instance.json`.
+        let _guard = self.inner.instances_lock.lock().await;
+        let _turn = self.save_turn("instances").await;
         let instance = self.get_instance(id).await?;
         // From here on, the real folder id: `id` may come with other case (Windows, macOS) and
         // would not match the one of the watched game.
@@ -1203,6 +1285,21 @@ fn leer_instancias(dir: &Path) -> Result<Vec<Instance>> {
     Ok(out)
 }
 
+/// `now` with the top-level fields that changed from `before` to `after`.
+fn with_changes(before: &Instance, after: &Instance, now: &Instance) -> Result<Instance> {
+    type Fields = serde_json::Map<String, serde_json::Value>;
+    let error = |e| Error::json("instance.json", e);
+    let fields = |i: &Instance| {
+        serde_json::to_value(i)
+            .and_then(serde_json::from_value::<Fields>)
+            .map_err(error)
+    };
+    let (before, after, mut out) = (fields(before)?, fields(after)?, fields(now)?);
+    out.retain(|k, _| after.contains_key(k) || !before.contains_key(k));
+    out.extend(after.into_iter().filter(|(k, v)| before.get(k) != Some(v)));
+    serde_json::from_value(out.into()).map_err(error)
+}
+
 /// Number from which to keep searching for an id after seeing `candidate` (`base` or
 /// `base-N`) taken.
 fn siguiente_n(base: &str, candidate: &str) -> u32 {
@@ -1217,7 +1314,7 @@ fn siguiente_n(base: &str, candidate: &str) -> u32 {
 /// Moves `from` to `to` only if `to` did not exist: it reserves it empty with an exclusive
 /// `create_dir` (`AlreadyExists` if it belongs to someone else) and renames on top. If it
 /// cannot be moved, it removes its reservation.
-fn reservar_y_mover(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn reservar_y_mover(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir(to)?;
     // `rename` replaces the own empty folder: on Linux, macOS and Windows 10+ on NTFS.
     let r = std::fs::rename(from, to);
@@ -2038,6 +2135,28 @@ mod tests {
         assert!(!backups.exists(), "its backups stay for ever");
     }
 
+    /// A process that is being started has a copy of the lock until its own program begins.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_process_being_started_does_not_keep_a_staging_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        for released in [false, true] {
+            let staged = core.import_staging_dir().await.unwrap();
+            let left = staged.to_path_buf();
+            let starting = crate::testutil::Starting::new();
+            if released {
+                staged.release();
+            }
+            drop(staged);
+            core.purge_stale_imports(now_secs() + 3 * IMPORT_STAGING_MAX_SECS)
+                .await;
+            let stays = left.exists();
+            starting.finish();
+            assert!(!stays, "an interrupted one stays (released: {released})");
+        }
+    }
+
     /// An antivirus or the indexer has a freshly copied backup open: it is waited for, as with the
     /// files of the instance, instead of throwing away all that was copied.
     #[cfg(windows)]
@@ -2056,6 +2175,29 @@ mod tests {
         holder.join().unwrap();
         assert!(to.join("backup-1.zip").is_file());
         assert!(!from.exists());
+    }
+
+    #[tokio::test]
+    async fn a_foreign_name_is_saved_in_one_short_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let staged = core.import_staging_dir().await.unwrap();
+        let long = format!("Pack\t{}end", "\n".repeat(1000));
+        let i = Instance::nueva(&long, fabric());
+        core.place_imported(&staged, "pack", "pack", i)
+            .await
+            .unwrap();
+        let name = core.get_instance("pack").await.unwrap().name;
+        assert!(name.starts_with("Pack"), "{name:?}");
+        assert!(name.chars().count() <= MAX_NAME, "{}", name.len());
+        assert!(!name.contains(char::is_control), "{name:?}");
+
+        let new = NewInstance {
+            name: format!("Mía{}", "ñ".repeat(5000)),
+            game: fabric(),
+        };
+        let name = core.create_instance(new).await.unwrap().name;
+        assert_eq!(name.chars().count(), MAX_NAME);
     }
 
     /// While it is being placed the hidden folder already has its `instance.json`: it is not
@@ -3835,5 +3977,93 @@ mod tests {
                 .join("b.zip")
                 .is_file()
         );
+    }
+
+    /// If the game opens while its instance is being copied, the copy is not given as good: its
+    /// worlds could be half saved. Not even if the game has already ended.
+    #[tokio::test]
+    async fn duplicating_fails_if_the_game_opens_meanwhile() {
+        for still_open in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = core(dir.path()).await;
+            let id = nueva(&core, "Survival").await.id;
+            let (copied, go_on) =
+                crate::sessions::tests::pause_at(&core.instance_dir(&id).unwrap());
+            let copying = tokio::spawn({
+                let (core, id) = (core.clone(), id.clone());
+                async move { core.duplicate_instance(&id, None).await }
+            });
+            copied.await.unwrap();
+            if still_open {
+                partida_en_marcha(&core, &id);
+            } else {
+                let record = crate::sessions::LaunchRecord {
+                    started_at: now_secs(),
+                    pid: None,
+                    running: false,
+                    ended_at: Some(now_secs()),
+                    stop_requested: false,
+                    ending: None,
+                };
+                core.write_launch_record(&id, &record).await.unwrap();
+            }
+            go_on.send(()).unwrap();
+            let copy = copying.await.unwrap().map(|i| i.id);
+            assert!(
+                matches!(copy, Err(Error::InstanceRunning(_))),
+                "still_open={still_open}: {copy:?}"
+            );
+            // Nothing is left of the copy.
+            let left = std::fs::read_dir(core.paths().instances_dir()).unwrap();
+            assert_eq!(left.count(), 1);
+        }
+    }
+
+    /// Two processes that change different fields of the same instance at once (the app and a
+    /// game that ends in the CLI): both changes stay.
+    #[tokio::test]
+    async fn two_processes_changing_one_instance_keep_both_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cli) = (core(dir.path()).await, core(dir.path()).await);
+        let id = nueva(&app, "Survival").await.id;
+        for n in 1..=10 {
+            let (a, b) = tokio::join!(
+                app.update_instance(&id, |i| i.java.memory_mb = Some(n)),
+                cli.record_play_session(&id, 60),
+            );
+            a.unwrap();
+            b.unwrap();
+            let i = app.get_instance(&id).await.unwrap();
+            assert_eq!(
+                (i.java.memory_mb, i.playtime_seconds),
+                (Some(n), 60 * u64::from(n)),
+                "round {n}"
+            );
+        }
+    }
+
+    /// A delete that starts while a setting is being saved, here or in another process, does not
+    /// leave in its place an instance with the `instance.json` and nothing else.
+    #[tokio::test]
+    async fn deleting_during_a_save_leaves_no_ghost() {
+        for here in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = core(dir.path()).await;
+            let id = nueva(&core, "Survival").await.id;
+            let (lock, turn) = if here {
+                (Some(core.inner.instances_lock.lock().await), None)
+            } else {
+                (None, core.save_turn("instances").await)
+            };
+            let read = core.get_instance(&id).await.unwrap();
+            let save = async {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                core.save_instance(&read).await.unwrap();
+                drop((lock, turn));
+            };
+            let (deleted, ()) = tokio::join!(core.delete_instance(&id), save);
+            deleted.unwrap();
+            assert!(carpetas(&core).is_empty(), "saving here: {here}");
+        }
     }
 }

@@ -78,6 +78,18 @@ impl Core {
         crate::fsutil::read_json(&self.version_json_path(id)?).await
     }
 
+    /// Like [`Self::installed_version_json`], for a loader that can put its profile back: with a
+    /// network, a damaged one (cut by a power loss) counts as missing.
+    pub(crate) async fn readable_version_json(&self, id: &str) -> Result<Option<VersionInfo>> {
+        match self.installed_version_json(id).await {
+            Err(e @ Error::Json { .. }) if !self.http().is_offline() => {
+                tracing::warn!(error = %e, "damaged loader profile; installing it again");
+                Ok(None)
+            }
+            r => r,
+        }
+    }
+
     /// Saves a version JSON (loader profile, installer...).
     pub async fn save_version_json(&self, raw: &[u8]) -> Result<VersionInfo> {
         let info: VersionInfo =
@@ -118,7 +130,11 @@ impl Core {
                 Some(expected) => sha1_file(&path).await?.eq_ignore_ascii_case(expected),
                 None => true,
             };
-            if up_to_date && let Some(info) = self.installed_version_json(id).await? {
+            // Mojang's never inherit: one that does was imported under the id of an official one.
+            if up_to_date
+                && let Some(info) = self.installed_version_json(id).await?
+                && (entry.is_none() || info.inherits_from.is_none())
+            {
                 return Ok(info);
             }
         }
@@ -131,7 +147,11 @@ impl Core {
             Ok(resp) => resp,
             // Without a network, the outdated local JSON is better than nothing.
             Err(e @ Error::Network(_)) if local_exists => {
-                match self.installed_version_json(id).await? {
+                match self
+                    .installed_version_json(id)
+                    .await?
+                    .filter(|i| i.inherits_from.is_none())
+                {
                     Some(info) => {
                         tracing::warn!(error = %e, "no network; using the local JSON of {id} even if it is out of date");
                         return Ok(info);
@@ -152,6 +172,18 @@ impl Core {
                 });
             }
         }
+        // The folder was taken by an imported version: its jar goes too, and is downloaded again.
+        if let Ok(Some(taken)) = self.installed_version_json(id).await
+            && taken.inherits_from.is_some()
+        {
+            let jar = path.with_file_name(format!("{id}.jar"));
+            match tokio::fs::remove_file(&jar).await {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(Error::io(&jar, e));
+                }
+                _ => {}
+            }
+        }
         self.save_version_json(&bytes).await
     }
 
@@ -167,14 +199,20 @@ impl Core {
             }
             // Mojang ones are validated against the manifest; loader profiles and imported
             // versions are used as they are.
-            let info = match self.installed_version_json(&current).await? {
-                Some(info) if info.inherits_from.is_some() => info,
-                Some(info) => match self.vanilla_version(&current).await {
+            let info = match self.installed_version_json(&current).await {
+                Ok(Some(info)) => match self.vanilla_version(&current).await {
                     Ok(v) => v,
                     Err(Error::VersionNotFound(_)) => info,
                     Err(e) => return Err(e),
                 },
-                None => self.vanilla_version(&current).await?,
+                Ok(None) => self.vanilla_version(&current).await?,
+                // Damaged: Mojang's are downloaded again. An imported one cannot be, and its
+                // error is the one that says what is wrong.
+                Err(damaged @ Error::Json { .. }) => match self.vanilla_version(&current).await {
+                    Err(Error::VersionNotFound(_)) => return Err(damaged),
+                    r => r?,
+                },
+                Err(e) => return Err(e),
             };
             let parent = info.inherits_from.clone();
             chain.push(info);
@@ -482,6 +520,47 @@ mod tests {
         // Without a local JSON and without a manifest entry it is an error.
         let err = core.resolve_version("otra").await.unwrap_err();
         assert!(matches!(err, Error::VersionNotFound(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn una_importada_no_ocupa_el_id_de_una_oficial() {
+        let oficial = serde_json::to_vec(&json!({"id": "1.21.1", "mainClass": "oficial"})).unwrap();
+        let server = servidor(&oficial, 1).await;
+        let url = format!("{}/1.21.1.json", server.uri());
+        for offline in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = core_un_intento(dir.path(), offline).await;
+            manifiesto(
+                &core,
+                &[
+                    ("1.21.1", &url, Some(&sha1_hex(&oficial))),
+                    ("1.21", "http://127.0.0.1:9/no", None),
+                ],
+            )
+            .await;
+            local(&core, json!({"id": "1.21", "mainClass": "base"})).await;
+            local(
+                &core,
+                json!({"id": "1.21.1", "inheritsFrom": "1.21", "mainClass": "ajena"}),
+            )
+            .await;
+            local(
+                &core,
+                json!({"id": "1.21-OptiFine", "inheritsFrom": "1.21", "mainClass": "optifine"}),
+            )
+            .await;
+            let jar = core.paths().versions_dir().join("1.21.1/1.21.1.jar");
+            std::fs::write(&jar, "jar ajeno").unwrap();
+            let r = core.resolve_version("1.21.1").await;
+            if offline {
+                assert!(matches!(r, Err(Error::Offline { .. })), "{r:?}");
+            } else {
+                assert_eq!(r.unwrap().main_class.as_deref(), Some("oficial"));
+                assert!(!jar.exists(), "the jar that came with it stays");
+            }
+            let o = core.resolve_version("1.21-OptiFine").await.unwrap();
+            assert_eq!(o.main_class.as_deref(), Some("optifine"));
+        }
     }
 
     #[tokio::test]

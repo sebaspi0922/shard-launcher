@@ -1,0 +1,66 @@
+{
+  "name": "forge-1.20.1-heap-too-small-for-mods",
+  "family": "memory",
+  "story": "The player builds a pack with big content mods and keeps the memory he used for the plain game years ago.",
+  "mc": "1.20.1",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "create"
+    },
+    {
+      "p": "alexs-mobs"
+    },
+    {
+      "p": "alexs-caves"
+    },
+    {
+      "p": "citadel"
+    },
+    {
+      "p": "biomes-o-plenty"
+    },
+    {
+      "p": "terrablender"
+    },
+    {
+      "p": "glitchcore"
+    },
+    {
+      "p": "farmers-delight"
+    },
+    {
+      "p": "supplementaries"
+    },
+    {
+      "p": "moonlight"
+    },
+    {
+      "p": "yungs-better-dungeons"
+    },
+    {
+      "p": "yungs-api"
+    },
+    {
+      "p": "mowzies-mobs"
+    },
+    {
+      "p": "geckolib"
+    },
+    {
+      "p": "jei",
+      "with_required": true
+    }
+  ],
+  "set": {
+    "memory-mb": 640
+  },
+  "truth": {
+    "causes": [
+      "memory"
+    ],
+    "culprits": [],
+    "why": "The mods are healthy and complete, but the game has a heap of 640 MB. They need far more than that to load.",
+    "repair": "give the instance 4 GB or more"
+  }
+}
