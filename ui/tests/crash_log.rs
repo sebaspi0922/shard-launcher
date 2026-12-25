@@ -1,0 +1,59 @@
+//! When Shard closes on its own, `<data>/logs/launcher-crash.log` says why, without the data of
+//! the person and without growing for ever.
+
+use shard_ui::crash_log::{self, FILE, MAX_FILE};
+
+/// The panic hook belongs to the whole process, so everything about it goes in one test.
+#[test]
+fn a_panic_is_written_down() {
+    let data = tempfile::tempdir().unwrap();
+    let logs = data.path().join("logs");
+    crash_log::install(logs.clone());
+    let panics = |f: fn()| {
+        let thread = std::thread::Builder::new().name("somebody".into());
+        assert!(thread.spawn(f).unwrap().join().is_err());
+        std::fs::read_to_string(logs.join(FILE)).expect("the record")
+    };
+
+    let text = panics(|| panic!("fixed text"));
+    assert!(text.contains("panic in thread somebody at "), "{text}");
+    assert!(text.contains("crash_log.rs:"), "where: {text}");
+    assert!(text.contains("\nfixed text\n"), "what: {text}");
+    assert!(text.contains(env!("CARGO_PKG_VERSION")), "{text}");
+    assert!(text.contains("a_panic_is_written_down"), "trace: {text}");
+
+    let text = panics(|| {
+        let error: Result<(), _> = Err(("Ana", 42));
+        error.expect("reading the account")
+    });
+    assert!(text.contains("\nfixed text\n"), "the first one stays");
+    assert!(text.contains("reading the account: (\"…\", 42)"), "{text}");
+    assert!(!text.contains("Ana"), "{text}");
+
+    for _ in 0..40 {
+        panics(|| panic!("again"));
+        let size = std::fs::metadata(logs.join(FILE)).unwrap().len();
+        assert!(size <= MAX_FILE as u64, "{size}");
+    }
+    assert!(panics(|| panic!("the last one")).contains("the last one"));
+}
+
+/// The app itself, with no screen to open the window on.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_window_that_cannot_open_is_written_down() {
+    let data = tempfile::tempdir().unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_shard-ui"))
+        .env_clear()
+        .env("PATH", "")
+        .env("HOME", data.path())
+        .env("DISPLAY", ":9999")
+        .arg("--data-dir")
+        .arg(data.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let text = std::fs::read_to_string(data.path().join("logs").join(FILE))
+        .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stderr)));
+    assert!(text.contains("the window could not open\n"), "{text}");
+}
