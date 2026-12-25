@@ -1357,13 +1357,14 @@ mod tests {
     }
 
     /// Set in the child process of `a_sound_copy_cut_by_a_full_disk_is_redone`: its data folder.
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "macos")))]
     const FULL_DISK: &str = "SHARD_TEST_FULL_DISK_RESOURCES";
 
     /// Playing a version before 1.6 with a disk that fills up while its sounds are copied to
     /// `resources`: with room again, the next launch leaves the sound whole. The full disk is a
-    /// file size limit, which is for the whole process: it is set in a child one.
-    #[cfg(unix)]
+    /// file size limit, which is for the whole process: it is set in a child one. Not on macOS:
+    /// there the copy is a clone, which writes nothing and does not reach the limit.
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn a_sound_copy_cut_by_a_full_disk_is_redone() {
         let rt = tokio::runtime::Runtime::new().unwrap();
