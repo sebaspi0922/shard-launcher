@@ -1171,3 +1171,107 @@ async fn importa_atlauncher() {
                 .is_some_and(|r| r.contains("already imported")))
     );
 }
+
+/// Instances that the import leaves out are said, in the dry run too: a link to another disk or to
+/// one that is not there, and a folder whose name is not taken. Otherwise whoever deletes the other
+/// launcher afterwards loses their worlds. A link to another instance of the list leaves nothing out.
+#[cfg(unix)]
+#[tokio::test]
+async fn what_is_left_out_of_prism_and_atlauncher_is_said() {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::symlink;
+    // macOS does not take names that are not UTF-8.
+    let odd = cfg!(target_os = "linux").then(|| std::ffi::OsStr::from_bytes(b"caf\xe9"));
+    let instance = |dir: &Path| {
+        write(dir.join("instance.cfg"), "name=Some\n");
+        write(
+            dir.join("mmc-pack.json"),
+            r#"{"components":[{"uid":"net.minecraft","version":"1.20.1"}]}"#,
+        );
+        write(dir.join("instance.json"), r#"{"id":"1.20.1"}"#);
+    };
+    let e = env(|root| {
+        let disk = root.parent().unwrap().join("other-disk");
+        instance(&disk.join("away"));
+        // In Prism the instances folder is itself a link.
+        for (launcher, list) in [
+            ("prism", disk.join("prism-list")),
+            ("atlauncher", root.join("atlauncher/instances")),
+        ] {
+            instance(&list.join("one"));
+            instance(&list.join("_old"));
+            instance(&list.join(".old"));
+            if let Some(odd) = odd {
+                instance(&list.join(odd));
+            }
+            // The launcher's own folders hold no instance.
+            write(list.join(".tmp/x/instance.cfg"), "");
+            symlink(disk.join("away"), list.join("linked")).unwrap();
+            symlink(disk.join("unplugged"), list.join("gone")).unwrap();
+            symlink(list.join("one"), list.join("alias")).unwrap();
+            symlink("one", list.join("alias-relative")).unwrap();
+            fs::create_dir_all(root.join(launcher)).unwrap();
+        }
+        symlink(disk.join("prism-list"), root.join("prism/instances")).unwrap();
+        // Nothing but links: what is left out is still said.
+        fs::create_dir_all(root.join("links/instances")).unwrap();
+        symlink(disk.join("away"), root.join("links/instances/linked")).unwrap();
+    })
+    .await;
+    let opts = |launcher: &str, dry_run| PrismImport {
+        source: e.src.join(launcher),
+        dry_run,
+        ..PrismImport::default()
+    };
+    let check = |launcher: &str, report: lcore::import::PrismReport| {
+        let said = |kind: &str, name: &str| {
+            report
+                .warnings
+                .iter()
+                .any(|w| w.kind == kind && Path::new(&w.params["path"]).ends_with(name))
+        };
+        let all = report.warnings.messages().collect::<Vec<_>>().join("\n");
+        // They are said, not brought.
+        let folders: Vec<_> = report.instances.iter().map(|i| i.folder.as_str()).collect();
+        assert_eq!(folders, ["one"], "{launcher}");
+        assert!(said("symlink_skipped", "linked"), "{launcher}: {all}");
+        assert!(said("broken_symlink_skipped", "gone"), "{launcher}: {all}");
+        assert!(said("invalid_name_skipped", ".old"), "{launcher}: {all}");
+        // ATLauncher only keeps to itself the names with a dot.
+        if launcher == "prism" {
+            assert!(said("invalid_name_skipped", "_old"), "{launcher}: {all}");
+        }
+        assert!(
+            odd.is_none() || all.contains("invalid name, skipped") && all.contains("caf"),
+            "{launcher}: {all}"
+        );
+        assert!(
+            !all.contains("alias") && !all.contains(".tmp"),
+            "{launcher}: {all}"
+        );
+    };
+    for dry_run in [true, false] {
+        check(
+            "prism",
+            e.core.import_prism(&opts("prism", dry_run)).await.unwrap(),
+        );
+        check(
+            "atlauncher",
+            e.core
+                .import_atlauncher(&opts("atlauncher", dry_run))
+                .await
+                .unwrap(),
+        );
+    }
+    for report in [
+        e.core.import_prism(&opts("links", false)).await.unwrap(),
+        e.core
+            .import_atlauncher(&opts("links", false))
+            .await
+            .unwrap(),
+    ] {
+        assert!(report.instances.is_empty(), "{report:?}");
+        let all = report.warnings.messages().collect::<Vec<_>>().join("\n");
+        assert!(all.contains("linked"), "{all:?}");
+    }
+}
