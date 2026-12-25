@@ -454,6 +454,7 @@
   "friendsMore": "Más opciones de e4mc",
   "friendsTurnOff": "Desactivar e4mc",
   "friendsTurnedOff": "e4mc desactivado",
+  "friendsTurnedOffOpen": "e4mc no se cargará la próxima vez que juegues. Para dejar de compartir ahora, cierra el mundo.",
   "friendsAbout": "Qué es e4mc",
   "friendsConfirmTitle": "Antes de instalar e4mc",
   "friendsPrivacy": "Mientras el mundo esté abierto a LAN, el tráfico del juego suele pasar por un servidor de e4mc, que lleva una sola persona. No tiene política de privacidad publicada. Si tú y tu amigo tienen una versión reciente de e4mc, la conexión puede ser directa y cada uno podría ver la IP del otro. Con e4mc instalado, cada vez que abras a LAN el mundo queda accesible desde internet.",
