@@ -169,25 +169,29 @@ async fn installed(host: &Host, d: &Detected) -> Option<String> {
     host.output(&program, &args).await
 }
 
-/// The instance's channel. That of a specific build comes from the engine's list, and `latest`
-/// has that of the build in use, which `setup` for another instance changes: they share BoL's
-/// profile. Release if the engine does not say.
+/// The instance's channel. `latest` has that of the build in use, which `setup` for another
+/// instance changes: they share BoL's profile. That of a specific build is that of the one on the
+/// disk and, before its first Play, the one that the engine's list says, which needs the network.
+/// Release if the engine does not say.
 pub async fn channel(host: &Host, d: Option<&Detected>, instance: &Instance) -> Channel {
-    match (instance.game.mc.as_str(), d) {
-        (PREVIEW, _) => Channel::Preview,
-        (_, None) => Channel::Release,
-        (LATEST, Some(d)) => {
-            let out = installed(host, d).await.unwrap_or_default();
-            match build_in_use(&out) {
-                Some(l) if l.contains("Minecraft Preview for Windows") => Channel::Preview,
-                _ => Channel::Release,
-            }
-        }
-        (build, Some(d)) => versions(host, d)
+    let (mc, d) = match (instance.game.mc.as_str(), d) {
+        (PREVIEW, _) => return Channel::Preview,
+        (_, None) => return Channel::Release,
+        (mc, Some(d)) => (mc, d),
+    };
+    let out = installed(host, d).await.unwrap_or_default();
+    let line = match mc {
+        LATEST => build_in_use(&out),
+        build => builds(&out).find(|l| l.split_whitespace().next() == Some(build)),
+    };
+    match line {
+        Some(l) if l.contains("Minecraft Preview for Windows") => Channel::Preview,
+        None if mc != LATEST => versions(host, d)
             .await
             .ok()
-            .and_then(|l| l.into_iter().find(|b| b.id == build).map(|b| b.channel))
+            .and_then(|l| l.into_iter().find(|b| b.id == mc).map(|b| b.channel))
             .unwrap_or(Channel::Release),
+        _ => Channel::Release,
     }
 }
 

@@ -2166,6 +2166,15 @@ async fn the_worlds_of_a_default_bol_instance_are_those_of_the_game_that_opens()
         assert!(matches!(launch, Launch::Process { setup: None, .. }));
         let worlds = bol::worlds_dir(&h, Some(&d), &i).await;
         assert_eq!(worlds, Some(roaming.join(folder)));
+        // Those of a build of its own are known without a network (`versions --beta` fails here).
+        for (build, folder) in [
+            ("1.27.0.22", "Minecraft Bedrock Preview"),
+            ("1.26.71.1", "Minecraft Bedrock"),
+        ] {
+            let i = instancia(EngineId::BedrockOnLinux, build);
+            let worlds = bol::worlds_dir(&h, Some(&d), &i).await;
+            assert_eq!(worlds, Some(roaming.join(folder)), "{build}");
+        }
     }
 }
 
