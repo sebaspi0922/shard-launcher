@@ -347,6 +347,10 @@ example, with the game open), nothing changes. With `--dry-run` it only lists.
 To go back: `shard backup restore <inst> <backup.id>`. If an update fails after
 the backup, the error JSON carries it in `backup`.
 
+It stops the same way if the game opens halfway (`instance_running`: the updates
+that are left are not applied) or if a file is removed or turned on or off during
+its download (`invalid_input`: it stays as it was left).
+
 ### `content enable|disable <inst> <file>`
 
 It renames the file (`<f>` and `<f>.disabled`) and returns the content, with
