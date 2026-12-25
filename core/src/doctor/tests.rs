@@ -6,6 +6,7 @@ use crate::instance::{GameVersion, NewInstance};
 use crate::testutil::core;
 
 mod blame;
+mod libraries;
 mod old_fabric;
 
 fn m(name: &str) -> ModFile {
