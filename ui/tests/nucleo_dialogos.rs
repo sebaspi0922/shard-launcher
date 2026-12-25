@@ -102,12 +102,19 @@ impl Outside {
 }
 
 /// «Eliminar instancia» on one that is already gone: it leaves the list, it does not stay as a
-/// card that nothing can remove.
+/// card that nothing can remove, and another one with its name starts without its error.
 fn deleting_an_instance_that_is_gone_takes_it_off_the_list() {
     let a = Outside::new();
     a.detail.open(&a.id, None);
     let d = a.detail.clone();
     wait("the detail", move || d.detail().is_some());
+    let failure = shard_ui::launch::Failure::Launch {
+        kind: "network".into(),
+        cause: None,
+        message: String::new(),
+    };
+    a.ctl.launch_done(&a.id, Err(failure));
+    a.ui.set_toast_message("".into());
     a.delete_outside();
     a.ui.global::<InstanceState>().invoke_delete();
     let w = a.ui.as_weak();
@@ -117,6 +124,10 @@ fn deleting_an_instance_that_is_gone_takes_it_off_the_list() {
     let (c, id) = (a.ctl.clone(), a.id.clone());
     comun::wait_hasta("the list without the deleted instance", 5, move || {
         c.instance_item(&id).is_none()
+    });
+    let (c, id) = (a.ctl.clone(), a.id.clone());
+    comun::wait_hasta("its id without the old error", 5, move || {
+        c.model.borrow().phase(&id) == shard_ui::instances::Phase::Idle
     });
 }
 

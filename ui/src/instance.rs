@@ -479,14 +479,20 @@ impl InstanceDetail {
 
     /// Resultado de [`InstanceActions::delete`]: aviso y vuelta a la lista.
     pub fn deleted(&self, id: &str, name: &str, result: Result<(), Failure>) {
-        let lang = self.lang();
+        // Also if it was already gone (deleted from outside): its id is free.
+        let gone = match &result {
+            Ok(()) => true,
+            Err(f) => f.kind == "instance_not_found",
+        };
+        if gone {
+            crate::content::with(|c| c.instance_deleted(id));
+            crate::console::with(|c| c.instance_deleted(id));
+            self.ctl.instance_deleted(id);
+        }
         match result {
             Ok(()) => {
-                let msg = i18n::text(&lang, "instanceDeleted").replace("{name}", name);
+                let msg = i18n::text(&self.lang(), "instanceDeleted").replace("{name}", name);
                 self.ctl.toast(&msg, false);
-                crate::content::with(|c| c.instance_deleted(id));
-                crate::console::with(|c| c.instance_deleted(id));
-                self.ctl.instance_deleted(id);
                 if self.id().as_deref() == Some(id) {
                     self.close();
                 }
