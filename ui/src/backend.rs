@@ -95,8 +95,8 @@ async fn instance_files(core: &Core) -> InstanceFiles {
     tokio::task::spawn_blocking(look).await.unwrap_or_default()
 }
 
-/// Reads the list again if another process (the CLI, an agent) created, changed or deleted an
-/// instance since the last read.
+/// Reads the list and the open page again if another process (the CLI, an agent) created,
+/// changed or deleted an instance since the last read.
 async fn read_instances_changed_outside(core: &Core) {
     let files = instance_files(core).await;
     let changed = LISTED
@@ -106,6 +106,7 @@ async fn read_instances_changed_outside(core: &Core) {
         .is_some_and(|listed| *listed != files);
     if changed {
         read_instances(core, false).await;
+        crate::instance::post(|d| d.reload());
     }
 }
 
