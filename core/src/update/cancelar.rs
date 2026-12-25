@@ -126,6 +126,7 @@ async fn instalar(caso: Caso, soltar_en_sondeo: u32) -> Resultado {
             sha256: hex::encode(sha2::Sha256::digest(&cuerpo)),
             signature: String::from_utf8(fixture("payload.minisig")).unwrap(),
         }),
+        from_repository: false,
     };
     let clave = clave();
     let propia = Version::parse("0.0.0").unwrap();
