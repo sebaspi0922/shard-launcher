@@ -15,8 +15,10 @@ pub struct UpdateView {
     pub can_install: bool,
     /// Package file or downloads page.
     pub download_url: String,
-    /// Command that installs the downloaded file (`.deb`, `.rpm`).
+    /// Command that installs it (`.deb`, `.rpm`).
     pub install_command: Option<String>,
+    /// That command takes it from our repository, and not from the downloaded file.
+    pub from_repository: bool,
 }
 
 impl From<&lcore::update::UpdateInfo> for UpdateView {
@@ -29,6 +31,7 @@ impl From<&lcore::update::UpdateInfo> for UpdateView {
             can_install: i.can_install(),
             download_url: i.download_url().to_owned(),
             install_command: i.install_command(),
+            from_repository: i.from_repository,
         }
     }
 }
@@ -254,6 +257,7 @@ mod tests {
             can_install: true,
             download_url: "u".into(),
             install_command: None,
+            from_repository: false,
         }
     }
 

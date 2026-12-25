@@ -909,6 +909,7 @@
   "updateFailed": "Couldn’t update",
   "updateManualHint": "Download it and install it by hand.",
   "updateDebHint": "Download it and, in the folder where it is, run: {command}",
+  "updateRepositoryHint": "Your system brings it. To have it now, run: {command}",
   "updateCopyCommand": "Copy command",
   "updateCopyFailed": "The command couldn't be copied.",
   "settingsUpdates": "Updates",

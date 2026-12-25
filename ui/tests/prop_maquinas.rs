@@ -293,6 +293,7 @@ fn view(v: u8) -> UpdateView {
         can_install: v != 3,
         download_url: format!("https://example.test/{v}"),
         install_command: None,
+        from_repository: false,
     }
 }
 

@@ -146,10 +146,23 @@ const RPM_LICENSES: &str = "/usr/share/licenses/shard-launcher";
 /// Fedora's database of packages: without it, that folder comes from someone who repacked it.
 const RPM_DATABASE: &str = "/usr/lib/sysimage/rpm";
 
+/// What sets up our repository on a system (`tools/release/linux-repo-source.sh`).
+const APT_SOURCE: &str = "/etc/apt/sources.list.d/shard-launcher.sources";
+const DNF_REPO: &str = "/etc/yum.repos.d/shard-launcher.repo";
+
 /// Does this path belong to the system's package manager? `/usr`, except `/usr/local`, which
 /// is the administrator's (Filesystem Hierarchy Standard).
 fn system_managed(path: &Path) -> bool {
     path.starts_with("/usr") && !path.starts_with("/usr/local")
+}
+
+/// Is the repository of this file (apt's or dnf's) turned on? Ubuntu's release upgrade turns off
+/// the ones that are not its own and leaves the file, with `Enabled: no`.
+fn repository_on(text: &str) -> bool {
+    !text.lines().any(|line| {
+        let line = line.to_ascii_lowercase().replace([' ', '\t'], "");
+        matches!(line.as_str(), "enabled:no" | "enabled=0")
+    })
 }
 
 /// How the app that asks is installed.
@@ -242,6 +255,16 @@ impl Package {
         name(dir)
             .is_some_and(|n| n.starts_with("Shard-"))
             .then_some(Package::Archive)
+    }
+
+    /// Does the system update this package by itself, from our repository?
+    fn from_repository(&self) -> bool {
+        let file = match self {
+            Package::Deb => APT_SOURCE,
+            Package::Rpm => DNF_REPO,
+            _ => return false,
+        };
+        std::fs::read_to_string(file).is_ok_and(|text| repository_on(&text))
     }
 
     /// Key of this package's file in the manifest.
@@ -391,6 +414,8 @@ pub struct UpdateInfo {
     pub package: Package,
     /// File for the current package, if the manifest carries it.
     pub artifact: Option<Artifact>,
+    /// The system brings this version with its own updates, from our repository.
+    pub from_repository: bool,
 }
 
 impl UpdateInfo {
@@ -399,10 +424,18 @@ impl UpdateInfo {
         matches!(self.package, Package::AppImage { .. }) && self.artifact.is_some()
     }
 
-    /// Command that installs the downloaded file, in the folder where it is (`.deb` and `.rpm`
-    /// only). The name comes from the version and not from the link: the manifest is not signed,
-    /// and this ends up in a terminal with `sudo`.
+    /// Command that installs the new version (`.deb` and `.rpm` only): from our repository or, if
+    /// the system doesn't have it, the downloaded file, in the folder where it is. The name comes
+    /// from the version and not from the link: the manifest is not signed, and this ends up in a
+    /// terminal with `sudo`.
     pub fn install_command(&self) -> Option<String> {
+        if self.from_repository {
+            return match self.package {
+                Package::Deb => Some("sudo apt update && sudo apt install shard-launcher".into()),
+                Package::Rpm => Some("sudo dnf upgrade --refresh shard-launcher".into()),
+                _ => None,
+            };
+        }
         let (program, extension) = match self.package {
             Package::Deb => ("apt", "deb"),
             Package::Rpm => ("dnf", "rpm"),
@@ -539,6 +572,8 @@ impl Core {
             notes_url: https_only(manifest.notes_url),
             package: package.clone(),
             artifact,
+            // The repository only has stable versions.
+            from_repository: latest.1.0.is_empty() && package.from_repository(),
         }))
     }
 
@@ -619,6 +654,9 @@ impl Core {
     ) -> Result<PathBuf> {
         let Package::AppImage { path } = &info.package else {
             return Err(Error::InvalidInput(match info.install_command() {
+                Some(command) if info.from_repository => {
+                    format!("Shard is updated by the system: run {command}")
+                }
                 Some(command) => format!(
                     "Shard was installed from a system package: download {} and run {command}",
                     info.download_url()
@@ -991,6 +1029,7 @@ mod tests {
                 sha256: PAYLOAD_SHA256.into(),
                 signature: fixture_str(signature),
             }),
+            from_repository: false,
         }
     }
 
@@ -1412,6 +1451,47 @@ mod tests {
         assert_eq!(info.install_command(), None);
         info.package = Package::Archive;
         assert_eq!(info.install_command(), None);
+    }
+
+    #[tokio::test]
+    async fn with_the_repository_the_system_updates_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        for (package, command) in [
+            (
+                Package::Deb,
+                "sudo apt update && sudo apt install shard-launcher",
+            ),
+            (Package::Rpm, "sudo dnf upgrade --refresh shard-launcher"),
+        ] {
+            let mut info =
+                appimage_info("/x".into(), "https://x.invalid/x".into(), "payload.minisig");
+            info.package = package;
+            info.from_repository = true;
+            assert_eq!(info.install_command().as_deref(), Some(command));
+            let r = core.install_update(&info).await;
+            assert!(
+                matches!(&r, Err(Error::InvalidInput(m)) if m.ends_with(&format!("run {command}"))),
+                "{r:?}"
+            );
+            // It does not need the file to be in the release.
+            info.artifact = None;
+            assert_eq!(info.install_command().as_deref(), Some(command));
+        }
+        // An AppImage updates itself, whatever the system has.
+        assert!(!Package::AppImage { path: "/x".into() }.from_repository());
+        assert!(!Package::Unpackaged.from_repository());
+    }
+
+    #[test]
+    fn a_repository_that_was_turned_off_does_not_count() {
+        let apt = "# Shard Launcher\nTypes: deb\nURIs: https://x.invalid/apt\nSigned-By: -----BEGIN\n .\n x\n";
+        let dnf = "[shard-launcher]\nname=Shard Launcher\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=0\n";
+        assert!(repository_on(apt));
+        assert!(repository_on(dnf));
+        assert!(!repository_on(&format!("{apt}Enabled: no\n")));
+        assert!(!repository_on(&format!("Enabled:no\n{apt}")));
+        assert!(!repository_on(&dnf.replace("enabled=1", "enabled = 0")));
     }
 
     #[test]

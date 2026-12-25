@@ -243,6 +243,7 @@ pub fn sample_update() -> crate::notices::UpdateView {
         download_url:
             "https://dl.shardlauncher.com/linux/0.2.0.r40/Shard-0.2.0.r40-x86_64.AppImage".into(),
         install_command: None,
+        from_repository: false,
     }
 }
 
@@ -1020,6 +1021,7 @@ pub fn flatpak_update() -> crate::notices::UpdateView {
         download_url: "https://dl.shardlauncher.com/linux/0.2.0.r40/Shard-0.2.0.r40-x86_64.flatpak"
             .into(),
         install_command: None,
+        from_repository: false,
     }
 }
 
@@ -1033,6 +1035,16 @@ pub fn deb_update() -> crate::notices::UpdateView {
         can_install: false,
         download_url: "https://example.invalid/Shard-0.2.2-linux-x86_64.deb".into(),
         install_command: Some("sudo apt install ./Shard-0.2.2-linux-x86_64.deb".into()),
+        from_repository: false,
+    }
+}
+
+/// The same, on a system that has our repository.
+pub fn repository_update() -> crate::notices::UpdateView {
+    crate::notices::UpdateView {
+        install_command: Some("sudo apt update && sudo apt install shard-launcher".into()),
+        from_repository: true,
+        ..deb_update()
     }
 }
 
