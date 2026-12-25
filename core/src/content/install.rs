@@ -363,6 +363,19 @@ async fn check_update(
     })
 }
 
+/// Is the file to update on or off right now? Fails if it is no longer there.
+fn enabled_now(game_dir: &Path, update: &UpdateAvailable) -> Result<bool> {
+    for enabled in [update.enabled, !update.enabled] {
+        if disk_path(game_dir, update.kind, &update.file, enabled)?.exists() {
+            return Ok(enabled);
+        }
+    }
+    Err(Error::InvalidInput(format!(
+        "cannot update {}: it is no longer in the instance",
+        update.file
+    )))
+}
+
 /// Is the entry's file on disk, active or `.disabled`?
 async fn entry_on_disk(game_dir: &Path, entry: &ContentFile) -> bool {
     let Some(kind) = ContentKind::parse(&entry.kind) else {
@@ -1336,11 +1349,8 @@ impl Content {
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let UpdatePlan {
             new_file,
-            old_disk,
-            new_entry_file,
             new_active,
-            new_disk,
-            renamed,
+            ..
         } = check_update(self, &game_dir, update).await?;
         // It is downloaded next to the destination and renamed: it is never left half done.
         let tmp = new_active.with_file_name(format!(".{}.update", new_file.filename));
@@ -1361,19 +1371,34 @@ impl Content {
             let _ = tokio::fs::remove_file(&tmp).await;
             return Err(e);
         }
-        if let Err(e) = tokio::fs::rename(&tmp, &new_disk).await {
-            let _ = tokio::fs::remove_file(&tmp).await;
-            return Err(Error::io(&new_disk, e));
+        let swapped = async {
+            // The backup and the download take a while: the file may be on or off since then.
+            let now = UpdateAvailable {
+                enabled: enabled_now(&game_dir, update)?,
+                ..update.clone()
+            };
+            let plan = check_update(self, &game_dir, &now).await?;
+            tokio::fs::rename(&tmp, &plan.new_disk)
+                .await
+                .map_err(|e| Error::io(&plan.new_disk, e))?;
+            if plan.renamed {
+                let _ = tokio::fs::remove_file(&plan.old_disk).await;
+            }
+            Ok((plan.new_entry_file, now.enabled))
         }
-        if renamed {
-            let _ = tokio::fs::remove_file(&old_disk).await;
-        }
+        .await;
+        let (new_entry_file, enabled) = match swapped {
+            Ok(done) => done,
+            Err(e) => {
+                let _ = tokio::fs::remove_file(&tmp).await;
+                return Err(e);
+            }
+        };
 
         let kind = update.kind.as_str();
         let old_file = update.file.clone();
         let latest = update.latest.clone();
         let entry_file = new_entry_file.clone();
-        let enabled = update.enabled;
         update_index(self, &inst.id, |idx| {
             let previous = idx.remove(kind, &old_file);
             idx.upsert(ContentFile {

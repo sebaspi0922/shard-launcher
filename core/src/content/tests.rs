@@ -3555,6 +3555,79 @@ fn con_el_juego_abierto(env: &Env, inst: &Instance) {
     );
 }
 
+/// Changes `a-1.jar` with `change` while the new version is on its way.
+async fn update_a_while(
+    env: &Env,
+    inst: &Instance,
+    change: impl Future<Output = ()>,
+) -> Result<Option<UpdatedContent>> {
+    Mock::given(method("GET"))
+        .and(path("/files/a-2.jar"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_bytes(b"a-2.jar")
+                .set_delay(Duration::from_millis(300)),
+        )
+        .with_priority(1)
+        .mount(&env.server)
+        .await;
+    let (updated, ()) = tokio::join!(env.content.update(&inst.id, "a-1.jar"), async {
+        wait_for_request(env, "/files/a-2.jar").await;
+        change.await;
+    });
+    updated
+}
+
+async fn wait_for_request(env: &Env, wanted: &str) {
+    let asked = async || {
+        let all = env.server.received_requests().await.unwrap();
+        all.iter().any(|r| r.url.path() == wanted)
+    };
+    while !asked().await {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Updating a mod starts with a backup of the whole instance: there is time to turn it off
+/// meanwhile, and it does not come back turned on.
+#[tokio::test]
+async fn a_mod_turned_off_while_it_is_updated_stays_off() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    let updated = update_a_while(&env, &inst, async {
+        env.content
+            .set_enabled(&inst.id, "a-1.jar", false)
+            .await
+            .unwrap();
+    })
+    .await;
+    assert_eq!(updated.unwrap().unwrap().file, "a-2.jar");
+    let mods = game_dir(&env, &inst).join("mods");
+    let mut names: Vec<_> = std::fs::read_dir(&mods)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["a-2.jar.disabled", "b-1.jar"]);
+    let index = index_of(&env, &inst).await;
+    assert!(!index.find("mod", "a-2.jar").unwrap().enabled);
+}
+
+/// The same with a mod that is removed meanwhile: it is not installed again.
+#[tokio::test]
+async fn a_mod_removed_while_it_is_updated_stays_removed() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    let updated = update_a_while(&env, &inst, async {
+        env.content.remove(&inst.id, "a-1.jar").await.unwrap();
+    })
+    .await;
+    let list = env.content.list(&inst.id).await.unwrap();
+    let files: Vec<_> = list.iter().map(|c| c.file.as_str()).collect();
+    assert_eq!(files, ["b-1.jar"], "the update gave {updated:?}");
+    assert!(updated.is_err());
+}
+
 /// `modmenu.jar` requires `fabric-screen-api-v1` and Fabric API is on the server.
 async fn instancia_con_dependencia_por_instalar(
     env: &Env,
