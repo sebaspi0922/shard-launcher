@@ -583,6 +583,7 @@ between versions without notice.
 - `host stop <server>` sends `stop` and closes it by force after 60 s (`forced`).
 - `host invite <server> <player>` adds the player to the allowlist of the running server
   (`server_not_running` when off); `added` is `false` if they were already there.
+  `address` is `null`: for now only this computer can reach the server (127.0.0.1).
 - `host remove <server>` moves the folder to `hosting/.trash/`.
 
 ```json

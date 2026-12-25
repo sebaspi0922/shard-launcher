@@ -1627,6 +1627,69 @@ fn the_eula_error_says_how_to_accept_it() {
     assert!(message.contains("shard host eula con-amigos"), "{message}");
 }
 
+/// Makes the server `con-amigos` and starts its supervisor, as `host start` does, with a `sh`
+/// script in place of Minecraft. Returns the supervisor.
+#[cfg(unix)]
+fn supervised_server(data: &Path, script: &str) -> std::process::Child {
+    use std::process::Stdio;
+    seed_manifest(data);
+    let made = shard(data, &["instance", "create", "Humo", "--mc", "1.21.1"]);
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    let r = shard(data, &["host", "create", "humo", "--name", "Con amigos"]);
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    let dir = data.join("hosting/con-amigos");
+    std::fs::create_dir_all(dir.join("server")).unwrap();
+    Command::new(env!("CARGO_BIN_EXE_shard"))
+        .arg(lcore::hosting::HOST_RUN_ARG)
+        .arg(&dir)
+        .args(["--", "/bin/sh", "-c", script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+/// A server that says it is ready, takes invitations and ends when asked.
+#[cfg(unix)]
+const OBEDIENT_SERVER: &str = r#"
+    echo '[Server thread/INFO]: Done (0.042s)! For help, type "help"'
+    while read -r order _ name; do
+        case "$order" in
+            whitelist) echo "[Server thread/INFO]: Added $name to the whitelist" ;;
+            stop) exit 0 ;;
+        esac
+    done"#;
+
+#[cfg(unix)]
+fn wait_until_ready(data: &Path) {
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while shard(data, &["host", "status", "con-amigos"]).json["ready"] != true {
+        assert!(std::time::Instant::now() < limit, "the server is not ready");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// The server only listens on 127.0.0.1 and has no public address yet: an invitation does not say
+/// that the friend can join, and says who can reach the server.
+#[cfg(unix)]
+#[test]
+fn an_invitation_without_an_address_says_who_can_reach_the_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let mut supervisor = supervised_server(data, OBEDIENT_SERVER);
+    wait_until_ready(data);
+    let said = plain(data, &["host", "invite", "con-amigos", "Ana"], &[]);
+    let again = shard(data, &["host", "invite", "con-amigos", "Ana"]);
+    let stopped = shard(data, &["host", "stop", "con-amigos"]);
+    supervisor.wait().unwrap();
+    assert_eq!(stopped.code, 0, "{} {}", stopped.json, stopped.stderr);
+    assert_eq!(again.json["address"], Value::Null, "{}", again.json);
+    assert!(said.contains("Ana"), "{said}");
+    assert!(!said.contains("can join"), "{said}");
+    assert!(said.contains("this computer"), "{said}");
+}
+
 /// Only the open app makes the automatic backups: turning them on says so, like the app does
 /// under its switch.
 #[test]

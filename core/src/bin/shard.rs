@@ -845,7 +845,8 @@ enum HostCmd {
         /// Id of the server.
         server: String,
     },
-    /// Add a player to the running server's allowlist.
+    /// Add a player to the running server's allowlist. For now only this computer can reach the
+    /// server (127.0.0.1).
     Invite {
         /// Id of the server.
         server: String,
@@ -3411,14 +3412,19 @@ async fn host(core: &Core, out: &Out, cmd: HostCmd) -> Result<()> {
         }
         HostCmd::Invite { server, player } => {
             let r = core.invite_to_server(&server, &player).await?;
-            out.value(&r, || {
-                if r.added {
-                    println!("{} can join {}.", r.player, r.server_id);
-                } else {
-                    println!("{} could already join {}.", r.player, r.server_id);
-                }
-                if let Some(a) = &r.address {
+            out.value(&r, || match &r.address {
+                Some(a) => {
+                    if r.added {
+                        println!("{} can join {}.", r.player, r.server_id);
+                    } else {
+                        println!("{} could already join {}.", r.player, r.server_id);
+                    }
                     println!("Address: {a}");
+                }
+                None => {
+                    let is = if r.added { "is" } else { "was already" };
+                    println!("{} {is} on the allowlist of {}.", r.player, r.server_id);
+                    println!("For now only this computer can reach the server (127.0.0.1).");
                 }
             });
         }
