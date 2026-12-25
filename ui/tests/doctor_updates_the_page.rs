@@ -185,9 +185,33 @@ fn the_page_shows_what_doctor_changed() {
     let before = backups.list().len();
     std::fs::write(game_dir.join("mods/broken2.jar"), b"half a download").unwrap();
     fix_from_the_page(&ui, "corrupted_archive");
+    let list = backups.clone();
     wait("the new backup in Backups", move || {
-        backups.list().len() == before + 1
+        list.list().len() == before + 1
     });
+
+    // One that fails after its backup: the backup stays, and Backups shows it.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mods = game_dir.join("mods");
+        let mode = |m| std::fs::set_permissions(&mods, std::fs::Permissions::from_mode(m)).unwrap();
+        std::fs::write(mods.join("broken3.jar"), b"half a download").unwrap();
+        mode(0o555);
+        // Root writes there anyway.
+        let fails = std::fs::write(mods.join("probe"), b"").is_err();
+        if fails {
+            let before = backups.list().len();
+            fix_from_the_page(&ui, "corrupted_archive");
+            assert!(mods.join("broken3.jar").exists());
+            let list = backups.clone();
+            wait("the backup of the fix that failed", move || {
+                list.list().len() == before + 1
+            });
+        }
+        mode(0o755);
+        std::fs::remove_file(mods.join("broken3.jar")).unwrap();
+    }
 
     // "Identify and fix", and undone.
     detail.select_tab(InstanceTab::Settings);

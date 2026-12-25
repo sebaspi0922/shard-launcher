@@ -730,9 +730,8 @@ impl DoctorActions for CoreDoctor {
             }
             .await
             .map_err(|e| Failure::new(&lang.get(), &e));
-            if r.is_ok() {
-                instance_changed(&b, &id);
-            }
+            // Also after a failure: the backup, and what was done before it, stay.
+            instance_changed(&b, &id);
             post(move |d| d.fixed(&id, r.map(|fix| fix_text(&d.shell.lang(), &fix, true))));
         });
     }
@@ -746,7 +745,7 @@ impl DoctorActions for CoreDoctor {
                 .identify_and_fix(&id, !apply)
                 .await
                 .map_err(|e| Failure::new(&lang.get(), &e));
-            if apply && r.is_ok() {
+            if apply {
                 instance_changed(&b, &id);
             }
             post(move |d| d.planned(seq, r.map(|p| Plan::localized(&p, &d.shell.lang()))));
@@ -763,9 +762,8 @@ impl DoctorActions for CoreDoctor {
                 .await
                 .map(|_| ())
                 .map_err(|e| Failure::new(&lang.get(), &e));
-            if r.is_ok() {
-                instance_changed(&b, &id);
-            }
+            // Also after a failure: the backup, and what was done before it, stay.
+            instance_changed(&b, &id);
             post(move |d| d.undone(&id, r));
         });
     }
