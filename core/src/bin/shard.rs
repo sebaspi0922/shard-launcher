@@ -2029,11 +2029,13 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             apply,
             dry_run,
         } => {
+            let inst = core.find_instance(&instance).await?;
             if !apply {
-                let updates = core.check_content_updates(&instance).await?;
+                let updates = core.check_content_updates(&inst.id).await?;
+                let none = nothing_to_update(core, &inst, updates.is_empty()).await?;
                 out.value(&updates, || {
-                    if updates.is_empty() {
-                        println!("Everything is up to date.");
+                    if let Some(text) = none {
+                        println!("{text}");
                     }
                     for u in &updates {
                         print_update(u);
@@ -2044,7 +2046,7 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             let mut backup = None;
             let report = match core
                 .content()
-                .apply_updates(&instance, dry_run, &mut backup)
+                .apply_updates(&inst.id, dry_run, &mut backup)
                 .await
             {
                 Ok(r) => r,
@@ -2054,9 +2056,10 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                 }
             };
             let r = &report;
+            let none = nothing_to_update(core, &inst, r.updates.is_empty()).await?;
             out.value(r, || {
-                if r.updates.is_empty() {
-                    println!("Everything is up to date.");
+                if let Some(text) = none {
+                    println!("{text}");
                 }
                 if r.dry_run && !r.updates.is_empty() {
                     println!("Would update (with a backup first):");
@@ -2097,6 +2100,32 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// What `content updates` says if there is nothing to update: like the app, it does not vouch for
+/// the files that `check_content_updates` does not look at.
+async fn nothing_to_update(
+    core: &Core,
+    inst: &Instance,
+    none: bool,
+) -> Result<Option<&'static str>> {
+    if !none {
+        return Ok(None);
+    }
+    if inst.game.loader == LoaderKind::Bedrock {
+        return Ok(Some("Bedrock content is not checked for updates."));
+    }
+    let list = core.list_content(&inst.id).await?;
+    let any = |s: Source| list.iter().any(|c| c.source == s.as_str() && !c.is_dir);
+    Ok(Some(if list.is_empty() {
+        "The instance has no content."
+    } else if !any(Source::Modrinth) && !any(Source::Horizon) {
+        "These files are not checked for updates."
+    } else if any(Source::CurseForge) {
+        "No updates on Modrinth."
+    } else {
+        "No updates."
+    }))
 }
 
 /// Edition of `content search|versions`: `--edition`, or that of `--instance`; Java if there

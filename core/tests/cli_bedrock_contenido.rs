@@ -423,3 +423,22 @@ fn the_doctor_does_not_call_bedrock_healthy() {
         assert_eq!(r.json["error"], "invalid_input", "{args:?}: {}", r.json);
     }
 }
+
+/// `content updates` never looks at Bedrock content: it does not say that it is up to date.
+#[test]
+fn content_updates_does_not_call_bedrock_up_to_date() {
+    let env = bedrock_with_a_world();
+    let out = Command::new(env!("CARGO_BIN_EXE_shard"))
+        .arg("--data-dir")
+        .arg(env.data())
+        .args(["--offline", "content", "updates", "bedrock"])
+        .env_remove("SHARD_DATA_DIR")
+        .env("HOME", env.home())
+        .env("XDG_DATA_HOME", env.home().join(".local/share"))
+        .env("PATH", env.dir.path().join("sin-programas"))
+        .env("RUST_LOG", "off")
+        .output()
+        .expect("runs shard");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(stdout, "Bedrock content is not checked for updates.\n");
+}
