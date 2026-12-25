@@ -88,6 +88,8 @@ impl Core {
             Some(dir) => dir,
             None => Paths::default_root()?,
         };
+        // The game runs in its own folder, where a relative path would be another one.
+        let root = std::path::absolute(&root).map_err(|e| Error::io(&root, e))?;
         tokio::fs::create_dir_all(&root)
             .await
             .map_err(|e| Error::io(&root, e))?;

@@ -1750,6 +1750,21 @@ fn ids_que_solo_cambian_en_mayusculas() {
     );
 }
 
+/// `backups/` is a link to a disk that is not connected: the rest of the details still come.
+#[cfg(unix)]
+#[test]
+fn instance_details_without_the_backups_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _) = Servidor::con_humo(dir.path());
+    let backups = dir.path().join("backups");
+    let _ = std::fs::remove_dir_all(&backups);
+    std::os::unix::fs::symlink(dir.path().join("not connected"), &backups).unwrap();
+    let (err, d) = s.herramienta("instance_details", json!({"instance": "humo"}));
+    assert!(!err, "{d}");
+    assert_eq!(d["instance"]["id"], "humo");
+    assert_eq!(d["backups_error"]["error"], "io", "{d}");
+}
+
 /// Content through the MCP: the `content` of `instance_details` and `import_content` work on
 /// Java and on Bedrock, and `remove_content` makes a copy first on Java and not on Bedrock
 /// (which has no `game/`).
@@ -1787,11 +1802,13 @@ fn contenido_por_mcp_en_java_y_en_bedrock() {
     );
     assert!(err);
     assert_eq!(b["error"], "invalid_input");
-    let (err, b) = s.herramienta(
-        "remove_content",
-        json!({"confirm": true, "instance": "java", "file": "noexiste.zip"}),
-    );
-    assert!(err, "{b}");
+    for file in ["noexiste.zip", "Textura.zip.disabled"] {
+        let (err, b) = s.herramienta(
+            "remove_content",
+            json!({"confirm": true, "instance": "java", "file": file}),
+        );
+        assert!(err, "{b}");
+    }
     assert!(
         s.c_backups("java").is_empty(),
         "sin backup si no hay nada que borrar"
