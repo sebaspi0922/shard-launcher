@@ -2103,6 +2103,31 @@ fn a_long_list_with_images_opens_and_scrolls() {
     scroll("screenshots");
 }
 
+/// The menu that chooses an instance has a rounded picture in each row too.
+fn a_long_menu_with_images_opens() {
+    let a = app("es");
+    let option = shard_ui::SelectOption {
+        value: "x".into(),
+        label: "Instance".into(),
+        subtitle: "1.21.4 · Fabric".into(),
+        lead_image: slint::Image::from_rgba8(slint::SharedPixelBuffer::new(40, 40)),
+    };
+    let options = slint::ModelRc::new(slint::VecModel::from(vec![option; 1200]));
+    a.ui.global::<shard_ui::SelectMenu>().invoke_show(
+        1,
+        options,
+        "".into(),
+        100.0,
+        900.0,
+        90.0,
+        300.0,
+        48.0,
+    );
+    settle();
+    // Panics if a picture is too far away.
+    a.ui.window().take_snapshot().unwrap();
+}
+
 #[test]
 fn interacciones() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2162,4 +2187,5 @@ fn interacciones() {
     la_escala_cambia_con_la_ventana_abierta();
     se_adapta_al_ancho_de_la_ventana();
     a_long_list_with_images_opens_and_scrolls();
+    a_long_menu_with_images_opens();
 }
