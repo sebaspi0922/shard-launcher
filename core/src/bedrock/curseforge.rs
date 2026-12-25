@@ -305,7 +305,7 @@ impl Content {
         }
         // No network yet: that the engine has somewhere to install and that the game is closed.
         self.core.bedrock_content_dirs(host, instance).await?;
-        self.core.ensure_instance_stopped(&instance.id).await?;
+        self.core.ensure_bedrock_stopped(instance).await?;
         let cf = self.bedrock_curseforge();
         let mut planned = Vec::new();
         for project in projects {

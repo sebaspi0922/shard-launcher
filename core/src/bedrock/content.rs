@@ -1234,6 +1234,26 @@ impl Core {
         host::content_dirs(engine, host, detected.as_ref(), instance).await
     }
 
+    /// Fails with `instance_running` if Shard sees a game open on the instance's packs and worlds:
+    /// its own or, in BedrockOnLinux, one of any of its instances. They all share a prefix, and
+    /// one with `latest` may have opened either channel (the build the engine had selected).
+    pub(super) async fn ensure_bedrock_stopped(&self, instance: &Instance) -> Result<()> {
+        self.ensure_instance_stopped(&instance.id).await?;
+        let on_linux =
+            |i: &Instance| engine_of(&i.game).is_ok_and(|e| e == EngineId::BedrockOnLinux);
+        if !on_linux(instance) {
+            return Ok(());
+        }
+        let games = self.inner.games.lock().await.clone();
+        for game in games.into_values() {
+            let other = self.get_instance(&game.instance_id).await;
+            if other.is_ok_and(|i| on_linux(&i)) {
+                return Err(Error::InstanceRunning(game.instance_id));
+            }
+        }
+        Ok(())
+    }
+
     /// Is the engine's data folder missing? In a new instance it is not there until the game is
     /// opened once, and meanwhile listing, importing and installing fail with `invalid_input`.
     /// `false` if the engine does not work on this system or does not allow installing (its
@@ -1278,7 +1298,7 @@ impl Core {
         world: Option<&str>,
     ) -> Result<ImportReport> {
         let dirs = self.bedrock_content_dirs(host, instance).await?;
-        self.ensure_instance_stopped(&instance.id).await?;
+        self.ensure_bedrock_stopped(instance).await?;
         let (path, world) = (path.to_owned(), world.map(str::to_owned));
         blocking(move || import_sync(&dirs, &path, world.as_deref())).await
     }
@@ -1316,7 +1336,7 @@ impl Core {
         file: &str,
     ) -> Result<BedrockContent> {
         let dirs = self.bedrock_content_dirs(host, instance).await?;
-        self.ensure_instance_stopped(&instance.id).await?;
+        self.ensure_bedrock_stopped(instance).await?;
         let file = file.to_owned();
         blocking(move || remove_sync(&dirs, &file)).await
     }
@@ -1343,7 +1363,7 @@ impl Core {
         enabled: bool,
     ) -> Result<BedrockContent> {
         let dirs = self.bedrock_content_dirs(host, instance).await?;
-        self.ensure_instance_stopped(&instance.id).await?;
+        self.ensure_bedrock_stopped(instance).await?;
         let (file, world) = (file.to_owned(), world.to_owned());
         blocking(move || set_active_sync(&dirs, &file, &world, enabled)).await
     }

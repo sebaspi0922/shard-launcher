@@ -195,8 +195,8 @@ behind the game (Realms and new servers may not accept it).
 Shard installs into the instance what is already on disk (`.mcpack`, `.mcaddon`,
 `.mcworld`, `.mctemplate`, or a `.zip` that contains one of those) or what it downloads from
 CurseForge (see below), with the same installation. With the game open it fails: Shard knows
-this in BedrockOnLinux (own process); with the handoff engines it cannot know, so
-**close the game first**.
+this in BedrockOnLinux (own process; a game opened from any of its instances counts, because
+they share the prefix); with the handoff engines it cannot know, so **close the game first**.
 
 ### From CurseForge
 

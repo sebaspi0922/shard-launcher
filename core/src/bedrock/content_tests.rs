@@ -1170,3 +1170,55 @@ async fn preview_on_bedrock_on_linux_uses_its_own_folder() {
             .is_dir()
     );
 }
+
+/// Every BedrockOnLinux instance uses the same prefix, packs and worlds: with the game open from
+/// one, the others do not change them either.
+#[tokio::test]
+async fn bedrock_on_linux_open_from_another_instance_blocks_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = host(Os::Linux, tmp.path());
+    let core = core(&tmp.path().join("datos")).await;
+    let open = instance(&core, EngineId::BedrockOnLinux, "latest").await;
+    let other = instance(&core, EngineId::BedrockOnLinux, "1.26.70.3").await;
+    let account = tmp.path().join(
+        "home/.local/share/bedrock-on-linux/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock/Users/777",
+    );
+    touch_options(&account, 1);
+    let world = account.join("games/com.mojang/minecraftWorlds/w1");
+    std::fs::create_dir_all(world.join("db")).unwrap();
+    std::fs::write(world.join("level.dat"), "nbt").unwrap();
+    let pack = save(
+        tmp.path(),
+        "p.mcpack",
+        &mcpack(BP, "Pack", [1, 0, 0], "data"),
+    );
+    let playing = |instance: &Instance| crate::launch::GameInfo {
+        game_id: 1,
+        instance_id: instance.id.clone(),
+        pid: None,
+        started_at: 0,
+    };
+    let games = &core.inner.games;
+    // A game of another engine does not use these folders.
+    let android = instance(&core, EngineId::Mcpelauncher, "latest").await;
+    games.lock().await.insert(1, playing(&android));
+    core.bedrock_import_content_with(&h, &other, &pack, None)
+        .await
+        .unwrap();
+
+    games.lock().await.insert(1, playing(&open));
+    let id = "behavior_packs/Pack_11111111";
+    let results = [
+        core.bedrock_import_content_with(&h, &other, &pack, Some("w1"))
+            .await
+            .map(|_| ()),
+        core.bedrock_set_content_enabled_with(&h, &other, id, "w1", true)
+            .await
+            .map(|_| ()),
+        core.bedrock_remove_content_with(&h, &other, id)
+            .await
+            .map(|_| ()),
+    ];
+    let kinds = results.map(|r| r.map_err(|e| e.kind()));
+    assert_eq!(kinds, [Err("instance_running"); 3]);
+}
