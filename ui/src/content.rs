@@ -1356,6 +1356,7 @@ impl Content {
             result.as_ref().map_or(0, |p| p.items.len())
         );
         if self.search.borrow_mut().page(generation, result) {
+            self.forget_missing_icons();
             self.request_icons();
             // All the icons were already in memory: there is nothing to wait for.
             if crate::timing::enabled() && self.icons_pending() == 0 {
@@ -1725,6 +1726,7 @@ impl Content {
         });
         // A response from the previous project page does not belong to this one.
         self.sheet_seq.set(self.sheet_seq.get() + 1);
+        self.forget_missing_icons();
         self.sheet_changed();
     }
 
@@ -2192,6 +2194,14 @@ impl Content {
         }
         urls.retain(|u| !u.is_empty());
         urls
+    }
+
+    /// An icon that could not be read is asked for again with the next page of results or project
+    /// page, not on every refresh.
+    fn forget_missing_icons(&self) {
+        self.icons
+            .borrow_mut()
+            .retain(|_, i| i.loading || i.scaled.is_some());
     }
 
     /// Requests the icons that are shown and are missing, or were made at another scale
