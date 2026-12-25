@@ -423,7 +423,7 @@ export component InstancesPage inherits Rectangle {
             action: @tr("instancesNew");
             action-icon: Icons.add;
             accessible-id: "empty";
-            act => { DoubleClick.hold(self.absolute-position, self.width, self.height); InstancesState.new-instance(); }
+            act => { InstancesState.new-instance(); }
         }
         if root.state == LoadState.ready && root.total > 0 && root.items.length == 0: EmptyState {
             x: root.pad;

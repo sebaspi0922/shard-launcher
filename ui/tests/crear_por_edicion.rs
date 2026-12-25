@@ -247,6 +247,32 @@ fn a_double_click_on_new_instance_leaves_it_open() {
     a.ui.hide().unwrap();
 }
 
+/// The same without instances, where the button is in the middle of the page. Only its place
+/// ignores the second click: one on a card right after opening the dialog chooses it.
+fn a_quick_click_on_a_card_from_the_empty_library_chooses_it() {
+    let a = montar("es");
+    a.ctl.set_instances(vec![]);
+    teclado::settle();
+    let button = comun::edges(&by_id(&a.ui, "empty-action")[0]);
+    let button = ((button[0] + button[2]) / 2.0, (button[1] + button[3]) / 2.0);
+    double_click_at(&a.ui, button);
+    assert!(a.st().get_open(), "the second click closes the dialog");
+    assert!(a.st().get_picking(), "the second click chooses a card");
+    a.create.close();
+    teclado::settle();
+
+    click_at(&a.ui, button);
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(350);
+    let java = comun::edges(&tarjeta(&a.ui, "Java"));
+    click_at(
+        &a.ui,
+        ((java[0] + java[2]) / 2.0, (java[1] + java[3]) / 2.0),
+    );
+    teclado::settle();
+    assert!(!a.st().get_picking(), "the click on the card was lost");
+    a.ui.hide().unwrap();
+}
+
 /// The second click of a double click on a card does not choose what the form has at that point.
 fn a_double_click_on_java_keeps_the_latest_version() {
     let a = montar("es");
@@ -622,6 +648,7 @@ fn crear_por_edicion() {
     j.ui.hide().unwrap();
     the_first_card_keeps_the_focus_when_the_answers_arrive();
     a_double_click_on_new_instance_leaves_it_open();
+    a_quick_click_on_a_card_from_the_empty_library_chooses_it();
     a_double_click_on_java_keeps_the_latest_version();
     engine_with_keyboard();
     typed_name_replaces_the_suggested_one();
