@@ -2052,7 +2052,7 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             {
                 Ok(r) => r,
                 Err(e) => {
-                    anotar_actualizacion_a_medias(out, &instance, backup);
+                    anotar_actualizacion_a_medias(out, &inst.id, backup);
                     return Err(e);
                 }
             };
@@ -3923,8 +3923,8 @@ async fn doctor(core: &Core, out: &Out, query: &str, fix: Option<&str>) -> Resul
             if let Some(b) = backup {
                 out.warn(format!(
                     "half-applied fix; to roll back: \
-                     `shard backup restore {query} {}`",
-                    b.id
+                     `shard backup restore {} {}`",
+                    instance.id, b.id
                 ));
                 out.set_backup(b);
             }
