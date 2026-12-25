@@ -877,3 +877,37 @@ async fn a_dropped_install_from_the_registry_closes_its_task() {
     r.install(&["lights"]).await.unwrap();
     assert_eq!(closes(&vaciar(&mut rx)), [(true, None)]);
 }
+
+/// Shard was killed after the new shader was in place and before the old one was deleted (or the
+/// person had already added that same file by hand): the update can still be finished.
+#[tokio::test]
+async fn an_update_of_a_registry_shader_that_was_cut_can_be_finished() {
+    let r = registro().await;
+    r.install_con(&["shady"], Some("1.0"), None).await.unwrap();
+    r.install_con(&["lights"], Some("1.0.0"), None)
+        .await
+        .unwrap();
+    let shaders = r.game().join("shaderpacks");
+    let new = shaders.join("shady-1.1.hshader");
+
+    // Any other file with that name is still left alone.
+    std::fs::write(&new, b"another one").unwrap();
+    let update = r.env.content.update(&r.inst.id, "shady-1.0.hshader").await;
+    assert!(update.is_err());
+    assert_eq!(std::fs::read(&new).unwrap(), b"another one");
+
+    std::fs::write(&new, b"shader 1.1").unwrap();
+    let report = r
+        .env
+        .content
+        .apply_updates(&r.inst.id, false, &mut None)
+        .await
+        .unwrap();
+    assert_eq!(report.applied.len(), 2);
+    assert!(!shaders.join("shady-1.0.hshader").exists());
+    assert_eq!(std::fs::read(&new).unwrap(), b"shader 1.1");
+    let index = index_of(&r.env, &r.inst).await;
+    assert!(index.find("shader", "shady-1.0.hshader").is_none());
+    let entry = index.find("shader", "shady-1.1.hshader").unwrap();
+    assert_eq!(entry.version_number.as_deref(), Some("1.1"));
+}

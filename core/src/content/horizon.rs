@@ -690,6 +690,14 @@ async fn sha256_of(path: &Path) -> Result<String> {
     .await
 }
 
+/// Is it a file with that SHA-256?
+pub(super) async fn has_sha256(path: &Path, expected: &str) -> bool {
+    path.is_file()
+        && sha256_of(path)
+            .await
+            .is_ok_and(|h| h.eq_ignore_ascii_case(expected))
+}
+
 /// A file that is going to be installed.
 struct Planned {
     kind: ContentKind,
@@ -971,14 +979,7 @@ impl Content {
             let dest = content_path(&game_dir, kind, &entry_file)?;
             let present = match existing(kind, &dest).await {
                 None => false,
-                Some(path)
-                    if path.is_file()
-                        && sha256_of(&path)
-                            .await
-                            .is_ok_and(|h| h.eq_ignore_ascii_case(&v.file.sha256)) =>
-                {
-                    true
-                }
+                Some(path) if has_sha256(&path, &v.file.sha256).await => true,
                 Some(path) => {
                     return Err(Error::InvalidInput(format!(
                         "{} already exists and is a different file; remove it first (`shard content remove`)",

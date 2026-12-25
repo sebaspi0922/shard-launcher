@@ -319,10 +319,14 @@ async fn check_update(
     let cut = renamed
         && active != off.is_some()
         && off.as_ref().unwrap_or(&new_active) == &new_disk
-        && matches!(
-            check_dest(update.kind, &new_active, new_file.sha1.as_deref()).await,
-            Ok(DestState::Identical { .. })
-        );
+        && match &new_file.sha256 {
+            // Horizon: the registry gives no SHA-1.
+            Some(sha256) => super::horizon::has_sha256(&new_disk, sha256).await,
+            None => matches!(
+                check_dest(update.kind, &new_active, new_file.sha1.as_deref()).await,
+                Ok(DestState::Identical { .. })
+            ),
+        };
     if renamed && !cut && (active || off.is_some()) {
         return Err(Error::InvalidInput(format!(
             "cannot update: {} already exists",
