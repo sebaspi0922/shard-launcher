@@ -470,7 +470,7 @@ pub const ARG_RULES: &[ArgRule] = &[
         Some("java-path"),
         Rule::Excluded(
             "it points the instance at a program that launch_instance then runs: the user \
-             sets the Java path in the app or a terminal",
+             sets the Java path in a terminal",
         ),
     ),
     arg_rule(
