@@ -693,7 +693,16 @@ impl Core {
             let file = tmp.clone();
             #[cfg(test)]
             tests::pausa_antes_de_verificar(&tmp).await;
-            blocking(move || verify_file(&file, &key, &signature)).await?;
+            blocking(move || {
+                verify_file(&file, &key, &signature)?;
+                // On the disk before it replaces the old one: a power cut leaves one of the two.
+                std::fs::File::options()
+                    .write(true)
+                    .open(&file)
+                    .and_then(|f| f.sync_all())
+                    .map_err(|e| Error::io(&file, e))
+            })
+            .await?;
             make_executable(&tmp)?;
             std::fs::rename(&tmp, &destino).map_err(|e| Error::io(&destino, e))?;
             borrar_tmp.desarmar();
@@ -1485,6 +1494,39 @@ mod tests {
             .filter(|n| n.contains(".update"))
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    /// The new AppImage reaches the disk before it takes the place of the old one: otherwise a
+    /// power cut can leave an empty file where Shard was. The test above runs under `strace`;
+    /// without it there is nothing to look at.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn the_new_appimage_is_flushed_before_it_replaces_the_old_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("strace");
+        let run = std::process::Command::new("strace")
+            .args(["-f", "-y", "-s", "256", "-e"])
+            .arg("trace=fsync,fdatasync,rename,renameat,renameat2")
+            .arg("-o")
+            .arg(&log)
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", "update::tests::instala_el_appimage_firmado"])
+            .output();
+        let run = match run {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            run => run.unwrap(),
+        };
+        assert!(run.status.success(), "{run:?}");
+        let log = std::fs::read_to_string(&log).unwrap();
+        let swap = log
+            .lines()
+            .position(|l| l.contains("rename") && l.contains("/Shard.AppImage\""))
+            .unwrap_or_else(|| panic!("no swap: {log}"));
+        let flushed = log
+            .lines()
+            .take(swap)
+            .any(|l| l.contains("sync(") && l.contains("/.Shard.AppImage.update"));
+        assert!(flushed, "not flushed before the swap: {log}");
     }
 
     #[tokio::test]
