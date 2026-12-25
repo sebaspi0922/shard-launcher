@@ -425,6 +425,8 @@ impl Content {
             if tokio::fs::try_exists(&m.path).await.unwrap_or(false) {
                 continue;
             }
+            // Deleted meanwhile: writing would create its folder again.
+            self.core.get_instance(instance_id).await?;
             crate::fsutil::write_atomic(&m.path, &m.bytes).await?;
             if let Some(entry) = m.entry {
                 update_index(self, instance_id, |idx| {
