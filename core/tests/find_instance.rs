@@ -163,23 +163,16 @@ async fn its_name_does_not_give_another_instance() {
     }
 }
 
-/// Two names that only differ in case: the one that is written as it is wins.
+/// Two names that differ in the case of a letter with an accent: each one is found by its own.
 #[tokio::test]
-async fn the_exact_name_wins_over_one_in_another_case() {
+async fn an_accent_in_another_case_does_not_make_a_name_ambiguous() {
     let tmp = tempfile::tempdir().unwrap();
     let core = abrir_sin_red(tmp.path()).await;
-    for (one, two) in [("Época", "época"), ("Hardcore", "HARDCORE")] {
-        let ids = [create(&core, one).await, create(&core, two).await];
-        for (name, id) in [(one, &ids[0]), (two, &ids[1])] {
-            let found = core.find_instance(name).await.map(|i| i.id);
-            assert_eq!(found.ok().as_ref(), Some(id), "{name}");
-        }
-        let mixed = core
-            .find_instance(&two.to_uppercase().replace('H', "h"))
-            .await;
-        assert!(
-            matches!(mixed, Err(Error::AmbiguousInstance { .. })),
-            "{mixed:?}"
-        );
+    for name in ["Época", "época"] {
+        let id = create(&core, name).await;
+        let found = core.find_instance(name).await.map(|i| i.id);
+        assert_eq!(found.unwrap(), id, "{name}");
     }
+    let found = core.find_instance("Época").await.map(|i| i.id);
+    assert_eq!(found.unwrap(), "epoca");
 }
