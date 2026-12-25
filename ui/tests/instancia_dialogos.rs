@@ -531,12 +531,23 @@ fn actualizar_loader_desde_el_menu() {
         "mientras se actualiza no se pide otra vez"
     );
     st.set_menu_open(false);
+    // Opening Settings meanwhile reads the instance again, which still has the old loader.
+    a.detail.loader_checked("survival-amigos", "0.17.0");
+    click(&by_label(&a.ui, "Más opciones"));
+    assert!(
+        !hay(&a.ui, "Actualizar loader a 0.17.0"),
+        "it can be asked for twice after opening Settings"
+    );
+    st.set_menu_open(false);
 
     // It fails (e.g. with the game open): the reason is reported.
     a.detail.loader_updated("survival-amigos", Err(failure()));
     settle();
     assert_eq!(toast(&a.ui), "Sin conexión");
     assert!(a.ui.get_toast_error());
+    // From then on it can be offered again.
+    a.detail.loader_checked("survival-amigos", "0.17.0");
+    assert_eq!(st.get_loader_update(), "0.17.0");
 
     // It works: notice, and the detail is reloaded.
     a.detail
