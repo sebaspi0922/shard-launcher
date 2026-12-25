@@ -1512,6 +1512,52 @@ fn the_jvm_args_example_of_the_help_works() {
 
 /// `shard lan` with `--json`, offline: status and off read the disk, link has nothing with
 /// the game closed, and setup needs Modrinth to pick the e4mc build.
+/// `shard` with a stdout or a stderr that nobody reads any more, like `shard … | head`.
+fn with_closed_output(data: &Path, args: &[&str], stderr: bool) -> std::process::Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_shard"));
+    cmd.arg("--data-dir")
+        .arg(data)
+        .arg("--offline")
+        .args(args)
+        .env_remove("SHARD_DATA_DIR")
+        .env("RUST_LOG", "warn")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    if stderr {
+        cmd.stderr(writer);
+    } else {
+        cmd.stdout(writer);
+    }
+    cmd.spawn().unwrap().wait_with_output().unwrap()
+}
+
+#[test]
+fn a_reader_that_leaves_ends_the_command_quietly() {
+    let dir = tempfile::tempdir().unwrap();
+    for args in [
+        &["paths"][..],
+        &["--json", "paths"],
+        &["skill", "show"],
+        &["--json", "instance", "show", "none"],
+    ] {
+        let out = with_closed_output(dir.path(), args, false);
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{args:?}");
+        assert_eq!(out.status.code(), Some(141), "{args:?}: {}", out.status);
+    }
+}
+
+#[test]
+fn a_log_that_nobody_reads_does_not_cut_the_command() {
+    let dir = tempfile::tempdir().unwrap();
+    // It is skipped with a line in the log.
+    write(dir.path().join("instances/broken/instance.json"), "{");
+    let out = with_closed_output(dir.path(), &["--json", "instance", "list"], true);
+    assert!(out.status.success(), "{}", out.status);
+    serde_json::from_slice::<Value>(&out.stdout).expect("the result");
+}
+
 #[test]
 fn lan_status_link_off_and_setup_offline() {
     let dir = tempfile::tempdir().unwrap();

@@ -32,6 +32,42 @@ use lcore::world::{Difficulty, GameMode, WorldInfo, WorldPatch};
 use lcore::{Core, Error, Options, Result};
 use serde::Serialize;
 
+// The ones of `std` panic when the reader of the output is gone (`shard … | head`); these end
+// quietly. Restoring SIGPIPE instead would also kill the process on a connection that is reset.
+macro_rules! print {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        crate::printed(write!(std::io::stdout(), $($arg)*))
+    }};
+}
+macro_rules! println {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        crate::printed(writeln!(std::io::stdout(), $($arg)*))
+    }};
+}
+macro_rules! eprint {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        crate::printed(write!(std::io::stderr(), $($arg)*))
+    }};
+}
+macro_rules! eprintln {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        crate::printed(writeln!(std::io::stderr(), $($arg)*))
+    }};
+}
+
+fn printed(result: std::io::Result<()>) {
+    match result {
+        Ok(()) => {}
+        // The code that shells give to a program ended by SIGPIPE.
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => std::process::exit(141),
+        Err(e) => panic!("failed printing: {e}"),
+    }
+}
+
 #[path = "shard/catalog.rs"]
 mod catalog;
 #[path = "shard/mcp.rs"]
@@ -1176,12 +1212,6 @@ enum CapeCmd {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    // Make `shard … | head` end silently instead of aborting.
-    #[cfg(unix)]
-    // SAFETY: the default action for SIGPIPE is restored before any I/O threads are created.
-    unsafe {
-        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
-    }
     // Hidden modes that the core itself starts: the log relay of `launch --detach`
     // and the supervisor of an own server.
     let mut argv = std::env::args_os().skip(1);
@@ -1337,6 +1367,8 @@ fn init_tracing(verbose: u8) {
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
+        // It would say it on the same stderr, and panic if nobody reads it any more.
+        .log_internal_errors(false)
         .init();
 }
 
@@ -1353,12 +1385,6 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
     .await?;
     // The MCP uses stdout and has nowhere to print task warnings.
     if let Command::Mcp = cli.command {
-        // An answer to a client that is gone fails instead of killing the calls still running.
-        #[cfg(unix)]
-        // SAFETY: it only ignores the signal; `Command` restores it in the programs it starts.
-        unsafe {
-            libc::signal(libc::SIGPIPE, libc::SIG_IGN);
-        }
         return mcp::serve(core).await;
     }
     out.vigilar_avisos(&core);
