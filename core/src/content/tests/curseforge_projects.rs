@@ -63,3 +63,61 @@ async fn versions_accept_the_slug() {
     assert!(versions.is_ok(), "{}", versions.unwrap_err());
     assert_eq!(versions.unwrap().len(), 1);
 }
+
+/// A slug is only unique inside a class: "worldedit" is a Bukkit plugin and a mod.
+#[tokio::test]
+async fn a_slug_shared_with_a_plugin_installs_the_mod() {
+    let env = env().await;
+    env.core.set_curseforge_key("k").await.unwrap();
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    Mock::given(method("GET"))
+        .and(path("/cf/v1/mods/search"))
+        .and(query_param("slug", "worldedit"))
+        .respond_with(|req: &wiremock::Request| {
+            let q = |n: &str| {
+                req.url
+                    .query_pairs()
+                    .find(|(k, _)| k == n)
+                    .and_then(|(_, v)| v.parse::<u64>().ok())
+            };
+            let data: Vec<Value> = [(31043, 5, "WorldEdit for Bukkit"), (225608, 6, "WorldEdit")]
+                .into_iter()
+                .filter(|(_, class, _)| q("classId").is_none_or(|c| c == *class))
+                .take(q("pageSize").unwrap_or(50) as usize)
+                .map(|(id, class, name)| {
+                    json!({"id": id, "slug": "worldedit", "name": name, "summary": "",
+                           "classId": class})
+                })
+                .collect();
+            let n = data.len();
+            ResponseTemplate::new(200).set_body_json(json!({
+                "data": data,
+                "pagination": {"index": 0, "pageSize": 50, "resultCount": n, "totalCount": n}
+            }))
+        })
+        .mount(&env.server)
+        .await;
+    let mut file = cf_file(
+        1,
+        225608,
+        "worldedit.jar",
+        Some(format!("{}/files/worldedit.jar", env.server.uri())),
+        b"we",
+    );
+    file["dependencies"] = json!([]);
+    Mock::given(method("GET"))
+        .and(path("/cf/v1/mods/225608/files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": [file],
+            "pagination": {"index": 0, "pageSize": 50, "resultCount": 1, "totalCount": 1}
+        })))
+        .mount(&env.server)
+        .await;
+    mount_file(&env.server, "worldedit.jar", b"we").await;
+    let out = env
+        .content
+        .install(&inst.id, Source::CurseForge, "worldedit", None, None)
+        .await;
+    assert!(out.is_ok(), "{}", out.unwrap_err());
+    assert!(game_dir(&env, &inst).join("mods/worldedit.jar").is_file());
+}

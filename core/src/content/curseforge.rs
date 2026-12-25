@@ -247,13 +247,18 @@ impl CurseForge {
         let params = [
             ("gameId", self.game_id.to_string()),
             ("slug", project.to_owned()),
-            ("pageSize", "1".to_owned()),
         ];
         let raw: RawList<RawMod> = self.get(&["mods", "search"], &params).await?;
+        // Projects of different classes can share a slug (a mod and a Bukkit plugin): the mod
+        // first, then any other type that is managed.
         raw.data
             .into_iter()
-            .next()
             .map(RawMod::into_project)
+            .min_by_key(|p| match p.hit.kind {
+                Some(ContentKind::Mod) => 0,
+                Some(_) => 1,
+                None => 2,
+            })
             .ok_or_else(|| Error::InvalidInput(format!("project {project:?} does not exist")))
     }
 
