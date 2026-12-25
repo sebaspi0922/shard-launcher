@@ -264,6 +264,15 @@ fn filter_versions(src: &Source, all: &[String]) -> Vec<String> {
     out
 }
 
+/// The versions of `src.mc` in a `maven-metadata.xml`, or `None` if it lists none. An empty list
+/// is that there are builds, but none can be installed.
+fn known_versions(src: &Source, xml: &str) -> Option<Vec<String>> {
+    let all = parse_maven_versions(xml);
+    let list = filter_versions(src, &all);
+    let prefix = format!("{}-", src.mc);
+    (!list.is_empty() || all.iter().any(|v| v.starts_with(&prefix))).then_some(list)
+}
+
 fn is_stable(flavor: Flavor, version: &str, promos: &Promos) -> bool {
     match flavor {
         Flavor::NeoForge => !version.contains(['-', '+']),
@@ -420,8 +429,7 @@ pub(crate) async fn cached_versions(core: &Core, flavor: Flavor, mc: &str) -> Op
     if !cache_vale(core, &path).await {
         return None;
     }
-    let list = filter_versions(&src, &parse_maven_versions(&xml));
-    (!list.is_empty()).then_some(list)
+    known_versions(&src, &xml)
 }
 
 /// For tests: leaves in the cache a Forge `maven-metadata.xml` with these versions
@@ -500,8 +508,7 @@ pub(crate) async fn refreshed_versions(
     let xml = descargar_y_guardar(core, &url, &xml_cache_path(core, &url))
         .await
         .ok()?;
-    let list = filter_versions(&src, &parse_maven_versions(&xml));
-    (!list.is_empty()).then_some(list)
+    known_versions(&src, &xml)
 }
 
 // ---------------------------------------------------------------------------
@@ -1228,6 +1235,13 @@ mod tests {
                 "{mc}: {offered:?}"
             );
         }
+        // For `validate_game`, no build that can be installed is not the same as no data.
+        let known = async |mc| cached_versions(&core, Flavor::Forge, mc).await;
+        assert_eq!(known("1.4.7").await, Some(vec![]));
+        assert_eq!(known("1.3.9").await, None);
+        let asked = async |mc| refreshed_versions(&core, Flavor::Forge, mc).await;
+        assert_eq!(asked("1.4.7").await, Some(vec![]));
+        assert_eq!(asked("1.3.9").await, None);
     }
 
     /// An older Shard saved whatever came with a 200.

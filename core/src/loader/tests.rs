@@ -479,6 +479,25 @@ async fn forge_se_comprueba_contra_la_lista_en_cache() {
     assert!(err.to_string().contains("47.1.0"), "{err}");
     assert!(core.list_instances().await.unwrap().is_empty());
 
+    // Nor for a Minecraft whose builds, all listed, have no installer.
+    super::forge::sembrar_cache(
+        &core,
+        &[
+            "1.4.7-6.6.2.534",
+            "1.20.1-47.1.0",
+            "1.20.1-47.4.10",
+            "1.21.4-54.0.0",
+        ],
+    )
+    .await;
+    for v in ["47.1.0", "6.6.2.534"] {
+        let created = core.create_instance(nueva("1.4.7", v)).await;
+        assert!(
+            matches!(created, Err(Error::InvalidInput(_))),
+            "{created:?}"
+        );
+    }
+
     let i = core
         .create_instance(nueva("1.21.4", "54.0.0"))
         .await
