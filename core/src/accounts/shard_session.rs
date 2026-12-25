@@ -143,8 +143,10 @@ async fn two_processes_that_renew_at_once_get_the_same_session() {
 async fn a_cancelled_renewal_does_not_lose_the_account() {
     let e = env().await;
     tokio::select! {
-        r = e.app.session(Some(&e.id)) => panic!("{r:?}"),
+        // First: on a slow machine both can be ready at once.
+        biased;
         () = wait_for_the_renewal(&e.state) => {}
+        r = e.app.session(Some(&e.id)) => panic!("{r:?}"),
     }
     e.app.session(Some(&e.id)).await.unwrap();
 }

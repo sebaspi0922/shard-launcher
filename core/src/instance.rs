@@ -1265,6 +1265,7 @@ impl Core {
         })
         .await?;
         let _guard = self.inner.instances_lock.lock().await;
+        let _turn = self.save_turn("instances").await;
         // Meanwhile it may have been recovered or deleted for good.
         if !from.join("instance.json").exists() {
             return Err(Error::InstanceNotFound(trash_id.to_owned()));
