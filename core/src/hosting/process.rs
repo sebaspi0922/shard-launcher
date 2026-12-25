@@ -337,7 +337,7 @@ impl Core {
     }
 
     /// Who is connected, with `list` through the console [VERIFICAR the format in each version; on
-    /// Bedrock the names go on the next line].
+    /// Bedrock the names go on the next line, as up to Java 1.12.2].
     pub async fn hosted_server_players(&self, id: &str) -> Result<Players> {
         let server = self.hosted_server(id).await?;
         let dir = self.hosted_server_dir(&server.id)?;
@@ -636,6 +636,14 @@ pub(super) fn parse_list(line: &str) -> Option<Players> {
     })
 }
 
+/// The line that follows `There are 2/20 players online:` up to Minecraft 1.12.2: `Ana, Beto`. As
+/// many names as players there are: any other message in between is not one.
+fn parse_names(line: &str, online: u32) -> Option<Vec<String>> {
+    let names: Vec<&str> = java_message(line)?.trim_end().split(", ").collect();
+    (names.len() == online as usize && names.iter().all(|n| valid_player_name(n)))
+        .then(|| names.into_iter().map(str::to_owned).collect())
+}
+
 /// Supervisor mode: `args` are those that follow [`HOST_RUN_ARG`] (`<carpeta> -- <programa>
 /// [args…]`). Returns the process's exit code.
 pub async fn run_host_supervisor(args: impl IntoIterator<Item = OsString>) -> i32 {
@@ -919,25 +927,37 @@ async fn serve(
     let _ = write.shutdown().await;
 }
 
-/// Waits for the `list` line that follows the command.
+/// Waits for the `list` line that follows the command and, up to Minecraft 1.12.2, for the next one,
+/// with the names. If those do not come, the count alone is the answer.
 async fn answer_list(mut lines: broadcast::Receiver<String>, reply: oneshot::Sender<Reply>) {
-    let found = tokio::time::timeout(ANSWER_TIMEOUT, async {
+    let mut found: Option<Players> = None;
+    let _ = tokio::time::timeout(ANSWER_TIMEOUT, async {
         loop {
-            match lines.recv().await {
-                Ok(line) => {
-                    if let Some(players) = parse_list(&line) {
-                        return Some(players);
-                    }
+            let line = match lines.recv().await {
+                Ok(line) => line,
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => return,
+            };
+            if let Some(players) = &mut found {
+                if let Some(names) = parse_names(&line, players.online) {
+                    players.names = names;
+                    return;
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => {}
-                Err(broadcast::error::RecvError::Closed) => return None,
+            } else {
+                found = parse_list(&line);
+                if found
+                    .as_ref()
+                    .is_some_and(|p| p.online == 0 || !p.names.is_empty())
+                {
+                    return;
+                }
             }
         }
     })
     .await;
     let _ = reply.send(match found {
-        Ok(Some(players)) => Reply::Players(players),
-        _ => Reply::Error {
+        Some(players) => Reply::Players(players),
+        None => Reply::Error {
             message: "the server did not answer the list command".into(),
         },
     });

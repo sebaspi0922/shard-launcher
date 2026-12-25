@@ -26,6 +26,8 @@ const SAVES_ON_SIGTERM: &str = "saves-on-sigterm";
 /// Fake server that hangs: SIGTERM does not close it.
 #[cfg(unix)]
 const DEAF_TO_SIGTERM: &str = "deaf-to-sigterm";
+/// Fake server that answers `list` as Minecraft did up to 1.12.2.
+const NAMES_APART: &str = "names-apart";
 /// Any process that stays open (the "recycled pid").
 const DORMIR: &str = "--shard-dormir";
 /// As the server program: the supervisor never starts it. It writes its pid to
@@ -34,7 +36,7 @@ const SLOW_SUPERVISOR: &str = "--shard-slow-supervisor";
 /// Nobody is left alive forever if a test fails halfway.
 const VIDA_MAXIMA: Duration = Duration::from_secs(120);
 
-const PRUEBAS: [&str; 9] = [
+const PRUEBAS: [&str; 10] = [
     "prende_contesta_list_y_se_apaga_con_stop",
     "el_que_ignora_stop_se_cierra_al_vencer_el_plazo",
     "tras_reiniciar_el_launcher_lo_encuentra_y_lo_apaga",
@@ -44,6 +46,7 @@ const PRUEBAS: [&str; 9] = [
     "a_server_without_supervisor_saves_before_closing",
     "a_server_without_supervisor_that_hangs_is_killed",
     "stops_through_another_path_to_the_same_folder",
+    "a_server_before_1_13_gives_the_names_on_the_next_line",
 ];
 
 fn main() {
@@ -80,6 +83,9 @@ fn main() {
                 rt.block_on(orphan_that_hangs_is_killed());
             }
             "stops_through_another_path_to_the_same_folder" => rt.block_on(other_path()),
+            "a_server_before_1_13_gives_the_names_on_the_next_line" => {
+                rt.block_on(names_on_the_next_line());
+            }
             otra => unreachable!("{otra}"),
         }
         println!("test {prueba} ... ok ({:?})", ini.elapsed());
@@ -125,6 +131,17 @@ fn servidor_falso(modo: &str) {
     for linea in std::io::stdin().lock().lines() {
         let Ok(linea) = linea else { break };
         match linea.trim() {
+            "list" if modo == NAMES_APART => {
+                // With other lines in between: a player's and one of the server.
+                for message in [
+                    "There are 2/20 players online:",
+                    "<Beto> Mallory, Eve",
+                    "Beto joined the game",
+                    "Ana, Beto",
+                ] {
+                    writeln!(out, "[Server thread/INFO]: {message}").unwrap();
+                }
+            }
             "list" => {
                 // A player who passes as the response, and the real one.
                 writeln!(
@@ -665,4 +682,22 @@ async fn other_path() {
         players.is_ok() && invited.is_ok(),
         "{players:?} {invited:?}"
     );
+}
+
+/// Up to 1.12.2 `list` answers with two messages: how many there are, and their names.
+async fn names_on_the_next_line() {
+    let datos = tempfile::tempdir().unwrap();
+    let core = comun::abrir_sin_red(datos.path()).await;
+    let id = servidor_aceptado(&core).await;
+    core.start_hosted_server(&id, lanzamiento(NAMES_APART))
+        .await
+        .unwrap();
+    esperar_listo(&core, &id).await;
+    let players = core.hosted_server_players(&id).await;
+    core.stop_hosted_server(&id, Duration::from_secs(20))
+        .await
+        .unwrap();
+    let players = players.unwrap();
+    assert_eq!((players.online, players.max), (2, 20));
+    assert_eq!(players.names, ["Ana", "Beto"], "{players:?}");
 }
