@@ -502,9 +502,10 @@ each player could see the other's IP address.
   the build for the instance's loader (Fabric, Quilt, Forge or NeoForge) and Minecraft
   version, plus Fabric API where e4mc needs it and it is missing or off, and removes an
   e4mc build that no longer fits. On a ready instance it changes nothing
-  (`changed: false`). A Vanilla instance fails with `invalid_input` unless
-  `--switch-to-fabric`, which moves it to Fabric after a backup. No build for that loader
-  and version: `lan_unsupported` (7). It needs Modrinth:
+  (`changed: false`). An e4mc that did not come from Modrinth, such as one added by hand,
+  is disabled, not deleted, so that the game does not load two. A Vanilla instance fails
+  with `invalid_input` unless `--switch-to-fabric`, which moves it to Fabric after a
+  backup. No build for that loader and version: `lan_unsupported` (7). It needs Modrinth:
   offline, `offline`.
 - `lan status <inst>`: whether e4mc is in `mods/` (`installed`) and would work
   (`enabled`). `compatible` says whether Modrinth lists the active build for the
@@ -518,8 +519,8 @@ each player could see the other's IP address.
   `invite` is what the friend passes to `lan join` or pastes in Shard: the domain and, only
   if the world has mods that add blocks or items, the loader and the ids of those mods
   (`quiet-otter.cl.e4mc.link neoforge create`, at most 12 and then how many more, `+3`). It is `null` whenever `domain` is.
-- `lan off <inst>` disables e4mc (`.disabled`) without deleting it and returns the same
-  as `lan status`.
+- `lan off <inst>` disables every copy of e4mc in `mods/` (`.disabled`) without deleting it
+  and returns the same as `lan status`.
 - `lan join <code> [--prepare] [--anyway] [--dry-run]` joins the world of a friend's code. It
   asks the world for its version, chooses the instance that fits and opens the game there,
   detached. Without an instance for that world it opens nothing, unless `--prepare`, which

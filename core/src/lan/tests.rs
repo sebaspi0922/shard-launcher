@@ -848,6 +848,76 @@ async fn a_fabric_api_added_by_hand_counts() {
     );
 }
 
+/// An e4mc that the person put in `mods/` publishes the world too: it is seen, turning e4mc off
+/// turns it off, and preparing leaves only Shard's active.
+#[tokio::test]
+async fn an_e4mc_added_by_hand_is_seen_and_turned_off() {
+    let env = env_con(false).await;
+    modrinth(&env.server).await;
+    let jar = zip_bytes(&[(
+        "fabric.mod.json",
+        br#"{"schemaVersion": 1, "id": "e4mc_minecraft", "version": "6.2.2"}"#,
+    )]);
+    for setup_first in [false, true] {
+        let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+        let dir = env.core.instance_game_dir(&inst.id).unwrap().join("mods");
+        std::fs::create_dir_all(&dir).unwrap();
+        if setup_first {
+            env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+        }
+        std::fs::write(dir.join("e4mc-mine.jar"), &jar).unwrap();
+        let st = env.content.lan_status(&inst.id).await.unwrap();
+        assert!(st.installed && st.enabled, "{st:?}");
+
+        let off = env.content.lan_off(&inst.id).await.unwrap();
+        assert!(off.installed && !off.enabled, "{off:?}");
+        let left = mods(&env, &inst);
+        assert!(
+            !left
+                .iter()
+                .any(|f| f.starts_with("e4mc") && f.ends_with(".jar")),
+            "{left:?}"
+        );
+
+        env.content
+            .set_enabled(&inst.id, "mod/e4mc-mine.jar", true)
+            .await
+            .unwrap();
+        let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+        assert!(r.changed && r.removed.is_empty() && r.status.enabled);
+        assert_eq!(
+            mods(&env, &inst),
+            [
+                "e4mc-fabric-6.2.3.jar",
+                "e4mc-mine.jar.disabled",
+                "fabric-api-0.119.2+1.21.4.jar"
+            ]
+        );
+        let again = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+        assert!(!again.changed);
+    }
+}
+
+/// The files added by hand are the ones Modrinth gives, and they are turned off: preparing
+/// takes them as they are and turns them on.
+#[tokio::test]
+async fn preparing_turns_on_the_same_files_added_by_hand() {
+    let env = env_con(false).await;
+    modrinth(&env.server).await;
+    let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+    let dir = env.core.instance_game_dir(&inst.id).unwrap().join("mods");
+    std::fs::create_dir_all(&dir).unwrap();
+    for b in [&E4MC[0], &FABRIC_API_BUILDS[0]] {
+        std::fs::write(dir.join(format!("{}.disabled", b.file)), datos(b)).unwrap();
+    }
+    let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    assert!(r.status.enabled, "{:?}", r.status);
+    assert_eq!(
+        mods(&env, &inst),
+        ["e4mc-fabric-6.2.3.jar", "fabric-api-0.119.2+1.21.4.jar"]
+    );
+}
+
 #[tokio::test]
 async fn con_un_loader_sin_build_no_esta_listo_aunque_lo_tenga() {
     let env = env_con(false).await;

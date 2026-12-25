@@ -21,7 +21,7 @@ use crate::content::{
     pick_best,
 };
 use crate::doctor::metadata::{Target, has_dependencies};
-use crate::doctor::{list_mods, read_jars};
+use crate::doctor::{JarMeta, ModFile, list_mods, read_jars};
 use crate::instance::{GameVersion, Instance, LoaderKind};
 use crate::logs::{LogSource, strip_ansi};
 use crate::{Core, Error, Result};
@@ -34,6 +34,9 @@ pub use join::{Invite, InviteError, JoinInstance, JoinPlan};
 
 /// Id de e4mc en Modrinth (slug `e4mc`).
 pub const E4MC_PROJECT: &str = "qANg5Jrr";
+
+/// Id of the mod, the one that its jar declares.
+const E4MC_MOD: &str = "e4mc_minecraft";
 
 /// Default label of the backup made before switching from Vanilla to Fabric. It shows in the
 /// UI's backup list, like the one from `update_loader`.
@@ -143,6 +146,7 @@ fn loads_e4mc(game: &GameVersion) -> bool {
     lan_loader(game).is_ok_and(|l| l == game.loader)
 }
 
+/// An e4mc installed from Modrinth: its build is known.
 fn is_e4mc(c: &InstalledContent) -> bool {
     c.kind == ContentKind::Mod
         && c.source == Source::Modrinth.as_str()
@@ -175,9 +179,32 @@ impl Content {
         self.lan_status_of(&inst).await
     }
 
+    /// Every e4mc in `mods/`. One that did not come from Modrinth is known by the id in its jar:
+    /// the game loads it just the same.
     async fn lan_files(&self, instance_id: &str) -> Result<Vec<InstalledContent>> {
         let mut files = self.list_disk(instance_id).await?;
-        files.retain(is_e4mc);
+        files.retain(|c| {
+            c.kind == ContentKind::Mod && (is_e4mc(c) || c.source != Source::Modrinth.as_str())
+        });
+        let jars = files
+            .iter()
+            .filter(|c| !is_e4mc(c))
+            .map(|c| ModFile {
+                file_name: if c.enabled {
+                    c.file.clone()
+                } else {
+                    format!("{}.disabled", c.file)
+                },
+                enabled: c.enabled,
+            })
+            .collect();
+        let dir = self.core.instance_game_dir(instance_id)?.join("mods");
+        let mut jars = read_jars(&dir, jars).await?.into_iter();
+        files.retain(|c| {
+            is_e4mc(c)
+                || matches!(jars.next(), Some(JarMeta::Mods { mods, .. })
+                    if mods.iter().any(|m| m.id == E4MC_MOD))
+        });
         Ok(files)
     }
 
@@ -319,6 +346,8 @@ impl Content {
     ///   installed version is not for this loader and Minecraft: removes it too and installs
     ///   the right one. The installer alone would skip it as already installed.
     /// - A required dependency that is not in `mods/` or is disabled: installs or enables it too.
+    /// - An active e4mc that did not come from Modrinth: disables it, so that the game does not
+    ///   get two. It is not deleted.
     /// - If there is none, it installs it with [`Content::install_many`], which picks the build
     ///   for the instance's loader and Minecraft version (for 26.x Modrinth only gives the
     ///   `-modern`), verifies it with the API hash and installs Fabric API when the build asks
@@ -355,11 +384,12 @@ impl Content {
                 .as_deref()
                 .is_some_and(|v| builds.iter().any(|b| b.id == v))
         };
-        let (good, stale): (Vec<_>, Vec<_>) = self
+        let (known, others): (Vec<_>, Vec<_>) = self
             .lan_files(&inst.id)
             .await?
             .into_iter()
-            .partition(|c| fits(c));
+            .partition(is_e4mc);
+        let (good, stale): (Vec<_>, Vec<_>) = known.into_iter().partition(|c| fits(c));
         let good = good.iter().find(|c| c.enabled).or(good.first()).cloned();
         let build = good
             .as_ref()
@@ -374,6 +404,7 @@ impl Content {
         if !switch
             && stale.is_empty()
             && deps.is_empty()
+            && !others.iter().any(|c| c.enabled)
             && good.as_ref().is_some_and(|c| c.enabled)
         {
             return Ok(out);
@@ -447,7 +478,7 @@ impl Content {
     }
 
     /// Removes the e4mc and the dependencies that do not work and leaves the right e4mc
-    /// active, or installs it.
+    /// active, or installs it. Any other e4mc is disabled.
     async fn lan_finish(
         &self,
         instance_id: &str,
@@ -463,9 +494,18 @@ impl Content {
                 .await?;
         }
         let install = self.lan_install(instance_id, good, deps, false).await?;
-        for c in &deps.off {
-            self.set_enabled(instance_id, &format!("mod/{}", c.file), true)
+        // The installer takes a file that was already there as it is, also if it is disabled.
+        let present = install.iter().flat_map(|i| &i.installed);
+        let present = present.filter(|i| i.already_present).map(|i| &i.file);
+        for file in deps.off.iter().map(|c| &c.file).chain(present) {
+            self.set_enabled(instance_id, &format!("mod/{file}"), true)
                 .await?;
+        }
+        for c in self.lan_files(instance_id).await? {
+            if c.enabled && !is_e4mc(&c) {
+                self.set_enabled(instance_id, &format!("mod/{}", c.file), false)
+                    .await?;
+            }
         }
         Ok(install)
     }
@@ -582,8 +622,8 @@ impl Content {
         Ok(has_dependencies(&jars, &target, &e4mc.file))
     }
 
-    /// "Quitar e4mc" (remove e4mc): disables it (`.disabled`) without deleting it. Without e4mc it
-    /// does nothing.
+    /// "Quitar e4mc" (remove e4mc): disables it (`.disabled`) without deleting it, wherever it
+    /// came from. Without e4mc it does nothing.
     pub async fn lan_off(&self, instance: &str) -> Result<LanStatus> {
         let inst = self.core.find_instance(instance).await?;
         for c in self.lan_files(&inst.id).await? {
