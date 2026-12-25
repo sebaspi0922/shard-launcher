@@ -9,10 +9,11 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::closing::{LOGGED_ERROR, closing_error};
-use super::fabric_messages;
+use super::signatures::{loader_is_old, old_loader};
 use super::{
     Category, DamagedConfig, Diagnosis, DoctorInput, FixAction, JarMeta, ModFile, Severity,
 };
+use super::{fabric_messages, loading};
 use crate::instance::LoaderKind;
 
 macro_rules! re {
@@ -230,6 +231,15 @@ pub(crate) fn is_platform(class: &str) -> bool {
     PLATFORM_PREFIXES.iter().any(|p| class.starts_with(p))
 }
 
+/// The id that the jar of a mod declares or, without it, the one that its name suggests.
+pub(crate) fn declared_id(input: &DoctorInput, m: &ModFile) -> String {
+    let declared = input.jars.iter().flatten().find_map(|j| match j {
+        JarMeta::Mods { mods, .. } => mods.first().filter(|x| x.file == m.file_name),
+        JarMeta::Corrupt { .. } => None,
+    });
+    declared.map_or_else(|| mod_id_of(m), |x| x.id.clone())
+}
+
 /// The id with which a mod is named when only its file is known.
 pub(crate) fn mod_id_of(m: &ModFile) -> String {
     stem_tokens(&m.file_name)
@@ -260,6 +270,12 @@ fn names_the_mod(class: &str, m: &ModFile) -> bool {
         .filter(char::is_ascii_alphanumeric)
         .collect();
     file.contains(&fourth.replace('_', ""))
+}
+
+/// Was a mod looking for what `text`, an error with its trace, does not find at `end`?
+pub(crate) fn asked_by_a_mod(input: &DoctorInput, text: &str, end: usize) -> bool {
+    let trace = text[end..].split("\n\n").next().unwrap_or_default();
+    trace_owner(input, trace).is_some() || loading::failed_mod(text).is_some()
 }
 
 /// The active mod that owns the class (`a/b/C` or `a.b.C`), if there is only one.
@@ -540,7 +556,7 @@ re!(
 );
 
 /// The words with which the readers of JSON and TOML complain.
-const UNREADABLE: [&str; 8] = [
+pub(crate) const UNREADABLE: [&str; 8] = [
     "parsingexception",
     "jsonsyntaxexception",
     "jsonparseexception",
@@ -653,6 +669,114 @@ pub(crate) fn damaged_worlds(input: &DoctorInput) -> Vec<Diagnosis> {
         .param("world", world)
     };
     input.damaged_worlds.iter().take(3).map(of).collect()
+}
+
+re!(
+    FORGE_LACKS,
+    r"(?:NoClassDefFoundError|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError): '?(?:[\w$<>\[\].]+ )?((net[./]minecraftforge[./][\w./$]+)(?:\.<init>)?)"
+);
+
+/// The Forge that its official list recommends for each old version of Minecraft. Forge grew inside
+/// each one, and a mod for a later build looks for what an early one lacks.
+const COMPLETE_FORGE: [(&str, &str); 14] = [
+    ("1.5.2", "7.8.1.738"),
+    ("1.6.2", "9.10.1.871"),
+    ("1.6.4", "9.11.1.1345"),
+    ("1.7.2", "10.12.2.1161"),
+    ("1.7.10", "10.13.4.1614"),
+    ("1.8", "11.14.4.1563"),
+    ("1.8.9", "11.15.1.2318"),
+    ("1.9", "12.16.1.1887"),
+    ("1.9.4", "12.17.0.2317"),
+    ("1.10.2", "12.18.3.2511"),
+    ("1.11.2", "13.20.1.2588"),
+    ("1.12", "14.21.1.2387"),
+    ("1.12.1", "14.22.1.2478"),
+    // The later ones only bring fixes.
+    ("1.12.2", "14.23.5.2847"),
+];
+
+/// Packages of Forge that came or went between versions of Minecraft, with the first and the last
+/// one that have them. Out of them no build helps: the mod is for another game.
+const MOVED: [(&str, u32, u32); 6] = [
+    ("net.minecraftforge.common.ForgeDirection", 5, 6),
+    ("net.minecraftforge.common.Configuration", 5, 6),
+    ("net.minecraftforge.common.util.ForgeDirection", 7, 7),
+    ("net.minecraftforge.fml.", 8, 99),
+    ("net.minecraftforge.registries.", 12, 99),
+    ("net.minecraftforge.eventbus.", 13, 99),
+];
+
+/// From 1.13 on, Forge rarely adds something within a version; what is missing there is usually
+/// from another Minecraft. These are the exceptions, with the first build that has them.
+const ADDED_LATER: [(&str, &str); 3] = [
+    ("net.minecraftforge.common.ForgeSpawnEggItem", "36.2.17"),
+    (
+        "net.minecraftforge.event.world.BlockEvent$BlockToolModificationEvent",
+        "40.0.46",
+    ),
+    (
+        "net.minecraftforge.registries.RegistryBuilder.dataPackRegistry",
+        "40.1.35",
+    ),
+];
+
+/// Does the name of the file say an old version of the game, and not `mc`?
+fn for_another_game(file: &str, mc: &str) -> bool {
+    let of = |v: &str| v.split('.').nth(1).map(str::to_owned);
+    let mut says = (GAME_IN_NAME.captures_iter(file))
+        .map(|c| c[1].to_owned())
+        .filter(|v| COMPLETE_FORGE.iter().any(|(k, _)| k == v))
+        .peekable();
+    says.peek().is_some() && says.all(|v| of(&v) != of(mc))
+}
+
+re!(
+    GAME_IN_NAME,
+    r"(?:^|[^\d.])(1\.\d+(?:\.\d+)?)(?:[^\d.]|\.[a-z]|$)"
+);
+
+/// A mod looks for something in Forge that this build does not have yet.
+pub(crate) fn forge_lacks(input: &DoctorInput) -> Option<Diagnosis> {
+    if input.loader != LoaderKind::Forge {
+        return None;
+    }
+    let (mc, actual) = (input.mc.as_deref()?, input.loader_version.as_deref()?);
+    let text = closing_error(input)?;
+    let c = FORGE_LACKS.captures(text)?;
+    let member = c[1].replace('/', ".");
+    let moved = MOVED.iter().find(|(p, ..)| member.starts_with(p));
+    if moved.is_some_and(|(_, first, last)| {
+        minor(input).is_some_and(|m| !(*first..=*last).contains(&m))
+    }) {
+        return None;
+    }
+    // Without a mod that asks for it, it is Forge that does not start.
+    let by = trace_owner(input, &text[c.get(0)?.end()..])
+        .or_else(|| loading::failed_mod(text).map(|f| f.installed(input)))?;
+    if by.is_some_and(|m| for_another_game(&m.file_name, mc)) {
+        return None;
+    }
+    let needed = (COMPLETE_FORGE.iter().find(|(v, _)| *v == mc))
+        .or_else(|| ADDED_LATER.iter().find(|(m, _)| member.starts_with(m)))
+        .map(|(_, build)| *build)
+        .filter(|b| loader_is_old("forge", b, actual))?;
+    let by = by.map_or("A mod", |m| m.file_name.as_str());
+    let mut d = old_loader(80, "forge", by, needed, actual).param("class", &member);
+    d.explanation = format!(
+        "{by} looks for {member}, which Forge {actual} does not have yet. Update Forge; no mod has to be removed."
+    );
+    Some(d)
+}
+
+re!(
+    OF_THE_COMPUTER,
+    r"(?i)java\.nio\.file\.(?:AccessDenied|FileSystem)Exception|being used by another process|not enough space on the disk|no space left on device"
+);
+
+/// Did the computer refuse a file? Any mod can be the one that was writing.
+pub(crate) fn of_the_computer(input: &DoctorInput) -> bool {
+    closing_error(input).is_some_and(|t| OF_THE_COMPUTER.is_match(t))
 }
 
 /// A class (or a method) of an installed mod is missing: that mod is in a different
@@ -786,7 +910,7 @@ fn no_package(class: &str) -> bool {
 /// The mod whose code is closest to the error in a trace: the owner of the first frame
 /// that is not from the platform, or the mod that injected that frame into another class.
 /// `None` if there is no such frame; `Some(None)` if there is but the mod is not known.
-fn trace_owner<'m>(input: &'m DoctorInput, trace: &str) -> Option<Option<&'m ModFile>> {
+pub(crate) fn trace_owner<'m>(input: &'m DoctorInput, trace: &str) -> Option<Option<&'m ModFile>> {
     let frames = trace.lines().filter_map(|l| Some((l, FRAME.captures(l)?)));
     let mut viewer = None;
     for (depth, (line, frame)) in frames.enumerate() {

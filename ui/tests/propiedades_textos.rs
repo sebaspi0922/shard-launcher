@@ -1073,7 +1073,7 @@ type Compuesta = (
     &'static [(&'static str, &'static str)],
 );
 
-const COMPUESTAS: [Compuesta; 15] = [
+const COMPUESTAS: [Compuesta; 17] = [
     ("java_version_mismatch_mod", "java_version_mismatch", &[]),
     (
         "java_version_mismatch_tool",
@@ -1085,6 +1085,16 @@ const COMPUESTAS: [Compuesta; 15] = [
         "java_version_mismatch_required",
         "java_version_mismatch",
         &[],
+    ),
+    (
+        "loader_too_old_class",
+        "loader_too_old",
+        &[("class", "net.minecraftforge.fluids.Fluid")],
+    ),
+    (
+        "mod_code_crash_settings",
+        "mod_code_crash",
+        &[("settings", "config")],
     ),
     ("out_of_memory", "out_of_memory", &[("scope", "heap")]),
     (

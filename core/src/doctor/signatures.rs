@@ -8,7 +8,7 @@ use regex::Regex;
 
 use super::version::Version;
 use super::{Category, Diagnosis, DoctorInput, FixAction, JarMeta, ModFile, Severity, settled};
-use super::{fabric_messages, metadata, rules};
+use super::{closing, fabric_messages, metadata, rules};
 use crate::instance::LoaderKind;
 
 macro_rules! re {
@@ -2128,7 +2128,7 @@ fn simple_signatures(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         90,
         "Disk full",
         "No space left on the disk. Free some space and try again.",
-        &["no space left on device"],
+        &["no space left on device", "not enough space on the disk"],
     );
     let denied = ctx.has("java.nio.file.accessdeniedexception")
         || (ctx.has("java.io.ioexception")
@@ -2329,7 +2329,12 @@ fn wrong_loader_mod(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
 
 re!(
     LOADER_CLASS_MISSING,
-    r"noclassdeffounderror:?\s*net/(?:minecraftforge|neoforged|fabricmc)"
+    r"(?i)noclassdeffounderror:?\s*net/(?:minecraftforge|neoforged|fabricmc/(?:loader|api))/\S*"
+);
+// The Forge of old versions brings Scala and its companion libraries.
+re!(
+    FORGE_LIBRARY_MISSING,
+    r"(?i)noclassdeffounderror:?\s*(?:com/typesafe/config/|scala/(?:(?:collection|concurrent|math|reflect|runtime|sys|util)/|[\w$]+(?:[^\w$/]|$)))"
 );
 // Forge starts without the jar of the game that its installer prepared.
 re!(
@@ -2339,8 +2344,19 @@ re!(
 
 fn loader_install_broken(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let game_missing = GAME_CLASS_MISSING.is_match(&ctx.all);
+    let old_forge = ctx.input.loader == LoaderKind::Forge
+        && (ctx.input.mc.as_deref().and_then(|v| v.split('.').nth(1)))
+            .and_then(|minor| minor.parse::<u32>().ok())
+            .is_some_and(|minor| minor < 13);
+    let closing = closing::closing_error(ctx.input);
     let class_missing = game_missing
-        || LOADER_CLASS_MISSING.is_match(&ctx.all) && !has_kind(out, &["wrong_loader_mod"]);
+        || old_forge && closing.is_some_and(|t| FORGE_LIBRARY_MISSING.is_match(t))
+        || !has_kind(out, &["wrong_loader_mod", "missing_dependency"])
+            // If a mod asks for it, it is of another version of the loader and this one is whole.
+            && closing.is_some_and(|t| {
+                (LOADER_CLASS_MISSING.find(t))
+                    .is_some_and(|m| !rules::asked_by_a_mod(ctx.input, t, m.end()))
+            });
     let jni = ctx.has("a jni error has occurred") && !has_kind(out, &["java_version_mismatch"]);
     let other = ctx.has_any(&[
         "could not find or load main class",
