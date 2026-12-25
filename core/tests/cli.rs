@@ -1656,6 +1656,54 @@ fn instance_set_mc_rejects_a_version_that_does_not_exist() {
     assert_eq!((r.code, &r.json["error"]), (3, &json!("version_not_found")));
 }
 
+/// Offline names keep their case, so `Steve` and `steve` are two accounts: the name as written
+/// picks one.
+#[test]
+fn an_account_is_found_by_its_exact_name_before_ignoring_case() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let id = |name: &str| {
+        let r = shard(data, &["account", "add-offline", name]);
+        assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+        r.json["id"].as_str().expect("id").to_owned()
+    };
+    let ids = [("Steve", id("Steve")), ("steve", id("steve"))];
+    for (name, id) in &ids {
+        let r = shard(data, &["account", "use", name]);
+        assert_eq!(r.code, 0, "{name}: {}", r.json);
+        let saved = std::fs::read_to_string(data.join("accounts.json")).unwrap();
+        let saved: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(saved["active"], json!(id), "{name}");
+    }
+}
+
+/// A Microsoft and an offline account with the same name: the error does not deny that they
+/// exist.
+#[test]
+fn two_accounts_with_the_same_name_are_not_reported_as_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let account = |id: &str, kind: &str| {
+        json!({"id": id, "name": "Alex", "kind": kind, "skin_url": null,
+               "added_at": 1, "last_used": null})
+    };
+    let ids = [
+        "11111111222233334444555555555555",
+        "99999999222233334444555555555555",
+    ];
+    write(
+        data.join("accounts.json"),
+        json!({"schema": 1, "active": ids[0],
+               "accounts": [account(ids[0], "msa"), account(ids[1], "offline")]})
+        .to_string(),
+    );
+    let r = shard(data, &["account", "use", ids[1]]);
+    assert_eq!(r.code, 0, "{}", r.json);
+    let r = shard(data, &["account", "use", "Alex"]);
+    assert_ne!(r.code, 0);
+    assert_ne!(r.json["error"], "account_not_found", "{}", r.json);
+}
+
 /// `horizon import <relative folder> --dry-run` looks at the same folder as the import.
 #[cfg(unix)]
 #[test]

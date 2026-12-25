@@ -181,7 +181,9 @@ the loader.
 
 An instance is looked up by exact id, by name (case-insensitive) or by id
 prefix. If the name or the prefix matches several, it is `ambiguous_instance`
-(4): repeat with one of the `candidates`.
+(4): repeat with one of the `candidates`. An account is looked up the same way,
+but its exact name wins over one that differs in letter case, and several
+matches are `invalid_input` (2): repeat with the full id.
 
 An instance's id is the name of its folder in `instances/`. Creating or
 importing one whose id differs only in letter case from a folder that already

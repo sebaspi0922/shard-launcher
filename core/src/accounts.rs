@@ -98,30 +98,32 @@ impl Core {
             .unwrap_or_default())
     }
 
-    /// Looks up by exact local identifier, exact name or identifier prefix. The exact id wins
-    /// over the name: the Shard server sets the names and one may match another account's id.
+    /// Looks up by exact local identifier, exact name, name (case-insensitive) or identifier
+    /// prefix. The exact id wins over the name: the Shard server sets the names and one may match
+    /// another account's id.
     pub async fn find_account(&self, query: &str) -> Result<Account> {
         let file = self.accounts().await?;
         if let Some(a) = file.find(query) {
             return Ok(a.clone());
         }
         let q = query.replace('-', "").to_lowercase();
-        let by_name: Vec<_> = file
-            .accounts
-            .iter()
-            .filter(|a| a.name.eq_ignore_ascii_case(query))
-            .collect();
-        if by_name.len() == 1 {
-            return Ok(by_name[0].clone());
+        let matching = |f: &dyn Fn(&Account) -> bool| -> Vec<&Account> {
+            file.accounts.iter().filter(|a| f(a)).collect()
+        };
+        // Offline names keep their case: `Steve` and `steve` are two accounts.
+        let mut matches = matching(&|a| a.name == query);
+        if matches.is_empty() {
+            matches = matching(&|a| a.name.eq_ignore_ascii_case(query));
         }
-        let by_id: Vec<_> = file
-            .accounts
-            .iter()
-            .filter(|a| !q.is_empty() && a.id.starts_with(&q))
-            .collect();
-        match by_id.as_slice() {
+        if matches.is_empty() {
+            matches = matching(&|a| !q.is_empty() && a.id.starts_with(&q));
+        }
+        match matches.as_slice() {
             [one] => Ok((*one).clone()),
-            _ => Err(Error::AccountNotFound(query.to_owned())),
+            [] => Err(Error::AccountNotFound(query.to_owned())),
+            _ => Err(Error::InvalidInput(format!(
+                "{query:?} is ambiguous: use the full id"
+            ))),
         }
     }
 
