@@ -16,7 +16,7 @@ use tokio::task::JoinSet;
 use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::fsutil::blocking;
 use crate::install::next_task_id;
-use crate::instance::LoaderKind;
+use crate::instance::{LoaderKind, rename_waiting};
 use crate::launcher::Core;
 use crate::meta::rules::Platform;
 use crate::paths::{safe_join, single_segment};
@@ -745,7 +745,7 @@ impl Core {
             let root = single_top_dir(&extract).await?;
             let target = java_dir.join(major.to_string());
             // The rename does not replace a folder with something inside.
-            if !missing || tokio::fs::rename(&root, &target).await.is_err() {
+            if !missing || move_dir(&root, &target).await.is_err() {
                 if missing && let Ok(java) = probe_managed(&target, major).await {
                     return Ok(java);
                 }
@@ -1021,21 +1021,27 @@ async fn single_top_dir(extract: &Path) -> Result<PathBuf> {
     Ok(extract.to_path_buf())
 }
 
+/// Moves a Java. Right after it is extracted, an antivirus can have one of its files open.
+async fn move_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    let (from, to) = (from.to_path_buf(), to.to_path_buf());
+    tokio::task::spawn_blocking(move || rename_waiting(&from, &to)).await?
+}
+
 /// Puts `new` at `target`: sets the previous one aside, moves the new one and deletes the
 /// old one.
 async fn replace_dir(new: &Path, target: &Path, tmp: &Path) -> Result<()> {
     let old = if tokio::fs::symlink_metadata(target).await.is_ok() {
         let old = tmp.join(format!("old-{:08x}", fastrand::u32(..)));
-        tokio::fs::rename(target, &old)
+        move_dir(target, &old)
             .await
             .map_err(|e| Error::io(target, e))?;
         Some(old)
     } else {
         None
     };
-    if let Err(e) = tokio::fs::rename(new, target).await {
+    if let Err(e) = move_dir(new, target).await {
         if let Some(old) = &old {
-            let _ = tokio::fs::rename(old, target).await;
+            let _ = move_dir(old, target).await;
         }
         return Err(Error::io(target, e));
     }
@@ -2516,6 +2522,77 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, Error::InvalidPath(_)), "{err:?}");
+    }
+
+    /// An antivirus or the indexer has a file of the freshly extracted Java open for a moment: the
+    /// folder is moved when it lets go, instead of throwing away the whole download.
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_extracted_java_waits_for_whoever_has_it_open() {
+        const LAST: &str = "jdk-fake-jre/release";
+        let names: Vec<String> = (0..400)
+            .map(|i| format!("jdk-fake-jre/legal/{i}.txt"))
+            .collect();
+        let mut entries: Vec<(&str, &[u8], u32)> = vec![
+            ("jdk-fake-jre/", b"", 0o755),
+            ("jdk-fake-jre/bin/java.exe", b"not a program", 0o755),
+        ];
+        entries.extend(names.iter().map(|n| (n.as_str(), b"x".as_slice(), 0o644)));
+        entries.push((LAST, b"x=1\n", 0o644));
+        let bytes = zip_bytes(&entries);
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v3/assets/latest/21/hotspot"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(asset_json(
+                &format!("{}/files/jre.zip", server.uri()),
+                "OpenJDK21U-jre_x64_windows_hotspot_21.0.5_11.zip",
+                &bytes,
+            )))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/files/jre.zip"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
+            .mount(&server)
+            .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let tmp = dir.path().join("java/.tmp");
+        // Reads java.exe as soon as it is there, and lets go 300 ms after the last file is written.
+        let scanner = std::thread::spawn(move || {
+            let start = std::time::Instant::now();
+            let mut held = None;
+            while start.elapsed() < Duration::from_secs(30) {
+                let extract = std::fs::read_dir(&tmp).ok().and_then(|entries| {
+                    entries
+                        .flatten()
+                        .map(|e| e.path())
+                        .find(|p| p.to_string_lossy().contains("extract-"))
+                });
+                if let Some(extract) = extract {
+                    if held.is_none() {
+                        held = File::open(extract.join("jdk-fake-jre/bin/java.exe")).ok();
+                    }
+                    if held.is_some() && extract.join(LAST).exists() {
+                        std::thread::sleep(Duration::from_millis(300));
+                        return true;
+                    }
+                }
+                std::thread::yield_now();
+            }
+            false
+        });
+        // The java.exe of the test does not run: what matters is that the Java is in its place.
+        let result = core
+            .install_java_from(&server.uri(), 21, next_task_id())
+            .await;
+        assert!(scanner.join().unwrap(), "nobody had java.exe open");
+        assert!(
+            dir.path().join("java/21/release").is_file(),
+            "the extracted Java was thrown away: {:?}",
+            result.err()
+        );
     }
 
     #[tokio::test]
