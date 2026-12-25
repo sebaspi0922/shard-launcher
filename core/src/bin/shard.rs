@@ -1371,13 +1371,21 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
     execute(&core, out, cli.command).await
 }
 
+/// What the commands and the MCP tools say with a damaged `settings.json`. A server that was
+/// already open keeps the settings it had, so it does not say which ones are in use.
+async fn damaged_settings_warning(core: &Core) -> Option<String> {
+    let e = core.damaged_settings().await?;
+    Some(format!(
+        "settings.json cannot be read, so what it says is not in use and no setting can be \
+         changed until you fix or delete that file: {e}"
+    ))
+}
+
 /// Runs a command with the core already open. The CLI calls it from `run` and the MCP from
 /// `run_command` (with `Out::capturing`), so both do exactly the same thing.
 async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
-    if let Some(e) = core.damaged_settings().await {
-        out.warn(format!(
-            "the settings are not in use and cannot be changed until you fix or delete the file: {e}"
-        ));
+    if let Some(w) = damaged_settings_warning(core).await {
+        out.warn(w);
     }
     match command {
         Command::Paths => {

@@ -2775,3 +2775,55 @@ fn the_docs_list_every_tool() {
         .collect();
     assert!(missing.is_empty(), "not in docs/cli-json.md: {missing:?}");
 }
+
+/// With a damaged `settings.json` the tools work without its settings: each one says so in a block
+/// of its own, and the result does not change shape.
+#[test]
+fn the_tools_say_that_settings_json_is_damaged() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    let good = r#"{"default_memory_mb": 6144}"#;
+    let damaged = r#"{"default_memory_mb": 6144 "check_updates": true}"#;
+    let blocks = |s: &mut Servidor, name: &str, args: Value| -> Vec<Value> {
+        s.siguiente += 1;
+        let params = json!({"name": name, "arguments": args});
+        let r = s.c.call(s.siguiente, "tools/call", params);
+        let blocks = r["content"].as_array().unwrap();
+        blocks
+            .iter()
+            .map(|b| serde_json::from_str(b["text"].as_str().unwrap()).unwrap())
+            .collect()
+    };
+    let said = |b: &Value| b["warnings"].to_string().contains("settings.json");
+    drop(Servidor::con_humo(dir.path()));
+
+    std::fs::write(&file, damaged).unwrap();
+    let mut s = Servidor::nuevo(dir.path());
+    let list = blocks(&mut s, "list_instances", json!({}));
+    assert_eq!(list[0][0]["id"], "humo", "{list:?}");
+    assert!(list.len() == 2 && said(&list[1]), "{list:?}");
+    let humo = json!({"instance": "humo"});
+    for (name, args) in [
+        ("instance_details", humo.clone()),
+        ("create_instance", json!({"name": "Otra", "mc": "1.21.1"})),
+        // Offline and without an account it fails, and says it too.
+        ("launch_instance", humo),
+    ] {
+        let b = blocks(&mut s, name, args);
+        assert!(b.len() == 2 && said(&b[1]), "{name}: {b:?}");
+    }
+    // `run_command` already says it, once.
+    let b = blocks(&mut s, "run_command", json!({"command": "settings show"}));
+    assert!(b.len() == 1 && said(&b[0]), "{b:?}");
+
+    // Damaged with the server open, the settings it had are still in use: the warning only
+    // speaks of what the file says now.
+    std::fs::write(&file, good).unwrap();
+    let mut s = Servidor::nuevo(dir.path());
+    assert_eq!(blocks(&mut s, "list_instances", json!({})).len(), 1);
+    std::fs::write(&file, damaged).unwrap();
+    let b = blocks(&mut s, "run_command", json!({"command": "settings show"}));
+    assert_eq!(b[0]["default_memory_mb"], 6144, "{b:?}");
+    let warning = b[0]["warnings"][0].as_str().unwrap();
+    assert!(warning.contains("what it says is not in use"), "{warning}");
+}

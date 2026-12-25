@@ -2009,8 +2009,19 @@ impl ServerHandler for Shard {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let _busy = self.busy.read().await;
+        // `run_command` already says it, like the CLI.
+        let warning = match request.name.as_ref() {
+            "run_command" => None,
+            _ => crate::damaged_settings_warning(&self.core).await,
+        };
         let tcc = ToolCallContext::new(self, request, context);
-        self.tool_router.call(tcc).await
+        let mut response = self.tool_router.call(tcc).await?;
+        if let (Some(w), CallToolResponse::Complete(r)) = (warning, &mut response) {
+            r.content.push(ContentBlock::text(
+                serde_json::json!({ "warnings": [w] }).to_string(),
+            ));
+        }
+        Ok(response)
     }
 
     fn get_info(&self) -> ServerConfig {

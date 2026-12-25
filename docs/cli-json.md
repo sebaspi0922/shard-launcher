@@ -209,7 +209,9 @@ strings:
 A `settings.json` with invalid JSON does not stop the commands: they work with
 the default settings and `warnings` says so. Shard does not write over that
 file, so `settings set` fails with `json` (1) until the person fixes or deletes
-it.
+it. The tools of `shard mcp` say it in a block of their own,
+`{"warnings": [...]}`; if the file is damaged while the server is open, it keeps
+the settings it had.
 
 `import roxy` brings what it can and then fails with the first error if
 something did not come in. With `--json`, the `warnings` of the error say what
