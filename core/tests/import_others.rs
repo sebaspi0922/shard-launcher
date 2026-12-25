@@ -1216,6 +1216,10 @@ async fn what_is_left_out_of_prism_and_atlauncher_is_said() {
         // Nothing but links: what is left out is still said.
         fs::create_dir_all(root.join("links/instances")).unwrap();
         symlink(disk.join("away"), root.join("links/instances/linked")).unwrap();
+        for list in ["unplugged/instances", "not-a-launcher"] {
+            fs::create_dir_all(root.join(list).join("photos")).unwrap();
+            symlink(disk.join("unplugged"), root.join(list).join("gone")).unwrap();
+        }
     })
     .await;
     let opts = |launcher: &str, dry_run| PrismImport {
@@ -1224,31 +1228,33 @@ async fn what_is_left_out_of_prism_and_atlauncher_is_said() {
         ..PrismImport::default()
     };
     let check = |launcher: &str, report: lcore::import::PrismReport| {
-        let said = |kind: &str, name: &str| {
-            report
-                .warnings
-                .iter()
-                .any(|w| w.kind == kind && Path::new(&w.params["path"]).ends_with(name))
+        // Which notice there is about the entry `name`. The whole path is not looked at: the
+        // temporary folder of the test is itself a `.tmp…`.
+        let about = |name: &str| {
+            let about_it = |p: &String| Path::new(p).ends_with(name);
+            let mut all = report.warnings.iter();
+            all.find(|w| w.params.get("path").is_some_and(about_it))
+                .map(|w| w.kind)
         };
-        let all = report.warnings.messages().collect::<Vec<_>>().join("\n");
-        // They are said, not brought.
         let folders: Vec<_> = report.instances.iter().map(|i| i.folder.as_str()).collect();
-        assert_eq!(folders, ["one"], "{launcher}");
-        assert!(said("symlink_skipped", "linked"), "{launcher}: {all}");
-        assert!(said("broken_symlink_skipped", "gone"), "{launcher}: {all}");
-        assert!(said("invalid_name_skipped", ".old"), "{launcher}: {all}");
         // ATLauncher only keeps to itself the names with a dot.
         if launcher == "prism" {
-            assert!(said("invalid_name_skipped", "_old"), "{launcher}: {all}");
+            assert_eq!(folders, ["one"]);
+            assert_eq!(about("_old"), Some("invalid_name_skipped"));
+        } else {
+            assert_eq!(folders, ["_old", "one"]);
+            assert_eq!(about("_old"), None);
         }
-        assert!(
-            odd.is_none() || all.contains("invalid name, skipped") && all.contains("caf"),
-            "{launcher}: {all}"
-        );
-        assert!(
-            !all.contains("alias") && !all.contains(".tmp"),
-            "{launcher}: {all}"
-        );
+        assert_eq!(about("linked"), Some("symlink_skipped"), "{launcher}");
+        assert_eq!(about("gone"), Some("broken_symlink_skipped"), "{launcher}");
+        assert_eq!(about(".old"), Some("invalid_name_skipped"), "{launcher}");
+        if odd.is_some() {
+            let odd = about("caf\u{fffd}");
+            assert_eq!(odd, Some("invalid_name_skipped"), "{launcher}");
+        }
+        for name in ["alias", "alias-relative", ".tmp"] {
+            assert_eq!(about(name), None, "{launcher}: {name}");
+        }
     };
     for dry_run in [true, false] {
         check(
@@ -1263,15 +1269,25 @@ async fn what_is_left_out_of_prism_and_atlauncher_is_said() {
                 .unwrap(),
         );
     }
-    for report in [
-        e.core.import_prism(&opts("links", false)).await.unwrap(),
-        e.core
-            .import_atlauncher(&opts("links", false))
-            .await
-            .unwrap(),
+    for (folder, name) in [
+        ("links", "linked"),
+        ("links/instances", "linked"),
+        ("unplugged", "gone"),
     ] {
-        assert!(report.instances.is_empty(), "{report:?}");
-        let all = report.warnings.messages().collect::<Vec<_>>().join("\n");
-        assert!(all.contains("linked"), "{all:?}");
+        for report in [
+            e.core.import_prism(&opts(folder, false)).await.unwrap(),
+            e.core
+                .import_atlauncher(&opts(folder, false))
+                .await
+                .unwrap(),
+        ] {
+            assert!(report.instances.is_empty(), "{report:?}");
+            let path = &report.warnings[0].params["path"];
+            assert!(Path::new(path).ends_with(name), "{path}");
+        }
     }
+    // A broken link does not make a launcher of any folder.
+    let wrong = opts("not-a-launcher", false);
+    assert!(e.core.import_prism(&wrong).await.is_err());
+    assert!(e.core.import_atlauncher(&wrong).await.is_err());
 }

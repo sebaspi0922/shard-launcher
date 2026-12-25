@@ -14,6 +14,7 @@ use serde::Deserialize;
 use super::common::{MAX_META_BYTES, read_capped, split_jvm_args};
 use super::prism::{
     PrismImport, PrismInfo, PrismInstanceInfo, PrismReport, Source, folder_name, instance_folders,
+    left_out,
 };
 use crate::fsutil::blocking;
 use crate::instance::{GameVersion, LoaderKind};
@@ -86,7 +87,7 @@ fn inspect(path: &Path) -> Result<PrismInfo> {
         path.to_path_buf()
     };
     let names = instance_folders(&list_dir, "instance.json", b".", &mut warnings)?;
-    let left_out = !warnings.is_empty();
+    let left_out = left_out(path, &list_dir, &warnings);
     let mut instances = Vec::new();
     for name in names {
         let dir = list_dir.join(&name);

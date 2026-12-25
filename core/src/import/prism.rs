@@ -97,7 +97,7 @@ fn inspect(path: &Path) -> Result<PrismInfo> {
     let list_dir = instances_dir(path).unwrap_or_else(|| path.to_path_buf());
     // `_LAUNCHER_TEMP`, `.tmp`…: the launcher's own folders.
     let names = instance_folders(&list_dir, "instance.cfg", b"._", &mut warnings)?;
-    let left_out = !warnings.is_empty();
+    let left_out = left_out(path, &list_dir, &warnings);
     let mut instances = Vec::new();
     for name in names {
         let dir = list_dir.join(&name);
@@ -157,16 +157,24 @@ pub(super) fn instance_folders(
     Ok(names)
 }
 
+/// Whether what [`instance_folders`] said in `warnings` tells of an instance of a launcher. In a
+/// `path` that is not a launcher's root (its own `list_dir`), a link that cannot be followed does
+/// not: any folder can have one.
+pub(super) fn left_out(path: &Path, list_dir: &Path, warnings: &Warnings) -> bool {
+    warnings
+        .iter()
+        .any(|w| list_dir != path || matches!(w.kind, "symlink_skipped" | "invalid_name_skipped"))
+}
+
 /// What to say of a link in the folder of the instances, which is not followed. Nothing if there is
 /// no instance behind it, or if it leads to another entry of `list` itself.
 fn skipped_link(path: &Path, meta_file: &str, list: &Path) -> Option<Notice> {
     match fs::canonicalize(path) {
         Ok(target) if target.parent() == Some(list) || !target.is_dir() => None,
-        Ok(target) => target
-            .join(meta_file)
-            .try_exists()
-            .unwrap_or(true)
-            .then(|| notice::symlink_skipped(path.display())),
+        Ok(target) => match target.join(meta_file).try_exists() {
+            Ok(found) => found.then(|| notice::symlink_skipped(path.display())),
+            Err(_) => Some(notice::unreadable_skipped(path.display())),
+        },
         // The disk it leads to may only be unplugged.
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             let target = fs::read_link(path).unwrap_or_default();
