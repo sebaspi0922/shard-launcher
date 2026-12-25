@@ -710,8 +710,9 @@ struct InstallerInfo {
     /// Id of the version it is going to create.
     id: String,
     legacy: Option<Legacy>,
-    /// Path in `libraries/` of the Minecraft client that the installer patches.
-    patched: Option<String>,
+    /// Paths in `libraries/` of the Minecraft client that the installer patches and of the other
+    /// files it makes from Minecraft that the game loads.
+    client: Vec<String>,
 }
 
 /// Old installer: `install_profile.json` carries the profile (`versionInfo`) and
@@ -796,7 +797,7 @@ fn inspect_installer(archive: &Path) -> Result<InstallerInfo> {
                 file_path,
                 lib_path: coord.path(),
             }),
-            patched: None,
+            client: Vec::new(),
         });
     }
 
@@ -823,35 +824,34 @@ fn inspect_installer(archive: &Path) -> Result<InstallerInfo> {
                 archive.display()
             ))
         })?;
-    let patched = profile
-        .as_ref()
-        .and_then(|p| p.pointer("/data/PATCHED/client"))
-        .and_then(Value::as_str)
-        .and_then(|v| v.strip_prefix('[')?.strip_suffix(']'))
-        .and_then(Coordinate::parse)
-        .map(|c| c.path());
+    // The others (`MC_UNPACKED`...) are only for its steps, and not all of them stay on disk.
+    let client = ["PATCHED", "MC_EXTRA", "MC_SRG"]
+        .iter()
+        .filter_map(|key| {
+            let value = profile.as_ref()?.pointer(&format!("/data/{key}/client"))?;
+            let name = value.as_str()?.strip_prefix('[')?.strip_suffix(']')?;
+            Some(Coordinate::parse(name)?.path())
+        })
+        .collect();
     Ok(InstallerInfo {
         id,
         legacy: None,
-        patched,
+        client,
     })
 }
 
-/// `missing_generated` and the jar that the version JSON does not give as generated: the universal
+/// `missing_generated` and the jars that the version JSON does not give as generated: the universal
 /// one of an old installer, which it gives as a download although its Maven does not have it, or
-/// the patched client, which most of the others do not name.
+/// the client files, which most of the others do not name.
 async fn missing_files(core: &Core, info: &InstallerInfo) -> Result<Option<Vec<String>>> {
     let Some(mut missing) = missing_generated(core, &info.id).await? else {
         return Ok(None);
     };
-    if let Some(path) = info
-        .legacy
-        .as_ref()
-        .map(|l| &l.lib_path)
-        .or(info.patched.as_ref())
-        && !has_content(&safe_join(&core.paths().libraries_dir(), path)?).await
-    {
-        missing.push(path.clone());
+    let universal = info.legacy.iter().map(|l| &l.lib_path);
+    for path in universal.chain(&info.client) {
+        if !has_content(&safe_join(&core.paths().libraries_dir(), path)?).await {
+            missing.push(path.clone());
+        }
     }
     Ok(Some(missing))
 }
@@ -2574,6 +2574,65 @@ for i in 10 11 12 13 14 15 16 17 18 19; do echo "part $i"; sleep 0.1; done > "$7
         assert_eq!(installed().await, None, "installed without its client");
         instala_sin_opcion(&core, dir.path(), &sha1).await.unwrap();
         assert_eq!(std::fs::read(&patched).unwrap(), b"jar!parches");
+    }
+
+    /// The installer also leaves the rest of Minecraft in two files that the version JSON does not
+    /// name. Without one, or with one that a power cut left empty, the loader is not installed.
+    #[tokio::test]
+    async fn a_lost_client_file_of_the_installer_is_not_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_un_intento(dir.path(), true).await;
+        let client = "net.minecraft:client:1.20.1-20230612.114412";
+        let profile = serde_json::json!({"data": {
+            "MC_EXTRA": {"client": format!("[{client}:extra]"), "server": "[a:server:1:extra]"},
+            "MC_EXTRA_SHA": {"client": "'x'", "server": "'x'"},
+            "MC_SRG": {"client": format!("[{client}:srg]"), "server": "[a:server:1:srg]"},
+            // Real installs do not leave this one.
+            "MC_UNPACKED": {"client": format!("[{client}:unpacked]"), "server": "[a:b:1]"},
+            "PATCHED": {
+                "client": "[net.minecraftforge:forge:1.20.1-47.4.10:client]",
+                "server": "[net.minecraftforge:forge:1.20.1-47.4.10:server]",
+            },
+        }});
+        let version = br#"{"id":"1.20.1-forge-47.4.10","inheritsFrom":"1.20.1","libraries":[]}"#;
+        core.save_version_json(version).await.unwrap();
+        let installers = core.paths().installers_dir();
+        std::fs::create_dir_all(&installers).unwrap();
+        std::fs::write(
+            installers.join("forge-1.20.1-47.4.10-installer.jar"),
+            zip_bytes(&[
+                (
+                    "install_profile.json",
+                    &serde_json::to_vec(&profile).unwrap(),
+                ),
+                ("version.json", version),
+            ]),
+        )
+        .unwrap();
+        let mc = "net/minecraft/client/1.20.1-20230612.114412/client-1.20.1-20230612.114412";
+        let files = [
+            format!("{mc}-extra.jar"),
+            format!("{mc}-srg.jar"),
+            "net/minecraftforge/forge/1.20.1-47.4.10/forge-1.20.1-47.4.10-client.jar".into(),
+        ]
+        .map(|f| core.paths().libraries_dir().join(f));
+        for file in &files {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"jar").unwrap();
+        }
+        let installed = async || {
+            let id = installed_id(&core, Flavor::Forge, "1.20.1", "47.4.10").await;
+            id.unwrap().is_some()
+        };
+        assert!(installed().await);
+        for file in &files {
+            std::fs::write(file, b"").unwrap();
+            assert!(!installed().await, "empty: {}", file.display());
+            std::fs::remove_file(file).unwrap();
+            assert!(!installed().await, "lost: {}", file.display());
+            std::fs::write(file, b"jar").unwrap();
+        }
+        assert!(installed().await);
     }
 
     /// Real install with the system Java (Java 21 in the PATH). It downloads the client,
