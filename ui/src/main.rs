@@ -40,7 +40,8 @@ struct Args {
 
 fn parse_args() -> Result<Args, String> {
     let mut out = Args {
-        data_dir: std::env::var_os("SHARD_DATA_DIR").map(PathBuf::from),
+        // Without it, the core reads `SHARD_DATA_DIR`.
+        data_dir: None,
         seed: None,
         background: false,
     };

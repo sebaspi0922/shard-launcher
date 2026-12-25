@@ -222,3 +222,78 @@ fn ctrl_c_mientras_el_juego_sigue_deja_un_documento() {
     assert_eq!(docs[0]["instance_id"], "falsa", "{}", docs[0]);
     assert!(docs[0]["game_id"].is_number(), "{}", docs[0]);
 }
+
+/// A Minecraft that writes no `logs/latest.log` (1.6.4 and older) still counts its play time
+/// when nobody watched it: the log that Shard keeps of its output says until when it ran.
+#[test]
+fn a_detached_game_without_its_own_log_counts_its_play_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("datos");
+    instala_version_falsa(&data);
+    let done = dir.path().join("done");
+    let java = dir.path().join("java");
+    write(
+        &java,
+        format!(
+            "#!/bin/sh\nfor i in 1 2 3 4; do echo line $i; sleep 1; done\necho bye\n: > '{}'\n",
+            done.display()
+        )
+        .as_bytes(),
+    );
+    std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ok(&data, &["account", "add-offline", "Jugador"]);
+    ok(&data, &["instance", "create", "Falsa", "--mc", "falso"]);
+    let java = java.to_str().unwrap();
+    ok(&data, &["instance", "set", "falsa", "java-path", java]);
+
+    ok(&data, &["launch", "falsa", "--detach"]);
+    let log = data.join("instances/falsa/logs/latest.log");
+    espera(
+        || done.exists() && std::fs::read_to_string(&log).is_ok_and(|t| t.contains("bye")),
+        "a que acabe el juego",
+    );
+    // The process may take a moment to disappear after its last line.
+    std::thread::sleep(Duration::from_millis(500));
+    ok(&data, &["instance", "list"]);
+
+    let json = |file: &str| -> Value {
+        let path = data.join("instances/falsa").join(file);
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    };
+    let record = json(".last_launch.json");
+    assert_eq!(record["running"], false, "{record}");
+    let seconds = json("instance.json")["playtime_seconds"].as_u64();
+    assert!(seconds.is_some_and(|s| s >= 3), "{seconds:?} s, {record}");
+}
+
+/// A Java given with a path relative to the current folder is the one that runs: the game starts in
+/// its own folder.
+#[test]
+fn a_relative_java_path_opens_the_game() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("datos");
+    instala_version_falsa(&data);
+    let java = dir.path().join("jdk/bin/java");
+    write(&java, "#!/bin/sh\nexit 0\n");
+    std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ok(&data, &["account", "add-offline", "Jugador"]);
+    ok(&data, &["instance", "create", "Falsa", "--mc", "falso"]);
+
+    for path in [java.to_str().unwrap(), "./jdk/bin/java"] {
+        for args in [
+            &["instance", "set", "falsa", "java-path", path][..],
+            &["launch", "falsa"],
+        ] {
+            let out = shard(&data)
+                .args(args)
+                .current_dir(dir.path())
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{path}: shard {args:?}: {}",
+                String::from_utf8_lossy(&out.stdout)
+            );
+        }
+    }
+}
