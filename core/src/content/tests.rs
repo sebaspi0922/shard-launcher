@@ -4185,6 +4185,7 @@ async fn a_content_install_closes_its_task_once() {
 }
 
 mod actualizar_cortado;
+mod capital_zip;
 mod curseforge_opcionales;
 mod curseforge_projects;
 mod datapack_as_mod;

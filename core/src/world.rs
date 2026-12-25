@@ -369,8 +369,8 @@ impl Core {
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or_else(|| Error::InvalidPath(format!("invalid name: {}", source.display())))?;
-        let name = single_segment(name)?.to_owned();
-        if name.starts_with('.') || !name.to_ascii_lowercase().ends_with(".zip") {
+        let name = lower_zip(single_segment(name)?);
+        if name.starts_with('.') || !name.ends_with(".zip") {
             return Err(Error::InvalidInput(format!(
                 "{name} is not a datapack (.zip)"
             )));
@@ -856,6 +856,16 @@ fn world_info(folder: &str, dir: &Path, with_size: bool) -> WorldInfo {
 
 fn exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
+}
+
+/// `Pack.ZIP` as `Pack.zip`: Java Minecraft does not see a pack whose extension has capitals.
+pub(crate) fn lower_zip(name: &str) -> String {
+    let mut name = name.to_owned();
+    if name.to_ascii_lowercase().ends_with(".zip") {
+        let dot = name.len() - ".zip".len();
+        name[dot..].make_ascii_lowercase();
+    }
+    name
 }
 
 /// Where the disabled datapack `name` of `packs` can be: first `.disabled/<name>` (where it is

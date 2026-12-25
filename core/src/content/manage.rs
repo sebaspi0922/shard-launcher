@@ -13,7 +13,8 @@ use crate::fsutil::{blocking, copy_whole};
 use crate::instance::LoaderKind;
 use crate::paths::{safe_join, single_segment};
 use crate::world::{
-    DISABLED_DIR as DATAPACK_DISABLED_DIR, datapack_disabled_paths, datapack_off, move_datapack,
+    DISABLED_DIR as DATAPACK_DISABLED_DIR, datapack_disabled_paths, datapack_off, lower_zip,
+    move_datapack,
 };
 use crate::{Error, Result};
 
@@ -542,7 +543,7 @@ impl Content {
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or_else(|| Error::InvalidPath(format!("invalid name: {}", source.display())))?;
-        let name = single_segment(name)?.to_owned();
+        let name = lower_zip(single_segment(name)?);
         let kind = match kind {
             Some(k) => k,
             None if name.to_ascii_lowercase().ends_with(".hshader") => ContentKind::Shader,

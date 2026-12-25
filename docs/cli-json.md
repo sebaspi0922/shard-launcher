@@ -827,7 +827,8 @@ check that the engine is installed: `launch` does that, and it gives
 With a Bedrock instance (`game.loader: "bedrock"`), `content` uses the Bedrock
 installation ([bedrock.md](bedrock.md#content)); with Java and Horizon nothing
 changes, except that now `content import <inst> <file>` copies a `.zip` or
-`.hshader` (the «Add file» command). `--world` with an instance that is not
+`.hshader` (the «Add file» command); `.ZIP` is saved as `.zip`, the only one
+Java Minecraft sees. `--world` with an instance that is not
 Bedrock gives `invalid_input`. With the game open, `import`, `enable`,
 `disable` and `remove` give `instance_running` (code 7) if Shard can tell.
 
