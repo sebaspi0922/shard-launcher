@@ -1126,6 +1126,50 @@ fn desplegable_con_teclado() {
     );
 }
 
+/// What a screen reader says has the focus, as `focus_node` of Slint's AccessKit adapter finds it.
+fn said(ui: &MainWindow) -> String {
+    use i_slint_core::accessibility::{
+        AccessibleStringProperty, accessible_descendents, accessible_focus_delegate_position,
+        nearest_accessible_item,
+    };
+    let item = WindowInner::from_pub(ui.window()).focus_item.borrow();
+    let parent = nearest_accessible_item(item.upgrade().expect("something has the focus"));
+    let item = accessible_focus_delegate_position(&parent)
+        .and_then(|i| accessible_descendents(&parent).nth(i))
+        .unwrap_or(parent);
+    item.accessible_string_property(AccessibleStringProperty::Label)
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// A screen reader says each option of a dropdown list while the arrows go through them.
+fn the_highlighted_option_is_said() {
+    let a = app(Route::Servers);
+    a.servers.open_dialog(None);
+    settle();
+    let button = tab_hasta(&a.ui, 20, |f| f.id == "select").expect("Tab reaches the instance");
+    assert_eq!(button.etiqueta, "Instancia con la que entrar");
+    let instance = || by_id(&a.ui, "select")[0].accessible_value().unwrap();
+    teclado::enter(&a.ui);
+    let options: Vec<String> = by_id(&a.ui, "select-option")
+        .iter()
+        .map(|o| o.accessible_label().unwrap().to_string())
+        .collect();
+    let first = said(&a.ui);
+    assert_eq!(first, instance().as_str(), "it starts at the chosen one");
+    let at = options.iter().position(|o| *o == first).unwrap();
+    teclado::abajo(&a.ui, &[]);
+    assert_eq!(said(&a.ui), options[at + 1]);
+    teclado::pulsar(&a.ui, &[], slint::platform::Key::End);
+    assert_eq!(said(&a.ui), *options.last().unwrap());
+    teclado::enter(&a.ui);
+    assert_eq!(
+        instance().as_str(),
+        options.last().unwrap(),
+        "Enter picks it"
+    );
+}
+
 /// Detail ⋮ menu: Tab enters the first entry, ↓/↑ go through the entries with a ring (not
 /// leaving at the top) and Enter activates the focused one.
 fn menu_con_flechas() {
@@ -2452,6 +2496,7 @@ fn recorridos_con_tab() {
     ajustes_interruptor();
     deshabilitado_con_foco();
     desplegable_con_teclado();
+    the_highlighted_option_is_said();
     menu_con_flechas();
     foco_tras_cerrar_dialogo();
     esc_cierra_dialogos_y_menus();

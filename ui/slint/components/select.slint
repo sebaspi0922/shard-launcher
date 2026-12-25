@@ -301,29 +301,6 @@ export component SelectMenuLayer inherits Rectangle {
     property <length> max-w: 480px;
     if SelectMenu.open: Rectangle {
         TouchArea { clicked => { SelectMenu.close(); } }
-        FocusScope {
-            init => { self.focus(); }
-            // Esc cierra; ↑/↓/Inicio/Fin resaltan; Intro o Espacio eligen.
-            key-pressed(e) => {
-                if e.text == Key.Escape {
-                    SelectMenu.close();
-                    return accept;
-                }
-                if e.text == Key.DownArrow || e.text == Key.UpArrow {
-                    SelectMenu.step(e.text == Key.DownArrow ? 1 : -1);
-                    return accept;
-                }
-                if e.text == Key.Home || e.text == Key.End {
-                    SelectMenu.go(e.text == Key.Home ? 0 : SelectMenu.options.length - 1);
-                    return accept;
-                }
-                if e.text == Key.Return || e.text == " " {
-                    SelectMenu.pick-active();
-                    return accept;
-                }
-                reject
-            }
-        }
         menu := Rectangle {
             property <length> want-h: min(360px, list.preferred-height + 2 * root.pad + 2px);
             // MenuAnchor: 4 below; if it does not fit, above.
@@ -342,6 +319,31 @@ export component SelectMenuLayer inherits Rectangle {
             drop-shadow-offset-y: 6px;
             accessible-role: AccessibleRole.list;
             accessible-id: "select-menu";
+            accessible-delegate-focus: SelectMenu.active >= 0 ? SelectMenu.active : SelectMenu.cursor;
+            // In the list, so that a screen reader follows it to the highlighted option.
+            FocusScope {
+                init => { self.focus(); }
+                // Esc cierra; ↑/↓/Inicio/Fin resaltan; Intro o Espacio eligen.
+                key-pressed(e) => {
+                    if e.text == Key.Escape {
+                        SelectMenu.close();
+                        return accept;
+                    }
+                    if e.text == Key.DownArrow || e.text == Key.UpArrow {
+                        SelectMenu.step(e.text == Key.DownArrow ? 1 : -1);
+                        return accept;
+                    }
+                    if e.text == Key.Home || e.text == Key.End {
+                        SelectMenu.go(e.text == Key.Home ? 0 : SelectMenu.options.length - 1);
+                        return accept;
+                    }
+                    if e.text == Key.Return || e.text == " " {
+                        SelectMenu.pick-active();
+                        return accept;
+                    }
+                    reject
+                }
+            }
             TouchArea { }
             flick := Flickable {
                 x: root.pad + 1px;
@@ -366,6 +368,7 @@ export component SelectMenuLayer inherits Rectangle {
                         background: item-ta.has-hover || active ? Palette.hover : transparent;
                         accessible-role: list-item;
                         accessible-label: o.label;
+                        accessible-item-index: i;
                         accessible-checkable: true;
                         accessible-checked: on;
                         accessible-id: "select-option";
