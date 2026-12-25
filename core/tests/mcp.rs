@@ -2553,3 +2553,69 @@ fn hosted_servers_go_through_run_command_and_wait_for_the_eula() {
     assert!(!err, "{r}");
     assert_eq!(run("host list", json!({})).1, json!([]));
 }
+
+/// The client goes away whole (its three pipes) with two backups running: writing the answer of
+/// the short one, or a line of the log, to nobody does not cut the long one.
+#[cfg(unix)]
+#[test]
+fn a_client_that_goes_away_does_not_cut_a_running_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_shard"))
+        .arg("--data-dir")
+        .arg(dir.path())
+        .args(["--offline", "mcp"])
+        .env_remove("SHARD_DATA_DIR")
+        .env("RUST_LOG", "warn")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stderr = child.stderr.take();
+    let mut c = Client {
+        stdin: child.stdin.take(),
+        stdout: BufReader::new(child.stdout.take().unwrap()),
+        child,
+    };
+    c.call(
+        1,
+        "initialize",
+        json!({"protocolVersion": "2025-06-18", "capabilities": {},
+               "clientInfo": {"name": "prueba", "version": "0"}}),
+    );
+    c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    for (id, name) in [(2, "Small"), (3, "Big")] {
+        let args = json!({"name": name, "mc": "1.21.1"});
+        let (err, inst) = c.tool(id, "create_instance", args);
+        assert!(!err, "{inst}");
+    }
+    let game = dir.path().join("instances/big/game");
+    std::fs::create_dir_all(&game).unwrap();
+    // It does not compress: it takes far longer than the small backup.
+    let noise: Vec<u8> = std::iter::repeat_with(|| fastrand::u8(..))
+        .take(20_000_000)
+        .collect();
+    std::fs::write(game.join("big.bin"), noise).unwrap();
+    // Left out of the backup, with a warning in the log.
+    std::os::unix::fs::symlink("/etc/hosts", game.join("outside")).unwrap();
+
+    for (id, instance) in [(900, "big"), (901, "small")] {
+        c.send(json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": "create_backup", "arguments": {"instance": instance}},
+        }));
+    }
+    let Client {
+        mut child,
+        stdin,
+        stdout,
+    } = c;
+    drop((stdout, stderr));
+    drop(stdin);
+
+    let status = child.wait().unwrap();
+    let index = std::fs::read_to_string(dir.path().join("backups/big/backups.json"));
+    assert!(index.is_ok(), "the big backup was cut: {status}");
+    let index: Value = serde_json::from_str(&index.unwrap()).unwrap();
+    assert_eq!(index["entries"].as_array().unwrap().len(), 1, "{index}");
+}

@@ -1209,6 +1209,14 @@ async fn main() -> ExitCode {
             .error(ErrorKind::UnknownArgument, message)
             .exit();
     }
+    // An MCP client that closes its pipes does not cut the tools that are still running.
+    #[cfg(unix)]
+    if let Command::Mcp = cli.command {
+        // SAFETY: ignoring a signal installs no handler.
+        unsafe {
+            libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+        }
+    }
     init_tracing(cli.verbose);
     let verbose = cli.verbose > 0;
     let out = Out::new(cli.json);
@@ -1336,6 +1344,8 @@ fn init_tracing(verbose: u8) {
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
+        // With stderr closed, saying there that the log cannot be written would be a panic.
+        .log_internal_errors(false)
         .init();
 }
 
