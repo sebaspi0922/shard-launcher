@@ -1863,7 +1863,7 @@
   "bedrockWorldsAt": "Los mundos están en {path}",
   "bedrockInstalling": "Instalando y comprobando…",
   "bedrockNeedsMacos": "Blockintosh necesita macOS {version} o posterior. Actualiza macOS y vuelve a intentarlo.",
-  "bedrockXboxSignedOut": "Minecraft se abre sin sesión de Xbox: tus mundos funcionan, pero no hay Realms, servidores, amigos ni Marketplace. Inicia sesión una vez con tu cuenta de Microsoft.",
+  "bedrockXboxSignedOut": "Inicia sesión una vez con tu cuenta de Microsoft. Sin ella, BedrockOnLinux no puede descargar Minecraft, o lo abre con tus mundos pero sin Realms, servidores, amigos ni Marketplace.",
   "bedrockXboxSignIn": "Iniciar sesión en Xbox",
   "bedrockXboxSigningIn": "BedrockOnLinux está abriendo la ventana de Microsoft. Termina de iniciar sesión ahí; si la cierras, se cancela.",
   "bedrockXboxSignedIn": "Iniciaste sesión en Xbox. Minecraft se conecta en línea la próxima vez que lo abras.",
