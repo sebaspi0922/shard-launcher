@@ -353,6 +353,8 @@ It stops the same way if the game opens halfway (`instance_running`: the updates
 that are left are not applied) or if a file is removed or turned on or off during
 its download (`invalid_input`: it stays as it was left).
 
+A resource pack that is chosen in the game stays chosen.
+
 ### `content enable|disable <inst> <file>`
 
 It renames the file (`<f>` and `<f>.disabled`) and returns the content, with
