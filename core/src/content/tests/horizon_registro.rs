@@ -994,12 +994,25 @@ async fn deleting_a_second_copy_of_a_hmod_leaves_the_other_on() {
 /// recorded as installed.
 #[tokio::test]
 async fn a_failed_registry_install_keeps_the_mod_that_another_install_recorded() {
+    failed_install_during(&["lights"]).await;
+}
+
+/// Nor is the mod missing if the other one still had something to download, and had not recorded it.
+#[tokio::test]
+async fn a_failed_registry_install_does_not_take_the_mod_of_one_still_downloading() {
+    failed_install_during(&["lights", "other"]).await;
+}
+
+/// An install of `lights` and `slow` fails while another one of `projects` is under way.
+async fn failed_install_during(projects: &[&str]) {
     let r = registro().await;
     let server = &r.env.server;
     let slow = Archivo::new("slow.hmod", hmod("slow", "1.0.0", "0.2"));
+    let other = Archivo::new("other.hmod", hmod("other", "1.0.0", "0.2"));
     let index = json!({"schema": 1, "projects": [
         project("lights", "mod", vec![version("1.1.0", "0.2", &r.archivos[0], server)]),
         project("slow", "mod", vec![version("1.0.0", "0.2", &slow, server)]),
+        project("other", "mod", vec![version("1.0.0", "0.2", &other, server)]),
     ]});
     Mock::given(method("GET"))
         .and(path("/two.json"))
@@ -1009,6 +1022,15 @@ async fn a_failed_registry_install_keeps_the_mod_that_another_install_recorded()
     Mock::given(method("GET"))
         .and(path("/files/slow.hmod"))
         .respond_with(ResponseTemplate::new(404).set_delay(Duration::from_secs(1)))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/files/other.hmod"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_bytes(other.data.clone())
+                .set_delay(Duration::from_secs(2)),
+        )
         .mount(server)
         .await;
     let url = format!("{}/two.json", server.uri());
@@ -1023,13 +1045,14 @@ async fn a_failed_registry_install_keeps_the_mod_that_another_install_recorded()
         while !lights.is_file() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        r.install(&["lights"]).await
+        r.install(projects).await
     });
     assert!(failed.is_err(), "the file of slow gives a 404");
-    assert_eq!(installed.unwrap().installed.len(), 1);
+    assert_eq!(installed.unwrap().installed.len(), projects.len());
     let index = index_of(&r.env, &r.inst).await;
     assert!(index.find("mod", "lights.hmod").is_some());
-    assert_eq!(r.mod_list(), "mod.lights:true\n");
+    let on: String = projects.iter().map(|p| format!("mod.{p}:true\n")).collect();
+    assert_eq!(r.mod_list(), on);
     assert!(
         lights.is_file(),
         "the failed install deleted the mod that the other one installed"

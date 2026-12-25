@@ -876,6 +876,18 @@ impl Content {
         self.fetch_verified(p, v, tmp, |_, _| {}).await
     }
 
+    /// Downloads a file and puts it in its place.
+    async fn fetch_planned(&self, p: &Planned) -> Result<()> {
+        let tmp = part_path(&p.dest);
+        self.fetch_verified(&p.project, &p.version, &tmp, |_, _| {})
+            .await?;
+        if let Err(e) = tokio::fs::rename(&tmp, &p.dest).await {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(Error::io(&p.dest, e));
+        }
+        Ok(())
+    }
+
     async fn fetch_verified(
         &self,
         p: &Project,
@@ -1049,14 +1061,16 @@ impl Content {
                     total,
                     unit: ProgressUnit::Files,
                 });
-                let tmp = part_path(&p.dest);
-                self.fetch_verified(&p.project, &p.version, &tmp, |_, _| {})
-                    .await?;
-                if let Err(e) = tokio::fs::rename(&tmp, &p.dest).await {
-                    let _ = tokio::fs::remove_file(&tmp).await;
-                    return Err(Error::io(&p.dest, e));
-                }
+                self.fetch_planned(p).await?;
                 fresh.push(p);
+            }
+            // As in `install_queue`: another install that failed in the meantime deleted what this
+            // one had not recorded yet.
+            for p in &planned {
+                if existing(p.kind, &p.dest).await.is_none() {
+                    self.fetch_planned(p).await?;
+                    fresh.push(p);
+                }
             }
             if planned.iter().any(|p| p.kind == ContentKind::Mod) {
                 mods_before = Some(mod_list_snapshot(&game_dir).await?);
