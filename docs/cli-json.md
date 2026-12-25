@@ -32,7 +32,8 @@ the most recently played one of that edition (`last_played`; if none was
 played, the most recently created). With none, `instance_not_found` (3) with
 «No <edition> instances. Create one with `shard instance create <name>
 --edition <edition>`.». With an instance and an edition that is not its own,
-`invalid_input`.
+`invalid_input`. With a Bedrock instance, `--server` and `--account` are
+`invalid_input` too: neither reaches the game.
 
 With BedrockOnLinux, when the game's first lines say it starts signed out of
 Xbox Live, `launch` in text mode adds one line to stderr: `note:

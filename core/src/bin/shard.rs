@@ -1056,9 +1056,10 @@ struct LaunchArgs {
     /// java, bedrock or horizon.
     #[arg(long)]
     edition: Option<String>,
+    /// Account to play with instead of the usual one (not with Bedrock).
     #[arg(long)]
     account: Option<String>,
-    /// Join a server directly (host[:port]).
+    /// Join a server directly (host[:port]; not with Bedrock).
     #[arg(long)]
     server: Option<String>,
     /// Check the hash of every file before launching.
@@ -3413,6 +3414,16 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
         // clap requires one of the two.
         (None, None) => return Err(Error::InvalidInput("the instance is missing".into())),
     };
+    if instance.game.loader == LoaderKind::Bedrock {
+        for (option, given) in [("--server", &args.server), ("--account", &args.account)] {
+            if given.is_some() {
+                return Err(Error::InvalidInput(format!(
+                    "{} is a Bedrock instance: {option} does not work with it",
+                    instance.id
+                )));
+            }
+        }
+    }
     let opts = LaunchOptions {
         account: args.account,
         server: args.server,
