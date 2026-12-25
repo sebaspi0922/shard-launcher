@@ -1020,6 +1020,7 @@ impl Content {
                 .collect(),
             skipped,
             warnings,
+            missing_dependencies: 0,
         };
         if dry_run || planned.is_empty() {
             return Ok(result(dry_run, &planned, skipped, warnings));

@@ -273,6 +273,7 @@ fn actualizar(
                 updates: Vec::new(),
                 applied: Vec::new(),
                 dependencies: Vec::new(),
+                warnings: Vec::new(),
             })
         })
     } else {

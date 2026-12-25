@@ -351,7 +351,10 @@ pub fn offered<'a>(versions: &'a [Version], current: Option<&Version>) -> Option
 pub struct Outcome {
     /// Installed dependencies that were not there.
     pub new_dependencies: usize,
+    /// Required dependencies that could not be installed.
     pub skipped: usize,
+    /// Bedrock: packs of the project that could not be installed.
+    pub skipped_packs: usize,
     /// The version that replaced the installed one.
     pub updated_to: Option<String>,
 }
@@ -660,12 +663,16 @@ fn message_inline(text: &str, args: &[(&str, &str)], var: &str, value: &str) -> 
 
 /// Text of the notice after installing (`installAndReport`).
 pub fn install_toast(lang: &str, project: &str, instance: &str, out: &Outcome) -> (String, bool) {
-    if out.skipped > 0 {
-        let n = out.skipped.to_string();
+    if out.skipped > 0 || out.skipped_packs > 0 {
+        let (key, n) = match out.skipped_packs {
+            0 => ("installPartial", out.skipped),
+            packs => ("installPartialPacks", packs),
+        };
+        let n = n.to_string();
         (
             message(
                 lang,
-                "installPartial",
+                key,
                 &[("name", project), ("instance", instance), ("count", &n)],
             ),
             true,

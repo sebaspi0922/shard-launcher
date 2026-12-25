@@ -1316,7 +1316,8 @@ impl Shard {
                        alpha; to update only some projects, use remove_content and then \
                        install_content for those. Returns {updates (as check_updates lists \
                        them), applied: [{kind, file, from_version, to_version}], dependencies \
-                       (required by the new versions, missing and installed too), backup}. \
+                       (required by the new versions, missing and installed too), warnings (those \
+                       that could not be installed), backup}. \
                        Without dry_run it needs `confirm: true`, backs up the instance \
                        before changing anything (undo with restore_backup) and stops at the \
                        first update that fails. Needs network and a closed game.",

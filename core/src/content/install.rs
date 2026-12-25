@@ -60,6 +60,9 @@ pub struct InstallOutcome {
     pub installed: Vec<InstalledItem>,
     pub skipped: Vec<SkippedItem>,
     pub warnings: Vec<String>,
+    /// Required dependencies that could not be installed; `warnings` says why.
+    #[serde(skip)]
+    pub missing_dependencies: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -80,6 +83,9 @@ pub struct UpdatedContent {
     pub file: String,
     pub from_version: Option<String>,
     pub to_version: String,
+    /// Required dependencies of the new version that could not be installed.
+    #[serde(skip)]
+    pub missing_dependencies: usize,
 }
 
 /// Resultado de `Content::apply_updates`.
@@ -94,6 +100,8 @@ pub struct UpdatesReport {
     pub applied: Vec<UpdatedContent>,
     /// The required dependencies of the new versions that were missing.
     pub dependencies: Vec<InstalledItem>,
+    /// Of installing them: which could not be, and why.
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -143,6 +151,7 @@ struct Plan {
     seen: HashSet<String>,
     skipped: Vec<SkippedItem>,
     warnings: Vec<String>,
+    missing_dependencies: usize,
 }
 
 impl Plan {
@@ -152,6 +161,7 @@ impl Plan {
             Err(Error::InvalidInput(msg))
         } else {
             self.warnings.push(msg);
+            self.missing_dependencies += 1;
             Ok(())
         }
     }
@@ -458,6 +468,7 @@ fn outcome(instance_id: String, dry_run: bool, plan: Plan) -> InstallOutcome {
         installed,
         skipped: plan.skipped,
         warnings: plan.warnings,
+        missing_dependencies: plan.missing_dependencies,
     }
 }
 
@@ -858,10 +869,19 @@ impl Content {
                 continue;
             }
             if work.depth >= MAX_DEPTH {
-                plan.warnings.push(format!(
-                    "dependency of '{}' skipped: exceeds {MAX_DEPTH} levels",
-                    project.title
-                ));
+                if let Some(p) = &dep_project
+                    && (plan.seen.contains(p)
+                        || installed_on_disk(game_dir, index, source.as_str(), p).await)
+                {
+                    continue;
+                }
+                plan.soft(
+                    false,
+                    format!(
+                        "dependency of '{}' skipped: exceeds {MAX_DEPTH} levels",
+                        project.title
+                    ),
+                )?;
                 continue;
             }
             queue.push_back(Work {
@@ -1033,10 +1053,14 @@ impl Content {
         self.backup_once(&inst.id, "antes de actualizar contenido", backup)
             .await?;
         // The game does not load a disabled file: it needs nothing yet.
-        if u.enabled {
-            self.install_new_dependencies(&inst, u).await?;
-        }
-        Ok(Some(self.apply_update(&inst.id, u).await?))
+        let added = if u.enabled {
+            self.install_new_dependencies(&inst, u).await?
+        } else {
+            None
+        };
+        let mut done = self.apply_update(&inst.id, u).await?;
+        done.missing_dependencies = added.map_or(0, |o| o.missing_dependencies);
+        Ok(Some(done))
     }
 
     /// Changes an installed file to another version of its project, newer or older (`install`
@@ -1090,11 +1114,13 @@ impl Content {
         }
         self.backup_once(&inst.id, "antes de actualizar contenido", &mut None)
             .await?;
-        let added = self
-            .install_new_dependencies(&inst, &update)
-            .await?
-            .map_or_else(Vec::new, |o| o.installed);
-        Ok((self.apply_update(&inst.id, &update).await?, added))
+        let added = self.install_new_dependencies(&inst, &update).await?;
+        let mut done = self.apply_update(&inst.id, &update).await?;
+        let Some(added) = added else {
+            return Ok((done, Vec::new()));
+        };
+        done.missing_dependencies = added.missing_dependencies;
+        Ok((done, added.installed))
     }
 
     /// Installs the required dependencies of the new version that are missing. It goes before
@@ -1177,6 +1203,7 @@ impl Content {
             updates,
             applied: Vec::new(),
             dependencies: Vec::new(),
+            warnings: Vec::new(),
         };
         if dry_run || report.updates.is_empty() {
             return Ok(report);
@@ -1197,6 +1224,7 @@ impl Content {
                 && let Some(added) = self.install_new_dependencies(&inst, u).await?
             {
                 report.dependencies.extend(added.installed);
+                report.warnings.extend(added.warnings);
             }
             report.applied.push(self.apply_update(&inst.id, u).await?);
         }
@@ -1282,6 +1310,7 @@ impl Content {
             file: new_entry_file,
             from_version: update.current_version.clone(),
             to_version: update.latest.version_number.clone(),
+            missing_dependencies: 0,
         })
     }
 

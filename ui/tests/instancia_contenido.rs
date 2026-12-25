@@ -477,7 +477,7 @@ fn actualizar_uno_y_todos() {
     click(&by_label(&a.ui, "Actualizar a 0.6.14+mc1.21.4")[0]);
     assert!(a.rec.take().is_empty());
     a.content
-        .updated(ID, key, "Sodium", Ok(Some("0.6.14+mc1.21.4".into())));
+        .updated(ID, key, "Sodium", Ok(Some(("0.6.14+mc1.21.4".into(), 0))));
     settle();
     assert_eq!(toast(&a), "Sodium actualizado a 0.6.14+mc1.21.4");
     assert!(!st(&a).get_rows().row_data(1).unwrap().updating);
@@ -506,13 +506,22 @@ fn actualizar_uno_y_todos() {
     // Meanwhile, the button is off and does nothing.
     click(&by_id(&a.ui, "update-all-play")[0]);
     assert!(a.rec.take().is_empty());
-    a.content.updated_all(ID, 2, 0);
+    a.content.updated_all(ID, 2, 0, 0);
     settle();
     assert_eq!(toast(&a), "2 archivos actualizados");
     assert!(!a.ui.get_toast_error());
     assert!(!st(&a).get_updating_all());
     a.rec.take();
-    a.content.updated_all(ID, 1, 1);
+    // A library that the new version needs and has no version for this instance.
+    a.content.updated_all(ID, 2, 0, 1);
+    settle();
+    assert_eq!(
+        toast(&a),
+        "2 archivos actualizados. No se pudo instalar 1 dependencia obligatoria"
+    );
+    assert!(a.ui.get_toast_error());
+    a.rec.take();
+    a.content.updated_all(ID, 1, 1, 0);
     settle();
     assert_eq!(toast(&a), "1 actualizados, 1 con error");
     assert!(a.ui.get_toast_error());
@@ -608,7 +617,7 @@ fn vacio_error_e_ingles() {
         "2 updates available"
     );
     assert!(!by_label(&a.ui, "Resource packs").is_empty());
-    a.content.updated_all(ID, 1, 0);
+    a.content.updated_all(ID, 1, 0, 0);
     settle();
     assert_eq!(toast(&a), "1 file updated");
 }

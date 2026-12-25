@@ -2069,6 +2069,9 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                 for i in &r.dependencies {
                     println!("Installed: {} (dependency)", texto_seguro(&i.file));
                 }
+                for w in &r.warnings {
+                    eprintln!("warning: {}", texto_seguro(w));
+                }
             });
         }
         ContentCmd::Identify { instance } => {

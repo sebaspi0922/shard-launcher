@@ -752,17 +752,17 @@ impl InstContent {
         id: &str,
         key: &str,
         name: &str,
-        result: Result<Option<String>, Failure>,
+        result: Result<Option<(String, usize)>, Failure>,
     ) {
         self.updating.borrow_mut().remove(key);
         match result {
             Ok(v) => {
-                if let Some(v) = v {
+                if let Some((v, missing)) = v {
                     let msg = fill(
                         i18n::text(&self.lang(), "contentUpdated"),
                         &[("name", name), ("version", &v)],
                     );
-                    self.ctl.toast(&msg, false);
+                    self.toast_updated(msg, false, missing);
                 }
                 if self.is_current(id) {
                     self.reload_all(id);
@@ -773,20 +773,29 @@ impl InstContent {
         self.refresh();
     }
 
-    /// Result of [`ContentActions::update_all`]: how many were updated and how many failed.
-    pub fn updated_all(&self, id: &str, ok: usize, failed: usize) {
+    /// Notice of an update, with the required dependencies that could not be installed.
+    fn toast_updated(&self, mut msg: String, error: bool, missing: usize) {
+        if missing > 0 {
+            msg.push_str(". ");
+            msg.push_str(&plural(&self.lang(), "contentUpdatedMissing", missing));
+        }
+        self.ctl.toast(&msg, error || missing > 0);
+    }
+
+    /// Result of [`ContentActions::update_all`]: how many were updated, how many failed and how
+    /// many required dependencies could not be installed.
+    pub fn updated_all(&self, id: &str, ok: usize, failed: usize, missing: usize) {
         self.updating_all.set(false);
         let lang = self.lang();
-        if failed == 0 {
-            self.ctl
-                .toast(&plural(&lang, "contentUpdatedAll", ok), false);
+        let msg = if failed == 0 {
+            plural(&lang, "contentUpdatedAll", ok)
         } else {
-            let msg = fill(
+            fill(
                 i18n::text(&lang, "contentUpdatedSome"),
                 &[("ok", &ok.to_string()), ("failed", &failed.to_string())],
-            );
-            self.ctl.toast(&msg, true);
-        }
+            )
+        };
+        self.toast_updated(msg, failed > 0, missing);
         if self.is_current(id) {
             self.reload_all(id);
         }
@@ -1103,7 +1112,7 @@ impl ContentActions for CoreContent {
             let r = core
                 .update_content(&id, &key)
                 .await
-                .map(|u| u.map(|u| u.to_version));
+                .map(|u| u.map(|u| (u.to_version, u.missing_dependencies)));
             post(move |c| c.updated(&id, &key, &name, r.map_err(|e| fail(c, &e))));
         });
     }
@@ -1111,19 +1120,22 @@ impl ContentActions for CoreContent {
     fn update_all(&self, id: &str, keys: &[String]) {
         let (core, id, keys) = (self.0.core.clone(), id.to_owned(), keys.to_vec());
         self.0.rt.spawn(async move {
-            let (mut ok, mut failed) = (0, 0);
+            let (mut ok, mut failed, mut missing) = (0, 0, 0);
             // A single backup for all of them, the one from before the first one that changes.
             let mut backup = None;
             for k in &keys {
                 match core.update_content_with_backup(&id, k, &mut backup).await {
-                    Ok(_) => ok += 1,
+                    Ok(done) => {
+                        ok += 1;
+                        missing += done.map_or(0, |d| d.missing_dependencies);
+                    }
                     Err(e) => {
                         tracing::warn!(file = %k, error = %e, "no se pudo actualizar");
                         failed += 1;
                     }
                 }
             }
-            post(move |c| c.updated_all(&id, ok, failed));
+            post(move |c| c.updated_all(&id, ok, failed, missing));
         });
     }
 

@@ -5,7 +5,7 @@
 //! The filters' edition chooses the API: Java, the usual one; Bedrock, CurseForge's for
 //! Bedrock (`bedrock_*_content`); Horizon, the Horizon registry with the target instance.
 
-use lcore::bedrock::content::ContentType;
+use lcore::bedrock::content::{ContentType, ImportReport};
 use lcore::bedrock::curseforge::{BedrockClass, BedrockQuery};
 use lcore::content::{ContentKind, ContentQuery, SortOrder, Source};
 use lcore::instance::{Edition, LoaderKind};
@@ -114,7 +114,8 @@ async fn bedrock_pick(
     }
 }
 
-/// Result of an installation: new and skipped dependencies.
+/// Result of an installation: new dependencies and those that could not be installed. The
+/// core's `skipped` is what was already there.
 pub fn outcome(o: &lcore::content::InstallOutcome, project: &str) -> Outcome {
     Outcome {
         new_dependencies: o
@@ -122,7 +123,7 @@ pub fn outcome(o: &lcore::content::InstallOutcome, project: &str) -> Outcome {
             .iter()
             .filter(|i| i.dependency && i.project_id != project)
             .count(),
-        skipped: o.skipped.len(),
+        skipped: o.missing_dependencies,
         ..Default::default()
     }
 }
@@ -193,6 +194,7 @@ impl ContentActions for CoreContent {
                     .await
                     .map(|(done, added)| Outcome {
                         new_dependencies: added.len(),
+                        skipped: done.missing_dependencies,
                         updated_to: Some(done.to_version),
                         ..Default::default()
                     })
@@ -388,15 +390,95 @@ async fn install_bedrock(
             return Err(bedrock_content::failure(lang, &e, missing));
         }
     };
-    Ok(Outcome {
-        skipped: out.projects.iter().map(|p| p.report.skipped.len()).sum(),
+    Ok(bedrock_outcome(out.projects.iter().map(|p| &p.report)))
+}
+
+/// Result of a Bedrock installation. A pack that was already there is not a failure.
+fn bedrock_outcome<'a>(reports: impl Iterator<Item = &'a ImportReport>) -> Outcome {
+    Outcome {
+        skipped_packs: reports
+            .flat_map(|r| &r.skipped)
+            .filter(|s| !s.already)
+            .count(),
         ..Default::default()
-    })
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use lcore::bedrock::content::Skipped;
+
     use super::*;
+
+    fn installed_x(
+        skipped: Vec<lcore::content::SkippedItem>,
+        missing_dependencies: usize,
+    ) -> lcore::content::InstallOutcome {
+        lcore::content::InstallOutcome {
+            instance_id: "survival".into(),
+            dry_run: false,
+            installed: vec![lcore::content::InstalledItem {
+                kind: ContentKind::Mod,
+                project_id: "X".into(),
+                project_name: "X".into(),
+                version_id: "v-x".into(),
+                version_number: "1.0.0".into(),
+                file: "x.jar".into(),
+                dependency: false,
+                already_present: false,
+            }],
+            skipped,
+            warnings: Vec::new(),
+            missing_dependencies,
+        }
+    }
+
+    #[test]
+    fn a_dependency_that_could_not_be_installed_is_said() {
+        let o = installed_x(Vec::new(), 1);
+        let toast = content::install_toast("en", "X", "Survival", &outcome(&o, "X"));
+        let text = "X installed in Survival, but 1 dependency was skipped";
+        assert_eq!(toast, (text.to_owned(), true));
+    }
+
+    /// `skipped` of a new mod: its dependencies that were already there.
+    #[test]
+    fn a_dependency_already_installed_is_not_a_problem() {
+        let o = installed_x(
+            vec![lcore::content::SkippedItem {
+                project_id: "P7dR8mSH".into(),
+                project_name: Some("Fabric API".into()),
+                reason: "already installed".into(),
+            }],
+            0,
+        );
+        let toast = content::install_toast("en", "X", "Survival", &outcome(&o, "X"));
+        assert_eq!(toast, ("X installed in Survival".to_owned(), false));
+    }
+
+    /// Installing an add-on again, to activate it in a world, finds its packs there.
+    #[test]
+    fn only_the_packs_that_failed_are_a_problem() {
+        let toast = |already| {
+            let report = ImportReport {
+                skipped: vec![Skipped {
+                    name: "Texturas".into(),
+                    reason: String::new(),
+                    already,
+                }],
+                ..Default::default()
+            };
+            content::install_toast(
+                "en",
+                "X",
+                "Bedrock",
+                &bedrock_outcome([&report].into_iter()),
+            )
+        };
+        assert_eq!(toast(true), ("X installed in Bedrock".to_owned(), false));
+        let text = "X installed in Bedrock, but 1 pack couldn’t be installed";
+        assert_eq!(toast(false), (text.to_owned(), true));
+    }
 
     #[test]
     fn consulta_del_nucleo() {
