@@ -116,7 +116,7 @@ fn comprueba(data: &Path, resuelto: bool, body: &Value) {
     }
 }
 
-fn cli(data: &Path) -> Value {
+fn cli(data: &Path, instance: &str) -> Value {
     let out = Command::new(env!("CARGO_BIN_EXE_shard"))
         .arg("--data-dir")
         .arg(data)
@@ -124,7 +124,7 @@ fn cli(data: &Path) -> Value {
             "--offline",
             "--json",
             "doctor",
-            "humo",
+            instance,
             "--fix",
             "missing_dependency",
         ])
@@ -197,7 +197,7 @@ fn mcp(data: &Path) -> Value {
 fn cli_sin_saber_que_instalar_no_hace_backup() {
     let dir = tempfile::tempdir().unwrap();
     escenario(dir.path(), false);
-    let body = cli(dir.path());
+    let body = cli(dir.path(), "humo");
     comprueba(dir.path(), false, &body);
 }
 
@@ -205,8 +205,24 @@ fn cli_sin_saber_que_instalar_no_hace_backup() {
 fn cli_si_falla_tras_el_backup_el_error_lleva_su_id() {
     let dir = tempfile::tempdir().unwrap();
     escenario(dir.path(), true);
-    let body = cli(dir.path());
+    let body = cli(dir.path(), "humo");
     comprueba(dir.path(), true, &body);
+}
+
+/// The command that the error gives to go back can be copied, also when the instance was given
+/// by a name with spaces.
+#[test]
+fn the_command_to_roll_back_a_fix_works_with_spaces_in_the_name() {
+    let dir = tempfile::tempdir().unwrap();
+    escenario(dir.path(), true);
+    let file = dir.path().join("instances/humo/instance.json");
+    let mut instance: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    instance["name"] = json!("Mi pack");
+    std::fs::write(&file, instance.to_string()).unwrap();
+    let body = cli(dir.path(), "Mi pack");
+    let command = format!("`shard backup restore humo {}`", backups(dir.path())[0]);
+    let warnings = body["warnings"].to_string();
+    assert!(warnings.contains(&command), "{warnings}");
 }
 
 #[test]
