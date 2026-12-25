@@ -981,7 +981,7 @@ async fn an_addon_with_the_mod_it_needs_warns_of_nothing() {
     // In the same operation, after it.
     let r = registry_with_an_addon_of("lights").await;
     quiet(r.install(&["addon", "lights"]).await.unwrap());
-    // Put there by hand, with another file name.
+    // Put there by hand, with another file name, and turned on.
     let r = registry_with_an_addon_of("native_thing").await;
     let mods = r.game().join("horizon-mods");
     std::fs::create_dir_all(&mods).unwrap();
@@ -990,5 +990,23 @@ async fn an_addon_with_the_mod_it_needs_warns_of_nothing() {
         hmod("native_thing", "1.0.0", "0.2"),
     )
     .unwrap();
+    std::fs::write(r.game().join("horizon-mods.txt"), "mod.native_thing:true\n").unwrap();
     quiet(r.install(&["addon"]).await.unwrap());
+}
+
+/// Horizon does not load a mod that is turned off: for the one that needs it, it is not there.
+#[tokio::test]
+async fn an_addon_whose_required_mod_is_turned_off_says_so() {
+    let r = registry_with_an_addon_of("lights").await;
+    r.install(&["lights"]).await.unwrap();
+    r.env
+        .content
+        .set_enabled(&r.inst.id, "lights.hmod", false)
+        .await
+        .unwrap();
+    let out = r.install(&["addon"]).await.unwrap();
+    assert_eq!(out.missing_dependencies, 1, "{out:?}");
+    let said = |w: &String| w.contains("needs lights ^1, which is disabled");
+    assert!(out.warnings.iter().any(said), "{:?}", out.warnings);
+    assert_eq!(r.mod_list(), "mod.addon:true\n", "it stays off");
 }

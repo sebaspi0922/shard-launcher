@@ -1122,8 +1122,9 @@ impl Content {
         Ok(result(false, &planned, skipped, warnings))
     }
 
-    /// A warning for each required mod of `planned` that is neither in it nor in `horizon-mods/`
-    /// (also those put there by hand): without it, Horizon leaves out the mod that needs it.
+    /// A warning for each required mod of `planned` that is neither in it nor turned on in
+    /// `horizon-mods/` (also those put there by hand): without it, Horizon leaves out the mod that
+    /// needs it.
     async fn missing_mods(
         &self,
         inst: &Instance,
@@ -1133,21 +1134,29 @@ impl Content {
         if planned.iter().all(|p| p.version.dependencies.is_empty()) {
             return Ok(Vec::new());
         }
-        let mut there: Vec<String> = planned.iter().map(|p| p.project.id.clone()).collect();
+        let mut there = Vec::new();
         for c in self.list_disk(&inst.id).await? {
             if c.kind == ContentKind::Mod {
                 there.extend(hmod_mod_id(game_dir, &c.file).await);
             }
         }
+        let list = read_mod_list(game_dir).await?;
         let mut missing = Vec::new();
         for p in planned {
             for d in &p.version.dependencies {
-                if !there.contains(&d.id) {
-                    missing.push(format!(
-                        "{0} needs {1} {2}, which is not installed: without it, Horizon leaves {0} out of the game",
-                        p.project.id, d.id, d.version
-                    ));
-                }
+                let why = if planned.iter().any(|p| p.project.id == d.id) {
+                    continue;
+                } else if !there.contains(&d.id) {
+                    "not installed"
+                } else if !mod_on(&list, &d.id) {
+                    "disabled"
+                } else {
+                    continue;
+                };
+                missing.push(format!(
+                    "{0} needs {1} {2}, which is {why}: without it, Horizon leaves {0} out of the game",
+                    p.project.id, d.id, d.version
+                ));
             }
         }
         Ok(missing)

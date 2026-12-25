@@ -13,7 +13,7 @@ description: Add, update, turn off or remove mods, resource packs, shaders and B
 3. Install with `install_content`: `instance`, `projects` (each a `slug` or `id` from the
    search) and `dry_run: true` first. Show the user the plan (`installed`, `skipped` and
    `warnings` for Java, where dependencies come on their own, and for Horizon, where
-   `warnings` names the ones that are missing; `projects` and
+   `warnings` names the ones that are missing or disabled; `projects` and
    `warnings` for Bedrock), then call it again with `confirm: true`. Java and Horizon are
    backed up first. A datapack needs `world`, the folder of the world it goes into. For
    Bedrock, `world` turns the packs on in that world.
