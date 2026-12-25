@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Mutex;
 
+use sha2::{Digest, Sha256};
+
 use crate::{Error, Result};
 
 pub trait SecretStore: Send + Sync + fmt::Debug {
@@ -18,7 +20,32 @@ pub trait SecretStore: Send + Sync + fmt::Debug {
 #[derive(Debug, Default)]
 pub struct KeyringStore;
 
+/// The Credential Manager takes 2560 bytes per entry and `keyring` saves the text in UTF-16. On the
+/// other systems a secret is always one entry.
+static KEYRING: Split<Entries> = Split {
+    entries: Entries,
+    max: if cfg!(windows) { Some(1280) } else { None },
+};
+
 impl SecretStore for KeyringStore {
+    fn get(&self, service: &str, user: &str) -> Result<Option<String>> {
+        KEYRING.get(service, user)
+    }
+
+    fn set(&self, service: &str, user: &str, secret: &str) -> Result<()> {
+        KEYRING.set(service, user, secret)
+    }
+
+    fn delete(&self, service: &str, user: &str) -> Result<()> {
+        KEYRING.delete(service, user)
+    }
+}
+
+/// The entries of the system keyring, one per secret.
+#[derive(Debug)]
+struct Entries;
+
+impl SecretStore for Entries {
     fn get(&self, service: &str, user: &str) -> Result<Option<String>> {
         match entry(service, user)?.get_password() {
             Ok(v) => Ok(Some(v)),
@@ -39,6 +66,148 @@ impl SecretStore for KeyringStore {
             Err(e) => Err(Error::Secrets(e.to_string())),
         }
     }
+}
+
+/// How the entry of a secret saved in parts begins. The group of its parts and the SHA-256 of the
+/// whole secret follow.
+const IN_PARTS: &str = "shard-parts:";
+
+/// The parts of a secret are the users `<user>.<group><number>`, from 0 and without gaps.
+const GROUPS: [&str; 2] = ["a", "b"];
+
+/// Saves in several entries the secrets that do not fit in one.
+///
+/// A save writes the group of parts that is not in use and changes the entry of the secret at the
+/// end. One that is cut halfway leaves the previous secret, and with the hash the parts of two
+/// saves never pass for a secret.
+#[derive(Debug)]
+pub(crate) struct Split<S> {
+    pub(crate) entries: S,
+    /// UTF-16 units that fit in an entry; `None` if there is no limit.
+    pub(crate) max: Option<usize>,
+}
+
+impl<S: SecretStore> Split<S> {
+    fn parts(&self, service: &str, user: &str, group: &str) -> Result<Vec<String>> {
+        let mut parts = Vec::new();
+        while let Some(part) = self
+            .entries
+            .get(service, &part_user(user, group, parts.len()))?
+        {
+            parts.push(part);
+        }
+        Ok(parts)
+    }
+
+    /// From the last to the first: if it is cut, no gap hides the ones that are left.
+    fn clear(&self, service: &str, user: &str, group: &str) -> Result<()> {
+        for n in (0..self.parts(service, user, group)?.len()).rev() {
+            self.entries.delete(service, &part_user(user, group, n))?;
+        }
+        Ok(())
+    }
+
+    fn set_in_parts(
+        &self,
+        service: &str,
+        user: &str,
+        secret: &str,
+        group: &str,
+        max: usize,
+    ) -> Result<()> {
+        self.clear(service, user, group)?;
+        for (n, part) in cut(secret, max).into_iter().enumerate() {
+            self.entries
+                .set(service, &part_user(user, group, n), part)?;
+        }
+        let head = format!("{IN_PARTS}{group}:{}", hash(secret));
+        self.entries.set(service, user, &head)
+    }
+}
+
+impl<S: SecretStore> SecretStore for Split<S> {
+    fn get(&self, service: &str, user: &str) -> Result<Option<String>> {
+        let mut previous = None;
+        loop {
+            let head = self.entries.get(service, user)?;
+            let Some((group, expected)) = head.as_deref().and_then(in_parts) else {
+                return Ok(head);
+            };
+            let secret = self.parts(service, user, group)?.concat();
+            if hash(&secret) == expected {
+                return Ok(Some(secret));
+            }
+            // If another Shard saved while the parts were read, the entry is now another one.
+            if head == previous {
+                tracing::warn!(service, "a secret of the keyring is not whole");
+                return Ok(None);
+            }
+            previous = head;
+        }
+    }
+
+    fn set(&self, service: &str, user: &str, secret: &str) -> Result<()> {
+        let Some(max) = self.max else {
+            return self.entries.set(service, user, secret);
+        };
+        let mut unused = GROUPS.to_vec();
+        if secret.encode_utf16().count() <= max {
+            self.entries.set(service, user, secret)?;
+        } else {
+            let head = self.entries.get(service, user)?;
+            let in_use = head.as_deref().and_then(in_parts).map(|(group, _)| group);
+            let group = if in_use == Some("a") { "b" } else { "a" };
+            if let Err(e) = self.set_in_parts(service, user, secret, group, max) {
+                let _ = self.clear(service, user, group);
+                return Err(e);
+            }
+            unused.retain(|g| *g != group);
+        }
+        for group in unused {
+            // The secret is already saved; the next save or the deletion tries again.
+            if let Err(e) = self.clear(service, user, group) {
+                tracing::warn!(service, error = %e, "old parts of a secret stay in the keyring");
+            }
+        }
+        Ok(())
+    }
+
+    fn delete(&self, service: &str, user: &str) -> Result<()> {
+        self.entries.delete(service, user)?;
+        if self.max.is_some() {
+            for group in GROUPS {
+                self.clear(service, user, group)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn part_user(user: &str, group: &str, n: usize) -> String {
+    format!("{user}.{group}{n}")
+}
+
+/// The group and the hash, if `head` is the entry of a secret saved in parts.
+fn in_parts(head: &str) -> Option<(&str, &str)> {
+    head.strip_prefix(IN_PARTS)?.split_once(':')
+}
+
+fn hash(secret: &str) -> String {
+    hex::encode(Sha256::digest(secret.as_bytes()))
+}
+
+/// Pieces of at most `max` UTF-16 units, without breaking a character.
+fn cut(secret: &str, max: usize) -> Vec<&str> {
+    let (mut pieces, mut start, mut units) = (Vec::new(), 0, 0);
+    for (at, c) in secret.char_indices() {
+        if units + c.len_utf16() > max {
+            pieces.push(&secret[start..at]);
+            (start, units) = (at, 0);
+        }
+        units += c.len_utf16();
+    }
+    pieces.push(&secret[start..]);
+    pieces
 }
 
 fn entry(service: &str, user: &str) -> Result<keyring::Entry> {
@@ -107,6 +276,8 @@ impl fmt::Debug for Secret {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
 
     /// The keyring of Windows without Windows: in memory, but it refuses what the real one refuses
@@ -198,6 +369,214 @@ pub(crate) mod tests {
             .unwrap();
         KeyringStore.delete(service, "steve").unwrap();
         assert_eq!(KeyringStore.get(service, "steve").unwrap(), None);
+    }
+
+    impl SecretStore for &CredentialManager {
+        fn get(&self, service: &str, user: &str) -> Result<Option<String>> {
+            (*self).get(service, user)
+        }
+
+        fn set(&self, service: &str, user: &str, secret: &str) -> Result<()> {
+            (*self).set(service, user, secret)
+        }
+
+        fn delete(&self, service: &str, user: &str) -> Result<()> {
+            (*self).delete(service, user)
+        }
+    }
+
+    /// The code of the real keyring with the limit of Windows.
+    pub(crate) fn split<S>(entries: S) -> Split<S> {
+        Split {
+            entries,
+            max: Some(1280),
+        }
+    }
+
+    /// The keyring of Windows, where `what` happens before the operation number `at`.
+    #[derive(Debug)]
+    struct Interrupted {
+        store: CredentialManager,
+        at: usize,
+        what: fn(&CredentialManager) -> Result<()>,
+        /// Nothing works any more after `at`, as when the process dies.
+        dies: bool,
+        done: AtomicUsize,
+    }
+
+    impl Interrupted {
+        fn step(&self) -> Result<&CredentialManager> {
+            let n = self.done.fetch_add(1, Ordering::SeqCst);
+            if n == self.at {
+                (self.what)(&self.store)?;
+            }
+            if self.dies && n > self.at {
+                return Err(Error::Secrets("dead".into()));
+            }
+            Ok(&self.store)
+        }
+    }
+
+    impl SecretStore for Interrupted {
+        fn get(&self, service: &str, user: &str) -> Result<Option<String>> {
+            self.step()?.get(service, user)
+        }
+
+        fn set(&self, service: &str, user: &str, secret: &str) -> Result<()> {
+            self.step()?.set(service, user, secret)
+        }
+
+        fn delete(&self, service: &str, user: &str) -> Result<()> {
+            self.step()?.delete(service, user)
+        }
+    }
+
+    /// Runs `work` on a keyring that already has `before`, with `what` at each one of its
+    /// operations in turn, and gives what is left to `check`.
+    fn at_every_step(
+        before: &str,
+        dies: bool,
+        what: fn(&CredentialManager) -> Result<()>,
+        work: impl Fn(&Split<Interrupted>),
+        check: impl Fn(&CredentialManager),
+    ) {
+        for at in 0.. {
+            let store = CredentialManager::default();
+            split(&store).set("s", "u", before).unwrap();
+            let secrets = split(Interrupted {
+                store,
+                at,
+                what,
+                dies,
+                done: AtomicUsize::new(0),
+            });
+            work(&secrets);
+            check(&secrets.entries.store);
+            if secrets.entries.done.into_inner() <= at {
+                assert!(at > 5, "only {at} operations: the secret was not in parts");
+                return;
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_secret_is_replaced_and_deleted_whole() {
+        let store = CredentialManager::default();
+        let secrets = split(&store);
+        for (seed, len) in [100, 12000, 5000, 8000, 1000, 1500].into_iter().enumerate() {
+            let secret = sample(seed, len);
+            secrets.set("s", "u", &secret).unwrap();
+            // Nothing of the previous one is left.
+            let parts = cut(&secret, 1280).len();
+            let expected = if parts == 1 { 1 } else { 1 + parts };
+            assert_eq!(store.count(), expected);
+            assert_eq!(secrets.get("s", "u").unwrap(), Some(secret));
+        }
+        secrets.delete("s", "u").unwrap();
+        assert_eq!(secrets.get("s", "u").unwrap(), None);
+        assert_eq!(store.count(), 0);
+    }
+
+    #[test]
+    fn a_secret_that_fits_is_one_entry_as_it_is() {
+        let fits = "x".repeat(1280);
+        let store = CredentialManager::default();
+        split(&store).set("s", "u", &fits).unwrap();
+        assert_eq!(store.get("s", "u").unwrap(), Some(fits));
+        assert_eq!(store.count(), 1);
+
+        // Without a limit, any length.
+        let long = sample(1, 8000);
+        let secrets = Split {
+            entries: MemoryStore::default(),
+            max: None,
+        };
+        secrets.set("s", "u", &long).unwrap();
+        assert_eq!(secrets.entries.get("s", "u").unwrap(), Some(long));
+        assert_eq!(secrets.entries.items.lock().unwrap().len(), 1);
+    }
+
+    /// The process dies or the keyring fails at any point of a save: the previous session stays
+    /// (or the new one, if it was already saved), and it can still be deleted whole.
+    #[test]
+    fn a_save_cut_halfway_leaves_a_whole_secret() {
+        let after = sample(2, 5000);
+        for (before, dies) in [(100, true), (100, false), (6000, true), (6000, false)] {
+            let before = sample(1, before);
+            at_every_step(
+                &before,
+                dies,
+                |_| Err(Error::Secrets("cut".into())),
+                |secrets| {
+                    let _ = secrets.set("s", "u", &after);
+                },
+                |store| {
+                    let read = split(store).get("s", "u").unwrap();
+                    assert!(read.as_ref() == Some(&before) || read.as_ref() == Some(&after));
+                    split(store).delete("s", "u").unwrap();
+                    assert_eq!(store.count(), 0);
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn a_deletion_cut_halfway_is_finished_by_the_next_one() {
+        at_every_step(
+            &sample(1, 6000),
+            true,
+            |_| Err(Error::Secrets("cut".into())),
+            |secrets| {
+                let _ = secrets.delete("s", "u");
+            },
+            |store| {
+                split(store).delete("s", "u").unwrap();
+                assert_eq!(store.count(), 0);
+            },
+        );
+    }
+
+    /// Another Shard saves while this one reads.
+    #[test]
+    fn a_read_never_mixes_two_saves() {
+        let (before, after) = (sample(1, 6000), sample(2, 5000));
+        at_every_step(
+            &before,
+            false,
+            |store| split(store).set("s", "u", &sample(2, 5000)),
+            |secrets| {
+                let read = secrets.get("s", "u").unwrap();
+                assert!(read.as_ref() == Some(&before) || read.as_ref() == Some(&after));
+            },
+            |_| {},
+        );
+    }
+
+    /// `Core::secret_set` orders two saves at once. Where it cannot (two data folders with the same
+    /// account), the worst is having to sign in again.
+    #[test]
+    fn two_saves_without_order_never_make_a_mixed_secret() {
+        let (one, other) = (sample(2, 5000), sample(3, 7000));
+        at_every_step(
+            &sample(1, 6000),
+            false,
+            |store| split(store).set("s", "u", &sample(2, 5000)),
+            |secrets| secrets.set("s", "u", &other).unwrap(),
+            |store| {
+                let read = split(store).get("s", "u").unwrap();
+                assert!(
+                    read.is_none() || read.as_ref() == Some(&one) || read.as_ref() == Some(&other)
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn a_secret_that_lacks_a_part_is_no_secret() {
+        let store = CredentialManager::default();
+        split(&store).set("s", "u", &sample(1, 6000)).unwrap();
+        store.delete("s", "u.a1").unwrap();
+        assert_eq!(split(&store).get("s", "u").unwrap(), None);
     }
 
     #[test]
