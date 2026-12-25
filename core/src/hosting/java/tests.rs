@@ -345,7 +345,7 @@ fn only_mods_that_run_on_the_server_are_copied() {
     std::fs::write(to.join("left-from-before.jar"), b"x").unwrap();
     std::fs::write(to.join("notes.txt"), b"x").unwrap();
 
-    let (copied, left_out) = copy_mods(&from, &to, Some("e4mc-fabric-6.2.3.jar")).unwrap();
+    let (copied, left_out) = copy_mods(&from, &to, &["e4mc-fabric-6.2.3.jar".into()]).unwrap();
     assert_eq!(copied, ["ledger.jar", "lithium.jar", "old.jar"]);
     assert_eq!(
         left_out,
@@ -383,7 +383,7 @@ fn a_server_mod_that_needs_a_client_only_one_copies_nothing() {
         fabric_mod("addon", None, &["modmenu"]),
     )
     .unwrap();
-    let e = copy_mods(&from, &to, None).unwrap_err();
+    let e = copy_mods(&from, &to, &[]).unwrap_err();
     assert_eq!(e.kind(), "invalid_input", "{e}");
     assert!(e.to_string().contains("addon.jar"), "{e}");
     assert!(!to.exists());
@@ -599,4 +599,45 @@ async fn mods_for_another_version_or_loader_do_not_replace_the_ones_of_the_serve
         );
         assert_eq!(updated.unwrap_err().kind(), "invalid_input");
     }
+}
+
+/// No e4mc goes to a server, wherever it came from and however many there are: in a CurseForge
+/// modpack or put in `mods/` by hand it is not recorded as Modrinth's.
+#[tokio::test]
+async fn every_e4mc_is_left_out() {
+    use crate::instance::{GameVersion, NewInstance};
+    let dir = tempfile::tempdir().unwrap();
+    let core = crate::testutil::core(dir.path()).await;
+    let made = core.create_instance(NewInstance {
+        name: "Survival".into(),
+        game: GameVersion {
+            mc: MC.into(),
+            loader: LoaderKind::Fabric,
+            loader_version: Some(LOADER.into()),
+            extra: Default::default(),
+        },
+    });
+    let id = made.await.unwrap().id;
+    let mods = core.instance_game_dir(&id).unwrap().join(MODS_DIR);
+    std::fs::create_dir_all(&mods).unwrap();
+    for (file, mod_id) in [
+        ("e4mc-fabric-5.4.0.jar", "e4mc_minecraft"),
+        ("e4mc-fabric-6.2.3.jar", "e4mc_minecraft"),
+        ("lithium.jar", "lithium"),
+    ] {
+        std::fs::write(mods.join(file), fabric_mod(mod_id, Some("*"), &[])).unwrap();
+    }
+    let plan = core
+        .plan_server(&id, ServerGame::Same, None, None)
+        .await
+        .unwrap();
+    let made = core.create_server(plan).await.unwrap();
+    assert_eq!(made.mods.copied, ["lithium.jar"]);
+    assert_eq!(
+        made.mods.left_out,
+        ["e4mc-fabric-5.4.0.jar", "e4mc-fabric-6.2.3.jar"].map(|file| LeftOutMod {
+            file: file.into(),
+            reason: LeftOutReason::E4mc,
+        })
+    );
 }

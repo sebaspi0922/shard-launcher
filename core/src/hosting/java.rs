@@ -406,7 +406,6 @@ impl Core {
         if self.hosted_server_status(&server.id).await?.state != HostState::Stopped {
             return Err(Error::ServerRunning(server.id));
         }
-        // By its exact id: `lan_file` also takes another instance with a similar one.
         let origin = self.get_instance(instance).await?;
         if origin.game.mc != server.mc || origin.game.loader != LoaderKind::Fabric {
             return Err(Error::InvalidInput(format!(
@@ -422,8 +421,9 @@ impl Core {
             .hosted_server_dir(&server.id)?
             .join(WORK_DIR)
             .join(MODS_DIR);
-        let e4mc = self.content().lan_file(instance).await?;
-        let (copied, left_out) = blocking(move || copy_mods(&from, &to, e4mc.as_deref())).await?;
+        let e4mc = self.content().lan_files(&origin.id).await?;
+        let e4mc: Vec<_> = e4mc.into_iter().map(|c| c.file).collect();
+        let (copied, left_out) = blocking(move || copy_mods(&from, &to, &e4mc)).await?;
         out.copied = copied;
         out.left_out = left_out;
         Ok(out)
@@ -542,7 +542,7 @@ pub(crate) fn merge_properties(existing: &str, set: &[(&str, String)]) -> String
 
 /// Copies the `.jar`s of `from` that run on the server into `to`, and removes from
 /// `to` the jars that are not among them. Returns (copied, left out).
-fn copy_mods(from: &Path, to: &Path, e4mc: Option<&str>) -> Result<(Vec<String>, Vec<LeftOutMod>)> {
+fn copy_mods(from: &Path, to: &Path, e4mc: &[String]) -> Result<(Vec<String>, Vec<LeftOutMod>)> {
     let mut jars: Vec<String> = match std::fs::read_dir(from) {
         Ok(entries) => entries
             .filter_map(|e| e.ok())
@@ -562,7 +562,7 @@ fn copy_mods(from: &Path, to: &Path, e4mc: Option<&str>) -> Result<(Vec<String>,
     for file in jars {
         let path = from.join(&file);
         let meta = read_jar(&path, &file, true);
-        let reason = if Some(file.as_str()) == e4mc {
+        let reason = if e4mc.contains(&file) {
             Some(LeftOutReason::E4mc)
         } else if fabric_side(&path) == Some(FabricSide::Client) {
             Some(LeftOutReason::ClientOnly)

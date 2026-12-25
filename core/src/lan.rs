@@ -183,9 +183,9 @@ impl Content {
         self.lan_status_of(&inst).await
     }
 
-    /// Every e4mc in `mods/`. One that did not come from Modrinth is known by the id in its jar:
-    /// the game loads it just the same.
-    async fn lan_files(&self, instance_id: &str) -> Result<Vec<InstalledContent>> {
+    /// Every e4mc in `mods/`, active or not. Disk only. One that did not come from Modrinth is
+    /// known by the id in its jar: the game loads it just the same.
+    pub(crate) async fn lan_files(&self, instance_id: &str) -> Result<Vec<InstalledContent>> {
         let mut files = self.list_disk(instance_id).await?;
         files.retain(|c| {
             c.kind == ContentKind::Mod && (is_e4mc(c) || c.source != Source::Modrinth.as_str())
@@ -299,14 +299,6 @@ impl Content {
                 true
             }
         }
-    }
-
-    /// The e4mc file in `mods/`, active or not. Disk only.
-    pub(crate) async fn lan_file(&self, instance: &str) -> Result<Option<String>> {
-        let inst = self.core.find_instance(instance).await?;
-        let files = self.lan_files(&inst.id).await?;
-        let shown = files.iter().find(|c| c.enabled).or(files.first());
-        Ok(shown.map(|c| c.file.clone()))
     }
 
     /// That all the mandatory dependencies of the build to be installed have a version for that
