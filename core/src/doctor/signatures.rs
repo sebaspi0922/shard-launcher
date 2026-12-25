@@ -163,6 +163,19 @@ impl<'a> Ctx<'a> {
 /// What the server (also the one of a single-player world) logs when it stops by an error.
 pub(crate) const SERVER_EXCEPTION: &str = "Encountered an unexpected exception";
 
+/// Did the game open a world and then close by itself, without an error? Then nothing stopped it
+/// from starting, whatever the log complained about.
+pub(crate) fn played(ctx: &Ctx) -> bool {
+    !ctx.crashed
+        && ctx.input.ending.is_some_and(|e| !e.is_failure())
+        && ctx.has_any(&[
+            "joined the game",
+            "logged in with entity id",
+            "starting integrated minecraft server",
+            "]: done (",
+        ])
+}
+
 /// Was there an abnormal exit? Crash report, `hs_err`, how the process ended or marks in the log.
 pub(crate) fn is_crash(input: &DoctorInput) -> bool {
     if input.crash_text.is_some()
@@ -2173,8 +2186,16 @@ fn simple_signatures(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
 
 // --- loader y optifine ----------------------------------------------------------------------
 
+re!(
+    GAME_CHANGED,
+    r"nosuchmethoderror: '?(?:[\w$<>\[\].]+ )?(?:net[./]minecraft[./]|com[./]mojang[./]|net[./]optifine|optifine)|nosuch(?:method|field)error: [^\n]*net[./]minecraftforge[^\n]*\n\s*at (?:[^\s(]*/)?net\.(?:minecraft|optifine)\.|classcastexception: (?:class )?(?:net\.minecraft\.|com\.mojang\.|net\.optifine|optifine)"
+);
+
 fn optifine_incompatibility(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let key = ["nosuchmethoderror", "classcastexception"];
+    // What is missing has to be of the game, or the game itself has to miss it: OptiFine changes
+    // its classes, not those of the mods.
+    let of_the_game = ctx.has("optifine") && GAME_CHANGED.is_match(&ctx.all);
     // An OptiFine frame in the error trace also points to it, except its `Reflector`: with
     // OptiFine the game calls Forge through it and it is in the trace of others' errors.
     let in_trace = ctx.crashed
@@ -2182,7 +2203,7 @@ fn optifine_incompatibility(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             .all
             .match_indices("at net.optifine.")
             .any(|(i, m)| !ctx.all[i + m.len()..].starts_with("reflect."));
-    if !((ctx.has_any(&key) && ctx.has("optifine")) || in_trace) {
+    if !(of_the_game || in_trace) {
         return;
     }
     let file = ctx.mods().iter().find(|m| {

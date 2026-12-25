@@ -243,6 +243,13 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
     let mut found = signatures::run_text(&ctx);
     server::client_code_on_server(input, &mut found);
     rules::mod_compiled_for_newer_java(input, &mut found);
+    if signatures::played(&ctx) {
+        found.retain(|d| {
+            use Category::{Java, JvmArgs, Loader, MissingDependency, ModConflict};
+            let starting = [Java, JvmArgs, Loader, MissingDependency, ModConflict];
+            d.severity != Severity::Critical || !starting.contains(&d.category)
+        });
+    }
     rules::opengl_hint(input, &mut found);
     // The log does not change until the next game: what was fixed since then is not repeated.
     let before = found.len();
