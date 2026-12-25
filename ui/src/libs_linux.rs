@@ -436,7 +436,7 @@ mod tests {
         let path = "/home/ana/Shard.AppImage";
         let appimage = Package::AppImage { path: path.into() };
         assert_eq!(own_appimage(appimage).as_deref(), Some(path));
-        for package in [Package::Deb, Package::Arch, Package::Archive] {
+        for package in [Package::Deb, Package::Rpm, Package::Arch, Package::Archive] {
             assert_eq!(own_appimage(package), None);
         }
     }

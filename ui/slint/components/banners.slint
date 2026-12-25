@@ -22,7 +22,7 @@ export global Notices {
     in property <string> update-line;
     in property <bool> update-can-install;
     in property <bool> update-has-notes;
-    // Command that `update-status` tells to run (`.deb`); "" = none.
+    // Command that `update-status` tells to run (`.deb`, `.rpm`); "" = none.
     in property <string> update-command;
     // 0..1; < 0 = no known progress.
     in property <float> update-progress: -1;

@@ -9,13 +9,14 @@ How a version gets published and what people who download it see. The underlying
 | Linux x86_64 | `Shard-<v>-linux-x86_64.AppImage` | `linux-x86_64-appimage` | By itself, from the notice |
 | Linux x86_64 | `Shard-<v>-linux-x86_64.tar.gz` | `linux-x86_64-tar` | Notice with a link to the `.tar.gz` |
 | Debian, Ubuntu x86_64 | `Shard-<v>-linux-x86_64.deb` | `linux-x86_64-deb` | Notice with a link to the `.deb` and its `apt` command |
+| Fedora x86_64 | `Shard-<v>-linux-x86_64.rpm` | `linux-x86_64-rpm` | Notice with a link to the `.rpm` and its `dnf` command |
 | Windows x86_64 | `Shard-<v>-windows-x86_64-setup.exe` (NSIS, no admin) | `windows-x86_64-nsis` | Notice with a link to the installer |
 | Windows x86_64 | `Shard-<v>-windows-x86_64.zip` (portable) | `windows-x86_64-zip` | Notice with a link to the ZIP |
 | macOS universal (arm64 + x86_64) | `Shard-<v>-macos-universal.dmg` | `macos-universal-dmg` | Notice with a link to the DMG |
 
 All of them contain the app (`shard-ui`) and the CLI (`shard`, built from `core/src/bin/shard.rs` at the same version): see [The CLI](#the-cli). Each file has its `.minisig` and an entry in `latest.json` with size, SHA-256 and signature. The app tells which package it is from where its executable lives (`Package::detect` in `core/src/update.rs`):
 
-- In `/usr`, except `/usr/local` → a system package: the `.deb` if dpkg has `shard-launcher` installed, or pacman's. This one is looked at first, before the `APPIMAGE` variable, and the updater never writes there.
+- In `/usr`, except `/usr/local` → a system package: the `.deb` if dpkg has `shard-launcher` installed, the `.rpm` if its license folder and rpm's database are there, or pacman's. This one is looked at first, before the `APPIMAGE` variable, and the updater never writes there.
 - Next to `Uninstall.exe` → Windows installer.
 - Inside `*.app/Contents/MacOS` → macOS DMG.
 - In a `Shard-<version>-…` folder → extracted ZIP or `.tar.gz`.
@@ -42,16 +43,27 @@ Before opening the window, `ui/src/libs_linux.rs` looks at the session (the same
 - **Dependencies.** `dpkg-shlibdeps` reads from the binaries what they link: glibc 2.35 or newer (`hypot` and `hypotf` in `shard-ui`; the CLI alone needs 2.34) and libgcc. The X11 and Wayland libraries of the table above are opened with dlopen, so `deb.sh` lists them, with libxcb and the libdbus of the file picker. `ui/tests/desktop_appimage.rs` fails if one that the app looks for is missing.
 - **Systems.** Debian 12 (glibc 2.36) and Ubuntu 22.04 (2.35) are the oldest ones where it installs. On Debian 11 (2.31) apt refuses it.
 - **Version.** `0.2.1-beta.1` is `0.2.1~beta.1` for dpkg, which puts it before `0.2.1`.
-- **No repository.** There is no apt repository: `apt upgrade` doesn't bring new versions, the notice in the app does.
+- **No repository yet.** `apt upgrade` doesn't bring new versions, the notice in the app does. [Our apt and dnf repositories](linux-repo.md) are ready and off. On a system that has one, the notice says that the new version will come with the system.
 
-`tools/release/smoke-deb.sh` tests it in `release.yml` with docker on clean Debian 13, Ubuntu 24.04 and Ubuntu 26.04: it installs, updates (also with the app open), opens the window, runs `shard`, removes and purges, and compares the home folder before and after. When a new Debian stable or Ubuntu LTS comes out, change its list. `lintian` reports three things that are left as they are: the programs have no manual page; although the section is `games`, they are in `/usr/bin`, where the `shard` command is found in every terminal; and they look at dpkg's list of files directly, only to know that Shard came from the `.deb`.
+`tools/release/smoke-package.sh` tests it in `release.yml` with docker on clean Debian 13, Ubuntu 24.04 and Ubuntu 26.04: it installs, updates (also with the app open), opens the window, runs `shard`, removes and purges, and compares the home folder before and after. When a new Debian stable or Ubuntu LTS comes out, change its list. `lintian` reports three things that are left as they are: the programs have no manual page; although the section is `games`, they are in `/usr/bin`, where the `shard` command is found in every terminal; and they look at dpkg's list of files directly, only to know that Shard came from the `.deb`.
+
+### The .rpm
+
+`tools/release/rpm.sh` builds `shard-launcher` for Fedora with the files of the `.deb`, so `deb.sh` goes first. It has no installation scripts either. What is different:
+
+- **Dependencies.** `rpmbuild` reads from the binaries what they link. What they open with dlopen is asked for by the name of the library (`libX11.so.6()(64bit)`) and not of the package. `ui/tests/desktop_appimage.rs` compares them with the ones the app looks for.
+- **Licenses.** They go in full in `/usr/share/licenses/shard-launcher`, with the list of crates.
+- **Systems.** It is tested on the last two Fedora releases, 44 and 45. Not on atomic desktops (Silverblue, Bazzite), which install packages in another way.
+- **No signature inside.** The file of the release has only its `.minisig`, like the others. `dnf install ./file.rpm` installs it with a warning; on Fedora 45, `rpm -i` refuses it.
+
+`smoke-package.sh` does with it the same as with the `.deb`, on clean Fedora 44 and 45. When a new Fedora comes out, change its list and the image in `release.yml`.
 
 ## Publishing
 
 1. Bump `version` in `[workspace.package]` of `Cargo.toml` and update `tools/release/notes.md`.
-2. Tag `v<version>` on `main` and push. `release.yml` builds the three systems, starts each package (AppImage, `.deb`, ZIP, installer and DMG) against a local `latest.json`, tests the CLI of all six (`tools/release/smoke-cli.sh`: `shard --version` and that `shard update` detects its package), uninstalls the Windows installer and, in the `Publicar release` job, signs with the `MINISIGN_KEY` secret, writes `latest.json` and creates the release as a **draft and prerelease**. That way nobody downloads it and the updater doesn't see it while it is being tested.
+2. Tag `v<version>` on `main` and push. `release.yml` builds the three systems, starts each package (AppImage, `.deb`, `.rpm`, ZIP, installer and DMG) against a local `latest.json`, tests the CLI of all seven (`tools/release/smoke-cli.sh`: `shard --version` and that `shard update` detects its package), uninstalls the Windows installer and, in the `Publicar release` job, signs with the `MINISIGN_KEY` secret, writes `latest.json` and creates the release as a **draft and prerelease**. That way nobody downloads it and the updater doesn't see it while it is being tested.
 3. Test the draft's packages. To publish it: `gh release edit v<version> --draft=false --prerelease=false --latest`. It has to end up as `Latest`: the app reads `latest.json` from `/releases/latest`, which doesn't see drafts or prereleases (D8).
-4. After publishing, redeploy the website.
+4. After publishing, redeploy the website. If [the Linux repositories](linux-repo.md) are on, check that the run of `linux-repo.yml` is green; if it isn't, the release is fine: start a new run with `gh workflow run linux-repo.yml --ref main`, don't repeat that one.
 
 ### Pre-releases
 
@@ -71,13 +83,13 @@ Run it on the three systems before a stable release, from the branch with the ve
 
 ## The CLI
 
-Every package ships the `shard` CLI next to the app. Only the `.deb` puts it on the PATH: with the others, do it yourself if you want to use it from a terminal or from an agent (`shard mcp`, `skills/shard/SKILL.md`).
+Every package ships the `shard` CLI next to the app. Only the `.deb` and the `.rpm` put it on the PATH: with the others, do it yourself if you want to use it from a terminal or from an agent (`shard mcp`, `skills/shard/SKILL.md`).
 
 | Package | Where it is | To get it on the PATH |
 |---|---|---|
 | AppImage | Inside the AppImage (`usr/bin/shard`) | `ln -s /path/to/Shard-<v>-linux-x86_64.AppImage ~/.local/bin/shard`, or call it as `Shard-<v>-linux-x86_64.AppImage --cli <command>` |
 | `.tar.gz` | `Shard-<v>-linux-x86_64/shard` | `ln -s /path/to/Shard-<v>-linux-x86_64/shard ~/.local/bin/shard` |
-| `.deb` | `/usr/bin/shard` | It already is |
+| `.deb`, `.rpm` | `/usr/bin/shard` | It already is |
 | Windows installer | `%LOCALAPPDATA%\Programs\Shard\shard.exe` | Add that folder to the user PATH or use the full path |
 | Windows ZIP | `Shard-<v>-windows-x86_64\shard.exe` | Same, with the folder you extracted it to |
 | macOS DMG | `/Applications/Shard.app/Contents/MacOS/shard` | `mkdir -p ~/.local/bin && ln -s /Applications/Shard.app/Contents/MacOS/shard ~/.local/bin/shard` (and `~/.local/bin` on the PATH) |

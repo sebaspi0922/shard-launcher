@@ -283,7 +283,7 @@ mod tests {
         let appimage = Package::AppImage { path: path.clone() };
         assert_eq!(program(appimage).unwrap(), path);
         let own = std::env::current_exe().unwrap();
-        for package in [Package::Deb, Package::Arch, Package::Archive] {
+        for package in [Package::Deb, Package::Rpm, Package::Arch, Package::Archive] {
             assert_eq!(program(package).unwrap(), own);
         }
     }

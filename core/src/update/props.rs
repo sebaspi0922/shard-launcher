@@ -56,6 +56,7 @@ fn paquete() -> impl Strategy<Value = Package> {
         Just(Package::Flatpak),
         Just(Package::Arch),
         Just(Package::Deb),
+        Just(Package::Rpm),
         Just(Package::WindowsInstaller),
         Just(Package::Archive),
         Just(Package::MacApp),
@@ -77,6 +78,7 @@ fn info(package: Package, url: &str, notes_url: Option<&str>) -> UpdateInfo {
             sha256: "00".into(),
             signature: "x".into(),
         }),
+        from_repository: false,
     }
 }
 

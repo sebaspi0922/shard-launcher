@@ -22,6 +22,53 @@ It adds Shard to the applications menu and the `shard` command to the terminal. 
 
 To uninstall it, run `sudo apt remove shard-launcher`. Your instances, worlds and settings stay in `~/.local/share/shard`; delete that folder yourself if you don't want them any more.
 
+### Fedora
+
+On Fedora 44 or newer, download `Shard-<v>-linux-x86_64.rpm` and, in the folder where it is, run:
+
+```sh
+sudo dnf install ./Shard-<v>-linux-x86_64.rpm
+```
+
+The rest is as on Debian: the menu, the `shard` command, and the notice with its command when there is a new version. To uninstall it, run `sudo dnf remove shard-launcher`. Your instances, worlds and settings stay in `~/.local/share/shard`.
+
+<!-- HOLD: Linux repositories. Hidden until they are on: docs/linux-repo.md#turn-them-on
+
+### Update it with the system: Debian, Ubuntu and Fedora
+
+With our repository, new versions of Shard come with the rest of the updates of the system. Add it and install Shard on Debian 12, Ubuntu 22.04 or anything newer:
+
+```sh
+sudo wget -O /etc/apt/sources.list.d/shard-launcher.sources https://packages.shardlauncher.com/shard-launcher.sources
+sudo apt update
+sudo apt install shard-launcher
+```
+
+On Fedora 44 or newer:
+
+```sh
+sudo curl -fLo /etc/pki/rpm-gpg/RPM-GPG-KEY-shard-launcher https://packages.shardlauncher.com/shard-launcher.asc
+sudo curl -fLo /etc/yum.repos.d/shard-launcher.repo https://packages.shardlauncher.com/shard-launcher.repo
+sudo dnf install shard-launcher
+```
+
+The first time, dnf asks whether to trust the key of Shard. If you already had the `.deb` or the `.rpm`, do the same: you don't have to remove it. From then on, `sudo apt upgrade` or `sudo dnf upgrade` brings the new versions, and so does the system's software app. Updates that Debian and Ubuntu install on their own, without you, only cover their own packages.
+
+| To… | Debian, Ubuntu | Fedora |
+| --- | --- | --- |
+| See the versions there are (the last five) | `apt list -a shard-launcher` | `dnf list --showduplicates shard-launcher` |
+| Go back to one | `sudo apt install shard-launcher=<v>` | `sudo dnf downgrade shard-launcher-<v>` |
+| Stay on it | `sudo apt-mark hold shard-launcher` | `sudo dnf versionlock add shard-launcher` |
+| Update again | `sudo apt-mark unhold shard-launcher` | `sudo dnf versionlock delete shard-launcher` |
+| Remove Shard | `sudo apt purge shard-launcher` | `sudo dnf remove shard-launcher` |
+| Remove the repository | `sudo rm -f /etc/apt/sources.list.d/shard-launcher.sources` | `sudo rm -f /etc/yum.repos.d/shard-launcher.repo /etc/pki/rpm-gpg/RPM-GPG-KEY-shard-launcher` |
+
+None of this touches your instances, worlds and settings, which stay in `~/.local/share/shard`.
+
+After moving to a new Ubuntu version, repeat the first command: the upgrade turns off the repositories that are not Ubuntu's. On Fedora, if no new versions come after going back to an older one, repeat the two `curl` commands.
+
+HOLD ends -->
+
 ## Create your first instance
 
 1. In the setup assistant, pick the language and press **Get started**. If it finds another launcher and you'd rather start from scratch, press **Not now**.
@@ -54,7 +101,7 @@ In **New instance**, choose **Horizon** as the loader. Under **Build**, choose a
 
 ## Use the terminal and MCP
 
-All six packages include `shard`. Only the `.deb` adds it to the PATH: for the others, see [where the executable is](releases.md#the-cli). Once you have it on the PATH, try these commands with an instance named `Forest`.
+All seven packages include `shard`. Only the `.deb` and the `.rpm` add it to the PATH: for the others, see [where the executable is](releases.md#the-cli). Once you have it on the PATH, try these commands with an instance named `Forest`.
 
 ```sh
 shard --help

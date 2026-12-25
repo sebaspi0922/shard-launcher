@@ -69,7 +69,10 @@ jobs:
             --notes "$(head -n 1 tools/release/notes.md | tr -d '*')" \
             --notes-url "$repo/tag/$TAG"
           cat dist/latest.json
-          for key in linux-x86_64-appimage linux-x86_64-tar linux-x86_64-deb windows-x86_64-nsis windows-x86_64-zip macos-universal-dmg; do
+          # The list of the tag: a version from before the .deb or the .rpm doesn't have them.
+          keys=$(sed -n 's/^ *for key in \(.*\); do$/\1/p' .github/workflows/release.yml)
+          [[ -n "$keys" ]]
+          for key in $keys; do
             jq -e --arg k "$key" '.files[$k].signature | startswith("untrusted comment")' dist/latest.json > /dev/null
           done
           cd dist
