@@ -1595,6 +1595,34 @@ async fn modpack_por_url_se_descarga_una_vez_y_no_se_queda_en_cache() {
     assert_eq!(cached_packs(&env), Vec::<String>::new());
 }
 
+/// A name in Korean takes nine characters per letter once it is in a URL, but it is a normal
+/// one on disk: the copy of the cache has to fit too.
+#[tokio::test]
+async fn a_modpack_with_a_long_non_latin_file_name_installs_from_its_url() {
+    let env = env().await;
+    let zip = build_zip(&[("modrinth.index.json", &mr_index(vec![]))]);
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(zip.clone()))
+        .mount(&env.server)
+        .await;
+    let name = format!("{} 1.20.1.mrpack", "\u{ac00}".repeat(25));
+    // The same file, downloaded by hand, installs.
+    let local = env.dir.path().join(&name);
+    std::fs::write(&local, zip).unwrap();
+    let local = local.to_str().unwrap();
+    env.content.install_modpack(local, None).await.unwrap();
+
+    let url = url::Url::parse(&format!("{}/packs/{name}", env.server.uri())).unwrap();
+    env.content
+        .preview_modpack(url.as_str(), None)
+        .await
+        .expect("preview");
+    env.content
+        .install_modpack(url.as_str(), None)
+        .await
+        .expect("install");
+}
+
 /// A URL does not publish the pack's hash: whoever downloads it sees that in the
 /// warnings (installation and preview); a local file does not warn.
 #[tokio::test]

@@ -546,7 +546,8 @@ impl Content {
                 .map_err(|e| Error::io(&dir, e))?;
             prune_pack_cache(&dir).await;
             let key = hex::encode(&Sha1::digest(source.as_bytes())[..8]);
-            let dest = dir.join(format!("{key}-{name}"));
+            // Cut to fit in the 255 bytes a file name can have: `key` already makes it unique.
+            let dest = dir.join(format!("{key}-{name:.100}"));
             // Only the extension changes: a pack without a name gives its file's to the instance.
             let path = dest.with_extension(format!("{:08x}", fastrand::u32(..)));
             let own = BorraAlSoltar(path.clone());
