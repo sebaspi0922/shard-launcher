@@ -9,7 +9,7 @@ import { Icons } from "../icons.slint";
 import { Fmt } from "../fmt.slint";
 import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton, PlayButton, LaunchPhase } from "../components/buttons.slint";
-import { ErrorNote, LaunchFailureNote, LaunchFailure } from "../components/feedback.slint";
+import { ErrorNote, LaunchFailureNote, LaunchFailure, DoubleClick } from "../components/feedback.slint";
 import { StopState } from "../components/stop.slint";
 import { MetaLine, TonalIconButton, TipArea, TipSide } from "../components/common.slint";
 import { InstanceIcon, InstanceItem, InstancesState, LoadState } from "instances.slint";
@@ -453,7 +453,7 @@ component EmptyHero inherits HeroFrame {
                 text: @tr("instancesNew");
                 icon: Icons.add;
                 accessible-id: "empty-action";
-                clicked => { HomeState.new-instance(); }
+                clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); HomeState.new-instance(); }
             }
         }
     }

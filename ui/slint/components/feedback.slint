@@ -173,6 +173,23 @@ export component FormDialog inherits Rectangle {
     }
 }
 
+// Where the click was that opened or changed "New instance", which puts something else under the
+// pointer: `CreateInstanceLayer` ignores the second click of a double click there.
+export global DoubleClick {
+    in-out property <bool> held;
+    out property <length> x;
+    out property <length> y;
+    out property <length> width;
+    out property <length> height;
+    public function hold(at: Point, width: length, height: length) {
+        self.x = at.x;
+        self.y = at.y;
+        self.width = width;
+        self.height = height;
+        self.held = true;
+    }
+}
+
 // Fila de acciones de un FormDialog: a la derecha, 8 entre botones.
 export component DialogActions inherits HorizontalLayout {
     alignment: end;

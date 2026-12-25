@@ -12,7 +12,7 @@ import { Txt, Icon, Spinner, Para } from "../../components/base.slint";
 import { ListCell } from "../../components/list.slint";
 import { InstancesState } from "../instances.slint";
 import { FilledButton, TextButton } from "../../components/buttons.slint";
-import { FormDialog, DialogActions, ErrorNote } from "../../components/feedback.slint";
+import { FormDialog, DialogActions, ErrorNote, DoubleClick } from "../../components/feedback.slint";
 import { TextField, LabeledField, FieldLabel } from "../../components/inputs.slint";
 import { SelectButton, SelectOption } from "../../components/select.slint";
 import { GroupItem } from "../../components/group.slint";
@@ -455,7 +455,7 @@ component EditionTile inherits ListCell {
     accessible-description: root.info.line;
     accessible-id: "edition";
     accessible-action-default => { root.picked(); }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); root.press(); } }
     // La portada queda detrás del anillo sin cambiar el orden de Tab.
     Image {
         z: -1;
@@ -728,4 +728,11 @@ component CreateInstanceDialog inherits FormDialog {
 
 export component CreateInstanceLayer inherits Rectangle {
     if CreateInstanceState.open: CreateInstanceDialog { }
+    Timer { interval: 400ms; running: DoubleClick.held; triggered => { DoubleClick.held = false; } }
+    if CreateInstanceState.open && DoubleClick.held: TouchArea {
+        x: DoubleClick.x;
+        y: DoubleClick.y;
+        width: DoubleClick.width;
+        height: DoubleClick.height;
+    }
 }

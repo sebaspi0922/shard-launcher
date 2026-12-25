@@ -17,6 +17,7 @@ use shard_ui::create_instance::{
 };
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::{CreateInstanceState, MainWindow, Route, trash};
+use slint::platform::WindowEvent;
 use slint::{ComponentHandle, Model};
 
 /// Like the real app: it offers Horizon and Bedrock.
@@ -224,6 +225,87 @@ fn the_first_card_keeps_the_focus_when_the_answers_arrive() {
         assert!(!a.st().get_open(), "Esc after the {late}");
         a.ui.hide().unwrap();
     }
+}
+
+/// Two clicks on the same point, 150 ms apart.
+fn double_click(ui: &MainWindow, x: f32, y: f32) {
+    for _ in 0..2 {
+        click_at(ui, x, y);
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(150);
+    }
+    teclado::settle();
+}
+
+fn click_at(ui: &MainWindow, x: f32, y: f32) {
+    let position = slint::LogicalPosition::new(x, y);
+    let button = slint::platform::PointerEventButton::Left;
+    for event in [
+        WindowEvent::PointerMoved { position },
+        WindowEvent::PointerPressed { position, button },
+        WindowEvent::PointerReleased { position, button },
+    ] {
+        ui.window().dispatch_event(event);
+    }
+}
+
+/// The second click of a double click on «Nueva instancia» lands on the scrim and does not close
+/// the dialog it just opened; a later one does.
+fn a_double_click_on_new_instance_leaves_it_open() {
+    let a = montar("es");
+    teclado::settle();
+    let button = by_label(&a.ui, "Nueva instancia");
+    let (p, size) = (button.absolute_position(), button.size());
+    double_click(&a.ui, p.x + size.width / 2.0, p.y + size.height / 2.0);
+    assert_eq!(
+        a.rec.take(),
+        ["versions false", "bedrock-engines"],
+        "the first click opens the dialog"
+    );
+    assert!(a.st().get_open(), "the second click closes the dialog");
+    click_at(&a.ui, 1200.0, 780.0);
+    teclado::settle();
+    assert!(!a.st().get_open(), "a later click on the scrim closes it");
+    a.ui.hide().unwrap();
+}
+
+/// The second click of a double click on a card does not choose what the form has at that point.
+fn a_double_click_on_java_keeps_the_latest_version() {
+    let a = montar("es");
+    a.abrir(linux(Some("3.0.2")));
+    teclado::settle();
+    let java = tarjeta(&a.ui, "Java");
+    let (card, card_size) = (java.absolute_position(), java.size());
+    click(&java);
+    // The third version, which is not the latest, is painted where the card was.
+    let row = by_id(&a.ui, "version").remove(2);
+    let (p, size) = (row.absolute_position(), row.size());
+    let (x, y) = (p.x + 60.0, p.y + size.height / 2.0);
+    assert!(
+        (card.x..card.x + card_size.width).contains(&x)
+            && (card.y..card.y + card_size.height).contains(&y),
+        "({x}, {y}) is not on the card: {card:?} {card_size:?}"
+    );
+    a.create.close();
+
+    a.abrir(linux(Some("3.0.2")));
+    teclado::settle();
+    double_click(&a.ui, x, y);
+    assert_eq!(a.st().get_edition(), "java");
+    assert!(!a.st().get_picking());
+    let chosen = || {
+        let new = a.create.pending().unwrap();
+        (new.mc, new.name)
+    };
+    assert_eq!(
+        chosen(),
+        ("1.21.5".into(), "Minecraft 1.21.5".into()),
+        "the second click chose another version"
+    );
+    // A click on purpose does choose.
+    click_at(&a.ui, x, y);
+    teclado::settle();
+    assert_ne!(chosen().0, "1.21.5");
+    a.ui.hide().unwrap();
 }
 
 #[test]
@@ -449,6 +531,8 @@ fn crear_por_edicion() {
     );
     j.ui.hide().unwrap();
     the_first_card_keeps_the_focus_when_the_answers_arrive();
+    a_double_click_on_new_instance_leaves_it_open();
+    a_double_click_on_java_keeps_the_latest_version();
 }
 
 /// The card of an edition in «Nueva instancia». By label alone it would collide with the

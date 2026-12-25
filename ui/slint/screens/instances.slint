@@ -9,7 +9,7 @@ import { Txt, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton, SegmentedIcons, PlayButton, LaunchState, LaunchPhase } from "../components/buttons.slint";
 import { StopState } from "../components/stop.slint";
 import { TextField } from "../components/inputs.slint";
-import { EmptyState, ErrorNote } from "../components/feedback.slint";
+import { EmptyState, ErrorNote, DoubleClick } from "../components/feedback.slint";
 import { TipArea, MetaLine } from "../components/common.slint";
 import { PillTabs, PillItem } from "../components/pills.slint";
 
@@ -376,7 +376,7 @@ export component InstancesPage inherits Rectangle {
                 text: @tr("instancesNew");
                 icon: Icons.add;
                 accessible-id: "new";
-                clicked => { InstancesState.new-instance(); }
+                clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); InstancesState.new-instance(); }
             }
         }
     }
@@ -423,7 +423,7 @@ export component InstancesPage inherits Rectangle {
             action: @tr("instancesNew");
             action-icon: Icons.add;
             accessible-id: "empty";
-            act => { InstancesState.new-instance(); }
+            act => { DoubleClick.hold(self.absolute-position, self.width, self.height); InstancesState.new-instance(); }
         }
         if root.state == LoadState.ready && root.total > 0 && root.items.length == 0: EmptyState {
             x: root.pad;
