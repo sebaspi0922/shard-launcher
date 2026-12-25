@@ -332,7 +332,9 @@ impl Core {
 
     async fn join_plan_for(&self, invite: Invite, mc: String) -> Result<JoinPlan> {
         let more = usize::from(invite.more);
-        let mut best: Option<((usize, usize, i64), JoinInstance, Vec<String>, usize)> = None;
+        // Mods missing, own mods with content and how recently it was played: the lowest wins.
+        type Rank = (usize, usize, i64);
+        let mut best: Option<(Rank, JoinInstance, Vec<String>, usize)> = None;
         for inst in self.list_instances().await? {
             let loader = inst.game.loader;
             let fits = match invite.loader {
