@@ -1039,6 +1039,59 @@ async fn an_e4mc_added_by_hand_both_active_and_disabled_is_turned_off() {
     );
 }
 
+/// The first setup does not turn on Modrinth's Fabric API next to another one that is active.
+#[tokio::test]
+async fn the_first_setup_leaves_one_fabric_api() {
+    let env = env_con(false).await;
+    let jar = |meta: Value| zip_bytes(&[("fabric.mod.json", meta.to_string().as_bytes())]);
+    // The jar of e4mc says what it asks for.
+    let e4mc = jar(json!({
+        "schemaVersion": 1, "id": "e4mc_minecraft", "version": "6.2.3",
+        "depends": {"minecraft": ">=1.18", "fabric-api": "*"},
+    }));
+    let mut version = version_json(&env.server, &E4MC[0]);
+    version["files"][0]["hashes"]["sha1"] = sha1_hex(&e4mc).into();
+    version["files"][0]["size"] = e4mc.len().into();
+    let list = format!("/v2/project/{E4MC_PROJECT}/version");
+    let file = format!("/files/{}", E4MC[0].file);
+    for (url, answer) in [
+        (
+            list,
+            ResponseTemplate::new(200).set_body_json(json!([version])),
+        ),
+        (file, ResponseTemplate::new(200).set_body_bytes(e4mc)),
+    ] {
+        let mock = Mock::given(method("GET"))
+            .and(path(url))
+            .respond_with(answer);
+        mock.with_priority(1).mount(&env.server).await;
+    }
+    modrinth(&env.server).await;
+    let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+    let install = env
+        .content
+        .install(&inst.id, Source::Modrinth, FABRIC_API, None, None);
+    install.await.unwrap();
+    env.content
+        .set_enabled(&inst.id, "mod/fabric-api-0.119.2+1.21.4.jar", false)
+        .await
+        .unwrap();
+    let dir = env.core.instance_game_dir(&inst.id).unwrap().join("mods");
+    let fabric_api = json!({"schemaVersion": 1, "id": "fabric-api", "version": "0.119.3"});
+    std::fs::write(dir.join("my-fabric-api.jar"), jar(fabric_api)).unwrap();
+
+    let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    assert!(r.status.enabled, "{:?}", r.status);
+    assert_eq!(
+        mods(&env, &inst),
+        [
+            "e4mc-fabric-6.2.3.jar",
+            "fabric-api-0.119.2+1.21.4.jar.disabled",
+            "my-fabric-api.jar"
+        ]
+    );
+}
+
 #[tokio::test]
 async fn con_un_loader_sin_build_no_esta_listo_aunque_lo_tenga() {
     let env = env_con(false).await;

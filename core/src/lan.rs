@@ -474,7 +474,7 @@ impl Content {
             out.backup = backup;
         }
         let done = self
-            .lan_finish(&inst.id, &stale, &deps, good.as_ref())
+            .lan_finish(&inst.id, &stale, &deps, good.as_ref(), loader, mc)
             .await;
         let install = match done {
             Ok(install) => install,
@@ -506,6 +506,8 @@ impl Content {
         stale: &[InstalledContent],
         deps: &Dependencies,
         good: Option<&InstalledContent>,
+        loader: LoaderKind,
+        mc: &str,
     ) -> Result<Option<InstallOutcome>> {
         for c in self.lan_files(instance_id).await? {
             if c.enabled && !is_e4mc(&c) {
@@ -521,9 +523,24 @@ impl Content {
         }
         let install = self.lan_install(instance_id, good, deps, false).await?;
         // The installer takes a file that was already there as it is, also if it is disabled.
-        let present = install.iter().flat_map(|i| &i.installed);
-        let present = present.filter(|i| i.already_present).map(|i| &i.file);
-        for file in deps.off.iter().map(|c| &c.file).chain(present) {
+        let installed: Vec<_> = install.iter().flat_map(|i| &i.installed).collect();
+        let present = installed.iter().filter(|i| i.already_present);
+        let present = present.map(|i| (&i.file, i.dependency));
+        // The jar of a new e4mc says what it asks for: if the active mods bring it, what is off
+        // stays off.
+        let new = installed.iter().find(|i| i.project_id == E4MC_PROJECT);
+        let brought = match new {
+            Some(e4mc) => {
+                self.has_what_it_asks_for(instance_id, &e4mc.file, loader, mc)
+                    .await?
+            }
+            None => false,
+        };
+        let off = deps.off.iter().map(|c| (&c.file, true));
+        for (file, dependency) in off.chain(present) {
+            if dependency && brought {
+                continue;
+            }
             self.set_enabled(instance_id, &format!("mod/{file}"), true)
                 .await?;
         }
@@ -597,7 +614,7 @@ impl Content {
             match e4mc {
                 Some(e4mc) if !files.iter().any(|c| c.enabled) => {
                     if self
-                        .has_what_it_asks_for(instance_id, e4mc, loader, mc)
+                        .has_what_it_asks_for(instance_id, &e4mc.file, loader, mc)
                         .await?
                     {
                         continue;
@@ -633,17 +650,17 @@ impl Content {
         Ok(out)
     }
 
-    /// Whether the active mods already bring all that the jar of `e4mc` asks for, wherever they
-    /// came from. `false` if its jar cannot be read.
+    /// Whether the active mods already bring all that the jar of `e4mc` (its file) asks for,
+    /// wherever they came from. `false` if its jar cannot be read.
     async fn has_what_it_asks_for(
         &self,
         instance_id: &str,
-        e4mc: &InstalledContent,
+        e4mc: &str,
         loader: LoaderKind,
         mc: &str,
     ) -> Result<bool> {
         let jars = self.read_mods(instance_id).await?;
-        Ok(has_dependencies(&jars, &lan_target(mc, loader), &e4mc.file))
+        Ok(has_dependencies(&jars, &lan_target(mc, loader), e4mc))
     }
 
     /// What the jars in `mods/` say, active or not.
