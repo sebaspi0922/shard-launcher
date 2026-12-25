@@ -84,3 +84,11 @@ mods or of the packs is uploaded anywhere.
 - A world is waited for 12 minutes, the menu for 15.
 - The version measured in the work half is `7cbb9e49` of `main`, which already has the 13 corrections of the
   first marathon, the second source of Java (#690) and the six pull requests #692 to #697 of the Doctor.
+
+## Corrected in the lab during the work half
+
+A pack that the lab lost or closed is repeated with the corrected lab, and only that result counts. The final
+half is played once, with the lab as it ends here.
+
+- The machine lacked `libopengl0`, a library that desktops have and that a mod opens by itself.
+- The probe could not enter two games of 1.12.2. It now says why.
