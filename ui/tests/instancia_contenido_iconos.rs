@@ -273,4 +273,22 @@ fn iconos_150() {
     f.rec.take();
     f.content.icons_loaded(ID, icons());
     assert_eq!(f.rec.take(), [format!("content-icon {}", url(77))]);
+
+    // Leaving for another instance and coming back asks again for the icons that were on their
+    // way: the failure of one of the two requests does not take away the image of the other.
+    let g = app();
+    g.detail
+        .open("create-aeronautica", Some(InstanceTab::Content));
+    g.detail.open(ID, Some(InstanceTab::Content));
+    g.content.listed(ID, Ok(items()));
+    g.rec.take();
+    g.content.icons_loaded(ID, icons());
+    assert_eq!(g.rec.take().len(), N);
+    g.content.icon_loaded(&url(5), None);
+    g.content.icon_loaded(&url(5), Some(icono(5)));
+    g.content.icon_loaded(&url(6), Some(icono(6)));
+    g.content.icon_loaded(&url(6), None);
+    let rows = filas(&g);
+    assert_eq!([rojo(&rows[5]), rojo(&rows[6])], [Some(5), Some(6)]);
+    mismas(&rows, &rehecha(&g));
 }

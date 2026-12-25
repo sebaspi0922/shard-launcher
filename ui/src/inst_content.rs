@@ -637,16 +637,24 @@ impl InstContent {
 
     /// Resultado de [`ContentActions::icon_image`].
     pub fn icon_loaded(&self, url: &str, px: Option<SharedPixelBuffer<Rgba8Pixel>>) {
-        let image = px.map(Image::from_rgba8);
-        // Only the ones that were requested: one that arrives late from another instance does not.
-        match self.images.borrow_mut().get_mut(url) {
-            Some(slot) => *slot = image.clone(),
-            None => return,
+        // Only the ones of this instance: one that arrives late from another does not count.
+        if !self.images.borrow().contains_key(url)
+            && !self.icons.borrow().values().any(|u| u == url)
+        {
+            return;
         }
-        if image.is_none() {
-            self.images.borrow_mut().remove(url);
+        // The same icon can have two requests on their way (the instance was left and opened
+        // again): the one that fails does not take away the image of the other.
+        if let Some(image) = px.map(Image::from_rgba8) {
+            self.images
+                .borrow_mut()
+                .insert(url.to_owned(), Some(image.clone()));
+            self.paint_icon(url, image);
+        } else {
+            self.images
+                .borrow_mut()
+                .retain(|u, image| u != url || image.is_some());
         }
-        self.paint_icon(url, image);
         if crate::timing::enabled() {
             self.inflight.borrow_mut().remove(url);
             self.stamp_loaded();
@@ -656,15 +664,15 @@ impl InstContent {
     /// Puts the image of `url` in the visible rows that use it. An icon only changes that: it
     /// is not necessary to rebuild the whole list for each one (with 150 files, 150 arrive in
     /// a row).
-    fn paint_icon(&self, url: &str, image: Option<Image>) {
+    fn paint_icon(&self, url: &str, image: Image) {
         let icons = self.icons.borrow();
         for i in 0..self.rows.row_count() {
             let Some(mut row) = self.rows.row_data(i) else {
                 continue;
             };
             if icons.get(row.key.as_str()).is_some_and(|u| u == url) {
-                row.has_icon = image.is_some();
-                row.icon = image.clone().unwrap_or_default();
+                row.has_icon = true;
+                row.icon = image.clone();
                 self.rows.set_row_data(i, row);
             }
         }
