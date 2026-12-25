@@ -3644,7 +3644,7 @@ async fn actualizar_varios_archivos_comparte_un_solo_backup() {
     let mut backup = None;
     for f in ["a-1.jar", "b-1.jar"] {
         env.content
-            .update_with_backup(&inst.id, f, &mut backup)
+            .update_with_backup(&inst.id, f, &[], &mut backup)
             .await
             .unwrap()
             .expect("había actualización");
@@ -4288,7 +4288,7 @@ async fn con_un_backup_ya_hecho_y_el_juego_abierto_no_se_actualiza_nada() {
 
     let e = env
         .content
-        .update_with_backup(&inst.id, "a-1.jar", &mut backup)
+        .update_with_backup(&inst.id, "a-1.jar", &[], &mut backup)
         .await
         .unwrap_err();
     assert_eq!(e.kind(), "instance_running", "{e}");
@@ -4350,7 +4350,7 @@ async fn actualizar_un_archivo_invalido_falla_antes_del_backup() {
     let mut backup = None;
     let err = env
         .content
-        .update_with_backup(&inst.id, "a-1.jar", &mut backup)
+        .update_with_backup(&inst.id, "a-1.jar", &[], &mut backup)
         .await
         .unwrap_err();
 
@@ -4473,6 +4473,7 @@ mod props_backups;
 mod props_tareas;
 mod quitar_shader_horizon;
 mod same_modpack_at_once;
+mod stale_dependency;
 mod stale_identity;
 mod tamano_declarado;
 mod two_processes;

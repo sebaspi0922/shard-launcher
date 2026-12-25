@@ -517,7 +517,7 @@ fn actualizar_uno_y_todos() {
     settle();
     assert_eq!(
         toast(&a),
-        "2 archivos actualizados. Falta o está desactivada 1 dependencia obligatoria"
+        "2 archivos actualizados. 1 dependencia obligatoria falta, está desactivada o es de otra versión"
     );
     assert!(a.ui.get_toast_error());
     a.rec.take();

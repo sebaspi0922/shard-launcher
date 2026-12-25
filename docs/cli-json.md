@@ -305,7 +305,9 @@ skipped (`skipped`), so repeating the command changes nothing. `--version`
 only works with one project. A required dependency that could not be installed
 (no version for this Minecraft, no longer on the site), or that is there but
 disabled, does not stop the rest: `warnings` says so. A disabled one stays that
-way: `content enable` turns it on.
+way: `content enable` turns it on. Neither does one that is there but is for
+another Minecraft or loader, or is not the version that the new mod asks for: it
+stays too, and `warnings` says it. `--dry-run` does not look at this last one.
 
 A datapack needs `--world`. A Modrinth project can be both a mod and a datapack:
 with `--world` its datapack is installed, and without it, the mod. With
@@ -341,7 +343,7 @@ stops before the next one with `instance_running` (7). With `--dry-run` it only 
 The required dependencies that a new version needs and are missing are
 installed before it, unless the file is disabled; `dependencies` lists them
 (with the shape of `installed` above) and `warnings` says which could not be
-installed or are disabled. `--dry-run` does not look for them.
+installed, are disabled or do not fit. `--dry-run` does not look for them.
 A file is not in the list if its new version is already next to it and only one
 of the two is enabled: the other one is a copy kept to go back.
 If a shader or resource pack in use changes its file name, the game's settings

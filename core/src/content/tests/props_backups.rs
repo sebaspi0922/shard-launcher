@@ -262,7 +262,7 @@ fn actualizar(
             for i in 0..n {
                 let hecho = env
                     .content
-                    .update_with_backup(&inst.id, &viejo(i), &mut backup)
+                    .update_with_backup(&inst.id, &viejo(i), &[], &mut backup)
                     .await?;
                 assert!(hecho.is_some(), "la {i} tenía actualización");
             }

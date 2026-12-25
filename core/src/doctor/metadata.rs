@@ -1458,6 +1458,33 @@ pub(crate) fn is_present(jars: &[JarMeta], t: &Target, mod_id: &str) -> bool {
         .contains_key(mod_id)
 }
 
+/// Is the jar `file` no good for the mods that need it? With the criteria of [`check`], none of its
+/// mods counts, or what the game loads of them is a version that one of `asking` does not accept. A
+/// jar with no known mods is not judged.
+pub(crate) fn does_not_serve(jars: &[JarMeta], t: &Target, file: &str, asking: &[ModMeta]) -> bool {
+    let present = count_mods(jars, t, &[], &mut Vec::new()).present;
+    let mods = jars.iter().find_map(|j| match j {
+        JarMeta::Mods { mods, .. } if mods.iter().any(|m| m.file == file) => Some(mods),
+        _ => None,
+    });
+    let Some(mods) = mods else {
+        return false;
+    };
+    let gives = |id: &str| {
+        mods.iter()
+            .any(|m| m.id == id || m.provides.iter().any(|(p, _)| p == id))
+    };
+    let refused = |d: &Rule| {
+        let providers = present.get(d.id.as_str());
+        providers.is_some_and(|p| p.iter().all(|(v, _)| d.matches(v) == Some(false)))
+    };
+    !mods.iter().any(|m| present.contains_key(m.id.as_str()))
+        || asking
+            .iter()
+            .flat_map(|m| &m.depends)
+            .any(|d| platform_version(&d.id, t).is_none() && gives(&d.id) && refused(d))
+}
+
 /// Looks for problems in the active mods. `identified` are the files that Modrinth or
 /// CurseForge know (another version can be looked up for them).
 pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnosis> {

@@ -518,15 +518,17 @@ impl Core {
         self.content().update(instance, file).await
     }
 
-    /// Like `update_content`, to update several files with a single backup.
+    /// Like `update_content`, to update several `files` (`mod/a.jar`), one by one, with a single
+    /// backup.
     pub async fn update_content_with_backup(
         &self,
         instance: &str,
         file: &str,
+        files: &[String],
         backup: &mut Option<crate::backup::BackupEntry>,
     ) -> Result<Option<UpdatedContent>> {
         self.content()
-            .update_with_backup(instance, file, backup)
+            .update_with_backup(instance, file, files, backup)
             .await
     }
 

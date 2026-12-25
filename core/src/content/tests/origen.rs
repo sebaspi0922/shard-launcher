@@ -280,7 +280,7 @@ async fn actualizar_no_baja_de_un_servidor_ajeno() {
     let content = env.content.clone().with_extra_download_hosts(Vec::new());
 
     let err = content
-        .update_with_backup(&inst.id, "a-1.jar", &mut None)
+        .update_with_backup(&inst.id, "a-1.jar", &[], &mut None)
         .await
         .unwrap_err();
     assert_eq!(err.kind(), "invalid_input", "{err}");

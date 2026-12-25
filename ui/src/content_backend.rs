@@ -123,8 +123,8 @@ async fn bedrock_pick(
     }
 }
 
-/// Result of an installation: new dependencies and those that could not be installed or are
-/// disabled. The core's `skipped` is what was already there.
+/// Result of an installation: new dependencies and those that could not be installed, are disabled
+/// or do not fit. The core's `skipped` is what was already there.
 pub fn outcome(o: &lcore::content::InstallOutcome, project: &str) -> Outcome {
     Outcome {
         new_dependencies: o
@@ -446,7 +446,7 @@ mod tests {
     fn a_dependency_that_could_not_be_installed_is_said() {
         let o = installed_x(Vec::new(), 1);
         let toast = content::install_toast("en", "X", "Survival", &outcome(&o, "X"));
-        let text = "X installed in Survival, but 1 required dependency is missing or disabled";
+        let text = "X installed in Survival, but 1 required dependency is missing, disabled or the wrong version";
         assert_eq!(toast, (text.to_owned(), true));
     }
 

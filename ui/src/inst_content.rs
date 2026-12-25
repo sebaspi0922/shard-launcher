@@ -773,7 +773,7 @@ impl InstContent {
         self.refresh();
     }
 
-    /// Notice of an update, with the required dependencies that are missing or disabled.
+    /// Notice of an update, with the required dependencies that are missing, disabled or do not fit.
     fn toast_updated(&self, mut msg: String, error: bool, missing: usize) {
         if missing > 0 {
             msg.push_str(". ");
@@ -783,7 +783,7 @@ impl InstContent {
     }
 
     /// Result of [`ContentActions::update_all`]: how many were updated, how many failed and how
-    /// many required dependencies are missing or disabled.
+    /// many required dependencies are missing, disabled or do not fit.
     pub fn updated_all(&self, id: &str, ok: usize, failed: usize, missing: usize) {
         self.updating_all.set(false);
         let lang = self.lang();
@@ -1124,7 +1124,10 @@ impl ContentActions for CoreContent {
             // A single backup for all of them, the one from before the first one that changes.
             let mut backup = None;
             for k in &keys {
-                match core.update_content_with_backup(&id, k, &mut backup).await {
+                match core
+                    .update_content_with_backup(&id, k, &keys, &mut backup)
+                    .await
+                {
                     Ok(done) => {
                         ok += 1;
                         missing += done.map_or(0, |d| d.missing_dependencies);

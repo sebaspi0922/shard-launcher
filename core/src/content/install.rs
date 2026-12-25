@@ -19,7 +19,7 @@ use super::{
     modrinth, pick_best, update_index,
 };
 use crate::backup::{BackupEntry, BackupRequest};
-use crate::doctor::metadata::{JarMeta, ModMeta, Target, only_loaded, read_jar};
+use crate::doctor::metadata::{JarMeta, ModMeta, Target, does_not_serve, only_loaded, read_jar};
 use crate::doctor::{ModFile, list_mods, read_jars, read_jars_for};
 use crate::download::{DownloadTask, Verify, download_all, download_one, part_path, sha1_file};
 use crate::events::{Event, ProgressUnit, TaskGuard};
@@ -62,7 +62,8 @@ pub struct InstallOutcome {
     pub installed: Vec<InstalledItem>,
     pub skipped: Vec<SkippedItem>,
     pub warnings: Vec<String>,
-    /// Required dependencies that could not be installed or are disabled; `warnings` says why.
+    /// Required dependencies that could not be installed, are disabled or do not fit; `warnings`
+    /// says why.
     #[serde(skip)]
     pub missing_dependencies: usize,
 }
@@ -85,7 +86,8 @@ pub struct UpdatedContent {
     pub file: String,
     pub from_version: Option<String>,
     pub to_version: String,
-    /// Required dependencies of the new version that could not be installed or are disabled.
+    /// Required dependencies of the new version that could not be installed, are disabled or do not
+    /// fit.
     #[serde(skip)]
     pub missing_dependencies: usize,
 }
@@ -102,7 +104,7 @@ pub struct UpdatesReport {
     pub applied: Vec<UpdatedContent>,
     /// The required dependencies of the new versions that were missing.
     pub dependencies: Vec<InstalledItem>,
-    /// Of installing them: which could not be or are disabled, and why.
+    /// Of installing them: which could not be, are disabled or do not fit, and why.
     pub warnings: Vec<String>,
 }
 
@@ -156,6 +158,19 @@ struct Plan {
     skipped: Vec<SkippedItem>,
     warnings: Vec<String>,
     missing_dependencies: usize,
+    /// Dependencies that were already there, active: (name, file in `mods/`).
+    kept: Vec<(String, String)>,
+}
+
+/// The update that `install_queue` brings dependencies for.
+#[derive(Default)]
+struct Updating<'a> {
+    /// Mods of the new version, which is not in `mods/` yet.
+    mods: Vec<ModMeta>,
+    /// The file that it replaces.
+    file: &'a str,
+    /// The files that the same run updates (`mod/a.jar`): an old library may be among them.
+    files: &'a [String],
 }
 
 impl Plan {
@@ -164,10 +179,14 @@ impl Plan {
         if root {
             Err(Error::InvalidInput(msg))
         } else {
-            self.warnings.push(msg);
-            self.missing_dependencies += 1;
+            self.missing(msg);
             Ok(())
         }
+    }
+
+    fn missing(&mut self, msg: String) {
+        self.warnings.push(msg);
+        self.missing_dependencies += 1;
     }
 
     /// The game does not load a disabled dependency. It stays off, as the person left it, but
@@ -188,6 +207,14 @@ fn mods_de(jars: Vec<JarMeta>) -> Vec<Vec<ModMeta>> {
             JarMeta::Corrupt { .. } => Vec::new(),
         })
         .collect()
+}
+
+fn target(inst: &Instance) -> Target<'_> {
+    Target {
+        mc: &inst.game.mc,
+        loader: inst.game.loader,
+        loader_version: inst.game.loader_version.as_deref(),
+    }
 }
 
 /// With the dependencies already downloaded: removes (from the plan and from disk) those
@@ -232,12 +259,7 @@ async fn quitar_puestas_a_mano(
     ) else {
         return;
     };
-    let target = Target {
-        mc: &inst.game.mc,
-        loader: inst.game.loader,
-        loader_version: inst.game.loader_version.as_deref(),
-    };
-    let presentes = only_loaded(mods_de(presentes).concat(), &target);
+    let presentes = only_loaded(mods_de(presentes).concat(), &target(inst));
     let bajadas = mods_de(bajadas);
     let todos: Vec<ModMeta> = bajadas.iter().flatten().chain(asking).cloned().collect();
 
@@ -261,6 +283,44 @@ async fn quitar_puestas_a_mano(
             project_name: Some(p.project.title),
             reason: format!("already in mods/ as {copia}"),
         });
+    }
+}
+
+/// Says which of the dependencies that were already there are no good: for another loader or another
+/// Minecraft, or not the version that a mod of the plan or of `updating` asks for. They stay as
+/// they are.
+async fn warn_unfit(inst: &Instance, game_dir: &Path, updating: &Updating<'_>, plan: &mut Plan) {
+    let mut kept = std::mem::take(&mut plan.kept);
+    kept.retain(|(_, file)| {
+        file != updating.file && !updating.files.contains(&format!("mod/{file}"))
+    });
+    if kept.is_empty() {
+        return;
+    }
+    let dir = game_dir.join("mods");
+    let Ok(mut listed) = list_mods(&dir).await else {
+        return;
+    };
+    listed.retain(|m| m.enabled);
+    let Ok(jars) = read_jars_for(inst, &dir, listed).await else {
+        return;
+    };
+    let target = target(inst);
+    let is_new = |m: &ModMeta| {
+        let mut planned = plan.planned.iter();
+        planned.any(|p| p.kind == ContentKind::Mod && p.entry_file == m.file)
+    };
+    let mut asking = mods_de(jars.clone()).concat();
+    asking.retain(is_new);
+    asking.extend_from_slice(&updating.mods);
+    let asking = only_loaded(asking, &target);
+    for (title, file) in kept {
+        if does_not_serve(&jars, &target, &file, &asking) {
+            plan.missing(format!(
+                "'{title}' is required and the installed {file} does not fit: change its version \
+                 (`shard content updates`)"
+            ));
+        }
     }
 }
 
@@ -494,15 +554,15 @@ fn is_not_found(e: &Error) -> bool {
     matches!(e, Error::HttpStatus { status: 404, .. })
 }
 
-/// Is any file of the project (a datapack, in `world`) active on disk?
-fn active_on_disk(
+/// A file of the project (a datapack, in `world`) that is active on disk.
+fn active_on_disk<'a>(
     game_dir: &Path,
-    index: &super::ContentIndex,
-    source: &str,
-    project_id: &str,
-    world: Option<&str>,
-) -> bool {
-    installed_files(index, source, project_id, world).any(|entry| {
+    index: &'a super::ContentIndex,
+    source: &'a str,
+    project_id: &'a str,
+    world: Option<&'a str>,
+) -> Option<&'a ContentFile> {
+    installed_files(index, source, project_id, world).find(|entry| {
         ContentKind::parse(&entry.kind)
             .and_then(|kind| content_path(game_dir, kind, &entry.file).ok())
             .is_some_and(|path| path.exists())
@@ -656,19 +716,19 @@ impl Content {
                 depth: 0,
             })
             .collect();
-        self.install_queue(inst, source, queue, world, &[], dry_run)
+        self.install_queue(inst, source, queue, world, &Updating::default(), dry_run)
             .await
     }
 
     /// `install_many` from its queue: depth 0 is what was requested; the rest, dependencies (of
-    /// `asking`, if nothing was requested).
+    /// `updating`, if nothing was requested).
     async fn install_queue(
         &self,
         inst: Instance,
         source: Source,
         mut queue: VecDeque<Work>,
         world: Option<&str>,
-        asking: &[ModMeta],
+        updating: &Updating<'_>,
         dry_run: bool,
     ) -> Result<InstallOutcome> {
         let game_dir = self.core.instance_game_dir(&inst.id)?;
@@ -755,7 +815,8 @@ impl Content {
                 download_all(self.core.http(), gone, concurrency, Verify::Size, |_, _| {}).await;
         }
         if result.is_ok() {
-            quitar_puestas_a_mano(&inst, &game_dir, asking, &mut plan).await;
+            quitar_puestas_a_mano(&inst, &game_dir, &updating.mods, &mut plan).await;
+            warn_unfit(&inst, &game_dir, updating, &mut plan).await;
         }
         let recorded = match result {
             Ok(_) => {
@@ -847,7 +908,7 @@ impl Content {
             // (no network, the site is down) does stop everything.
             Err(e) if !root && is_not_found(&e) => {
                 let id = work.project.or(work.version).unwrap_or_default();
-                if active_on_disk(game_dir, index, source.as_str(), &id, world) {
+                if active_on_disk(game_dir, index, source.as_str(), &id, world).is_some() {
                     return Ok(());
                 }
                 let site = source.as_str();
@@ -873,8 +934,14 @@ impl Content {
             } else {
                 "already installed"
             };
-            if !root && !active_on_disk(game_dir, index, source.as_str(), &project.id, world) {
-                plan.disabled_dependency(&project.title)?;
+            if !root {
+                match active_on_disk(game_dir, index, source.as_str(), &project.id, world) {
+                    Some(e) if e.kind == ContentKind::Mod.as_str() => {
+                        plan.kept.push((project.title.clone(), e.file.clone()));
+                    }
+                    Some(_) => {}
+                    None => plan.disabled_dependency(&project.title)?,
+                }
             }
             plan.skipped.push(SkippedItem {
                 project_id: project.id,
@@ -1240,7 +1307,9 @@ impl Content {
         let inst = self.core.find_instance(instance).await?;
         let before = self.list_disk(&inst.id).await?;
         let mut backup = None;
-        let done = self.update_with_backup(&inst.id, file, &mut backup).await;
+        let done = self
+            .update_with_backup(&inst.id, file, &[], &mut backup)
+            .await;
         if let (Err(_), Some(made)) = (&done, backup) {
             self.drop_unused_backup(&inst.id, &before, &made).await;
         }
@@ -1264,11 +1333,13 @@ impl Content {
     }
 
     /// Like `update`, for several calls in a row with a single backup: the first one that has
-    /// something to update creates it and the others reuse `backup`.
+    /// something to update creates it and the others reuse `backup`. `files` are all those of the
+    /// run (`mod/a.jar`): a library that is about to be updated is not said to be too old.
     pub async fn update_with_backup(
         &self,
         instance: &str,
         file: &str,
+        files: &[String],
         backup: &mut Option<BackupEntry>,
     ) -> Result<Option<UpdatedContent>> {
         let inst = self.core.find_instance(instance).await?;
@@ -1284,7 +1355,9 @@ impl Content {
         self.backup_once(&inst.id, "antes de actualizar contenido", backup)
             .await?;
         // The game does not load a disabled file: it needs nothing yet.
-        let (done, _) = self.replace_file(&inst, u, u.enabled).await?;
+        let (done, _) = self
+            .replace_file(&inst, u, u.enabled.then_some(files))
+            .await?;
         Ok(Some(done))
     }
 
@@ -1340,7 +1413,7 @@ impl Content {
         let made = self
             .backup_before(&inst.id, "antes de actualizar contenido")
             .await?;
-        let changed = self.replace_file(&inst, &update, true).await;
+        let changed = self.replace_file(&inst, &update, Some(&[])).await;
         if changed.is_err() {
             self.drop_unused_backup(&inst.id, &list, &made).await;
         }
@@ -1349,12 +1422,14 @@ impl Content {
     }
 
     /// Installs the required dependencies of the new version that are missing. `new` is its file,
-    /// already downloaded: it says which versions of them it accepts.
+    /// already downloaded: it says which versions of them it accepts. `files` are those that the
+    /// same run updates.
     async fn install_new_dependencies(
         &self,
         inst: &Instance,
         update: &UpdateAvailable,
         new: &Path,
+        files: &[String],
     ) -> Result<Option<InstallOutcome>> {
         let deps: VecDeque<Work> = update
             .latest
@@ -1374,8 +1449,12 @@ impl Content {
         let source = update.latest.source;
         let (new, file) = (new.to_path_buf(), update.file.clone());
         let asking = blocking(move || Ok(read_jar(&new, &file, true))).await?;
-        let asking = mods_de(vec![asking]).concat();
-        self.install_queue(inst.clone(), source, deps, world, &asking, false)
+        let updating = Updating {
+            mods: mods_de(vec![asking]).concat(),
+            file: &update.file,
+            files,
+        };
+        self.install_queue(inst.clone(), source, deps, world, &updating, false)
             .await
             .map(Some)
     }
@@ -1445,6 +1524,8 @@ impl Content {
         for u in &report.updates {
             check_update(self, &game_dir, u).await?;
         }
+        let key = |u: &UpdateAvailable| format!("{}/{}", u.kind.as_str(), u.file);
+        let files: Vec<String> = report.updates.iter().map(key).collect();
         let made = backup.insert(
             self.backup_before(&inst.id, "antes de actualizar contenido")
                 .await?,
@@ -1453,7 +1534,9 @@ impl Content {
         for u in &report.updates {
             // The game may have been opened since the backup, as in `backup_once`.
             self.core.ensure_instance_stopped(&inst.id).await?;
-            let (done, added) = self.replace_file(&inst, u, u.enabled).await?;
+            let (done, added) = self
+                .replace_file(&inst, u, u.enabled.then_some(&files))
+                .await?;
             if let Some(added) = added {
                 report.dependencies.extend(added.installed);
                 report.warnings.extend(added.warnings);
@@ -1472,16 +1555,17 @@ impl Content {
         update: &UpdateAvailable,
     ) -> Result<UpdatedContent> {
         let inst = self.core.find_instance(instance).await?;
-        Ok(self.replace_file(&inst, update, false).await?.0)
+        Ok(self.replace_file(&inst, update, None).await?.0)
     }
 
     /// `apply_update` that can also install, before touching the file, the required dependencies
     /// that the new version is missing: if they cannot be downloaded, the file stays as it was.
+    /// `dependencies` are then the files that the same run updates.
     async fn replace_file(
         &self,
         inst: &Instance,
         update: &UpdateAvailable,
-        dependencies: bool,
+        dependencies: Option<&[String]>,
     ) -> Result<(UpdatedContent, Option<InstallOutcome>)> {
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let UpdatePlan {
@@ -1504,9 +1588,12 @@ impl Content {
             };
             download_one(self.core.http(), &task).await
         };
-        let ready = match downloaded {
-            Ok(()) if dependencies => self.install_new_dependencies(inst, update, &tmp).await,
-            r => r.map(|()| None),
+        let ready = match (downloaded, dependencies) {
+            (Ok(()), Some(files)) => {
+                self.install_new_dependencies(inst, update, &tmp, files)
+                    .await
+            }
+            (r, _) => r.map(|()| None),
         };
         let added = match ready {
             Ok(added) => added,
