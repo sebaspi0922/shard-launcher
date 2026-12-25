@@ -314,6 +314,57 @@ fn full_console_does_not_move_what_is_read() {
     assert!(shown_lines(&a.ui).iter().any(|l| l.contains(&last)));
 }
 
+/// Only the person scrolling down to the end resumes following: a list that gets shorter, or a
+/// taller window, does not.
+fn a_shorter_list_does_not_turn_following_on() {
+    // Reading near the end after a small movement down, which does not reach it.
+    let reading = || {
+        let a = with_lines(300);
+        scroll(&a.ui, 1200.0);
+        frames(&a.ui);
+        wheel_notch(&a.ui, -60.0);
+        assert!(!a.ui.global::<ConsoleState>().get_follow());
+        a
+    };
+    let still_off = |a: &App, what: &str| {
+        frames(&a.ui);
+        let st = a.ui.global::<ConsoleState>();
+        assert!(!st.get_follow(), "{what} turned following on");
+        a.console.lines(1, (300..310).map(line).collect());
+        frames(&a.ui);
+        assert!(!st.get_follow(), "{what} turned following on afterwards");
+    };
+
+    let a = reading();
+    click(&by_id(&a.ui, "filter")[0]);
+    type_text(&a.ui, "línea 12");
+    still_off(&a, "a search");
+    backspace(&a.ui, 8);
+    still_off(&a, "clearing the search");
+    // Scrolling down to the end still resumes it.
+    scroll(&a.ui, -20000.0);
+    frames(&a.ui);
+    assert!(a.ui.global::<ConsoleState>().get_follow());
+
+    let a = reading();
+    click(&by_id(&a.ui, "chip")[2]);
+    still_off(&a, "hiding a level");
+
+    let a = reading();
+    a.console.started(2, "survival-amigos");
+    a.console.lines(2, (0..100).map(line).collect());
+    frames(&a.ui);
+    assert!(
+        !a.ui.global::<ConsoleState>().get_follow(),
+        "a new game turned following on"
+    );
+
+    let a = reading();
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 2400.0));
+    still_off(&a, "a taller window");
+}
+
 /// A game opened outside Shard does not show the lines of the previous one as its own.
 fn outside_game_after_one_of_shard() {
     let a = app();
@@ -353,6 +404,7 @@ fn registros() {
     clicks_on_the_bar_stop_and_resume_following();
     new_lines_do_not_undo_the_wheel();
     full_console_does_not_move_what_is_read();
+    a_shorter_list_does_not_turn_following_on();
     outside_game_after_one_of_shard();
 }
 

@@ -35,6 +35,9 @@ export global ConsoleState {
     in-out property <string> query;
     // Follow the end (it turns off when scrolling up and returns on reaching the bottom).
     in-out property <bool> follow: true;
+    // The person scrolls down: on reaching the bottom, following resumes (Rust forgets it when it
+    // changes which lines are shown: then the list moves on its own).
+    in-out property <bool> down;
     callback filter(string);
     callback toggle(int);
     callback clear();
@@ -260,8 +263,6 @@ export component LogsTab inherits Rectangle {
     in property <bool> handoff;
     property <[string]> labels: [@tr("logLevelError"), @tr("logLevelWarn"), @tr("logLevelInfo"), @tr("logLevelDebug")];
     property <[color]> tints: [Palette.danger, Palette.warning, Palette.text-secondary, Palette.text-muted];
-    // The person scrolls down: on reaching the bottom, following resumes.
-    property <bool> down;
     // Where the list was and how far it could scroll.
     property <length> last-y;
     property <length> last-range;
@@ -271,15 +272,15 @@ export component LogsTab inherits Rectangle {
         last-y = lv.content-y;
     }
     // If the person scrolls up, following stops; on returning to the bottom, it resumes (24 px
-    // margin, like Flutter).
+    // margin, like Flutter). A list that fits has nowhere to go: it only settles on its own.
     function scrolled(dy: length) {
         if dy > 0 && root.range > 0 {
-            down = false;
+            ConsoleState.down = false;
             ConsoleState.follow = false;
-        } else if dy < 0 {
-            down = true;
+        } else if dy < 0 && root.range > 0 {
+            ConsoleState.down = true;
         }
-        if down && -lv.content-y >= root.range - 24px { ConsoleState.follow = true; }
+        if ConsoleState.down && -lv.content-y >= root.range - 24px { ConsoleState.follow = true; }
     }
     function moved() {
         // With another range, the list may have moved on its own (new lines, another estimate
@@ -328,7 +329,7 @@ export component LogsTab inherits Rectangle {
                 tooltip: @tr("consoleFollow");
                 active: ConsoleState.follow;
                 clicked => {
-                    root.down = false;
+                    ConsoleState.down = false;
                     ConsoleState.follow = !ConsoleState.follow;
                     if ConsoleState.follow { root.to-end(); }
                 }
@@ -390,7 +391,11 @@ export component LogsTab inherits Rectangle {
                 accessible-role: list;
                 accessible-id: "lines";
                 changed content-height => { if ConsoleState.follow { root.to-end(); } }
-                changed visible-height => { if ConsoleState.follow { root.to-end(); } }
+                changed visible-height => {
+                    // In a taller window the end comes to the person.
+                    ConsoleState.down = false;
+                    if ConsoleState.follow { root.to-end(); }
+                }
                 changed content-y => { root.moved(); }
                 scrolled => {
                     root.scrolled(self.content-y - root.last-y);

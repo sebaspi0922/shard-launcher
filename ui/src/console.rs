@@ -677,6 +677,7 @@ impl Console {
             let ui = self.ui.upgrade();
             ui.is_none_or(|ui| ui.global::<ConsoleState>().get_follow())
         };
+        let reset = change == Change::Reset;
         match change {
             Change::None => return,
             Change::Added(i, n) => self.model.notify.row_added(i, n),
@@ -691,6 +692,9 @@ impl Console {
         }
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<ConsoleState>();
+        if reset {
+            st.set_down(false);
+        }
         let h = self.hub.borrow();
         let (total, counts) = h
             .shown_buffer()
