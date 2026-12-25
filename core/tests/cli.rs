@@ -2515,3 +2515,36 @@ fn content_of_edition_horizon_does_not_search_java_mods() {
         }
     }
 }
+
+/// An account asked for with an empty name (a variable without a value in a script) is not "no
+/// account is selected": there is one, and adding another does not fix the command.
+#[test]
+fn an_empty_account_name_is_not_said_as_having_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    for args in [
+        &["instance", "create", "Uno", "--mc", "1.21.1"][..],
+        &["account", "add-offline", "Steve"],
+    ] {
+        let r = shard(data, args);
+        assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    }
+    let list = shard(data, &["account", "list"]).json;
+    assert!(list["active"].is_string(), "{list}");
+
+    for args in [
+        &["account", "use", ""][..],
+        &["account", "remove", ""],
+        &["account", "refresh", ""],
+        &["launch", "uno", "--account", ""],
+    ] {
+        let r = shard(data, args);
+        assert!(matches!(r.code, 2 | 3), "{args:?}: {}", r.json);
+        let message = r.json["message"].as_str().unwrap();
+        assert!(
+            !message.contains("no account is selected") && !message.contains("add-offline"),
+            "{args:?}: {message}"
+        );
+    }
+}
