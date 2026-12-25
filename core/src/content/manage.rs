@@ -365,20 +365,25 @@ pub(crate) fn resolve_one<'a>(
             .filter(|c| c.file == q || format!("{}/{}", c.kind.as_str(), c.file) == q)
             .collect()
     };
-    let mut q = query;
-    let mut found = find(q);
+    let mut found = find(query);
     if let (true, Some(base)) = (found.is_empty(), query.strip_suffix(DISABLED_SUFFIX)) {
-        q = base;
-        found = find(q);
+        found = find(base);
     }
     match found.as_slice() {
         [one] => Ok(one),
         [] => Err(Error::InvalidInput(format!(
             "no content named '{query}' in the instance"
         ))),
-        _ => Err(Error::InvalidInput(format!(
-            "'{query}' is ambiguous: give the type (e.g. mod/{q})"
-        ))),
+        several => {
+            let names: Vec<_> = several
+                .iter()
+                .map(|c| format!("{}/{}", c.kind.as_str(), c.file))
+                .collect();
+            Err(Error::InvalidInput(format!(
+                "'{query}' is ambiguous: it could be {}",
+                names.join(", ")
+            )))
+        }
     }
 }
 

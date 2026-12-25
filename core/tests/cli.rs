@@ -2446,3 +2446,33 @@ fn relaunching_an_open_bedrock_on_linux_game_keeps_the_time_of_the_first() {
         "the first game had 6 s: {played}"
     );
 }
+
+/// The same file in two folders: the message names the ones that work, as with an instance.
+#[test]
+fn a_file_in_two_folders_is_answered_with_the_ones_that_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let made = shard(data, &["instance", "create", "Packs", "--mc", "1.21.1"]);
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    let game = data.join("instances/packs/game");
+    for folder in ["resourcepacks", "shaderpacks"] {
+        std::fs::create_dir_all(game.join(folder)).unwrap();
+        std::fs::write(game.join(folder).join("x.zip"), b"zip").unwrap();
+    }
+
+    for action in ["disable", "enable", "remove"] {
+        let r = shard(data, &["content", action, "packs", "x.zip"]);
+        assert_eq!(r.json["error"], "invalid_input", "{action}: {}", r.json);
+        let message = r.json["message"].as_str().unwrap();
+        for works in ["resourcepack/x.zip", "shader/x.zip"] {
+            assert!(message.contains(works), "{action}: {message}");
+        }
+        assert!(!message.contains("mod/x.zip"), "{action}: {message}");
+    }
+    // Both are names that the command takes.
+    for works in ["resourcepack/x.zip", "shader/x.zip"] {
+        let r = shard(data, &["content", "disable", "packs", works]);
+        assert_eq!(r.code, 0, "{works}: {}", r.json);
+    }
+}
