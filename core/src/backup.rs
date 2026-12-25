@@ -24,7 +24,7 @@ use zip::write::SimpleFileOptions;
 
 use crate::events::{Event, EventBus, ProgressUnit, TaskGuard};
 use crate::file_lock::{Busy, take_turn};
-use crate::fsutil::{mtime_secs, now_secs, read_json, write_json};
+use crate::fsutil::{mtime_secs, now_secs, read_json, sync_tree, write_json};
 use crate::install::next_task_id;
 use crate::instance::{BackupSettings, GameVersion, Instance, JavaSettings, rename_waiting};
 use crate::launcher::Core;
@@ -1528,6 +1528,10 @@ impl RestoreJob {
                 "the backup contains no worlds (saves/)".into(),
             ));
         }
+        // Before the previous ones are deleted: after a power cut there would be neither.
+        sync_tree(&staging).inspect_err(|_| {
+            let _ = fs::remove_dir_all(&staging);
+        })?;
 
         // The doctor's fixes change `java` (memory, JVM arguments): the backup must be able to undo
         // them.
@@ -3215,6 +3219,26 @@ mod tests {
         all
     }
 
+    /// The restored files are on the disk before the previous ones are deleted: after a power cut
+    /// there would be neither.
+    #[tokio::test]
+    async fn the_restored_files_are_on_the_disk_before_the_previous_ones_are_deleted() {
+        for mode in [
+            RestoreMode::Full,
+            RestoreMode::ModsAndSettings,
+            RestoreMode::WorldsOnly,
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let core = core(tmp.path()).await;
+            let made = instance_to_restore(&core, mode).await;
+            let synced = async || {
+                let synced = crate::fsutil::SYNCED.lock().unwrap();
+                assert!(synced.iter().any(|d| d.starts_with(&made.1)), "{mode:?}");
+            };
+            killed_before_writing(&core, &made, mode, "content.json", synced).await;
+        }
+    }
+
     /// The files are swapped and Shard is killed before saving the version or the records: the next
     /// start leaves the same as a restore that ends, and the previous files are still there. Also
     /// if it is killed again meanwhile. Another Shard does not touch the restore while it is alive.
@@ -4036,6 +4060,56 @@ mod tests {
         }
         fake_game(&core, "9", &a);
         assert!(core.run_backup_scheduler_once().await.is_empty());
+    }
+
+    /// The automatic backups of an instance are turned off, or made less often, while the pass is
+    /// still copying another one: it gets no copy, and none of its own is deleted.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_pass_uses_the_settings_saved_while_it_copied_another_instance() {
+        let settings = |auto, interval_hours| BackupSettings {
+            auto,
+            interval_hours: Some(interval_hours),
+            max_count: Some(1),
+            ..Default::default()
+        };
+        for changed in [settings(false, 6), settings(true, 48)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let core = core(tmp.path()).await;
+            for name in ["One", "Two"] {
+                let id = instance(&core, name).await;
+                let world = core.instance_game_dir(&id).unwrap().join("saves/m");
+                put(&world.join("level.dat"), "world");
+                core.update_backup_settings(&id, settings(true, 6))
+                    .await
+                    .unwrap();
+                core.create_backup(&id, auto()).await.unwrap();
+                let mut entries = core.load_entries(&id).await.unwrap();
+                entries[0].created_at = now_secs() - 7 * 3600;
+                core.save_entries(&id, entries).await.unwrap();
+            }
+            let order = core.list_instances().await.unwrap();
+            let (first, second) = (&order[0].id, &order[1].id);
+            let old = core.list_backups(second).await.unwrap();
+
+            // The first copy cannot end while this is held.
+            let index = INDEX_LOCK.lock().await;
+            let mut events = core.subscribe();
+            let pass = {
+                let core = core.clone();
+                tokio::spawn(async move { core.run_backup_scheduler_once().await })
+            };
+            while !matches!(events.recv().await.unwrap(), Event::Progress { .. }) {}
+            core.update_backup_settings(second, changed.clone())
+                .await
+                .unwrap();
+            drop(index);
+
+            let made = pass.await.unwrap();
+            let left = core.list_backups(second).await.unwrap();
+            assert_eq!(ids(&left), ids(&old), "{changed:?}");
+            assert_eq!(made.len(), 1, "{changed:?}");
+            assert_eq!(&made[0].0, first);
+        }
     }
 
     #[tokio::test]
