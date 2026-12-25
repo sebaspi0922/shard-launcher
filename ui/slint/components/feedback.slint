@@ -5,7 +5,7 @@ import { Txt, Para, Wrapped, Icon } from "base.slint";
 import { FilledButton, OutlinedButton, TextButton } from "buttons.slint";
 import { TipArea } from "common.slint";
 import { FocusRing, DoubleClick } from "focus.slint";
-import { ModalScope } from "modal.slint";
+import { ModalScope, Veil } from "modal.slint";
 export { DoubleClick }
 
 // Nothing to show: a quiet icon, a title, one line and, if there is one, the way out.
@@ -138,7 +138,7 @@ export component FormDialog inherits Rectangle {
     public function take-focus() { scope.focus(); }
     background: Palette.scrim;
     accessible-role: none;
-    TouchArea { clicked => { DoubleClick.end(); if root.dismissible { root.dismissed(); } } }
+    Veil { clicked => { DoubleClick.end(); if root.dismissible { root.dismissed(); } } }
     panel := Rectangle {
         width: min(root.panel-width, root.width - 48px);
         height: body.preferred-height;

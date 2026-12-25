@@ -12,7 +12,7 @@ import { Txt, Para, Spinner } from "../../components/base.slint";
 import { FilledButton, OutlinedIconButton, TextButton } from "../../components/buttons.slint";
 import { FormDialog, DialogActions } from "../../components/feedback.slint";
 import { MenuPanel, MenuEntry } from "../../components/menu.slint";
-import { ModalScope } from "../../components/modal.slint";
+import { ModalScope, Veil } from "../../components/modal.slint";
 
 // States of the "Java con e4mc" table.
 export enum FriendsView {
@@ -172,7 +172,7 @@ export component FriendsLayer inherits Rectangle {
     property <bool> vanilla: FriendsState.view == FriendsView.vanilla;
     if FriendsState.menu-open: ModalScope {
         dismissed => { FriendsState.menu-open = false; }
-        TouchArea { clicked => { FriendsState.menu-open = false; } }
+        Veil { clicked => { FriendsState.menu-open = false; } }
         // Separate menus: the ↑/↓ order comes from the creation order and a conditional
         // entry breaks it (see `InstanceLayer`).
         if FriendsState.enabled && FriendsState.view == FriendsView.link: MenuPanel {

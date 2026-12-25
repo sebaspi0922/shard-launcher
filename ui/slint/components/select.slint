@@ -17,6 +17,7 @@
 import { Palette, Theme, Type } from "../theme.slint";
 import { Txt, Icon } from "base.slint";
 import { FocusRing } from "focus.slint";
+import { Veil } from "modal.slint";
 
 export struct SelectOption {
     value: string,
@@ -300,7 +301,7 @@ export component SelectMenuLayer inherits Rectangle {
     property <length> pad: 6px;
     property <length> max-w: 480px;
     if SelectMenu.open: Rectangle {
-        TouchArea { clicked => { SelectMenu.close(); } }
+        Veil { clicked => { SelectMenu.close(); } }
         menu := Rectangle {
             property <length> want-h: min(360px, list.preferred-height + 2 * root.pad + 2px);
             // MenuAnchor: 4 below; if it does not fit, above.

@@ -18,7 +18,7 @@ import { EmptyState, ErrorNote, FormDialog, DialogActions, ConfirmDialog, Double
 import { Panel } from "../../components/panels.slint";
 import { MetaLine, TipArea } from "../../components/common.slint";
 import { MenuPanel, MenuEntry } from "../../components/menu.slint";
-import { ModalScope } from "../../components/modal.slint";
+import { ModalScope, Veil } from "../../components/modal.slint";
 import { Switch, Slider } from "../../components/controls.slint";
 import { SelectButton, SelectOption } from "../../components/select.slint";
 import { LabeledField } from "../../components/inputs.slint";
@@ -764,7 +764,7 @@ component RenameBackupDialog inherits FormDialog {
 export component BackupsLayer inherits Rectangle {
     if BackupsState.menu-open: ModalScope {
         dismissed => { BackupsState.menu-open = false; }
-        TouchArea { clicked => { DoubleClick.end(); BackupsState.menu-open = false; } }
+        Veil { clicked => { DoubleClick.end(); BackupsState.menu-open = false; } }
         MenuPanel {
             x: BackupsState.menu-x;
             y: min(BackupsState.menu-y, parent.height - self.height - 8px);

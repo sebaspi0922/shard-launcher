@@ -15,7 +15,7 @@ import { StopState } from "../components/stop.slint";
 import { EmptyState, LaunchFailureNote, LaunchFailure, ConfirmDialog, DoubleClick } from "../components/feedback.slint";
 import { MetaLine, TipArea } from "../components/common.slint";
 import { MenuPanel, MenuEntry, MenuDivider } from "../components/menu.slint";
-import { ModalScope } from "../components/modal.slint";
+import { ModalScope, Veil } from "../components/modal.slint";
 import { InstanceIcon, InstanceItem, InstancesState } from "instances.slint";
 import { ContentTab } from "instance/content.slint";
 import { BedrockContentTab } from "instance/bedrock_content.slint";
@@ -450,7 +450,7 @@ export component InstancePage inherits Rectangle {
 export component InstanceLayer inherits Rectangle {
     if InstanceState.menu-open: ModalScope {
         dismissed => { InstanceState.menu-open = false; }
-        TouchArea { clicked => { InstanceState.menu-open = false; } }
+        Veil { clicked => { InstanceState.menu-open = false; } }
         if InstanceState.item.loader != "bedrock": MenuPanel {
             // The entry of a loader with a long version widens it.
             x: min(InstanceState.menu-x, parent.width - self.width - 8px);

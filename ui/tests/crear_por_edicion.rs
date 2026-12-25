@@ -296,6 +296,11 @@ fn a_double_click_on_java_keeps_the_latest_version() {
     click_at(&a.ui, (x, y));
     teclado::settle();
     assert_ne!(chosen().0, "1.21.5", "the click on the version was lost");
+    // The wheel moves the list of a dialog.
+    let first = || by_id(&a.ui, "version")[0].absolute_position().y;
+    let at = first();
+    comun::wheel(&a.ui, &by_id(&a.ui, "version")[2], -50.0);
+    assert!(first() < at, "the versions do not move");
     a.ui.hide().unwrap();
 }
 

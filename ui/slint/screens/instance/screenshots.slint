@@ -9,7 +9,7 @@ import { Txt, Icon, Spinner } from "../../components/base.slint";
 import { TextButton } from "../../components/buttons.slint";
 import { EmptyState, ErrorNote, ConfirmDialog, DoubleClick } from "../../components/feedback.slint";
 import { TipArea } from "../../components/common.slint";
-import { ModalScope } from "../../components/modal.slint";
+import { ModalScope, Veil } from "../../components/modal.slint";
 import { FocusRing } from "../../components/focus.slint";
 import { ListCell } from "../../components/list.slint";
 
@@ -201,7 +201,7 @@ component Viewer inherits ModalScope {
     covered: ScreenshotsState.confirm-delete;
     dismissed => { ScreenshotsState.viewer-open = false; }
     Rectangle { background: #000000D9; }  // color-ok: photo viewer: black veil whatever the style
-    TouchArea { }
+    Veil { }
     VerticalLayout {
         padding: 32px;
         HorizontalLayout {

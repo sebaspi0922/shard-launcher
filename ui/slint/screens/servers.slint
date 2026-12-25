@@ -11,7 +11,7 @@ import { Txt, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton } from "../components/buttons.slint";
 import { FieldLabel, LabeledField } from "../components/inputs.slint";
 import { EmptyState, ErrorNote, FormDialog, DialogActions, ConfirmDialog, DoubleClick } from "../components/feedback.slint";
-import { ModalScope } from "../components/modal.slint";
+import { ModalScope, Veil } from "../components/modal.slint";
 import { TipArea } from "../components/common.slint";
 import { SelectButton, SelectMenu, SelectOption } from "../components/select.slint";
 import { InstanceIcon, InstanceItem } from "instances.slint";
@@ -635,7 +635,7 @@ export component ServersLayer inherits Rectangle {
     property <int> destination: -1;
     if ServersState.menu != "": ModalScope {
         dismissed => { ServersState.menu = ""; }
-        TouchArea { clicked => { DoubleClick.end(); ServersState.menu = ""; } }
+        Veil { clicked => { DoubleClick.end(); ServersState.menu = ""; } }
         if ServersState.menu == "import": MenuPanel {
             x: max(8px, min(ServersState.menu-x, parent.width - self.width - 8px));
             y: max(8px, min(ServersState.menu-y + 6px, parent.height - self.height - 8px));
