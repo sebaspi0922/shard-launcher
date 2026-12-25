@@ -24,7 +24,9 @@ export global CurseforgeKey {
 // showTextPrompt from common.dart with `obscure`: field with label and help,
 // "Cancelar" and "Guardar" (only with text). Enter saves.
 export component CurseforgeKeyLayer inherits Rectangle {
+    in property <bool> covered;
     if CurseforgeKey.dialog-open: FormDialog {
+        covered: root.covered;
         title: @tr("cfKeyTitle");
         accessible-id: "cf-key-dialog";
         dismissed => { CurseforgeKey.dialog-open = false; }

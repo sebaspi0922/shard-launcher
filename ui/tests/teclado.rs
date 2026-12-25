@@ -2247,6 +2247,31 @@ fn menu_arrows_with_a_newer_loader() {
     assert_eq!(seen, on_screen, "the arrows against the order on screen");
 }
 
+/// «¿Cerrar Shard?» goes above the dialog of the CurseForge key too: its button takes the click,
+/// and when it is cancelled the keyboard goes back to the key.
+fn the_close_question_is_above_the_curseforge_key() {
+    let a = app(Route::Settings);
+    let chosen = Rc::new(std::cell::Cell::new(false));
+    let c = chosen.clone();
+    a.ui.on_close_chosen(move |quit, _| c.set(quit));
+    let key_open = || a.ui.global::<CurseforgeKey>().get_dialog_open();
+    a.keys.open_dialog();
+    settle();
+    a.ui.set_close_dialog_open(true);
+    settle();
+    let quit = comun::by_label(&a.ui, "Salir");
+    click(&quit);
+    assert!(chosen.get(), "the click on «Salir» does not reach it");
+    assert!(key_open());
+
+    a.ui.set_close_dialog_open(true);
+    settle();
+    teclado::esc(&a.ui);
+    assert!(!a.ui.get_close_dialog_open() && key_open());
+    teclado::esc(&a.ui);
+    assert!(!key_open(), "the keyboard does not go back to the key");
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2293,5 +2318,6 @@ fn recorridos_con_tab() {
     tab_stays_in_the_dialog_after_a_menu_with_the_mouse();
     the_menu_with_a_long_loader_version_is_inside_the_window();
     menu_arrows_with_a_newer_loader();
+    the_close_question_is_above_the_curseforge_key();
     propiedades::todas();
 }
