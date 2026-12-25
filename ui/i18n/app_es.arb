@@ -805,6 +805,13 @@
   },
   "backupAutoTitle": "Copias automáticas",
   "backupAutoDesc": "Mientras la app está abierta y el juego cerrado.",
+  "backupAutoFailed": "No se pudo hacer la copia automática de «{name}». {error}",
+  "@backupAutoFailed": {
+    "placeholders": {
+      "name": {},
+      "error": {}
+    }
+  },
   "backupInterval": "Frecuencia",
   "backupDaily": "A diario",
   "backupWeekly": "Semanal",

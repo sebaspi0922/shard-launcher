@@ -568,6 +568,18 @@ impl Controller {
         );
     }
 
+    pub fn automatic_backup_failed(&self, id: &str, e: &lcore::Error) {
+        let name = self.model.borrow().by_id(id).map(|r| r.name.clone());
+        let (error, _) = errors::describe(&self.lang(), e);
+        self.toast(
+            &fill(
+                i18n::text(&self.lang(), "backupAutoFailed"),
+                &[("name", name.as_deref().unwrap_or(id)), ("error", &error)],
+            ),
+            true,
+        );
+    }
+
     /// «Entrar» de un servidor (Inicio y Servidores).
     pub fn join(&self, server_id: &str) {
         let server = self

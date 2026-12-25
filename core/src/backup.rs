@@ -711,8 +711,13 @@ impl Core {
     }
 
     /// Launches the scheduler in the background: one pass now and another every `every`.
-    /// To stop it, `abort()` on the handle.
-    pub fn spawn_backup_scheduler(&self, every: Duration) -> tokio::task::JoinHandle<()> {
+    /// `failed` receives each instance whose backup could not be made, and why. To stop it,
+    /// `abort()` on the handle.
+    pub fn spawn_backup_scheduler(
+        &self,
+        every: Duration,
+        failed: impl Fn(String, Error) + Send + 'static,
+    ) -> tokio::task::JoinHandle<()> {
         let core = self.clone();
         tokio::spawn(async move {
             loop {
@@ -722,7 +727,8 @@ impl Core {
                             tracing::info!(instance = %id, backup = %entry.id, "automatic backup")
                         }
                         Err(e) => {
-                            tracing::warn!(instance = %id, error = %e, "automatic backup failed")
+                            tracing::warn!(instance = %id, error = %e, "automatic backup failed");
+                            failed(id, e);
                         }
                     }
                 }
@@ -3839,7 +3845,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let handle = core.spawn_backup_scheduler(Duration::from_secs(3600));
+        let handle = core.spawn_backup_scheduler(Duration::from_secs(3600), |_, _| {});
         for _ in 0..100 {
             if !core.list_backups(&id).await.unwrap().is_empty() {
                 break;

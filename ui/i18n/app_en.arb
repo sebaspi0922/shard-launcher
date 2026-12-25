@@ -398,6 +398,7 @@
   "backupDeleteBody": "“{name}” is deleted from disk.",
   "backupAutoTitle": "Automatic backups",
   "backupAutoDesc": "While the app is open and the game is closed.",
+  "backupAutoFailed": "Couldn't make the automatic backup of “{name}”. {error}",
   "backupInterval": "Frequency",
   "backupDaily": "Daily",
   "backupWeekly": "Weekly",

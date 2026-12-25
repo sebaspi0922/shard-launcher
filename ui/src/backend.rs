@@ -313,8 +313,10 @@ impl Backend {
                 Err(e) => tracing::warn!(error = %e, "no se pudo purgar la papelera"),
             }
             // One pass now and another every `cada`; each instance's setting decides whether there
-            // is a backup.
-            core.spawn_backup_scheduler(cada);
+            // is a backup. Each pass that fails says so: the window may be hidden during the first.
+            core.spawn_backup_scheduler(cada, |id, e| {
+                post(move |c| c.automatic_backup_failed(&id, &e));
+            });
         });
     }
 

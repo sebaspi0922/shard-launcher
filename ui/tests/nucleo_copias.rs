@@ -10,6 +10,8 @@
 mod comun;
 use comun::*;
 
+use std::time::Duration;
+
 use i_slint_backend_testing::ElementHandle;
 use lcore::instance::{BackupSettings, GameVersion, INSTANCE_SCHEMA, Instance, LoaderKind};
 use lcore::{Core, Options};
@@ -338,4 +340,24 @@ fn copias_con_el_nucleo_real() {
         1,
         "{list:?}"
     );
+
+    shard_ui::backend::install(ctl.clone());
+    a_failed_automatic_backup_is_said(&ui, &backend);
+}
+
+/// The switch stays on and the list only lacks a backup: without a notice, whoever trusts it finds
+/// out the day they need one.
+fn a_failed_automatic_backup_is_said(ui: &MainWindow, backend: &Backend) {
+    // A file where the folder of its backups goes: the backup cannot be written.
+    let folder = backend.core.paths().backups_dir().join(ID);
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::write(&folder, b"").unwrap();
+    ui.set_toast_message("".into());
+    ui.set_toast_error(false);
+    backend.programar_mantenimiento(Duration::ZERO, Duration::from_secs(3600));
+    let w = ui.as_weak();
+    wait("the notice of the backup that failed", move || {
+        let ui = w.unwrap();
+        ui.get_toast_error() && ui.get_toast_message().contains("«Prueba»")
+    });
 }
