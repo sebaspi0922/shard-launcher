@@ -2373,6 +2373,31 @@ fn the_wheel_does_not_move_what_is_behind_a_menu_a_dialog_or_a_page() {
     assert!(moved.is_empty(), "the wheel moves {moved:#?}");
 }
 
+/// The whole box of a field takes the click: also its magnifying glass and its padding.
+fn a_click_on_the_edge_of_a_field_puts_the_cursor_in_it() {
+    let a = app("es");
+    // `x` from the left of the field and `y` from its bottom.
+    let type_at = |id: &str, x: f32, y: f32| {
+        let b = comun::edges(&by_id(&a.ui, id)[0]);
+        comun::click_at(&a.ui, (b[0] + x, b[3] - y));
+        settle();
+        type_text(&a.ui, "z");
+        let field = by_id(&a.ui, id)[0].accessible_value().unwrap();
+        field.to_string()
+    };
+    let mut lost = Vec::new();
+    open_content(&a);
+    if type_at("search", 24.0, 24.0) != "z" {
+        lost.push("the magnifying glass of the search box");
+    }
+    open_servers(&a);
+    click(&by_id(&a.ui, "add")[0]);
+    if type_at("field-2", 6.0, 20.0) != "z" {
+        lost.push("the left edge of the name of a server");
+    }
+    assert!(lost.is_empty(), "typing after a click is lost on {lost:#?}");
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2425,4 +2450,5 @@ fn contenido_y_servidores() {
     a_quick_drag_moves_a_server_of_a_long_list();
     more_results_leave_the_focus_on_its_card();
     the_wheel_does_not_move_what_is_behind_a_menu_a_dialog_or_a_page();
+    a_click_on_the_edge_of_a_field_puts_the_cursor_in_it();
 }
