@@ -584,10 +584,14 @@ async fn has_every_java_of_minecraft(source: Source<'static>) {
                 let _turn = turns.acquire().await.unwrap();
                 let platform = platform_for(major, Platform::new(os, arch));
                 let case = format!("{} Java {major} for {os:?} {arch:?}", source.name());
-                let package = source
+                let mut package = source
                     .find(&http, major, &platform, true)
                     .await
                     .unwrap_or_else(|e| panic!("{case}: {e}"));
+                // Without a size, the tests stop at a few MB.
+                let head = http.send(|c| c.head(&package.link)).await.unwrap();
+                let length = head.headers()["content-length"].to_str().unwrap();
+                package.size = Some(length.parse().unwrap());
                 let here = dir.join(case.replace(' ', "-"));
                 let out = here.join("out");
                 std::fs::create_dir_all(&out).unwrap();

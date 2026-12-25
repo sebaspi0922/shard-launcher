@@ -80,7 +80,7 @@ impl From<Error> for Failure {
 pub(super) struct Package {
     link: String,
     pub(super) name: String,
-    /// SHA-256 en hexadecimal.
+    /// SHA-256 in hexadecimal.
     checksum: String,
     #[serde(default)]
     size: Option<u64>,
