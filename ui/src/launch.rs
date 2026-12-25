@@ -368,11 +368,11 @@ impl Launches {
         }
     }
 
-    /// Dismisses the failures for lack of an account; `true` if there was any.
-    pub fn dismiss_no_account(&mut self) -> bool {
+    /// Dismisses the failures of these `Error::kind`; `true` if there was any.
+    pub fn dismiss_kinds(&mut self, kinds: &[&str]) -> bool {
         let before = self.states.len();
         self.states.retain(|_, s| {
-            !matches!(&s.failure, Some(Failure::Launch { kind, .. }) if kind == "account_not_found")
+            !matches!(&s.failure, Some(Failure::Launch { kind, .. }) if kinds.contains(&kind.as_str()))
         });
         self.states.len() != before
     }

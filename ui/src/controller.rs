@@ -520,7 +520,16 @@ impl Controller {
 
     /// There is an account to play with: the launches that failed for lack of one no longer say so.
     pub fn account_available(&self) {
-        if self.model.borrow_mut().launches.dismiss_no_account() {
+        self.dismiss_launches(&["account_not_found"]);
+    }
+
+    /// The account that plays has just signed in: the launches that asked for it no longer do.
+    pub fn account_signed_in(&self) {
+        self.dismiss_launches(&["auth_session_expired", "auth_refresh_token_missing"]);
+    }
+
+    fn dismiss_launches(&self, kinds: &[&str]) {
+        if self.model.borrow_mut().launches.dismiss_kinds(kinds) {
             self.refresh();
         }
     }

@@ -492,7 +492,7 @@ impl Accounts {
         self.show_login();
     }
 
-    pub fn login_done(&self, attempt: u64, name: &str) {
+    pub fn login_done(&self, attempt: u64, id: &str, name: &str) {
         if attempt != self.attempt.get() {
             return;
         }
@@ -500,6 +500,10 @@ impl Accounts {
         *self.login.borrow_mut() = Login::Closed;
         self.show_login();
         self.toast_with("msSignedIn", name);
+        // Signing in to another account does not make it the active one.
+        if active(&self.list.borrow()).is_some_and(|a| a.id == id) {
+            self.shell.account_signed_in();
+        }
         self.actions.load();
     }
 

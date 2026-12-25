@@ -314,9 +314,9 @@ fn login_de_microsoft_con_codigo_y_caducidad() {
     // «Pedir otro código» starts another attempt; a result from the old one does not count.
     click(&by_label(&a.ui, "Pedir otro código")[0]);
     assert_eq!(a.rec.take(), ["login 2"]);
-    a.acc.login_done(1, "Viejo");
+    a.acc.login_done(1, "a3", "Viejo");
     assert!(st.get_login_open());
-    a.acc.login_done(2, "NadiaK");
+    a.acc.login_done(2, "a1", "NadiaK");
     settle();
     assert!(!st.get_login_open());
     assert_eq!(toast(&a.ui), "Sesión iniciada como NadiaK");
@@ -846,6 +846,36 @@ fn an_account_takes_the_no_account_note_away() {
     );
 }
 
+/// Signing in again, as the note asks, takes it away. Signing in to another account does not: the
+/// expired one is still the one that plays.
+fn signing_in_again_takes_the_expired_note_away() {
+    use lcore::auth::AuthError;
+    for e in [AuthError::SessionExpired, AuthError::RefreshTokenMissing] {
+        let ui = MainWindow::new().unwrap();
+        let ctl = Controller::new(&ui, "en", Box::new(|| fixtures::NOW), Box::new(NoActions));
+        ctl.set_instances(fixtures::sample_instances());
+        let rec = Recorder::default();
+        let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec), Box::new(|| 0));
+        acc.set_accounts(Ok(fixtures::sample_accounts()));
+        let id = "survival-amigos";
+        assert!(ctl.model.borrow_mut().launches.begin(id));
+        let failure = shard_ui::launch::Failure::from_error(&lcore::Error::Auth(e));
+        ctl.launch_done(id, Err(failure));
+        let note = || ctl.launch_failure(id).present;
+        // Reading the list again says nothing about the session.
+        acc.set_accounts(Ok(fixtures::sample_accounts()));
+        assert!(note());
+
+        ui.global::<AccountsState>().invoke_add_microsoft();
+        acc.login_done(1, "a2", "Pruebas_01");
+        assert!(note(), "the account that plays is still signed out");
+
+        ui.global::<AccountsState>().invoke_add_microsoft();
+        acc.login_done(2, "a1", "NadiaK");
+        assert!(!note(), "still says: «{}»", ctl.launch_failure(id).detail);
+    }
+}
+
 #[test]
 fn cuentas_y_skins() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -866,5 +896,6 @@ fn cuentas_y_skins() {
     skins_resultados_viejos_y_reintentos();
     skins_sin_cuenta_y_offline();
     an_account_takes_the_no_account_note_away();
+    signing_in_again_takes_the_expired_note_away();
     el_escenario_es_neutro();
 }
