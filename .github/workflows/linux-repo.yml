@@ -1,0 +1,83 @@
+# Publishes the apt and dnf repositories on GitHub Pages when a stable release is published
+# (docs/linux-repo.md). It is off until the repository variable LINUX_REPO is `on`.
+# It only reads releases that are already published and nothing waits for it: if it fails, the
+# release stays as it is and people keep the repository they had. Each run builds the whole site
+# again from the releases, so running it by hand repairs it, and drops a withdrawn version.
+name: Linux repositories
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: linux-repo
+  cancel-in-progress: false
+jobs:
+  build:
+    name: Build and sign
+    if: vars.LINUX_REPO == 'on'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # The key lives in this environment, which only admits main and v* tags.
+    environment: linux-repo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends createrepo-c dpkg-dev minisign rpm
+      - name: Packages of the last releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/release/linux-repo-fetch.sh packages
+      - name: Repositories
+        env:
+          LINUX_REPO_KEY: ${{ secrets.LINUX_REPO_KEY }}
+        run: |
+          export GNUPGHOME=$(mktemp -d)
+          trap 'gpgconf --kill all; rm -rf "$GNUPGHOME"' EXIT
+          gpg --batch --quiet --import <<< "$LINUX_REPO_KEY"
+          unset LINUX_REPO_KEY
+          bash tools/release/linux-repo.sh packages site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  test:
+    name: Test (${{ matrix.image }})
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        image: ["debian:13", "ubuntu:24.04", "ubuntu:26.04", "fedora:44", "fedora:45"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+      - name: Install, update, go back, refuse what was changed and remove
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb
+          mkdir site
+          tar -xf artifact.tar -C site
+          bash tools/release/smoke-linux-repo.sh site '${{ matrix.image }}'
+  publish:
+    name: Publish
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4
