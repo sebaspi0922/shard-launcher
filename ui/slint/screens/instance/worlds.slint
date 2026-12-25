@@ -442,7 +442,7 @@ component WorldDetail inherits Rectangle {
             }
             if root.world.error != "": VerticalLayout {
                 Rectangle { height: 16px; }
-                ErrorNote { message: @tr("errIo"); detail: root.world.error; details-label: @tr("details"); }
+                ErrorNote { message: @tr("worldUnreadable"); detail: root.world.error; details-label: @tr("details"); }
             }
             Rectangle { height: 20px; }
             Txt { text: @tr("worldGame"); style: Type.title-medium; accessible-id: "txt-world-game"; }
