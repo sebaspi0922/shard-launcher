@@ -339,6 +339,8 @@ The required dependencies that a new version needs and are missing are
 installed before it, unless the file is disabled; `dependencies` lists them
 (with the shape of `installed` above) and `warnings` says which could not be
 installed or are disabled. `--dry-run` does not look for them.
+A file is not in the list if its new version is already next to it and only one
+of the two is enabled: the other one is a copy kept to go back.
 If a shader or resource pack in use changes its file name, the game's settings
 (`config/iris.properties`, `optionsshaders.txt`, `options.txt`) follow it.
 

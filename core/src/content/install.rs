@@ -342,12 +342,7 @@ async fn check_update(
     }
 
     let old_disk = disk_path(game_dir, update.kind, &update.file, update.enabled)?;
-    let new_entry_file = match update.file.split_once('/') {
-        Some((world, _)) if update.kind == ContentKind::Datapack => {
-            format!("{world}/{}", new_file.filename)
-        }
-        _ => new_file.filename.clone(),
-    };
+    let new_entry_file = renamed_entry(update, &new_file.filename);
     let new_active = content_path(game_dir, update.kind, &new_entry_file)?;
     let new_off = disabled_paths(update.kind, &new_active);
     let new_disk = if update.enabled {
@@ -387,6 +382,31 @@ async fn check_update(
         new_disk,
         renamed,
     })
+}
+
+/// Name in `content.json` of the update's file `name`: a datapack stays in its world.
+fn renamed_entry(update: &UpdateAvailable, name: &str) -> String {
+    match update.file.split_once('/') {
+        Some((world, _)) if update.kind == ContentKind::Datapack => format!("{world}/{name}"),
+        _ => name.to_owned(),
+    }
+}
+
+/// Is the new version already in the folder, with only one of the two copies turned on? The person
+/// keeps the other one to be able to go back. With both in the same state, it is an update that was
+/// cut (see `check_update`).
+async fn kept_beside(game_dir: &Path, update: &UpdateAvailable) -> bool {
+    let Some(file) = update.latest.primary_file() else {
+        return false;
+    };
+    let entry_file = renamed_entry(update, &file.filename);
+    let Ok(dest) = content_path(game_dir, update.kind, &entry_file) else {
+        return false;
+    };
+    matches!(
+        check_dest(update.kind, &dest, file.sha1.as_deref()).await,
+        Ok(DestState::Identical { disabled }) if disabled == update.enabled
+    )
 }
 
 /// Is what `new` finds the file `old`? A disk that does not tell capitals apart (macOS, Windows)
@@ -1045,7 +1065,14 @@ impl Content {
     pub async fn check_updates(&self, instance: &str) -> Result<Vec<UpdateAvailable>> {
         let inst = self.core.find_instance(instance).await?;
         let list = self.list_disk(&inst.id).await?;
-        self.updates_for(&inst, list).await
+        let game_dir = self.core.instance_game_dir(&inst.id)?;
+        let mut updates = Vec::new();
+        for u in self.updates_for(&inst, list).await? {
+            if !kept_beside(&game_dir, &u).await {
+                updates.push(u);
+            }
+        }
+        Ok(updates)
     }
 
     /// The newest version of each file in the group (nothing if there are no files or loaders:

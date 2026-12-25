@@ -4346,6 +4346,7 @@ mod missing_dependencies;
 mod no_bajar_canal;
 #[cfg(target_os = "linux")]
 mod non_utf8_names;
+mod old_copy_kept;
 mod old_jar_held_open;
 mod origen;
 mod props;
