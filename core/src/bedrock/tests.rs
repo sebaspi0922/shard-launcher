@@ -1842,7 +1842,8 @@ async fn a_blockintosh_that_fails_halfway_leaves_nothing() {
 
 /// The first launch with a chosen build or Preview, before ever signing in: `setup` cannot
 /// download the game (3.0.2 to 3.0.4) and `play` never runs. The instance offers the sign-in
-/// all the same: the first `login` links the download account too. Any other failure of
+/// all the same: the first `login` links the download account too. If BoL later loses only that one
+/// (the second round), `login` has nothing to do and `store-login` links it. Any other failure of
 /// `setup` offers nothing.
 #[cfg(target_os = "linux")]
 #[tokio::test]
@@ -1858,6 +1859,7 @@ async fn a_bol_setup_without_an_account_offers_the_sign_in() {
     let core = crate::testutil::core_un_intento(dir.path(), false).await;
     let appimage = core.bedrock_dir().join(bol::APPIMAGE);
     let linked = dir.path().join("linked");
+    let xbox = dir.path().join("xbox");
     let script = format!(
         r#"#!/bin/sh
 [ -n "$SHARD_FAKE_PROBE" ] && exit 0
@@ -1871,11 +1873,15 @@ case "$1" in
     echo 'error  Minecraft is downloaded from Microsoft with your own account, so you have to sign in before it can be installed.'
     echo 'info   Sign in with:  bedrock-on-linux store-login'
     exit 1;;
-  login) : > '{linked}'; echo 'ok     Microsoft account linked (Xbox Live)';;
+  login)
+    [ -f '{xbox}' ] && echo 'ok     A Microsoft account is already linked.' && exit 0
+    : > '{xbox}'; : > '{linked}'; echo 'ok     Microsoft account linked (Xbox Live)';;
+  store-login) : > '{linked}';;
   *) exit 2;;
 esac
 "#,
-        linked = linked.display()
+        linked = linked.display(),
+        xbox = xbox.display()
     );
     appimage_falsa(&appimage, &script);
     for build in ["1.26.70.3", PREVIEW] {

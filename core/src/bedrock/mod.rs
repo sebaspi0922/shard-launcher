@@ -632,10 +632,11 @@ impl Core {
 
     /// Signs BedrockOnLinux in to Xbox Live: `bedrock-on-linux login`, which opens its own
     /// Microsoft window and waits for the person ([`bol::login`]; `on_line` gets what it
-    /// prints). On success the notice goes away, and also if the engine is not there any more
+    /// prints). If that account was already linked and the last launch still needed one, also the
+    /// account that downloads the game ([`bol::store_login`]). On success the notice goes away, and also if the engine is not there any more
     /// (`invalid_input`): nothing could clear it then, and a later `play` sets it again. The
     /// UI starts one at a time; Shard does not coordinate processes (the app and the CLI).
-    pub async fn bedrock_login(&self, on_line: impl FnMut(&str) + Send) -> Result<BolLogin> {
+    pub async fn bedrock_login(&self, mut on_line: impl FnMut(&str) + Send) -> Result<BolLogin> {
         let engine = EngineId::BedrockOnLinux;
         // `offline` first, then the engine: `--offline` gives `offline` on every system, which
         // the CLI tests rely on (cli_un_documento.rs).
@@ -657,7 +658,10 @@ impl Core {
                 return Err(e);
             }
         };
-        let already_linked = bol::login(&host, &detected, on_line).await?;
+        let mut already_linked = bol::login(&host, &detected, &mut on_line).await?;
+        if already_linked && bol::sign_in_needed(&self.bedrock_dir()) {
+            already_linked = bol::store_login(&host, &detected, &mut on_line).await?;
+        }
         clear().await;
         Ok(BolLogin {
             engine,

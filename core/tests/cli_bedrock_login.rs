@@ -86,7 +86,7 @@ impl Env {
         std::fs::write(
             &exe,
             format!(
-                "#!/bin/sh\n[ -n \"$SHARD_FAKE_PROBE\" ] && exit 0\necho \"$*\" >> '{}'\ncase \"$1\" in\n  --version) echo 'BedrockOnLinux {version}';;\n  login)\n{login}\n;;\n  play)\n{play}\n;;\n  *) exit 2;;\nesac\n",
+                "#!/bin/sh\n[ -n \"$SHARD_FAKE_PROBE\" ] && exit 0\necho \"$*\" >> '{}'\ncase \"$1\" in\n  --version) echo 'BedrockOnLinux {version}';;\n  login)\n{login}\n;;\n  store-login) echo 'ok     A Microsoft account is already linked for the download.';;\n  play)\n{play}\n;;\n  *) exit 2;;\nesac\n",
                 log.display()
             ),
         )
@@ -162,7 +162,8 @@ fn ya_vinculada_quita_el_aviso() {
         .filter(|l| *l != "--version")
         .map(str::to_owned)
         .collect();
-    assert_eq!(ordenes, ["login"]);
+    // The last launch may have missed the account of the download, which `login` does not look at.
+    assert_eq!(ordenes, ["login", "store-login"]);
 }
 
 /// Linked now, in text mode: BoL's lines on stderr as they arrive, the result on stdout.

@@ -783,6 +783,8 @@ Signs BedrockOnLinux in to Xbox Live (Realms, servers, friends,
 Marketplace): it runs `bedrock-on-linux login` (or the Flatpak or the
 AppImage, the one `bedrock engines` detects), which opens its own Microsoft
 window, and waits until the user finishes or closes it. There is no timeout.
+If that account was already linked and the last launch had no account to
+download the game, it runs `bedrock-on-linux store-login` too.
 Shard never sees the account or its tokens: they stay with BedrockOnLinux.
 
 ```json

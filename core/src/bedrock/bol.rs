@@ -300,7 +300,8 @@ pub fn account_line(line: &str) -> Option<AccountLine> {
 }
 
 /// Whether a line of a failed `setup` asks for the account that downloads the game
-/// (`Sign in with:  bedrock-on-linux store-login`). The first [`login`] links it too.
+/// (`Sign in with:  bedrock-on-linux store-login`). The first [`login`] links it too; if Xbox Live
+/// is already linked, only [`store_login`] does.
 pub fn asks_download_account(line: &str) -> bool {
     let (_, msg) = split_line(line);
     msg.strip_prefix("Sign in with:")
@@ -369,7 +370,8 @@ impl LoginOutput {
         if msg.is_empty() {
             return;
         }
-        if msg == "A Microsoft account is already linked." {
+        // `store-login` goes on with "for the download."
+        if msg.starts_with("A Microsoft account is already linked") {
             self.already_linked = true;
         }
         match label {
@@ -421,9 +423,24 @@ impl LoginOutput {
 /// No time limit: signing in can take minutes. Nothing stops it from Shard either: the window
 /// runs in its own session (`start_new_session`), so killing BoL would leave it open; closing
 /// the window ends `login`.
-pub async fn login(
+pub async fn login(host: &Host, d: &Detected, on_line: impl FnMut(&str) + Send) -> Result<bool> {
+    sign_in(host, d, "login", on_line).await
+}
+
+/// `<engine> store-login`: like [`login`], for the account that downloads the game, which BoL keeps
+/// apart and can lose alone.
+pub async fn store_login(
     host: &Host,
     d: &Detected,
+    on_line: impl FnMut(&str) + Send,
+) -> Result<bool> {
+    sign_in(host, d, "store-login", on_line).await
+}
+
+async fn sign_in(
+    host: &Host,
+    d: &Detected,
+    command_name: &str,
     mut on_line: impl FnMut(&str) + Send,
 ) -> Result<bool> {
     if let Some(v) = d.version.as_deref()
@@ -437,7 +454,7 @@ pub async fn login(
     }
     use tokio::io::AsyncBufReadExt;
     let (program, mut args) = command(host, d);
-    args.push("login".into());
+    args.push(command_name.into());
     let mut child = tokio::process::Command::from(engine_command(&program))
         .args(&args)
         .stdin(std::process::Stdio::null())

@@ -142,10 +142,11 @@ signing in or opening the game).
   app and `shard launch` without `--detach`; not `--detach` or the MCP's
   `launch_instance`). A `setup` that fails because no account is signed in (`Sign in with: …
   store-login`) saves the same file, in every launch: `play` does not run then, and the
-  first `login` also links the account that downloads the game.
+  first `login` also links the account that downloads the game. BoL can lose only that one.
 - **Sign in** («Iniciar sesión en Xbox» (Sign in to Xbox) on the instance, or `shard bedrock
   login`): it runs `bedrock-on-linux login`, which opens BoL's own Microsoft window, and
-  waits until it ends. Exit 0 removes the file. Shard never sees the account or its tokens.
+  waits until it ends. If it answers that an account was already linked and the file is there, it
+  runs `store-login` too, which links the account of the download. Exit 0 removes the file. Shard never sees the account or its tokens.
   BoL before 3.0 signs in with a device code that Shard cannot show: it is refused with
   `invalid_input`. If BoL is no longer detected, the file is removed too (`invalid_input`;
   a later `play` sets it again). Any other exit is `auth_unexpected` with BoL's last
