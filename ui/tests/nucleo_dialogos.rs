@@ -131,9 +131,16 @@ fn deleting_an_instance_that_is_gone_takes_it_off_the_list() {
     });
 }
 
-/// Opening one that is already gone says «Esta instancia ya no existe», not a page without data.
+/// Opening one that is already gone says «Esta instancia ya no existe», not a page without data,
+/// and another one with its name starts without its error.
 fn opening_an_instance_that_is_gone_says_so() {
     let a = Outside::new();
+    let failure = shard_ui::launch::Failure::Launch {
+        kind: "network".into(),
+        cause: None,
+        message: String::new(),
+    };
+    a.ctl.launch_done(&a.id, Err(failure));
     a.delete_outside();
     a.detail.open(&a.id, None);
     let w = a.ui.as_weak();
@@ -141,6 +148,10 @@ fn opening_an_instance_that_is_gone_says_so() {
         let ui = w.unwrap();
         let st = ui.global::<InstanceState>();
         st.get_id().is_empty() || !st.get_found()
+    });
+    let (c, id) = (a.ctl.clone(), a.id.clone());
+    comun::wait_hasta("its id without the old error", 5, move || {
+        c.model.borrow().phase(&id) == shard_ui::instances::Phase::Idle
     });
 }
 

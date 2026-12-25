@@ -318,6 +318,7 @@ impl InstanceDetail {
 
     /// Resultado de [`InstanceActions::load`].
     pub fn loaded(&self, id: &str, result: Result<Detail, Failure>) {
+        self.forget_if_gone(id, &result);
         if self.id().as_deref() != Some(id) {
             return;
         }
@@ -488,20 +489,26 @@ impl InstanceDetail {
         true
     }
 
+    /// The id of a deleted instance is free: nothing of it is left for the next one.
+    fn forget(&self, id: &str) {
+        crate::content::with(|c| c.instance_deleted(id));
+        crate::console::with(|c| c.instance_deleted(id));
+        self.ctl.instance_deleted(id);
+    }
+
+    fn forget_if_gone<T>(&self, id: &str, result: &Result<T, Failure>) {
+        if matches!(result, Err(f) if f.kind == "instance_not_found") {
+            self.forget(id);
+        }
+    }
+
     /// Resultado de [`InstanceActions::delete`]: aviso y vuelta a la lista.
     pub fn deleted(&self, id: &str, name: &str, result: Result<(), Failure>) {
-        // Also if it was already gone (deleted from outside): its id is free.
-        let gone = match &result {
-            Ok(()) => true,
-            Err(f) => f.kind == "instance_not_found",
-        };
-        if gone {
-            crate::content::with(|c| c.instance_deleted(id));
-            crate::console::with(|c| c.instance_deleted(id));
-            self.ctl.instance_deleted(id);
-        }
+        // Also if it was already gone (deleted from outside).
+        self.forget_if_gone(id, &result);
         match result {
             Ok(()) => {
+                self.forget(id);
                 let msg = i18n::text(&self.lang(), "instanceDeleted").replace("{name}", name);
                 self.ctl.toast(&msg, false);
                 if self.id().as_deref() == Some(id) {
