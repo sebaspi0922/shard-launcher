@@ -947,6 +947,10 @@ pub struct Content {
     /// Progreso de la etapa `modpack` (hecho, total).
     modpack_progress: Cell<Option<(u64, u64)>>,
     debounce: slint::Timer,
+    /// The last install that failed: its project and its notice.
+    failed_install: RefCell<(String, String)>,
+    /// The notice of another install, until that one has been read.
+    after_failure: slint::Timer,
     items: Rc<VecModel<ProjectItem>>,
     edition_items: Rc<VecModel<PillItem>>,
     versions: Rc<VecModel<SheetVersion>>,
@@ -1121,6 +1125,8 @@ impl Content {
             modpack: RefCell::default(),
             modpack_progress: Cell::new(None),
             debounce: slint::Timer::default(),
+            failed_install: RefCell::default(),
+            after_failure: slint::Timer::default(),
             items: Rc::new(VecModel::default()),
             edition_items: Rc::new(VecModel::default()),
             versions: Rc::new(VecModel::default()),
@@ -1612,14 +1618,15 @@ impl Content {
                 ("instance", name.as_str()),
                 ("reason", f.message.as_str()),
             ];
-            self.shell
-                .toast(&message(&lang, "installFailed", &args), true);
+            let text = message(&lang, "installFailed", &args);
+            self.shell.toast(&text, true);
+            *self.failed_install.borrow_mut() = (req.project.clone(), text);
         };
         match result {
             Ok(out) => {
                 self.actions.load_installed(&req.instance_id);
                 let (text, error) = install_toast(&lang, &req.project_title, &name, &out);
-                self.shell.toast(&text, error);
+                self.toast_installed(&req.project, &text, error);
             }
             // The author does not allow downloading it from other apps: the project page says how
             // and opens its page. Only this project's page is touched, and without overwriting
@@ -1665,6 +1672,28 @@ impl Content {
             self.drop_sheet();
         }
         self.refresh();
+    }
+
+    /// Notice of an install that ended. The failure of another one is said nowhere else: while it
+    /// is on screen, this one waits.
+    fn toast_installed(&self, project: &str, text: &str, error: bool) {
+        let unread = {
+            let (failed, notice) = &*self.failed_install.borrow();
+            failed != project
+                && self.ui().is_some_and(|ui| {
+                    ui.get_toast_shown() && ui.get_toast_message() == notice.as_str()
+                })
+        };
+        if !unread {
+            self.after_failure.stop();
+            return self.shell.toast(text, error);
+        }
+        let (project, text) = (project.to_owned(), text.to_owned());
+        self.after_failure.start(
+            slint::TimerMode::SingleShot,
+            std::time::Duration::from_millis(250),
+            move || with(|c| c.toast_installed(&project, &text, error)),
+        );
     }
 
     // --- Ficha ---
