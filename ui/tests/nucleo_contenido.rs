@@ -135,5 +135,46 @@ fn contenido_con_el_nucleo_real() {
         shard_ui::i18n::text("es", "errOffline")
     );
     assert!(mods.join("alfa.jar.disabled").exists());
+
+    a_repeated_disabled_mod_is_not_invalid_input(&ui, &mods, &detail);
     drop(rt);
+}
+
+/// A mod with an old disabled copy next to it cannot be turned off: the notice says something
+/// about that, because the person typed nothing.
+fn a_repeated_disabled_mod_is_not_invalid_input(
+    ui: &MainWindow,
+    mods: &std::path::Path,
+    detail: &InstanceDetail,
+) {
+    std::fs::write(mods.join("gamma.jar"), b"new").unwrap();
+    std::fs::write(mods.join("gamma.jar.disabled"), b"old").unwrap();
+    detail.select_tab(InstanceTab::Settings);
+    detail.select_tab(InstanceTab::Content);
+    ui.set_toast_message("".into());
+    let w = ui.as_weak();
+    wait("gamma on the list", move || {
+        w.unwrap()
+            .global::<InstContentState>()
+            .get_rows()
+            .iter()
+            .any(|r| r.name == "gamma.jar" && r.enabled)
+    });
+    let row = ui
+        .global::<InstContentState>()
+        .get_rows()
+        .iter()
+        .position(|r| r.name == "gamma.jar" && r.enabled)
+        .unwrap();
+    by_id(ui, "content-switch")[row].mock_single_click(PointerEventButton::Left);
+    let w = ui.as_weak();
+    wait("the notice", move || {
+        !w.unwrap().get_toast_message().is_empty()
+    });
+    assert!(ui.get_toast_error());
+    assert!(mods.join("gamma.jar").exists());
+    assert_ne!(
+        ui.get_toast_message(),
+        shard_ui::i18n::text("es", "errInvalidInput")
+    );
 }

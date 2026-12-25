@@ -278,7 +278,7 @@ impl Core {
             Ok(msg) => msg,
             Err(e) => {
                 // Without a network it can be retried; without a version that fits, it cannot.
-                if fix.needs_modrinth() && matches!(e, Error::InvalidInput(_)) {
+                if fix.needs_modrinth() && e.kind() == "invalid_input" {
                     self.note_fix(instance_id, fix, true).await;
                 }
                 return Err(e);

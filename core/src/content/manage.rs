@@ -499,7 +499,7 @@ impl Content {
         let dest = content_path(&game_dir, kind, &name)?;
         for p in [&dest, &disabled_path(&dest)] {
             if tokio::fs::try_exists(p).await.unwrap_or(false) {
-                return Err(Error::InvalidInput(format!("{name} already exists")));
+                return Err(Error::AlreadyExists(format!("{name} already exists")));
             }
         }
         if let Some(dir) = dest.parent() {
@@ -579,7 +579,7 @@ impl Content {
             (to, existing_off(item.kind, &from))
         };
         if let Some(p) = taken {
-            return Err(Error::InvalidInput(format!(
+            return Err(Error::AlreadyExists(format!(
                 "cannot rename: {} already exists",
                 p.display()
             )));

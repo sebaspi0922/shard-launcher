@@ -271,6 +271,8 @@ fn mundos_y_capturas_con_el_nucleo_real() {
         "b.zip se copia igual"
     );
 
+    a_repeated_datapack_is_not_invalid_input(&rt, &core, &zips[0]);
+
     // Delete the world for good.
     click(&by_id(&ui, "delete-world")[0]);
     click(&button(&ui, "Borrar para siempre"));
@@ -314,4 +316,14 @@ fn mundos_y_capturas_con_el_nucleo_real() {
         st.get_items().row_count() == 0 && !st.get_viewer_open()
     });
     assert!(!game.join("screenshots/uno.png").exists());
+}
+
+/// Adding a datapack the world already has: the notice does not say that some input is wrong.
+fn a_repeated_datapack_is_not_invalid_input(rt: &tokio::runtime::Runtime, core: &Core, zip: &Path) {
+    let e = rt
+        .block_on(core.add_datapack(ID, "Mundo A", zip))
+        .unwrap_err();
+    assert!(e.to_string().contains("already exists"), "{e}");
+    let f = shard_ui::errors::Failure::new("es", &e);
+    assert_ne!(f.message, shard_ui::i18n::text("es", "errInvalidInput"));
 }

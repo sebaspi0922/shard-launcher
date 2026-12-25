@@ -98,6 +98,7 @@ login`. With `--json` nothing changes; `engines status` carries the state
 | `io` | `permission_denied` | no permission to read or write the path |
 | `io` | `read_only` | the path is on a read-only disk |
 | `io` | `not_found` | the file or folder does not exist |
+| `invalid_input` | `already_exists` | the offline account, content file or datapack that is added, enabled or disabled would take the name of another one |
 
 TLS and certificate errors are not retried: repeating does not fix them.
 

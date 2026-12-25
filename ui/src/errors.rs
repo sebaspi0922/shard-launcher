@@ -24,6 +24,7 @@ fn cause_key(kind: &str, cause: &str) -> Option<&'static str> {
         ("io", "permission_denied") => "errIoPermission",
         ("io", "read_only") => "errIoReadOnly",
         ("io", "not_found") => "errIoNotFound",
+        ("invalid_input", "already_exists") => "errAlreadyExists",
         ("auth_unexpected", "shard_account") => "errAuthShardUnexpected",
         _ => return None,
     })
@@ -290,6 +291,7 @@ mod tests {
             Error::CurseForgeKeyMissing,
             Error::UpdateRejected("r".into()),
             Error::InvalidInput("i".into()),
+            Error::AlreadyExists("i".into()),
             Error::SignatureInvalid { what: "w".into() },
             Error::HorizonIncompatible("h".into()),
             Error::HorizonPrepareFailed("h".into()),
@@ -338,6 +340,7 @@ mod tests {
             Error::CurseForgeKeyMissing
             | Error::UpdateRejected(_)
             | Error::InvalidInput(_)
+            | Error::AlreadyExists(_)
             | Error::SignatureInvalid { .. } => {}
             Error::HorizonIncompatible(_) | Error::HorizonPrepareFailed(_) => {}
             Error::LanUnsupported { .. } | Error::Invite(_) => {}
@@ -396,7 +399,7 @@ mod tests {
     }
 
     /// (kind, cause) → specific key; the causes come from `Error::cause`.
-    const POR_CAUSA: [(&str, &str, &str); 17] = [
+    const POR_CAUSA: [(&str, &str, &str); 18] = [
         ("network", "no_ca_certs", "errNetCerts"),
         ("network", "tls_cert_time", "errNetTlsCert"),
         ("network", "tls_cert_untrusted", "errNetTlsCert"),
@@ -412,6 +415,7 @@ mod tests {
         ("io", "permission_denied", "errIoPermission"),
         ("io", "read_only", "errIoReadOnly"),
         ("io", "not_found", "errIoNotFound"),
+        ("invalid_input", "already_exists", "errAlreadyExists"),
         // Without its own key: the kind's.
         ("io", "file_too_large", "errIo"),
         ("http_status", "forbidden", "errNetwork"),
