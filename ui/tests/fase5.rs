@@ -1569,6 +1569,20 @@ fn importar_lo_que_quedo_sin_marcar() {
     );
 }
 
+/// The description of "Install Java" is written in Rust: it changes with the language like the
+/// rest of the page.
+fn the_java_description_follows_the_language() {
+    let a = app("es");
+    open_settings(&a);
+    let st = a.ui.global::<SettingsState>();
+    let text = |lang| shard_ui::i18n::text(lang, "javaInstallDesc");
+    assert_eq!(st.get_install_description(), text("es").as_str());
+    st.invoke_language_changed(2);
+    settle();
+    assert_eq!(a.ctl.lang(), "en");
+    assert_eq!(st.get_install_description(), text("en").as_str());
+}
+
 #[test]
 fn fase5() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -1583,6 +1597,7 @@ fn fase5() {
     indice_de_ajustes(&app("es"));
     acento_guardado(&app("es"));
     acento_guardado_sin_usar(&app("es"));
+    the_java_description_follows_the_language();
     let a = app("es");
     ajustes(&a);
     doctor(&a);

@@ -124,6 +124,7 @@
   "errHashMismatch": "Un archivo descargado llegó dañado. Vuelve a intentarlo.",
   "errIo": "No se pudo leer o escribir en el disco.",
   "errInvalidInput": "Hay un dato que no es válido.",
+  "errAlreadyExists": "Ya hay otro con ese nombre.",
   "errInstanceIdCase": "Ya hay una carpeta en instances con el mismo nombre salvo por las mayúsculas: en Windows y macOS serían la misma carpeta. Usa otro nombre o cambia el nombre de esa carpeta.",
   "errImportRunning": "Ya hay otra importación en marcha. Espera a que termine y vuelve a intentarlo.",
   "instancesCaseConflict": "Hay instancias cuyo id solo se diferencia en las mayúsculas ({ids}): en Windows y macOS serían la misma carpeta. Cambia el nombre de una de sus carpetas en instances.",
@@ -579,6 +580,12 @@
     }
   },
   "openFolder": "Abrir carpeta",
+  "openPathFailed": "No se pudo abrir {path}",
+  "@openPathFailed": {
+    "placeholders": {
+      "path": {}
+    }
+  },
   "previous": "Anterior",
   "next": "Siguiente",
   "install": "Instalar",
@@ -661,7 +668,7 @@
       }
     }
   },
-  "contentUpdatedSome": "{ok} actualizados, {failed} con error",
+  "contentUpdatedSome": "{ok, plural, =1{1 actualizado} other{{ok} actualizados}}, {failed} con error",
   "@contentUpdatedSome": {
     "placeholders": {
       "ok": {
@@ -805,6 +812,20 @@
   },
   "backupAutoTitle": "Copias automáticas",
   "backupAutoDesc": "Mientras la app está abierta y el juego cerrado.",
+  "backupAutoFailed": "No se pudo hacer la copia automática de «{name}». {error}",
+  "@backupAutoFailed": {
+    "placeholders": {
+      "name": {},
+      "error": {}
+    }
+  },
+  "backupAutoFailedMany": "No se pudieron hacer estas copias automáticas: {names}. {error}",
+  "@backupAutoFailedMany": {
+    "placeholders": {
+      "names": {},
+      "error": {}
+    }
+  },
   "backupInterval": "Frecuencia",
   "backupDaily": "A diario",
   "backupWeekly": "Semanal",

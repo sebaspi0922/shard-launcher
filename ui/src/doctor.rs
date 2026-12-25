@@ -756,9 +756,7 @@ impl DoctorActions for CoreDoctor {
     }
 
     fn open_path(&self, path: &str) {
-        if let Err(e) = open::that_detached(path) {
-            tracing::warn!(path, error = %e, "no se pudo abrir el crash report");
-        }
+        crate::instance::open_path(path.as_ref());
     }
 }
 

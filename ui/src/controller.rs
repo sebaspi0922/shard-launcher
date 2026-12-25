@@ -581,6 +581,35 @@ impl Controller {
         );
     }
 
+    /// What was chosen is on screen, but the next start will not have it.
+    pub fn settings_not_saved(&self) {
+        self.toast(&i18n::text(&self.lang(), "settingsSaveFailed"), true);
+    }
+
+    /// Those of one pass, in a single notice: each one would take the place of the previous one.
+    pub fn automatic_backups_failed(&self, failed: &[(String, lcore::Error)]) {
+        let (mut names, mut errors) = (Vec::new(), Vec::new());
+        for (id, e) in failed {
+            let name = self.model.borrow().by_id(id).map(|r| r.name.clone());
+            names.push(name.unwrap_or_else(|| id.clone()));
+            let (error, _) = errors::describe(&self.lang(), e);
+            if !errors.contains(&error) {
+                errors.push(error);
+            }
+        }
+        let (key, arg) = match names.len() {
+            1 => ("backupAutoFailed", "name"),
+            _ => ("backupAutoFailedMany", "names"),
+        };
+        self.toast(
+            &fill(
+                i18n::text(&self.lang(), key),
+                &[(arg, &names.join(", ")), ("error", &errors.join(" "))],
+            ),
+            true,
+        );
+    }
+
     /// «Entrar» de un servidor (Inicio y Servidores).
     pub fn join(&self, server_id: &str) {
         let server = self

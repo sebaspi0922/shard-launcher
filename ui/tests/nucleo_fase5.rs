@@ -157,6 +157,7 @@ fn fase5_con_el_nucleo_real() {
         shard_ui::prefs::load(&data, || unreachable!()).style,
         shard_ui::theme::Style::Aurora
     );
+    a_look_that_cannot_be_saved_is_said(&ui, &data);
     // The backend started in Spanish. Both the suggestion and the result must follow the
     // language that was just chosen.
     let game = core.instance_game_dir("survival-amigos").unwrap();
@@ -335,6 +336,62 @@ fn fase5_con_el_nucleo_real() {
         assert!(!ui.get_first_run());
     }
     drop(first_run);
+    a_first_run_that_cannot_be_saved_is_said(&ui, &ctl, &backend);
+}
+
+/// The wizard and Home go on as if all was saved, and the next start asks again from the beginning,
+/// in the other language. Settings says it for the same change.
+fn a_first_run_that_cannot_be_saved_is_said(
+    ui: &MainWindow,
+    ctl: &std::rc::Rc<Controller>,
+    backend: &Backend,
+) {
+    let wizard = FirstRun::new(
+        ui,
+        ctl.clone(),
+        Box::new(CoreFirstRun {
+            backend: backend.clone(),
+            lang: "es".into(),
+        }),
+        None,
+    );
+    wizard.show(0);
+    pause(100);
+    // Folders where the files go: writing them fails, like on a full disk.
+    let data = backend.core.paths().root();
+    let settings = data.join("settings.json");
+    std::fs::rename(&settings, data.join("settings.bak")).unwrap();
+    std::fs::create_dir(&settings).unwrap();
+    std::fs::create_dir(data.join(".ui.json.tmp")).unwrap();
+    for (what, button) in [("language", "English"), ("end", "Skip setup")] {
+        ui.set_toast_message("".into());
+        click(&by_label(ui, button));
+        let w = ui.as_weak();
+        wait(&format!("the notice: {what} not saved"), move || {
+            let ui = w.unwrap();
+            ui.get_toast_error()
+                && ui.get_toast_message()
+                    == shard_ui::i18n::text("en", "settingsSaveFailed").as_str()
+        });
+    }
+}
+
+/// The style is on screen but not in `ui.json`: the app says so, like the rest of Settings.
+fn a_look_that_cannot_be_saved_is_said(ui: &MainWindow, data: &std::path::Path) {
+    // A folder where the temporary file goes: writing it fails.
+    let blocked = data.join(".ui.json.tmp");
+    std::fs::create_dir(&blocked).unwrap();
+    ui.set_toast_message("".into());
+    click(&by_label(ui, "Landscape"));
+    let w = ui.as_weak();
+    comun::wait_hasta("the notice that the style was not saved", 5, move || {
+        let ui = w.unwrap();
+        ui.get_toast_error()
+            && ui.get_toast_message() == shard_ui::i18n::text("en", "settingsSaveFailed").as_str()
+    });
+    std::fs::remove_dir(&blocked).unwrap();
+    click(&by_label(ui, "Aurora"));
+    ui.set_toast_message("".into());
 }
 
 /// A Roxy with one instance and the client jar of a version.

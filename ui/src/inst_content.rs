@@ -781,8 +781,9 @@ impl InstContent {
             self.ctl
                 .toast(&plural(&lang, "contentUpdatedAll", ok), false);
         } else {
-            let msg = fill(
-                i18n::text(&lang, "contentUpdatedSome"),
+            let msg = crate::content::message(
+                &lang,
+                "contentUpdatedSome",
                 &[("ok", &ok.to_string()), ("failed", &failed.to_string())],
             );
             self.ctl.toast(&msg, true);

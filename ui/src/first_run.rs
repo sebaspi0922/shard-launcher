@@ -723,6 +723,7 @@ impl FirstRunActions for CoreFirstRun {
             let _saving = saving;
             if let Err(e) = core.update_settings(|s| s.language = language).await {
                 tracing::warn!(error = %e, "no se pudo guardar el idioma");
+                crate::backend::post(Controller::settings_not_saved);
             }
         });
     }
@@ -731,6 +732,7 @@ impl FirstRunActions for CoreFirstRun {
         // On the UI thread, like Settings: no crossed writes.
         if let Err(e) = crate::prefs::save_first_run(self.backend.core.paths().root(), prefs) {
             tracing::warn!(error = %e, "no se pudo guardar ui.json");
+            crate::backend::post(Controller::settings_not_saved);
         }
     }
 

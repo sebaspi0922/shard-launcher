@@ -556,6 +556,7 @@ impl Settings {
         if lang != self.shell.lang() {
             self.shell.set_language(lang);
             self.refresh_prefs();
+            self.refresh_java();
         }
         for l in self.close_listeners.borrow().iter() {
             l(next.close);

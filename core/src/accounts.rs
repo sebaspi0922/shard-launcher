@@ -364,7 +364,7 @@ impl Core {
         let id = offline::offline_uuid(name).simple().to_string();
         self.update_accounts(|file| {
             if file.find(&id).is_some() {
-                return Err(Error::InvalidInput(format!(
+                return Err(Error::AlreadyExists(format!(
                     "offline account {name} already exists"
                 )));
             }

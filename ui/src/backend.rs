@@ -200,7 +200,10 @@ impl Backend {
         };
         match saved {
             Ok(()) => *known = Some(p.clone()),
-            Err(e) => tracing::warn!(error = %e, "no se pudo guardar ui.json"),
+            Err(e) => {
+                tracing::warn!(error = %e, "no se pudo guardar ui.json");
+                post(Controller::settings_not_saved);
+            }
         }
     }
 
@@ -325,8 +328,10 @@ impl Backend {
                 Err(e) => tracing::warn!(error = %e, "no se pudo purgar la papelera"),
             }
             // One pass now and another every `cada`; each instance's setting decides whether there
-            // is a backup.
-            core.spawn_backup_scheduler(cada);
+            // is a backup. Each pass that fails says so: the window may be hidden during the first.
+            core.spawn_backup_scheduler(cada, |errors| {
+                post(move |c| c.automatic_backups_failed(&errors));
+            });
         });
     }
 

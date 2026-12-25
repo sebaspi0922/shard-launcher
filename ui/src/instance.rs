@@ -548,17 +548,25 @@ pub fn tab_name(tab: InstanceTab) -> &'static str {
     }
 }
 
-/// Opens `path` in the system file manager (`launchUrl(Uri.file)`).
+/// Opens `path` with what the system has for it: a folder in its file manager, a file in its
+/// program. If nothing opens it, the notice says where it is.
 pub fn open_path(path: &Path) {
-    #[cfg(target_os = "windows")]
-    let r = std::process::Command::new("explorer").arg(path).spawn();
-    #[cfg(target_os = "macos")]
-    let r = std::process::Command::new("open").arg(path).spawn();
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let r = std::process::Command::new("xdg-open").arg(path).spawn();
-    if let Err(e) = r {
-        tracing::warn!(path = %path.display(), error = %e, "no se pudo abrir la carpeta");
-    }
+    let path = path.to_owned();
+    // It waits a moment to see whether it fails.
+    std::thread::spawn(move || {
+        // explorer ends with an error even when it works.
+        #[cfg(target_os = "windows")]
+        let r = std::process::Command::new("explorer").arg(&path).spawn();
+        #[cfg(not(target_os = "windows"))]
+        let r = open::that_detached(&path);
+        if let Err(e) = r {
+            tracing::warn!(path = %path.display(), error = %e, "no se pudo abrir");
+            crate::backend::post(move |c| {
+                let text = i18n::text(&c.lang(), "openPathFailed");
+                c.toast(&fill(&text, &path.display().to_string()), true);
+            });
+        }
+    });
 }
 
 /// [`InstanceActions`] against the core.
