@@ -1594,3 +1594,48 @@ fn store_roto_avisa_con_tipo() {
             .is_none()
     );
 }
+
+/// An install that fails halfway (a full disk; here, a zip cut in its second file) leaves no
+/// broken `Blockintosh.app`: it would count as installed and the next try would be refused.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn blockintosh_a_medio_extraer_no_se_queda() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = host(Os::Mac, dir.path());
+    h.path = std::env::var_os("PATH");
+    // Two folders, like `/Applications` and `~/Applications`.
+    let apps = [
+        dir.path().join("Applications"),
+        dir.path().join("home/Applications"),
+    ];
+    h.applications = apps.to_vec();
+    // Data that does not compress, so that the cut falls inside it.
+    let mut x: u32 = 1;
+    let binario: Vec<u8> = (0..400_000)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as u8
+        })
+        .collect();
+    let entero = crate::testutil::zip_bytes(&[
+        ("Blockintosh.app/Contents/Info.plist", b"<plist/>"),
+        ("Blockintosh.app/Contents/MacOS/Blockintosh", &binario),
+    ]);
+    let zip = dir.path().join("Blockintosh.zip");
+    std::fs::write(&zip, &entero[..entero.len() / 2]).unwrap();
+    let err = blockintosh::unpack(&h, &zip).await.unwrap_err();
+    assert!(err.to_string().contains("could not open"), "{err}");
+    let quedan: Vec<_> = apps
+        .iter()
+        .map(|d| d.join(blockintosh::APP))
+        .filter(|p| p.exists())
+        .collect();
+
+    std::fs::write(&zip, &entero).unwrap();
+    let otra = blockintosh::unpack(&h, &zip)
+        .await
+        .map_err(|e| e.to_string());
+    assert_eq!((quedan, otra), (vec![], Ok(())));
+}

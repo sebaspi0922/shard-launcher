@@ -85,6 +85,11 @@ wiremock = "0.6.5"
 name = "lanzamiento_desacoplado"
 harness = false
 
+# The test binary is also the fake game.
+[[test]]
+name = "desacoplado_suelta_la_salida"
+harness = false
+
 # `start_hosted_server` relaunches the current executable as a supervisor: the test acts
 # as the supervisor and as the fake server in its own `main`.
 [[test]]
