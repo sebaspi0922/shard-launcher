@@ -120,6 +120,20 @@ Description: Minecraft launcher for Java and Bedrock
  Shard is not an official Minecraft product. It is not approved by or
  associated with Mojang or Microsoft.
 CONTROL
+# With SHARD_ADD_REPO=on, the package also sets up our apt repository, so the system updates Shard
+# (docs/linux-repo.md). It is a plain configuration file and no script touches it: whoever deletes
+# it or turns it off doesn't get it back, and `purge` removes it. Without the public key it is left
+# out, and the release goes on.
+if [[ "${SHARD_ADD_REPO-}" == on ]]; then
+    source=etc/apt/sources.list.d/shard-launcher.sources
+    install -d "$root/${source%/*}"
+    if bash "$(dirname "$0")/linux-repo-source.sh" apt > "$root/$source"; then
+        echo "/$source" > "$root/DEBIAN/conffiles"
+    else
+        rm -r "$root/etc"
+        echo "::warning::the .deb goes without the apt repository"
+    fi
+fi
 (cd "$root" && find usr -type f -print0 | sort -z | xargs -0 md5sum) > "$root/DEBIAN/md5sums"
 chmod -R u=rwX,go=rX "$root"
 # xz: every dpkg reads it; the zstd that Ubuntu uses by default, only the recent ones.
