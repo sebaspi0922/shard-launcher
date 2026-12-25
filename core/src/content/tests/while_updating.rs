@@ -165,3 +165,22 @@ async fn a_shared_options_file_is_still_shared_after_updating_a_pack() {
         "resourcePacks:[\"file/tex-2.zip\"]\n"
     );
 }
+
+/// `options.txt` cannot be written (it leads to a folder without permission; here, to a name with
+/// no room for the temporary one, which fails for root too): the pack is updated all the same.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_options_file_that_cannot_be_written_does_not_fail_the_update() {
+    let env = env().await;
+    let inst = with_a_pack(&env, "").await;
+    let shared = env.dir.path().join("o".repeat(250));
+    let chosen = "resourcePacks:[\"file/tex-1.zip\"]\n";
+    std::fs::write(&shared, chosen).unwrap();
+    let game = game_dir(&env, &inst);
+    std::fs::remove_file(game.join("options.txt")).unwrap();
+    std::os::unix::fs::symlink(&shared, game.join("options.txt")).unwrap();
+    env.content.update(&inst.id, "tex-1.zip").await.unwrap();
+    assert!(game.join("resourcepacks/tex-2.zip").is_file());
+    assert!(!game.join("resourcepacks/tex-1.zip").exists());
+    assert_eq!(std::fs::read_to_string(&shared).unwrap(), chosen);
+}

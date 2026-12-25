@@ -1324,7 +1324,11 @@ impl Content {
             self.follow_horizon_shader(&inst, update.kind, &update.file, Some(&new_entry_file))
                 .await?;
             if update.kind == ContentKind::ResourcePack {
-                follow_resource_pack(&game_dir, &update.file, &new_entry_file).await?;
+                // The update is already done: without this only the choice is lost.
+                let followed = follow_resource_pack(&game_dir, &update.file, &new_entry_file).await;
+                if let Err(e) = followed {
+                    tracing::warn!(error = %e, "could not keep the resource pack chosen");
+                }
             }
         }
         Ok(UpdatedContent {
