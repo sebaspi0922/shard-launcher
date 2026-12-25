@@ -964,8 +964,13 @@ async fn run_installer(
         }
     }
 
+    // The installer writes this file again without flushing it, and fails with one that a power cut
+    // left empty or cut. Nobody else uses it.
     let profiles = paths.root().join("launcher_profiles.json");
-    if !tokio::fs::try_exists(&profiles).await.unwrap_or(false) {
+    let sound = tokio::fs::read(&profiles)
+        .await
+        .is_ok_and(|b| serde_json::from_slice::<serde_json::Map<String, Value>>(&b).is_ok());
+    if !sound {
         write_atomic(&profiles, PROFILES_STUB.as_bytes()).await?;
     }
 
@@ -2002,6 +2007,90 @@ mod tests {
             "{a:?} {b:?}"
         );
         assert!(!core.paths().root().join("second").exists(), "it ran twice");
+    }
+
+    /// The last step of the official installer reads `launcher_profiles.json` and writes it over,
+    /// without flushing it. One that a power cut left empty or cut would make every later install
+    /// fail, so it is written again; a sound one stays.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_cut_launcher_profiles_does_not_stop_the_installs() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core_un_intento(dir.path(), false).await;
+        let write = |path: PathBuf, bytes: &[u8]| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        let src = Source::new(Flavor::NeoForge, "1.21.1").unwrap();
+        let vanilla = core.paths().versions_dir().join("1.21.1");
+        write(
+            vanilla.join("1.21.1.json"),
+            br#"{"id":"1.21.1","downloads":{"client":{"url":"http://no-network.invalid/c.jar","size":4}}}"#,
+        );
+        write(vanilla.join("1.21.1.jar"), b"jar!");
+        let manifest = serde_json::json!({
+            "latest": {"release": "1.21.1", "snapshot": "1.21.1"},
+            "versions": [{"id": "1.21.1", "type": "release", "url": "http://no-network.invalid/v"}],
+        });
+        core.http()
+            .seed_cache(crate::meta::MANIFEST_URL, &manifest.to_string())
+            .await;
+        // Fake installer: like the official one (`injectProfile`), it ends by reading the file as
+        // a JSON object and writing it over.
+        let java = dir.path().join("java");
+        write(
+            java.clone(),
+            b"#!/bin/sh\ncd \"$4\" || exit 1\n\
+              id=neoforge-$(basename \"$2\" -installer.jar | sed 's/^neoforge-//')\n\
+              mkdir -p versions/$id\n\
+              echo \"{\\\"id\\\":\\\"$id\\\",\\\"inheritsFrom\\\":\\\"1.21.1\\\",\\\"libraries\\\":[]}\" > versions/$id/$id.json\n\
+              old=$(cat launcher_profiles.json) || exit 1\n\
+              case \"$old\" in '{'*'}') ;; *) echo 'IllegalStateException: Not a JSON Object'; exit 1;; esac\n\
+              echo \"$old\" > launcher_profiles.json\n",
+        );
+        std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let install = async |version: &str| {
+            let id = format!("neoforge-{version}");
+            let installer = core
+                .paths()
+                .installers_dir()
+                .join(src.installer_name(version));
+            let json = format!(r#"{{"id":"{id}","inheritsFrom":"1.21.1","libraries":[]}}"#);
+            write(
+                installer.clone(),
+                &zip_bytes(&[("version.json", json.as_bytes())]),
+            );
+            for _ in 0..40 {
+                match install_from_jar(&core, &src, version, &installer, &java).await {
+                    // ETXTBSY: another test has forked with the file open for writing.
+                    Err(Error::Io { source, .. }) if source.raw_os_error() == Some(26) => {
+                        tokio::time::sleep(Duration::from_millis(25)).await
+                    }
+                    result => return result,
+                }
+            }
+            panic!("java is busy")
+        };
+        assert_eq!(install("21.1.77").await.unwrap(), "neoforge-21.1.77");
+
+        let profiles = core.paths().root().join("launcher_profiles.json");
+        let whole = std::fs::read(&profiles).unwrap();
+        for (left, version) in [(&whole[..0], "21.1.78"), (&whole[..40], "21.1.79")] {
+            std::fs::write(&profiles, left).unwrap();
+            let installed = install(version).await;
+            assert_eq!(
+                installed.as_deref().ok(),
+                Some(format!("neoforge-{version}").as_str()),
+                "{} bytes left: {installed:?}",
+                left.len()
+            );
+        }
+
+        let sound = "{\"profiles\":{\"forge\":{}}}\n";
+        std::fs::write(&profiles, sound).unwrap();
+        install("21.1.80").await.unwrap();
+        assert_eq!(std::fs::read_to_string(&profiles).unwrap(), sound);
     }
 
     /// The official installer downloads Maven libraries on its own, outside the HTTP
