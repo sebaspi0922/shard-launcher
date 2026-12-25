@@ -1154,6 +1154,9 @@ impl Content {
                 if !dest.exists() {
                     return plan.disabled_dependency(&project.title);
                 }
+                if kind == ContentKind::Mod {
+                    plan.kept.push((project.title.clone(), entry_file.clone()));
+                }
                 plan.skipped.push(SkippedItem {
                     project_id: project.id,
                     project_name: Some(project.title),
@@ -1179,9 +1182,6 @@ impl Content {
             .map(|d| (d.project_id.clone(), d.version_id.clone()))
             .collect();
         for (dep_project, dep_version) in deps {
-                if kind == ContentKind::Mod {
-                    plan.kept.push((project.title.clone(), entry_file.clone()));
-                }
             if dep_project.is_none() && dep_version.is_none() {
                 continue;
             }
@@ -1235,6 +1235,14 @@ impl Content {
                 updates.push(u);
             }
         }
+        // Of several copies of a project, only one can take the name of the new version: the one
+        // turned on. The others are kept to go back.
+        let place = |u: &UpdateAvailable| {
+            let file = u.latest.primary_file()?;
+            Some((u.kind, renamed_entry(u, &file.filename)))
+        };
+        let in_use: Vec<_> = updates.iter().filter(|u| u.enabled).map(place).collect();
+        updates.retain(|u| u.enabled || !in_use.contains(&place(u)));
         Ok(updates)
     }
 
@@ -1249,14 +1257,6 @@ impl Content {
         if group.is_empty() || loaders.is_empty() {
             return Ok(HashMap::new());
         }
-        // Of several copies of a project, only one can take the name of the new version: the one
-        // turned on. The others are kept to go back.
-        let place = |u: &UpdateAvailable| {
-            let file = u.latest.primary_file()?;
-            Some((u.kind, renamed_entry(u, &file.filename)))
-        };
-        let in_use: Vec<_> = updates.iter().filter(|u| u.enabled).map(place).collect();
-        updates.retain(|u| u.enabled || !in_use.contains(&place(u)));
         let hashes: Vec<String> = group.iter().map(|(_, h)| h.clone()).collect();
         self.modrinth.latest_by_hashes(&hashes, loaders, mc).await
     }
@@ -1379,6 +1379,7 @@ impl Content {
 
     /// After an update that failed: if the content is still as in `before`, deletes the backup it
     /// `made`. It is a manual one, so nothing prunes those that pressing Update again would leave.
+    /// One that the person has pinned or renamed since then is theirs.
     async fn drop_unused_backup(
         &self,
         instance_id: &str,
@@ -1386,14 +1387,15 @@ impl Content {
         made: &BackupEntry,
     ) {
         let now = self.list_disk(instance_id).await;
+        let backups = self.core.list_backups(instance_id).await;
         if now.is_ok_and(|now| now == before)
+            && backups.is_ok_and(|b| b.contains(made))
             && let Err(e) = self.core.delete_backup(instance_id, &made.id).await
         {
             tracing::warn!(backup = %made.id, error = %e, "could not delete an unused backup");
         }
     }
 
-    /// One that the person has pinned or renamed since then is theirs.
     /// Like `update`, for several calls in a row with a single backup: the first one that has
     /// something to update creates it and the others reuse `backup`. `files` are all those of the
     /// run (`mod/a.jar`): a library that is about to be updated is not said to be too old.
@@ -1401,9 +1403,7 @@ impl Content {
         &self,
         instance: &str,
         file: &str,
-        let backups = self.core.list_backups(instance_id).await;
         files: &[String],
-            && backups.is_ok_and(|b| b.contains(made))
         backup: &mut Option<BackupEntry>,
     ) -> Result<Option<UpdatedContent>> {
         let inst = self.core.find_instance(instance).await?;
@@ -1425,20 +1425,6 @@ impl Content {
         Ok(Some(done))
     }
 
-    /// Changes an installed file to another version of its project, newer or older (`install`
-    /// skips a project that is already there), and installs the required dependencies that are
-    /// missing, which it returns. Like `update`, it makes a backup first and fails without
-    /// touching anything if it cannot, e.g. with the game open.
-    pub async fn change_version(
-        &self,
-        instance: &str,
-        file: &str,
-        version: &str,
-    ) -> Result<(UpdatedContent, Vec<InstalledItem>)> {
-        let inst = self.core.find_instance(instance).await?;
-        let list = self.list_disk(&inst.id).await?;
-        let item = resolve_one(&list, file)?.clone();
-        let (Some(source), Some(project_id), false) =
     /// Updates several `files` (`mod/a.jar`), one by one, with a single backup: one that fails does
     /// not stop the others. Like `update`, if nothing changed the backup is deleted.
     pub async fn update_files(
@@ -1459,6 +1445,20 @@ impl Content {
         results
     }
 
+    /// Changes an installed file to another version of its project, newer or older (`install`
+    /// skips a project that is already there), and installs the required dependencies that are
+    /// missing, which it returns. Like `update`, it makes a backup first and fails without
+    /// touching anything if it cannot, e.g. with the game open.
+    pub async fn change_version(
+        &self,
+        instance: &str,
+        file: &str,
+        version: &str,
+    ) -> Result<(UpdatedContent, Vec<InstalledItem>)> {
+        let inst = self.core.find_instance(instance).await?;
+        let list = self.list_disk(&inst.id).await?;
+        let item = resolve_one(&list, file)?.clone();
+        let (Some(source), Some(project_id), false) =
             (Source::parse(&item.source), item.project_id, item.is_dir)
         else {
             return Err(Error::InvalidInput(format!(
