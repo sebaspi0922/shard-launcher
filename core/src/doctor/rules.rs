@@ -8,15 +8,16 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use super::closing::closing_error;
+use super::closing::{LOGGED_ERROR, closing_error};
 use super::fabric_messages;
 use super::{
     Category, DamagedConfig, Diagnosis, DoctorInput, FixAction, JarMeta, ModFile, Severity,
 };
+use crate::instance::LoaderKind;
 
 macro_rules! re {
-    ($name:ident, $pat:expr) => {
-        static $name: LazyLock<Regex> =
+    ($vis:vis $name:ident, $pat:expr) => {
+        $vis static $name: LazyLock<Regex> =
             LazyLock::new(|| Regex::new($pat).expect("valid regular expression"));
     };
 }
@@ -368,17 +369,18 @@ pub(crate) fn mod_compiled_for_newer_java(input: &DoctorInput, found: &mut [Diag
 }
 
 re!(
-    MISSING_CLASS,
-    r"(?i)(?:noclassdeffounderror|classnotfoundexception|nosuchmethoderror|nosuchfielderror):\s*'?(?:[\w$<>\[\]]+\s+)?([a-z][\w$]*(?:[./][\w$]+){2,})"
+    pub(crate) MISSING_CLASS,
+    r"(?i)(?:noclassdeffounderror|classnotfoundexception|classmetadatanotfoundexception|nosuchmethoderror|nosuchfielderror):\s*'?(?:[\w$.<>\[\]]+\s+)?([a-z][\w$]*(?:[./][\w$]+){2,})"
 );
 
 /// Libraries that many mods use, by the start of their classes: a mod that forgets to declare one
 /// fails with the name of a class, and the loader cannot warn.
-const LIBRARIES: [(&str, &str); 18] = [
+const LIBRARIES: [(&str, &str); 32] = [
     ("com.yungnickyoung.minecraft.yungsapi.", "yungsapi"),
     ("me.shedaniel.clothconfig2.", "cloth-config"),
     ("me.shedaniel.autoconfig.", "cloth-config"),
     ("dev.architectury.", "architectury"),
+    ("me.shedaniel.architectury.", "architectury"),
     ("software.bernie.geckolib.", "geckolib"),
     ("software.bernie.geckolib3.", "geckolib3"),
     ("net.fabricmc.fabric.api.", "fabric-api"),
@@ -392,7 +394,20 @@ const LIBRARIES: [(&str, &str); 18] = [
     ("dev.emi.trinkets.", "trinkets"),
     ("vazkii.patchouli.", "patchouli"),
     ("terrablender.", "terrablender"),
-    ("net.fabricmc.language.kotlin.", "fabric-language-kotlin"),
+    ("net.fabricmc.language.kotlin.", "kotlin"),
+    ("kotlin.", "kotlin"),
+    ("thedarkcolour.kotlinforforge.", "kotlin"),
+    ("cofh.api.", "cofhlib"),
+    ("cofh.lib.", "cofhlib"),
+    ("cofh.redstoneflux.", "redstoneflux"),
+    ("codechicken.lib.", "codechickenlib"),
+    ("buildcraft.api.", "buildcraft"),
+    ("ic2.api.", "ic2"),
+    ("li.cil.oc.api.", "opencomputers"),
+    ("mcp.mobius.waila.api.", "waila"),
+    ("baubles.", "baubles"),
+    ("com.creativemd.creativecore.", "creativecore"),
+    ("vazkii.arl.", "autoreglib"),
 ];
 
 // Distant Horizons does not declare it: it closes the game and says so.
@@ -401,52 +416,102 @@ re!(
     r"(?i)\b([a-z][a-z ]{2,40}) requires (indium) in order to run with\b"
 );
 
+fn has_mod(input: &DoctorInput, id: &str) -> bool {
+    let same = |x: &str| {
+        x.replace('_', "-")
+            .eq_ignore_ascii_case(&id.replace('_', "-"))
+    };
+    input.jars.iter().flatten().any(|j| match j {
+        JarMeta::Mods { mods, .. } => mods
+            .iter()
+            .filter(|m| m.enabled)
+            .any(|m| same(&m.id) || m.provides.iter().any(|(p, _)| same(p))),
+        JarMeta::Corrupt { .. } => false,
+    }) || file_of_id(input, id).is_some()
+}
+
 /// A known library that no mod declared: its class is missing, or the mod asks for it by name.
 pub(crate) fn missing_library(input: &DoctorInput) -> Option<Diagnosis> {
-    let installed = |id: &str| {
-        let same = |x: &str| {
-            x.replace('_', "-")
-                .eq_ignore_ascii_case(&id.replace('_', "-"))
-        };
-        input.jars.iter().flatten().any(|j| match j {
-            JarMeta::Mods { mods, .. } => mods
-                .iter()
-                .filter(|m| m.enabled)
-                .any(|m| same(&m.id) || m.provides.iter().any(|(p, _)| same(p))),
-            JarMeta::Corrupt { .. } => false,
-        }) || file_of_id(input, id).is_some()
-    };
-    let crash = input.crash_text.as_deref().unwrap_or("");
-    let log = input.log_tail.as_deref().unwrap_or("");
-    if let Some(c) = NEEDS_WITH
-        .captures(crash)
-        .or_else(|| NEEDS_WITH.captures(log))
-    {
+    let texts = || [&input.crash_text, &input.log_tail].into_iter().flatten();
+    if let Some(c) = texts().find_map(|t| NEEDS_WITH.captures(t)) {
         let id = c[2].to_lowercase();
-        if !installed(&id) {
+        if !has_mod(input, &id) {
             return Some(library(&id).param("required_by", c[1].trim()));
         }
     }
-    let (text, at) = [crash, log].into_iter().find_map(|text| {
-        // The class is missing for everyone: a class of the game that is not there is another thing.
-        let c = MISSING_CLASS.captures_iter(text).find(|c| {
-            let class = c[1].replace('/', ".");
-            LIBRARIES
-                .iter()
-                .any(|(p, id)| class.starts_with(p) && !installed(id))
-        })?;
-        Some((text, c.get(1)?.range()))
+    let closing = closing_error(input)?;
+    missing_library_in(input, closing).or_else(|| {
+        // An old Forge says that a class of a mod did not load, and leaves in the log what that
+        // class was looking for.
+        let class = MISSING_CLASS.captures(closing)?;
+        class_owner(input, &class[1]).filter(|m| names_the_mod(&class[1], m))?;
+        // Only what the classes next to that one were looking for: a log has more errors.
+        let class = class[1].replace('/', ".");
+        let package = class
+            .match_indices('.')
+            .nth(2)
+            .map_or("", |(i, _)| &class[..=i]);
+        let log = input.log_tail.as_deref()?;
+        LOGGED_ERROR.find_iter(log).find_map(|m| {
+            let trace = &log[m.start()..];
+            let trace = &trace[..trace.find("\n[").unwrap_or(trace.len())];
+            let head = log[..m.start()].rfind("\n[").map_or(0, |i| i + 1);
+            (!package.is_empty() && log[head..m.start() + trace.len()].contains(package))
+                .then(|| missing_library_in(input, trace))?
+        })
+    })
+}
+
+/// The number that tells old versions of the game apart: 12 in 1.12.2.
+fn minor(input: &DoctorInput) -> Option<u32> {
+    input.mc.as_deref()?.split('.').nth(1)?.parse().ok()
+}
+
+/// The library whose class `text` does not find.
+pub(crate) fn missing_library_in(input: &DoctorInput, text: &str) -> Option<Diagnosis> {
+    // The class is missing for everyone: a class of the game that is not there is another thing.
+    // One that is there without the method that is asked for is in another version.
+    let (id, end) = MISSING_CLASS.captures_iter(text).find_map(|c| {
+        let class = c[1].replace('/', ".");
+        let whole = !c[0].to_lowercase().starts_with("nosuch");
+        let installed = class_owner(input, &class).is_some_and(|m| names_the_mod(&class, m));
+        if !whole || installed {
+            return None;
+        }
+        let (_, id) = LIBRARIES.iter().find(|(p, _)| class.starts_with(p))?;
+        let id = match (*id, input.loader) {
+            ("kotlin", LoaderKind::Fabric | LoaderKind::Quilt) => "fabric-language-kotlin",
+            // Up to 1.12 each mod took it from another place.
+            ("kotlin", LoaderKind::Forge) if minor(input) < Some(14) => return None,
+            ("kotlin", _) => "kotlinforforge",
+            // From there on, CoFH Core brings it.
+            ("cofhlib", _) if minor(input) >= Some(12) => "cofhcore",
+            (id, _) => id,
+        };
+        let end = c.get(1)?.end();
+        (!has_mod(input, id) && !optional_part(&text[end..], id)).then_some((id, end))
     })?;
-    let class = text[at.clone()].replace('/', ".");
-    let (_, id) = LIBRARIES.iter().find(|(p, _)| class.starts_with(p))?;
     let mut d = library(id);
-    if let Some(by) = trace_owner(input, &text[at.end..]).flatten()
+    if let Some(by) = trace_owner(input, &text[end..]).flatten()
         && let Some(id) = stem_tokens(&by.file_name).first()
     {
         d = d.param("required_by", id);
     }
     Some(d)
 }
+
+/// Was the code that only runs with that library the one that asked for it, like
+/// `initBuildCraft()`? Then the mod works without it, and should not have run it.
+fn optional_part(trace: &str, id: &str) -> bool {
+    let asking = (trace.lines().filter_map(|l| ASKING.captures(l))).find(|c| !is_platform(&c[1]));
+    let word = id.replace(['_', '-'], "");
+    asking.is_some_and(|c| {
+        let name = format!("{} {}", c[1].rsplit('.').next().unwrap_or_default(), &c[2]);
+        name.to_lowercase().contains(&word)
+    })
+}
+
+re!(ASKING, r"^\s*at (?:[^\s(]*/)?([\w$.]+)\.([\w$<>\-]+)\(");
 
 fn library(id: &str) -> Diagnosis {
     Diagnosis::new(
