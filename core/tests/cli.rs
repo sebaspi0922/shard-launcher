@@ -1677,13 +1677,40 @@ fn removing_the_disabled_copy_keeps_the_active_one() {
         assert!(game.join(active).exists(), "{query}: {}", r.json);
         assert_eq!(r.code != 0, game.join(off).exists(), "{query}: {}", r.json);
     }
+
+    // What is known of the active one is not known of the copy.
+    let entry = json!({
+        "type": "mod", "file": "a.jar", "enabled": true, "source": "modrinth",
+        "project_id": "P", "project_name": "Active", "version_id": "V", "version_number": "2.0"
+    });
+    write(
+        data.join("instances/demo/content.json"),
+        json!({"schema": 1, "files": [entry]}).to_string(),
+    );
+    write(game.join("mods/a.jar.disabled"), "disabled");
+    let shown = shard(data, &["content", "list", "demo"]);
+    assert!(shown.json.to_string().contains("Active"), "{}", shown.json);
+    let r = shard(data, &["content", "remove", "demo", "a.jar.disabled"]);
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    let (gone, null) = (&r.json, json!(null));
+    assert_eq!(gone["file"], "a.jar", "{gone}");
+    assert_eq!(
+        (
+            &gone["source"],
+            &gone["project_id"],
+            &gone["version_number"]
+        ),
+        (&json!("unknown"), &null, &null),
+        "{gone}"
+    );
 }
 
 /// `host update-mods` without the instance the server was made from (deleted, with another of a
-/// similar name) or with its `mods/` on a disk that is not there fails and keeps the server's mods.
+/// similar name) or with its `mods/` or its `game/` on a disk that is not there fails and keeps the
+/// server's mods.
 #[test]
 fn update_mods_without_its_instance_keeps_the_server_mods() {
-    for gone in ["instance", "disk"] {
+    for gone in ["instance", "mods", "game"] {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path();
         seed_manifest(data);

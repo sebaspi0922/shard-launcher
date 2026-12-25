@@ -667,7 +667,7 @@ impl Content {
         id: &str,
         file: &str,
     ) -> Result<(InstalledContent, bool)> {
-        let mut item = resolve_one(&self.list_disk(id).await?, file)?.clone();
+        let item = resolve_one(&self.list_disk(id).await?, file)?.clone();
         if !item.enabled || file.ends_with(&item.file) {
             return Ok((item, false));
         }
@@ -682,8 +682,24 @@ impl Content {
                 "no content named '{file}' in the instance"
             )));
         };
-        (item.enabled, item.is_dir, item.size) = (false, meta.is_dir(), meta.len());
-        Ok((item, true))
+        // What `content.json` says is about the active one.
+        let copy = InstalledContent {
+            kind: item.kind,
+            file: item.file,
+            enabled: false,
+            source: SOURCE_UNKNOWN.into(),
+            project_id: None,
+            project_name: None,
+            version_id: None,
+            version_number: None,
+            sha1: None,
+            url: None,
+            size: meta.len(),
+            is_dir: meta.is_dir(),
+            tracked: false,
+            world: item.world,
+        };
+        Ok((copy, true))
     }
 
     /// Deletes the file and its `content.json` entry (and, for a `.hmod`, its line in
