@@ -218,7 +218,7 @@ component ProjectIcon inherits Rectangle {
     accessible-label: title;
     if root.has-icon: Rectangle {
         border-radius: root.size * 0.26;
-        clip: true;
+        clip: Theme.can-clip(self.absolute-position.y);
         background: Palette.surface2;
         Image {
             width: parent.width;
@@ -288,7 +288,7 @@ component ProjectCard inherits ListCell {
     callback install;
     card: true;
     hovered: ta.has-hover;
-    clip: true;
+    clip: Theme.can-clip(self.absolute-position.y);
     accessible-role: list-item;
     accessible-label: item.title;
     accessible-id: "card";
