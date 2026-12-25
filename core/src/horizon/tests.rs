@@ -317,6 +317,54 @@ async fn an_install_dropped_while_unpacking_leaves_the_build_whole() {
     assert!(names(&dir.path().join("horizon/downloads")).is_empty());
 }
 
+/// Shard is killed while it unpacks a build: a later start deletes the archive and what was
+/// unpacked, and leaves the installed builds alone.
+#[tokio::test]
+async fn an_install_killed_while_unpacking_is_swept_by_a_later_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = core(&dir.path().join("live"), false).await;
+    let server = release_server(ARCHIVE, &fake_archive(ARCHIVE), None).await;
+    point_to(&live, &server).await;
+    let (_, public) = test_key();
+    let keys = [public.as_str()];
+    let (horizon, killed) = (dir.path().join("live/horizon"), dir.path().join("killed"));
+    let builds = horizon.join("builds");
+    let unpacking = async {
+        while !builds.exists() || names(&builds).is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        // What the disk has if Shard is killed now.
+        let copied = std::process::Command::new("cp")
+            .arg("-R")
+            .arg(&horizon)
+            .arg(dir.path().join("cut"))
+            .status();
+        assert!(copied.is_ok());
+    };
+    tokio::select! {
+        _ = live.install_horizon_build_with("latest", false, Some(ARCHIVE), &keys) => {}
+        () = unpacking => {}
+    }
+    let left = |sub: &str| names(&killed.join("horizon").join(sub));
+    std::fs::create_dir_all(&killed).unwrap();
+    std::fs::rename(dir.path().join("cut"), killed.join("horizon")).unwrap();
+    assert!(left("builds")[0].ends_with(".tmp"), "{:?}", left("builds"));
+    assert_eq!(left("downloads").len(), 1);
+    std::fs::create_dir(killed.join("horizon/builds/installed")).unwrap();
+
+    // Days later, another start.
+    let old = std::process::Command::new("find")
+        .arg(killed.join("horizon"))
+        .args(["-exec", "touch", "-t", "202001010000", "{}", "+"])
+        .status();
+    assert!(old.unwrap().success());
+    core(&killed, true).await;
+    assert_eq!(
+        (left("builds"), left("downloads")),
+        (vec!["installed".to_owned()], vec![])
+    );
+}
+
 #[tokio::test]
 async fn of_two_imports_with_the_same_tag_at_once_only_one_goes_in() {
     let dir = tempfile::tempdir().unwrap();

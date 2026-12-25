@@ -20,7 +20,7 @@ use super::{
 use crate::backup::{BackupEntry, BackupRequest};
 use crate::doctor::metadata::{JarMeta, ModMeta};
 use crate::doctor::{ModFile, list_mods, read_jars};
-use crate::download::{DownloadTask, Verify, download_all, download_one, sha1_file};
+use crate::download::{DownloadTask, Verify, download_all, download_one, part_path, sha1_file};
 use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::install::next_task_id;
 use crate::instance::Instance;
@@ -1198,7 +1198,7 @@ impl Content {
             renamed,
         } = check_update(self, &game_dir, update).await?;
         // It is downloaded next to the destination and renamed: it is never left half done.
-        let tmp = new_active.with_file_name(format!(".{}.update", new_file.filename));
+        let tmp = part_path(&new_active);
         let downloaded = if update.latest.source == Source::Horizon {
             // SHA-256, size, signature and manifest from the registry.
             self.horizon_download(&update.project_id, &update.latest.id, &tmp)

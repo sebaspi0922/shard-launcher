@@ -695,12 +695,16 @@ fn activate(packs: &Path, world: &Path, uuids: &[String]) -> Result<Vec<String>>
 // Importar
 // ---------------------------------------------------------------------------------------------
 
+const STAGING: &str = ".shard-import-";
+
 /// Temporary folder next to the destination; it deletes itself.
 pub(super) struct Staging(pub(super) PathBuf);
 
 impl Staging {
     pub(super) fn new(root: &Path) -> Result<Self> {
-        let path = root.join(format!(".shard-import-{:08x}", fastrand::u32(..)));
+        // What an import that was killed left here.
+        crate::restos::sweep_staging(root, |n| n.starts_with(STAGING));
+        let path = root.join(format!("{STAGING}{:08x}", fastrand::u32(..)));
         std::fs::create_dir_all(&path).map_err(|e| Error::io(&path, e))?;
         Ok(Self(path))
     }

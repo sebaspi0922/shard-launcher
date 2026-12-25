@@ -2,7 +2,8 @@
 //! of downloads and copies that nobody finished, and what a restore cut between its
 //! renames left set aside in `game.old-N` (the whole `game/`, or its mods and settings),
 //! and what one cut while extracting left in `game.new-N` or `saves.new-N`. A restore cut after its
-//! renames is finished (see `RestorePlan`).
+//! renames is finished (see `RestorePlan`), and so is one from the trash that left the backups inside
+//! the instance.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::backup::{RestoreMode, is_settings_entry, remove_any, swap_paths};
 use crate::file_lock::take_turn;
 use crate::fsutil::{now_secs, write_json_std};
-use crate::instance::{GameVersion, JavaSettings};
+use crate::instance::{GameVersion, JavaSettings, TRASH_BACKUPS, colocar_backups};
 use crate::launcher::Core;
 use crate::paths::Paths;
 use crate::{Error, Result};
@@ -21,6 +22,10 @@ use crate::{Error, Result};
 /// A `.part` not written to during this time belongs to a dead process. With less, it
 /// is left alone: it may be the download of another window or of the CLI.
 const PART_EDAD_MIN: Duration = Duration::from_secs(3600);
+
+/// The same for a folder where something is unpacked: its date does not change while its inner
+/// folders fill up.
+const STAGING_MIN_AGE: Duration = Duration::from_secs(24 * 3600);
 
 /// `game/` folders that content is downloaded into (`.part` next to each file). Datapacks
 /// go into `saves/<world>/datapacks`.
@@ -242,6 +247,16 @@ fn barrer(paths: &Paths) {
     for sub in ["downloads", "server"] {
         barrer_part(&paths.root().join("horizon").join(sub), false);
     }
+    // The archives of the builds, which are deleted once installed, and what is being unpacked.
+    let horizon = paths.root().join("horizon");
+    sweep_staging(&horizon.join("downloads"), |_| true);
+    sweep_staging(&horizon.join("builds"), |n| {
+        n.starts_with('.') && n.ends_with(".tmp")
+    });
+    barrer_part(&paths.root().join("bedrock/engines/bol"), false);
+    for server in read_dir_dirs(&paths.hosting_dir()) {
+        barrer_part(&server.join("server"), false);
+    }
 
     for e in read_dir_dirs(&paths.backups_dir()) {
         barrer_part(&e, false);
@@ -254,6 +269,7 @@ fn barrer(paths: &Paths) {
         remove_half_extracted(&instancia, &instancia, "game");
         remove_half_extracted(&instancia, &game, "saves");
         remove_dead_markers(&instancia);
+        take_out_backups(paths, &instancia);
         for carpeta in CONTENIDO {
             barrer_part(&game.join(carpeta), false);
         }
@@ -264,9 +280,18 @@ fn barrer(paths: &Paths) {
     }
 }
 
-/// The folders of the instances, without the hidden ones of a half-done import.
+/// The folders of the instances, also those on another disk with a link here, without the hidden
+/// ones of a half-done import.
 fn instance_dirs(paths: &Paths) -> Vec<PathBuf> {
-    let mut dirs = read_dir_dirs(&paths.instances_dir());
+    let instances = paths.instances_dir();
+    let mut dirs = read_dir_dirs(&instances);
+    // Not a link to another instance: what is in it is of the one with that id.
+    let root = fs::canonicalize(&instances).unwrap_or_else(|_| instances.clone());
+    dirs.extend(names_in(&instances).into_iter().filter_map(|name| {
+        let link = instances.join(name);
+        let elsewhere = |to: PathBuf| to.is_dir() && !to.starts_with(&root);
+        (link.is_symlink() && fs::canonicalize(&link).is_ok_and(elsewhere)).then_some(link)
+    }));
     dirs.retain(|d| {
         d.file_name()
             .is_some_and(|n| !n.to_string_lossy().starts_with('.'))
@@ -320,6 +345,34 @@ fn barrer_viejos(dir: &Path, recursivo: bool, es_resto: &dyn Fn(&str) -> bool) {
     }
 }
 
+/// Deletes the files and folders of `dir` with a name of `is_ours` that nobody has touched for a
+/// day: what an install or an import that was killed was unpacking.
+pub(crate) fn sweep_staging(dir: &Path, is_ours: impl Fn(&str) -> bool) {
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let old = |t: SystemTime| t.elapsed().is_ok_and(|age| age >= STAGING_MIN_AGE);
+        if is_ours(&e.file_name().to_string_lossy())
+            && e.metadata().and_then(|m| m.modified()).is_ok_and(old)
+        {
+            let _ = remove_any(&e.path());
+        }
+    }
+}
+
+/// Shard was killed while it restored the instance from the trash, before taking its backups out:
+/// they go to where they are looked for.
+fn take_out_backups(paths: &Paths, instance: &Path) {
+    let inside = instance.join(TRASH_BACKUPS);
+    let Some(id) = instance.file_name() else {
+        return;
+    };
+    let backups = paths.backups_dir().join(id);
+    if !backups.exists()
+        && let Err(e) = colocar_backups(&inside, &backups)
+    {
+        tracing::warn!(error = %e, "the backups are still inside the instance");
+    }
+}
+
 fn es_viejo(modificado: SystemTime) -> bool {
     modificado.elapsed().is_ok_and(|edad| edad >= PART_EDAD_MIN)
 }
@@ -358,7 +411,8 @@ fn devolver_apartada(instancia: &Path, carpeta: &Path, nombre: &str) {
     let prefijo = format!("{nombre}.old-");
     let mejor = entradas
         .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        // Or a link to a folder on another disk, also while that disk is not there.
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir() || t.is_symlink()))
         .filter_map(|e| {
             let n = e.file_name().to_string_lossy().into_owned();
             let sufijo = n.strip_prefix(&prefijo)?.to_owned();
@@ -560,6 +614,24 @@ mod tests {
         for p in &restos {
             assert!(!p.exists(), "sigue ahí: {}", p.display());
         }
+    }
+
+    /// The other downloads of the core: the Bedrock engine and the server.jar of an own server.
+    #[tokio::test]
+    async fn the_old_parts_of_the_bedrock_engine_and_of_own_servers_go_too() {
+        let tmp = tempfile::tempdir().unwrap();
+        let r = tmp.path();
+        let host = testutil::core(r).await.bedrock_host();
+        let left = [
+            crate::download::part_path(&host.data.join(crate::bedrock::bol::APPIMAGE)),
+            crate::download::part_path(&r.join("hosting/mi/server/server.jar")),
+        ];
+        for p in &left {
+            viejo(p, 2);
+        }
+        testutil::core(r).await;
+        let still: Vec<_> = left.iter().filter(|p| p.exists()).collect();
+        assert!(still.is_empty(), "{still:?}");
     }
 
     #[tokio::test]
