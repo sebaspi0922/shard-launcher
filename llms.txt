@@ -20,7 +20,7 @@ Shard keeps every game as an "instance" with an edition: `java`, `bedrock` or `h
 - Create Bedrock: `shard instance create <name> --edition bedrock [--engine <engine>] [--build <build>]`
 - Create Horizon: `shard instance create <name> --edition horizon [--build latest|<tag>] [--dry-run]`
 - Launch: `shard launch <instance>` or `shard launch --edition <edition>` (most recently played)
-- Engines: `shard engines status [--edition bedrock|horizon]`, `shard engines install <engine> [--build <tag>] [--dry-run]`, `shard bedrock login` (BedrockOnLinux's Xbox sign-in, run by the user; `sign_in_needed` in `engines status`)
+- Engines: `shard engines status [--edition bedrock|horizon]`, `shard engines install <engine>` (Horizon also takes `[--build <tag>] [--dry-run]`), `shard bedrock login` (BedrockOnLinux's Xbox sign-in, run by the user; `sign_in_needed` in `engines status`)
 - Content (Java): `shard content search|list|install|updates`, `shard modpack install <file|url>`
 - Diagnose and fix: `shard doctor <instance>`, `shard logs <instance> --crash`, `shard backup create|list|restore`
 

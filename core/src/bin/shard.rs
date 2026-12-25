@@ -785,6 +785,7 @@ enum EnginesCmd {
         /// Horizon only: `latest` (default) or the tag of a build.
         #[arg(long)]
         build: Option<String>,
+        /// Horizon only: check what would be downloaded without installing anything.
         #[arg(long)]
         dry_run: bool,
     },

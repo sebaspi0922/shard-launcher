@@ -2684,3 +2684,54 @@ fn list_instances_and_details_count_a_game_that_ended_without_shard() {
         [time(&cli[0]), time(&cli[0])]
     );
 }
+
+/// The only entry of `find_command` whose path is `command`.
+fn in_catalog(s: &mut Servidor, command: &str) -> Value {
+    let (err, f) = s.herramienta("find_command", json!({"query": command}));
+    assert!(!err, "{f}");
+    f["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["command"] == command)
+        .unwrap_or_else(|| panic!("{command} is not in {f}"))
+        .clone()
+}
+
+/// The example of `engines install` can be run: its engine takes the arguments it carries.
+#[test]
+fn the_engines_install_example_is_accepted() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Servidor::nuevo(dir.path());
+    let example = in_catalog(&mut s, "engines install")["example"].clone();
+    // A dry run: offline, it can only fail for lack of network.
+    assert_eq!(example["args"]["dry_run"], true, "{example}");
+    let (_, r) = s.herramienta("run_command", example.clone());
+    assert_ne!(r["error"], "invalid_input", "{example}: {r}");
+}
+
+/// Only Horizon takes `dry_run`: the schema says so, as `build` does.
+#[test]
+fn the_dry_run_of_engines_install_says_it_is_for_horizon() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Servidor::nuevo(dir.path());
+    let entry = in_catalog(&mut s, "engines install");
+    let help = entry["args"]["properties"]["dry_run"]["description"]
+        .as_str()
+        .unwrap();
+    assert!(help.contains("Horizon"), "{help}");
+}
+
+/// The app has no field for the Java of an instance: the reason sends the person to the
+/// terminal only.
+#[test]
+fn the_java_path_reason_does_not_send_to_the_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Servidor::nuevo(dir.path());
+    let set = in_catalog(&mut s, "instance set");
+    let java = &set["excluded_values"][0];
+    assert_eq!(java["value"], "java-path", "{set}");
+    let reason = java["reason"].as_str().unwrap();
+    assert!(reason.contains("terminal"), "{reason}");
+    assert!(!reason.contains("in the app"), "{reason}");
+}

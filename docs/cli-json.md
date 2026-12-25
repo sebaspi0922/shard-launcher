@@ -1199,7 +1199,7 @@ Left out on purpose, with the reason:
 | `update --install` | installing a new version replaces the running program; checking is allowed |
 | `doctor --bisect` (and `--timeout`) | it launches the game over and over for minutes: run it in a terminal |
 | `horizon import` | the local build has no verified signature and becomes the program Horizon launches; `horizon install` downloads a signed one |
-| `instance set java-path` | it points the instance to a program that is later run: the user changes it in the app or in a terminal |
+| `instance set java-path` | it points the instance to a program that is later run: the user changes it in a terminal |
 
 Pending: `modpack export` (exporting a Java instance as `.mrpack`, with the
 Modrinth files by hash and URL in `modrinth.index.json` and the rest in

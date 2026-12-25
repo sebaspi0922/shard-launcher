@@ -247,7 +247,8 @@ is not there, because only the person can accept it.
 - `instance list [--edition E] | show <id> | create <name> --mc <v> [--loader L]`
 - `instance create <name> --edition bedrock [--engine M] | --edition horizon [--build B]`
 - `launch <id> | launch --edition <e>`
-- `engines status [--edition E] | engines install <engine> [--build T] [--dry-run]`
+- `engines status [--edition E] | engines install <engine>` (only Horizon takes
+  `[--build T] [--dry-run]`)
 - `bedrock login` (BedrockOnLinux's Xbox sign-in; the user runs it)
 - `content search <text> [--type mod|resourcepack|shader|datapack|modpack] [--instance <id>]`
 - `content list <id> | enable <id> <file> | disable <id> <file>`
