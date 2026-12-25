@@ -2378,6 +2378,38 @@ fn server_import_menu_with_keyboard() {
     assert_eq!(a.rec.take().len(), 1, "it asks for that import");
 }
 
+/// Capturas: Tab enters the grid and Enter opens the viewer.
+fn screenshots_with_keyboard() {
+    use shard_ui::ScreenshotsState;
+    use shard_ui::screenshots::Screenshots;
+
+    let a = app(Route::Instances);
+    let id = "survival-amigos";
+    let shots = Screenshots::new(
+        &a.ui,
+        &a.detail,
+        Box::new(a.rec.clone()),
+        Box::new(|_| fixtures::screenshots::UTC_OFFSET),
+    );
+    a.detail.open(id, Some(InstanceTab::Screenshots));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    shots.listed(id, Ok(fixtures::screenshots::sample_screenshots()));
+    settle();
+    assert!(!by_id(&a.ui, "shot").is_empty());
+    tab_hasta(&a.ui, 40, |f| f.id == "shot").expect("Tab reaches a screenshot");
+    teclado::derecha(&a.ui, &[]);
+    let second = a.ui.global::<ScreenshotsState>().get_items().row_data(1);
+    assert_eq!(
+        teclado::focused(&a.ui).unwrap().etiqueta,
+        second.unwrap().file.as_str()
+    );
+    teclado::enter(&a.ui);
+    let st = a.ui.global::<ScreenshotsState>();
+    assert!(st.get_viewer_open());
+    assert_eq!(st.get_viewer_index(), 1);
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2420,6 +2452,7 @@ fn recorridos_con_tab() {
     backup_before_change_with_keyboard();
     server_menu_with_keyboard();
     server_import_menu_with_keyboard();
+    screenshots_with_keyboard();
     ajustes_de_instancia_con_teclado();
     intro_confirma();
     tarjetas_y_filas();

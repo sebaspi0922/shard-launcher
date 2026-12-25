@@ -11,6 +11,7 @@ import { EmptyState, ErrorNote, ConfirmDialog, DoubleClick } from "../../compone
 import { TipArea } from "../../components/common.slint";
 import { ModalScope } from "../../components/modal.slint";
 import { FocusRing } from "../../components/focus.slint";
+import { ListCell } from "../../components/list.slint";
 
 export struct ShotItem {
     file: string,
@@ -44,16 +45,19 @@ export global ScreenshotsState {
 
 // Thumbnail (_Thumb): image, gradient at the bottom with the date and accent
 // border on hover.
-component Thumb inherits Rectangle {
+component Thumb inherits ListCell {
     in property <ShotItem> shot;
     callback clicked;
+    activate => { root.clicked(); }
     property <bool> hover: ta.has-hover;
     border-radius: Theme.radius-card;
     accessible-role: button;
     accessible-label: shot.file;
     accessible-id: "shot";
     accessible-action-default => { clicked(); }
+    // Behind the focus ring.
     Rectangle {
+        z: -1;
         x: 1px;
         y: 1px;
         width: parent.width - 2px;
@@ -81,11 +85,12 @@ component Thumb inherits Rectangle {
         border-color: root.hover ? Palette.accent.with-alpha(0.6) : Palette.border;
         animate border-color, border-width { duration: Theme.fast; }
     }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
 }
 
 export component ScreenshotsTab inherits Rectangle {
     in property <string> instance-id;
+    property <int> destination: -1;
     property <[ShotItem]> items: ScreenshotsState.items;
     // SliverGridDelegateWithMaxCrossAxisExtent(300, 16/10, 12, 12).
     property <int> cols: max(1, ceil(root.width / (300px + 12px)));
@@ -137,6 +142,10 @@ export component ScreenshotsTab inherits Rectangle {
                 width: root.cell-w;
                 height: root.cell-h;
                 shot: s;
+                index: i;
+                total: root.items.length;
+                columns: root.cols;
+                destination <=> root.destination;
                 clicked => { ScreenshotsState.view(i); }
             }
         }
