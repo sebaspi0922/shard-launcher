@@ -483,7 +483,6 @@ fn java() -> impl Strategy<Value = JavaSettings> {
     )
         .prop_map(|(path, memory_mb, jvm_args)| JavaSettings {
             path,
-            major: None,
             memory_mb,
             jvm_args,
             extra: Default::default(),

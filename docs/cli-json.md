@@ -438,8 +438,7 @@ change; `instance set loader` also drops it). Pin one again with `instance set
 loader-version`. Like `instance create`, it checks that the version exists
 (`version_not_found`). A relative path in `instance set java-path` is taken from
 the current folder. If the path is one of Shard's own Java (`java/<version>/` of
-a data folder) or one that Doctor chose (its version is in `java.major`) and it is
-no longer there, `launch` finds or downloads that version. `instance set
+a data folder) and it is no longer there, `launch` finds or downloads that version. `instance set
 loader horizon` is rejected (the build fixes the version): use `horizon
 create`. So is `instance set loader` on a Bedrock instance.
 

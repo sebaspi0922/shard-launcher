@@ -19,7 +19,6 @@ pub fn sample_detail(id: &str) -> Option<Detail> {
             Some("0.16.10".to_owned()),
             JavaSettings {
                 path: None,
-                major: None,
                 memory_mb: Some(6144),
                 jvm_args: Some(vec![
                     "-XX:+UseG1GC".into(),
