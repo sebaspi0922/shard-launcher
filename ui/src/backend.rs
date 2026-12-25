@@ -482,6 +482,9 @@ pub async fn relay<F, Fut>(
                     continue;
                 }
                 tandas.cerrar();
+                if matches!(e, Event::TaskFinished { .. }) {
+                    crate::backups::post(|b| b.task_finished());
+                }
                 post(move |c| c.on_event(&e));
                 if recargar {
                     // Time played, last game or account changed.

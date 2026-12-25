@@ -448,16 +448,32 @@ impl Backups {
                     self.reload();
                 }
             }
-            Err(f) => self.detail.controller().toast(&f.message, true),
+            Err(f) => {
+                self.detail.controller().toast(&f.message, true);
+                // The backup is no longer there: pruned or deleted from outside.
+                if f.kind == "invalid_input" && self.is_current(instance) {
+                    self.reload();
+                }
+            }
+        }
+    }
+
+    /// A task of the core finished: it may be an automatic backup, or the one made before
+    /// changing the version or the loader.
+    pub fn task_finished(&self) {
+        if self.detail.tab() == InstanceTab::Backups && self.detail.id() == self.current() {
+            self.reload();
         }
     }
 
     /// Resultado de [`BackupActions::delete`].
     pub fn deleted(&self, instance: &str, result: Result<(), Failure>) {
-        match result {
-            Ok(()) if self.is_current(instance) => self.reload(),
-            Ok(()) => {}
-            Err(f) => self.detail.controller().toast(&f.message, true),
+        if let Err(f) = result {
+            self.detail.controller().toast(&f.message, true);
+        }
+        // Also if it failed: the backup may no longer be there.
+        if self.is_current(instance) {
+            self.reload();
         }
     }
 

@@ -340,6 +340,22 @@ fn copias_con_el_nucleo_real() {
     );
 
     opening_backups_shows_the_settings_on_disk(&ui, &detail, &core, &rt);
+    the_open_tab_shows_the_automatic_backup_just_made(&ui, &backend);
+}
+
+/// The automatic backups run while the app is open: the one they make shows in the open tab.
+fn the_open_tab_shows_the_automatic_backup_just_made(ui: &MainWindow, backend: &Backend) {
+    let before = ui.global::<BackupsState>().get_items().row_count();
+    backend.pump_events();
+    let automatic = lcore::backup::BackupRequest {
+        automatic: true,
+        ..Default::default()
+    };
+    backend
+        .rt
+        .block_on(backend.core.create_backup(ID, automatic))
+        .unwrap();
+    wait_items(ui, before + 1);
 }
 
 /// The CLI changes the automatic backups while another tab is open: opening Backups shows them as
