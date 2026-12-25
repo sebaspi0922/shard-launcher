@@ -1610,6 +1610,27 @@ fn unique<'a>(items: impl Iterator<Item = &'a str>) -> Vec<String> {
 
 re!(JAR_NAME, r"[^\s,\[\]()/\\'\x22]+\.jar");
 re!(DUP_ID, r"mod ids?:? (?:\[|')?([a-z0-9_\-]+)");
+// Forge up to 1.12, with the whole path of each file.
+re!(
+    OLD_DUPLICATE,
+    r"(?i)found a duplicate mod ([^\s\[\]]+) at \[([^\n]+)\]"
+);
+re!(
+    IN_MODS,
+    r"(?i)[/\\]mods[/\\]([^/\\:]+(?:[/\\][^/\\:]+)?\.jar)$"
+);
+
+/// The mod that old Forge found twice and its files, as they are seen from `mods/`.
+fn old_duplicate(input: &DoctorInput) -> Option<(String, Vec<String>)> {
+    let texts = [&input.crash_text, &input.log_tail].into_iter().flatten();
+    let found = texts.filter_map(|t| OLD_DUPLICATE.captures(t)).next()?;
+    let files = found[2].split(", ").map(|path| {
+        let file = IN_MODS.captures(path)?;
+        Some(file[1].replace('\\', "/"))
+    });
+    let files = files.collect::<Option<_>>().unwrap_or_default();
+    Some((found[1].to_lowercase(), files))
+}
 
 /// To sort names by the numbers in them, not by their digits.
 fn natural_order(name: &str) -> Vec<(u64, String)> {
@@ -1649,7 +1670,9 @@ fn duplicate_mods(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         Some(at) => &w[..w[at..].find("\n-- ").map_or(w.len(), |end| at + end)],
         None => w,
     };
-    let id = DUP_ID.captures(w).map(|c| c[1].to_owned());
+    let (old_id, named) = old_duplicate(ctx.input).unzip();
+    let by_name = old_id.is_none();
+    let id = old_id.or_else(|| DUP_ID.captures(w).map(|c| c[1].to_owned()));
     let mut files: Vec<&ModFile> = Vec::new();
     for j in JAR_NAME.find_iter(w) {
         if let Some(m) = ctx
@@ -1662,6 +1685,7 @@ fn duplicate_mods(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         }
     }
     if files.len() < 2
+        && by_name
         && let Some(id) = &id
     {
         files = ctx.files_of(id);
@@ -1694,6 +1718,11 @@ fn duplicate_mods(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             });
         d.explanation
             .push_str(&format!(" Disabling {} is proposed.", files[0].file_name));
+    } else if let Some(named) = named.filter(|n| n.len() >= 2) {
+        // One is not in `mods/` itself: Forge takes it out of another jar, and would do it again.
+        let named = named.join(", ");
+        d.explanation.push_str(&format!(" They are {named}."));
+        d = d.param("files", named);
     }
     out.push(d);
 }
