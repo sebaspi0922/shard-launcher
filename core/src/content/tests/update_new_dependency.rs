@@ -71,3 +71,49 @@ async fn updating_a_disabled_mod_adds_nothing_else() {
     assert!(mods.join("a-2.jar.disabled").is_file());
     assert!(!mods.join("b.jar").exists());
 }
+
+/// A jar that `provides` the library (Quilted Fabric API gives `fabric-api`) stands for it: with
+/// both, the loader finds the same id twice. A library that a mod only carries inside does not.
+#[tokio::test]
+async fn updating_does_not_add_a_library_that_another_jar_replaces() {
+    for replaces in [true, false] {
+        let env = env().await;
+        let inst = instance(&env, "1.21.1", LoaderKind::Quilt).await;
+        let jar = |version| fabric_mod("a", version, json!({"depends": {"fabric-api": "*"}}));
+        let (old, new) = (jar("1.0.0"), jar("2.0.0"));
+        mount_simple(&env.server, "A", "mod", "a-1.jar", &old).await;
+        env.content
+            .install(&inst.id, Source::Modrinth, "A", None, None)
+            .await
+            .unwrap();
+        let library = fabric_mod("fabric-api", "0.116.0", json!({}));
+        mount_simple(&env.server, "FAPI", "mod", "fabric-api.jar", &library).await;
+        let mut v2 = Ver::new("v2", "A", "a-2.jar", &new);
+        v2.deps = vec![("FAPI", "required")];
+        let latest = json!({ sha1_hex(&old): v2.json(&env.server) });
+        Mock::given(method("POST"))
+            .and(path("/v2/version_files/update"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(latest))
+            .mount(&env.server)
+            .await;
+        mount_file(&env.server, "a-2.jar", &new).await;
+
+        let mut loader = json!({"id": "quilted_fabric_api", "version": "11.0.0"});
+        if replaces {
+            loader["provides"] = json!([{"id": "fabric-api", "version": "0.115.0"}]);
+        } else {
+            loader["jars"] = json!(["inner.jar"]);
+        }
+        let meta = json!({"schema_version": 1, "quilt_loader": loader}).to_string();
+        let mods = game_dir(&env, &inst).join("mods");
+        let other = [
+            ("quilt.mod.json", meta.as_bytes()),
+            ("inner.jar", &library[..]),
+        ];
+        std::fs::write(mods.join("other.jar"), build_zip(&other)).unwrap();
+
+        let done = env.content.update(&inst.id, "a-1.jar").await.unwrap();
+        assert_eq!(done.unwrap().missing_dependencies, 0);
+        assert_eq!(mods.join("fabric-api.jar").exists(), !replaces);
+    }
+}

@@ -825,6 +825,22 @@ fn parse_fabric(text: &str, budget: &mut Budget) -> Option<(ModMeta, Vec<String>
     Some((m, jars))
 }
 
+/// The other ids that the Fabric or Quilt mod of a jar declares as its own (`provides`), without
+/// those of the jars it carries: the loader does not start with another jar of one of them.
+pub(crate) fn own_provides(path: &Path, format: MetaFormat) -> Vec<(String, String)> {
+    let budget = &mut Budget::new();
+    let mut read = || {
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
+        let mut text = |name| read_text(&mut zip, name, 0, budget);
+        match format {
+            MetaFormat::Fabric => text("fabric.mod.json").and_then(|t| parse_fabric(&t, budget)),
+            MetaFormat::Quilt => text("quilt.mod.json").and_then(|t| parse_quilt(&t, budget)),
+            MetaFormat::Forge | MetaFormat::NeoForge => None,
+        }
+    };
+    read().map_or_else(Vec::new, |(m, _)| m.provides)
+}
+
 /// Changes in `jars` what `config/fabric_loader_dependencies.json` changes in Fabric: a pack uses
 /// it so that a mod does not ask for another one, or goes with one that it rejects.
 pub(crate) fn override_dependencies(jars: &mut [JarMeta], game_dir: &Path) {

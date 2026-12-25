@@ -19,7 +19,9 @@ use super::{
     modrinth, pick_best, update_index,
 };
 use crate::backup::{BackupEntry, BackupRequest};
-use crate::doctor::metadata::{JarMeta, ModMeta, Target, does_not_serve, only_loaded, read_jar};
+use crate::doctor::metadata::{
+    JarMeta, ModMeta, Target, does_not_serve, only_loaded, own_provides, read_jar,
+};
 use crate::doctor::{ModFile, list_mods, read_jars, read_jars_for};
 use crate::download::{DownloadTask, Verify, download_all, download_one, part_path, sha1_file};
 use crate::events::{Event, ProgressUnit, TaskGuard};
@@ -259,8 +261,24 @@ async fn quitar_puestas_a_mano(
     ) else {
         return;
     };
-    let presentes = only_loaded(mods_de(presentes).concat(), &target(inst));
+    let mut presentes = only_loaded(mods_de(presentes).concat(), &target(inst));
     let bajadas = mods_de(bajadas);
+    // A jar that stands for the dependency (Quilted Fabric API gives `fabric-api`) is a copy of it.
+    let wanted = |id: &String| bajadas.iter().flatten().any(|m| m.id == *id);
+    let mut stand_ins = Vec::new();
+    for m in presentes
+        .iter()
+        .filter(|m| m.provides.iter().any(|(id, _)| wanted(id)))
+    {
+        for (id, version) in own_provides(&dir.join(&m.file), m.format) {
+            stand_ins.push(ModMeta {
+                id,
+                version,
+                ..m.clone()
+            });
+        }
+    }
+    presentes.extend(stand_ins);
     let todos: Vec<ModMeta> = bajadas.iter().flatten().chain(asking).cloned().collect();
 
     let mut quitar = Vec::new();
