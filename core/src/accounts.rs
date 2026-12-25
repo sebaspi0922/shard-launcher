@@ -650,6 +650,8 @@ impl Core {
 #[cfg(test)]
 mod props;
 #[cfg(test)]
+mod renewal;
+#[cfg(test)]
 mod shard_session;
 #[cfg(test)]
 mod two_processes;

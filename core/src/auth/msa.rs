@@ -242,7 +242,7 @@ fn now_ms() -> i64 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -338,13 +338,16 @@ mod tests {
         }
     }
 
-    /// Self-signed certificate of `login.live.com` and its key, only for these tests.
+    /// Self-signed certificate and its key, only for these tests.
     const TEST_CERT: &str = "MIIBiTCCAS+gAwIBAgIUcGL45fzbG/XrTwATbuSD64Vev8owCgYIKoZIzj0EAwIwGTEXMBUGA1UEAwwObG9naW4ubGl2ZS5jb20wIBcNMjYxMjI1MDQ0MzEyWhgPMjEyNjEyMDEwNDQzMTJaMBkxFzAVBgNVBAMMDmxvZ2luLmxpdmUuY29tMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEyZHRtC2veXnFcFNylHUbVfHlrtv0GBdTKUVfZEzUtREYlrlRS3ZdAtd33a4A5snBLxd1/VAXWnx0wVLCBq6laaNTMFEwHQYDVR0OBBYEFB2HXdGxtDcNOpvYrxbutqkZMGFCMB8GA1UdIwQYMBaAFB2HXdGxtDcNOpvYrxbutqkZMGFCMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSAAwRQIhANbMfK0aQlyRizkJAj5eHJa95CnrC0w9ieCsFBPgDVKCAiB9A5DCfQDpCb9xn1QqNkOzgjs5bORcT/k/DatzrDVLGg==";
     const TEST_KEY: &str = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg5YCr++Ks0BtTB/sZ1QQh6MmpMehjCdqbsM5haoIWkh+hRANCAATJkdG0La95ecVwU3KUdRtV8eWu2/QYF1MpRV9kTNS1ERiWuVFLdl0C13fdrgDmycEvF3X9UBdafHTBUsIGrqVp";
 
-    /// `login.live.com`: gives a code that lasts `expires_in` seconds, and the token at the
-    /// second time it is asked. Returns a client that goes to it and how many times it was asked.
-    fn microsoft(expires_in: u64) -> (reqwest::Client, Arc<AtomicUsize>) {
+    /// A server in the place of `hosts`, and a client that goes to it. `answer` gets the first line
+    /// of the request and its body.
+    pub(crate) fn server_of(
+        hosts: &[&str],
+        answer: impl Fn(&str, &str) -> serde_json::Value + Send + 'static,
+    ) -> reqwest::Client {
         let der = |text: &str| BASE64_STANDARD.decode(text).unwrap();
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let config = rustls::ServerConfig::builder_with_provider(provider)
@@ -358,14 +361,12 @@ mod tests {
             .unwrap();
         let config = Arc::new(config);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let client = reqwest::Client::builder()
+        let mut client = reqwest::Client::builder()
             .no_proxy()
-            .tls_danger_accept_invalid_certs(true)
-            .resolve("login.live.com", listener.local_addr().unwrap())
-            .build()
-            .unwrap();
-        let polls = Arc::new(AtomicUsize::new(0));
-        let asked = polls.clone();
+            .tls_danger_accept_invalid_certs(true);
+        for host in hosts {
+            client = client.resolve(host, listener.local_addr().unwrap());
+        }
         std::thread::spawn(move || {
             for tcp in listener.incoming() {
                 let tls = rustls::ServerConnection::new(config.clone()).unwrap();
@@ -379,27 +380,38 @@ mod tests {
                         length = n.trim().parse().unwrap();
                     }
                 }
-                stream.read_exact(&mut vec![0; length]).unwrap();
-                let body = if request.contains("oauth20_connect") {
-                    serde_json::json!({
-                        "expires_in": expires_in, "interval": 5, "device_code": "d",
-                        "user_code": "ABCD-EFGH", "verification_uri": "https://microsoft.com/link",
-                    })
-                } else if asked.fetch_add(1, Ordering::SeqCst) == 0 {
-                    serde_json::json!({
-                        "error": "authorization_pending", "error_description": "not yet",
-                    })
-                } else {
-                    serde_json::json!({
-                        "expires_in": 3600, "access_token": "a", "refresh_token": "r",
-                    })
-                }
-                .to_string();
+                let mut sent = vec![0; length];
+                stream.read_exact(&mut sent).unwrap();
+                let body = answer(&request, &String::from_utf8_lossy(&sent)).to_string();
                 let stream = stream.get_mut();
                 let head = "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length:";
                 write!(stream, "{head} {}\r\n\r\n{body}", body.len()).unwrap();
                 stream.conn.send_close_notify();
                 stream.flush().unwrap();
+            }
+        });
+        client.build().unwrap()
+    }
+
+    /// `login.live.com`: gives a code that lasts `expires_in` seconds, and the token at the
+    /// second time it is asked. Returns a client that goes to it and how many times it was asked.
+    fn microsoft(expires_in: u64) -> (reqwest::Client, Arc<AtomicUsize>) {
+        let polls = Arc::new(AtomicUsize::new(0));
+        let asked = polls.clone();
+        let client = server_of(&["login.live.com"], move |request, _| {
+            if request.contains("oauth20_connect") {
+                serde_json::json!({
+                    "expires_in": expires_in, "interval": 5, "device_code": "d",
+                    "user_code": "ABCD-EFGH", "verification_uri": "https://microsoft.com/link",
+                })
+            } else if asked.fetch_add(1, Ordering::SeqCst) == 0 {
+                serde_json::json!({
+                    "error": "authorization_pending", "error_description": "not yet",
+                })
+            } else {
+                serde_json::json!({
+                    "expires_in": 3600, "access_token": "a", "refresh_token": "r",
+                })
             }
         });
         (client, polls)
