@@ -4104,6 +4104,7 @@ async fn a_content_install_closes_its_task_once() {
 
 mod actualizar_cortado;
 mod curseforge_opcionales;
+mod curseforge_projects;
 mod datapack_as_mod;
 mod dependencia_puesta_a_mano;
 mod disabled_dependency;

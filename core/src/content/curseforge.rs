@@ -194,9 +194,16 @@ impl CurseForge {
         }
         if q.kind.uses_loader()
             && let Some(loader) = q.loader
-            && let Some(t) = loader_names(loader).first().and_then(|n| loader_type(n))
         {
-            params.push(("modLoaderType", t.to_string()));
+            let types: Vec<u32> = loader_names(loader)
+                .into_iter()
+                .filter_map(loader_type)
+                .collect();
+            match types[..] {
+                [] => {}
+                [t] => params.push(("modLoaderType", t.to_string())),
+                _ => params.push(("modLoaderTypes", json!(types).to_string())),
+            }
         }
         let page = self.search_raw(&params, limit).await?;
         Ok(Page {
