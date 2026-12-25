@@ -659,6 +659,7 @@ impl Content {
                     let _ = tokio::fs::remove_file(&path).await;
                 }
             }
+            self.core.forget_recreated(&inst.id).await;
         }
         task.finish(&recorded);
         recorded?;
