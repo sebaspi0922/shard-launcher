@@ -349,6 +349,17 @@ async fn an_instance_deleted_right_before_opening_it_is_not_opened() {
 /// game that opens at the end would be of an instance in which nobody pressed Play.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_instance_created_again_while_the_deleted_one_is_prepared_is_not_opened() {
+    deleted_while_it_downloads(false).await;
+}
+
+/// The same when it is the one that comes back from the trash: deleting it ended its launch, and
+/// nobody has pressed Play since.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_instance_recovered_while_it_is_prepared_is_not_opened() {
+    deleted_while_it_downloads(true).await;
+}
+
+async fn deleted_while_it_downloads(recovered: bool) {
     let dir = tempfile::tempdir().unwrap();
     let server = MockServer::start().await;
     let (go_on, senal) = mpsc::channel();
@@ -377,9 +388,11 @@ async fn an_instance_created_again_while_the_deleted_one_is_prepared_is_not_open
         assert!(Instant::now() < limit, "the download did not start");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    core.delete_instance(&id).await.unwrap();
-    let again = core
-        .create_instance(NewInstance {
+    let trashed = core.delete_instance(&id).await.unwrap();
+    let again = if recovered {
+        core.restore_instance(&trashed.trash_id).await.unwrap()
+    } else {
+        core.create_instance(NewInstance {
             name: "X".into(),
             game: GameVersion {
                 mc: "falsa".into(),
@@ -389,7 +402,8 @@ async fn an_instance_created_again_while_the_deleted_one_is_prepared_is_not_open
             },
         })
         .await
-        .unwrap();
+        .unwrap()
+    };
     assert_eq!(again.id, id, "a deleted id is free");
     go_on.send(()).unwrap();
     let launched = tokio::time::timeout(Duration::from_secs(30), launch)

@@ -625,6 +625,11 @@ impl Core {
         instance_id: &str,
         opts: LaunchOptions,
     ) -> Result<GameInfo> {
+        let deletions = || {
+            let all = self.inner.deletions.lock().unwrap();
+            all.get(instance_id).copied()
+        };
+        let deleted_before = deletions();
         self.check_instance_free(instance_id).await?;
         let (instance, cmd, account_id) =
             match self.prepare_launch_with_account(instance_id, &opts).await? {
@@ -644,8 +649,10 @@ impl Core {
         let turn = self.sessions_turn().await;
         let now = self.get_instance(&instance.id).await?;
         self.ensure_instance_stopped(&instance.id).await?;
-        // A deleted id is free: this one may be another instance, in which nobody pressed Play.
-        if now.created_at != instance.created_at {
+        // A deleted id is free: this one may be another instance, in which nobody pressed Play. Or
+        // the same one, recovered from the trash: deleting it ended this launch. The date also
+        // tells the deletions of another process.
+        if deletions() != deleted_before || now.created_at != instance.created_at {
             return Err(Error::InstanceNotFound(instance.id));
         }
         // Nor with another version: restoring a backup may have just brought back both the worlds
