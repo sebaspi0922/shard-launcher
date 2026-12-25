@@ -211,7 +211,7 @@ Today `stop_game` kills the group with `SIGKILL` and there is no gentle shutdown
 ### Reading the e4mc link
 
 - Live: the watcher in `launch.rs` looks at each `GameLog`.
-- If the game was opened detached (the MCP does it this way): `lan_link` reads the tail of the log with `read_log`.
+- If the game was opened detached (the MCP does it this way): `lan_link` reads the log with `read_log`, or line by line if it is longer than the tail `read_log` gives: e4mc writes the link only once.
 - The line is `Domain assigned: <dominio>`. How it starts depends on the loader, not on the system. Seen in real games on Linux with e4mc 6.2.3:
 
   | Loader | Line |

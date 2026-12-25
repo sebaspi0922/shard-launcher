@@ -345,3 +345,27 @@ async fn el_doctor_sabe_que_el_juego_se_cerro_mal_sin_informe() {
     let (healthy, kinds) = lo_que_dice_el_doctor("echo adios; exit 0").await;
     assert!(healthy, "un cierre normal: {kinds:?}");
 }
+
+/// The e4mc link is valid while the world is published, however much the game writes after it.
+/// The one of a world closed before does not count.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_lan_link_survives_a_long_log() {
+    let dir = tempfile::tempdir().unwrap();
+    // 5.6 MB of log after the link, more than `read_log` reads.
+    let (core, id) = instancia_con(
+        dir.path(),
+        "echo '[09:01:10] [Netty Server IO #1/INFO]: Domain assigned: old-world.cl.e4mc.link'\n\
+         echo '[09:05:02] [Server thread/INFO]: Stopping server'\n\
+         echo '[09:06:44] [Netty Server IO #3/INFO]: Domain assigned: neurotic-slug.cl.e4mc.link'\n\
+         yes '[12:00:00] [Server thread/INFO]: some mod says something' | head -n 100000\n\
+         echo listo\nwhile :; do sleep 0.05; done",
+    )
+    .await;
+    let mut events = core.subscribe();
+    let info = core.launch(&id, LaunchOptions::default()).await.unwrap();
+    hasta_la_linea(&mut events, info.game_id, "listo").await;
+    let link = core.lan_link(&id).await.unwrap();
+    assert!(core.stop_game(info.game_id).await);
+    assert!(link.running);
+    assert_eq!(link.domain.as_deref(), Some("neurotic-slug.cl.e4mc.link"));
+}

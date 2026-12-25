@@ -8,6 +8,9 @@
 //! it is disabled without deleting it and that domain is read from the log. The log text is
 //! data: it is never interpreted as a command or opened as a URL.
 
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -22,6 +25,7 @@ use crate::content::{
 };
 use crate::doctor::metadata::{Target, has_dependencies};
 use crate::doctor::{JarMeta, ModFile, list_mods, read_jars};
+use crate::fsutil::blocking;
 use crate::instance::{GameVersion, Instance, LoaderKind};
 use crate::logs::{LogSource, strip_ansi};
 use crate::{Core, Error, Result};
@@ -662,7 +666,11 @@ impl Core {
             return Ok(None);
         }
         let log = self.read_log(&inst.id, LogSource::Latest, 0).await?;
-        Ok(link_in(log.lines.iter().map(String::as_str)))
+        match log.path {
+            // e4mc writes the domain once: it can be before the part that `read_log` reads.
+            Some(path) if log.truncated => blocking(move || link_in_file(&path)).await,
+            _ => Ok(link_in(log.lines.iter().map(String::as_str))),
+        }
     }
 
     /// The e4mc link of the open game ([`Core::lan_domain`]) and what the friend receives.
@@ -815,14 +823,27 @@ pub fn parse_log_line(line: &str) -> Option<LanLogLine> {
     (SESION_NUEVA.is_match(linea) || SERVIDOR_PARADO.is_match(linea)).then_some(LanLogLine::Ended)
 }
 
+/// The link after `line`, if `link` was the one before it.
+fn link_after(link: Option<String>, line: &str) -> Option<String> {
+    match parse_log_line(line) {
+        Some(LanLogLine::Link(d)) => Some(d),
+        Some(LanLogLine::Ended) => None,
+        None => link,
+    }
+}
+
 /// The current link after these lines, in order: the last domain, unless publishing stopped
 /// afterwards.
 pub fn link_in<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<String> {
-    lines
-        .into_iter()
-        .fold(None, |link, line| match parse_log_line(line) {
-            Some(LanLogLine::Link(d)) => Some(d),
-            Some(LanLogLine::Ended) => None,
-            None => link,
-        })
+    lines.into_iter().fold(None, link_after)
+}
+
+/// [`link_in`] for a whole log of any size: it is never in memory at once.
+fn link_in_file(path: &Path) -> Result<Option<String>> {
+    let error = |e| Error::io(path, e);
+    let mut link = None;
+    for line in BufReader::new(File::open(path).map_err(error)?).split(b'\n') {
+        link = link_after(link, &String::from_utf8_lossy(&line.map_err(error)?));
+    }
+    Ok(link)
 }
