@@ -404,6 +404,11 @@ its files) without creating the instance:
 }
 ```
 
+The pack that a `--dry-run` downloads from a URL is kept for the next command
+with the same URL, for 24 hours. If its server says which version it sent
+(`ETag` or `Last-Modified`), Shard first asks whether it is still the current one
+and, if not, downloads the new one.
+
 The instance is listed only when it is complete; an install that is cut leaves
 none.
 

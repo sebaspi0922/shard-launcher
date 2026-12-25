@@ -13,11 +13,14 @@ use sha1::{Digest, Sha1};
 use super::manage::{DISABLED_SUFFIX, classify};
 use super::types::{ContentKind, Source};
 use super::{Content, ContentFile, ContentIndex, save_index};
-use crate::download::{DownloadTask, Mirrors, Verify, download_all_with, download_one, sha1_file};
+use crate::download::{
+    DownloadTask, Mirrors, Verify, download_all_with, download_one_with, sha1_file,
+};
 use crate::events::{Event, ProgressUnit, TaskGuard};
-use crate::fsutil::{BorraAlSoltar, blocking, sync_tree};
+use crate::fsutil::{BorraAlSoltar, blocking, read_json, sync_tree, write_json};
 use crate::install::next_task_id;
 use crate::instance::{GameVersion, Instance, LoaderKind, one_line_name, slugify};
+use crate::net::Validators;
 use crate::notice::{self, Notice, Warnings};
 use crate::paths::{safe_join, single_segment};
 use crate::{Error, Result};
@@ -424,6 +427,15 @@ struct CachedPack {
     own: BorraAlSoltar,
     /// Where a preview leaves it for the installation that usually follows.
     shared: PathBuf,
+    /// To ask later whether the URL still serves this copy, if its server allows it.
+    validators: Option<Validators>,
+}
+
+/// Where the [`Validators`] of the copy at `shared` are.
+fn validators_path(shared: &Path) -> PathBuf {
+    let mut path = shared.as_os_str().to_owned();
+    path.push(".json");
+    path.into()
 }
 
 impl FetchedPack {
@@ -433,9 +445,16 @@ impl FetchedPack {
     }
 
     /// Leaves the cache copy for the next one that asks for the same URL.
-    fn keep(self) {
-        if let Some(CachedPack { own, shared }) = self.cached {
-            let _ = std::fs::rename(&own.0, shared);
+    async fn keep(self) {
+        let Some(copy) = self.cached else { return };
+        if std::fs::rename(&copy.own.0, &copy.shared).is_ok()
+            && let Some(validators) = copy.validators
+            && write_json(&validators_path(&copy.shared), &validators)
+                .await
+                .is_err()
+        {
+            // Without them an old copy would pass for the one that the URL serves.
+            let _ = std::fs::remove_file(&copy.shared);
         }
     }
 }
@@ -521,7 +540,8 @@ impl Content {
     /// `<datos>/cache/modpacks/`, or taken from there if a preview left it. That copy has one name
     /// per URL and only one install gets it; the others download their own. What is older than
     /// `PACK_CACHE_TTL` in the cache is deleted. With `sha1` (the API's) what is downloaded is
-    /// checked and so is the cache copy before reusing it; if it does not match, it is discarded
+    /// checked and so is the cache copy before reusing it; without it, the server is asked whether
+    /// it still serves that copy, if it said how to know. A copy that does not match is discarded
     /// and downloaded again.
     async fn fetch_pack(&self, source: &str, sha1: Option<&str>) -> Result<FetchedPack> {
         if source.starts_with("http://") || source.starts_with("https://") {
@@ -570,6 +590,9 @@ impl Content {
             let own = BorraAlSoltar(path.clone());
             let sha1 = sha1.map(str::trim).filter(|h| !h.is_empty());
             let mut reused = std::fs::rename(&dest, &path).is_ok();
+            let saved = validators_path(&dest);
+            let mut validators: Option<Validators> = read_json(&saved).await.ok().flatten();
+            let _ = tokio::fs::remove_file(&saved).await;
             if let Some(esperado) = sha1
                 && reused
             {
@@ -577,9 +600,13 @@ impl Content {
                 reused = sha1_file(&path)
                     .await
                     .is_ok_and(|h| h.eq_ignore_ascii_case(esperado));
+            } else if let Some(copy) = &validators
+                && reused
+            {
+                reused = self.core.http().still_serves(source, copy).await;
             }
             if !reused {
-                download_one(
+                validators = download_one_with(
                     self.core.http(),
                     &DownloadTask {
                         url: source.to_owned(),
@@ -587,12 +614,17 @@ impl Content {
                         sha1: sha1.map(str::to_owned),
                         size: None,
                     },
+                    Verify::Full,
                 )
                 .await?;
             }
             Ok(FetchedPack {
                 path,
-                cached: Some(CachedPack { own, shared: dest }),
+                cached: Some(CachedPack {
+                    own,
+                    shared: dest,
+                    validators,
+                }),
                 verified: sha1.is_some(),
                 name,
             })
@@ -668,7 +700,7 @@ impl Content {
         };
         self.check_pack(&name, &game).await?;
         warnings.extend(aviso);
-        fetched.keep();
+        fetched.keep().await;
         Ok(ModpackPreview {
             dry_run: true,
             format,

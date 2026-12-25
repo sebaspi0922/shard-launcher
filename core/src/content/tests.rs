@@ -1595,6 +1595,99 @@ async fn modpack_por_url_se_descarga_una_vez_y_no_se_queda_en_cache() {
     assert_eq!(cached_packs(&env), Vec::<String>::new());
 }
 
+/// Serves a pack with a single config file at a link that is always the same, by a server that
+/// answers 304 to who already has it.
+async fn serve_pack_version(env: &Env, text: &str) -> String {
+    let zip = build_zip(&[
+        ("modrinth.index.json", &mr_index(vec![])),
+        ("overrides/config/a.txt", text.as_bytes()),
+    ]);
+    let (etag, date) = (
+        format!("\"{}\"", sha1_hex(&zip)),
+        "Thu, 24 Dec 2026 10:00:00 GMT",
+    );
+    env.server.reset().await;
+    Mock::given(path("/packs/pack.mrpack"))
+        .and(header("if-none-match", etag.as_str()))
+        // `header` splits a value at its commas.
+        .and(move |r: &wiremock::Request| {
+            r.headers
+                .get("if-modified-since")
+                .is_some_and(|v| v == date)
+        })
+        .respond_with(ResponseTemplate::new(304))
+        .mount(&env.server)
+        .await;
+    Mock::given(path("/packs/pack.mrpack"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("ETag", etag)
+                .insert_header("Last-Modified", date)
+                .set_body_bytes(zip),
+        )
+        .mount(&env.server)
+        .await;
+    format!("{}/packs/pack.mrpack", env.server.uri())
+}
+
+/// The author corrects the pack and uploads it to the same link after somebody saw it with
+/// `--dry-run`: what is installed is what the link serves now.
+#[tokio::test]
+async fn a_pack_corrected_at_the_same_link_after_a_dry_run_is_the_one_installed() {
+    let env = env().await;
+    let url = serve_pack_version(&env, "with the mistake").await;
+    env.content.preview_modpack(&url, None).await.unwrap();
+
+    serve_pack_version(&env, "corrected").await;
+    let out = env.content.install_modpack(&url, None).await.unwrap();
+    let config = game_dir(&env, &out.instance).join("config/a.txt");
+    assert_eq!(std::fs::read_to_string(config).unwrap(), "corrected");
+
+    // Looking again before installing does not change it.
+    env.content.preview_modpack(&url, None).await.unwrap();
+    serve_pack_version(&env, "corrected twice").await;
+    env.content.preview_modpack(&url, None).await.unwrap();
+    let out = env.content.install_modpack(&url, None).await.unwrap();
+    let config = game_dir(&env, &out.instance).join("config/a.txt");
+    assert_eq!(std::fs::read_to_string(config).unwrap(), "corrected twice");
+    assert_eq!(cached_packs(&env), Vec::<String>::new());
+}
+
+/// The copy of the preview is still used if the link serves the same, and also if it cannot be
+/// known: the server fails or there is no network.
+#[tokio::test]
+async fn the_pack_of_a_dry_run_is_not_downloaded_again_if_it_did_not_change() {
+    let env = env().await;
+    let url = serve_pack_version(&env, "same").await;
+    env.content.preview_modpack(&url, None).await.unwrap();
+    env.content.preview_modpack(&url, None).await.unwrap();
+    env.content.install_modpack(&url, None).await.unwrap();
+    let asked = env.server.received_requests().await.unwrap();
+    let conditional = |r: &&wiremock::Request| r.headers.contains_key("if-none-match");
+    assert_eq!(asked.iter().filter(conditional).count(), 2);
+    assert_eq!(asked.len(), 3, "only the first one downloads it");
+
+    env.content.preview_modpack(&url, None).await.unwrap();
+    env.server.reset().await;
+    Mock::given(path("/packs/pack.mrpack"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&env.server)
+        .await;
+    env.content.preview_modpack(&url, None).await.unwrap();
+
+    let offline = Core::open(Options {
+        data_dir: Some(env.dir.path().to_path_buf()),
+        secrets: Some(Arc::new(MemoryStore::default())),
+        offline: true,
+        ..Options::default()
+    })
+    .await
+    .unwrap();
+    let out = offline.content().install_modpack(&url, None).await.unwrap();
+    let config = game_dir(&env, &out.instance).join("config/a.txt");
+    assert_eq!(std::fs::read_to_string(config).unwrap(), "same");
+}
+
 /// A name in Korean takes nine characters per letter once it is in a URL, but it is a normal
 /// one on disk: the copy of the cache has to fit too.
 #[tokio::test]
