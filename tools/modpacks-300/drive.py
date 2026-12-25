@@ -75,7 +75,7 @@ def main():
         idle = not any((folder / f"{want['tag']}-{s}").exists() for s in want["os"])
         for r in todo:
             asked.update((r["os"][0], s) for s in r["packs"][:0 if idle else None] if run["conclusion"] != "failure")
-        (HERE / "lab.json").write_text(json.dumps({"parallel": 8, "runs": todo}, indent=1) + "\n")
+        (HERE / "lab.json").write_text(json.dumps({"parallel": 7, "runs": todo}, indent=1) + "\n")
         git("commit", "-qm", f"Lab 300: {sum(len(r['packs']) for r in todo)} packs that are still missing", "--", "tools/modpacks-300/lab.json")
         git("push", "-q", "origin", "lab/modpacks-300")
         print("asked again for", [(r["os"][0], len(r["packs"])) for r in todo], flush=True)

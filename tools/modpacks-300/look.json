@@ -1,0 +1,62 @@
+[
+ {
+  "pack": "versatile",
+  "index": "EBE_v1.1"
+ },
+ {
+  "pack": "lightcraft",
+  "index": "fabric-language-kotlin"
+ },
+ {
+  "pack": "fdm",
+  "index": "mods"
+ },
+ {
+  "pack": "minecolonies-plus",
+  "index": ""
+ },
+ {
+  "pack": "fearnightfall",
+  "index": "JustEnoughProfessions",
+  "jar": "JustEnoughProfessions"
+ },
+ {
+  "pack": "vampirism.co",
+  "jar": "himes"
+ },
+ {
+  "pack": "vampirism.co",
+  "jar": "quirks"
+ },
+ {
+  "pack": "jujutsu_kaisen",
+  "jar": "hwyla"
+ },
+ {
+  "pack": "jujutsu_kaisen",
+  "jar": "wailaharv"
+ },
+ {
+  "pack": "jujutsu_kaisen",
+  "jar": "darkutil"
+ },
+ {
+  "pack": "betterman",
+  "jar": "dynamiclights"
+ },
+ {
+  "pack": "horrorland-modpack",
+  "jar": "balm-forge"
+ },
+ {
+  "pack": "heroes",
+  "jar": "fossil",
+  "inner": [
+   "EntityPrehistoric"
+  ]
+ },
+ {
+  "pack": "medieval-mc-forge-mmc4",
+  "jar": "decorative"
+ }
+]

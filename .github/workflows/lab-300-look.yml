@@ -1,0 +1,19 @@
+# Only lives in the branch lab/modpacks-300. It is never merged.
+name: Lab 300 look
+on:
+  push:
+    branches: [lab/modpacks-300]
+    paths: [tools/modpacks-300/look.json]
+permissions:
+  contents: read
+concurrency:
+  group: lab-modpacks-300-look
+  cancel-in-progress: false
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: python3 -I tools/modpacks-300/look.py tools/modpacks-300/look.json
