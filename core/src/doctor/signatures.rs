@@ -84,6 +84,29 @@ impl<'a> Ctx<'a> {
     fn mods(&self) -> &[ModFile] {
         &self.input.mods
     }
+
+    /// The active mods with that id: the one that the jars say, and only if none does, their names.
+    fn files_of(&self, id: &str) -> Vec<&'a ModFile> {
+        let input: &'a DoctorInput = self.input;
+        let named: Vec<&str> = input
+            .jars
+            .iter()
+            .flatten()
+            .filter_map(|j| match j {
+                JarMeta::Mods { mods, .. } => Some(mods),
+                JarMeta::Corrupt { .. } => None,
+            })
+            .flatten()
+            .filter(|m| m.id.eq_ignore_ascii_case(id))
+            .map(|m| m.file.as_str())
+            .collect();
+        let own = |f: &&ModFile| f.enabled && named.contains(&f.file_name.as_str());
+        let files: Vec<_> = input.mods.iter().filter(own).collect();
+        if named.is_empty() {
+            return mods_for_id(&input.mods, id);
+        }
+        files
+    }
 }
 
 /// What the server (also the one of a single-player world) logs when it stops by an error.
@@ -655,7 +678,7 @@ fn mixin_crash(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     }
     let candidates = mixin_candidates(&ctx.all);
     let found = candidates.iter().find_map(|c| {
-        let m = mods_for_id(ctx.mods(), c);
+        let m = ctx.files_of(c);
         (!m.is_empty()).then_some((c, m))
     });
     let conf = ctx.conf(80, &key);
@@ -1034,7 +1057,7 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let resolvable = |i: &DepIssue| {
         i.required_by
             .as_deref()
-            .is_some_and(|by| !mods_for_id(ctx.mods(), by).is_empty())
+            .is_some_and(|by| !ctx.files_of(by).is_empty())
     };
     wrong.sort_by_key(|i| (!is_platform(i), loader_too_old(i), !resolvable(i)));
     let generic = ctx.has_any(&forge_key) || ctx.has("requires version ") || ctx.has("requires {");
@@ -1087,7 +1110,7 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         let requester = first
             .required_by
             .as_deref()
-            .and_then(|by| mods_for_id(ctx.mods(), by).first().copied());
+            .and_then(|by| ctx.files_of(by).first().copied());
         if loader_too_old(first) {
             // The loader is not a mod: nobody to blame and nothing to disable.
             let mut d = old_loader(
@@ -1149,7 +1172,8 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
                 .culprit(first.dependency.clone())
                 .fix(FixAction::UpdateMod {
                     mod_id: first.dependency.clone(),
-                    file_name: mods_for_id(ctx.mods(), &first.dependency)
+                    file_name: ctx
+                        .files_of(&first.dependency)
                         .first()
                         .map(|m| m.file_name.clone()),
                 }),
@@ -1179,11 +1203,7 @@ fn forge_incompatible_mods(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     } else {
         declarer
     };
-    let file = |id: &str| {
-        mods_for_id(ctx.mods(), id)
-            .first()
-            .map(|m| m.file_name.clone())
-    };
+    let file = |id: &str| ctx.files_of(id).first().map(|m| m.file_name.clone());
     let mut d = Diagnosis::new(
         "incompatible_mods",
         Category::ModConflict,
@@ -1340,7 +1360,7 @@ fn duplicate_mods(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     if files.len() < 2
         && let Some(id) = &id
     {
-        files = mods_for_id(ctx.mods(), id);
+        files = ctx.files_of(id);
     }
     // The oldest first, which is the one to take out: 0.5.8 goes before 0.5.13.
     files.sort_by_cached_key(|m| natural_order(&m.file_name));
@@ -1572,7 +1592,7 @@ fn world_tick_crash(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             .culprit(e.clone())
             .param("namespace", ns);
             if ns != "minecraft"
-                && let Some(m) = mods_for_id(ctx.mods(), ns).first()
+                && let Some(m) = ctx.files_of(ns).first()
             {
                 d = d.param("mod_file", m.file_name.clone());
             }
@@ -1643,7 +1663,7 @@ fn mod_needs_newer_opengl(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let Some(c) = SHADER_VERSION.captures(&ctx.all).filter(|_| ctx.crashed) else {
         return;
     };
-    let files = mods_for_id(ctx.mods(), &c[1]);
+    let files = ctx.files_of(&c[1]);
     let Some(m) = files.first() else { return };
     out.push(
         Diagnosis::new(
