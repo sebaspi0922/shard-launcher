@@ -485,3 +485,30 @@ async fn a_library_for_another_loader_does_not_replace_the_dependency() {
         ids_activos(&mods)
     );
 }
+
+/// Nor is one for the previous Minecraft, whatever the mod asks of its version.
+#[tokio::test]
+async fn a_library_for_another_minecraft_does_not_replace_the_dependency() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let mods = game_dir(&env, &inst).join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    let library =
+        |version, game| fabric_mod("lib", version, json!({"depends": {"minecraft": game}}));
+    std::fs::write(mods.join("mine.jar"), library("1.0.0", "~1.20.1")).unwrap();
+    let good = library("1.1.0", "~1.21.1");
+    mount_simple(&env.server, "LIB", "mod", "lib-1.1.0.jar", &good).await;
+    let asked = fabric_mod("mod-a", "1.0.0", json!({"depends": {"lib": "*"}}));
+    let mut a = Ver::new("v-A", "A", "a.jar", &asked);
+    a.deps = vec![("LIB", "required")];
+    mount_project(&env.server, "A", "mod").await;
+    mount_versions(&env.server, "A", vec![a.json(&env.server)]).await;
+    mount_file(&env.server, "a.jar", &asked).await;
+
+    let out = env
+        .content
+        .install(&inst.id, Source::Modrinth, "A", None, None)
+        .await
+        .unwrap();
+    assert!(mods.join("lib-1.1.0.jar").is_file(), "{out:?}");
+}

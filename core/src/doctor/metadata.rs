@@ -1212,9 +1212,20 @@ fn format_loads(format: MetaFormat, t: &Target, connector: bool, meta: &ModMeta)
         (LoaderKind::Quilt, MetaFormat::Fabric | MetaFormat::Quilt) => true,
         (LoaderKind::Forge, MetaFormat::Forge) => true,
         (LoaderKind::NeoForge, MetaFormat::NeoForge) => true,
+    let off: BTreeSet<String> = (mods.iter().filter(|m| is_off_platform(m, t)))
+        .map(|m| m.file.clone())
+        .collect();
+    mods.retain(|m| !off.contains(&m.file));
         // NeoForge up to 1.20.4 reads mods.toml; those of Forge only on 1.20.1.
         (LoaderKind::NeoForge, MetaFormat::Forge) => {
             !at_least("1.20.5")
+/// Is it made for another game or loader version?
+fn is_off_platform(m: &ModMeta, t: &Target) -> bool {
+    m.depends.iter().any(|d| {
+        matches!(platform_version(&d.id, t), Some(Some(have)) if platform_matches(d, have, t) == Some(false))
+    })
+}
+
                 && (!at_least("1.20.2")
                     || !meta.depends.iter().any(|d| d.id == "forge")
                     || meta.depends.iter().any(|d| d.id == "neoforge"))
@@ -1419,11 +1430,7 @@ fn count_mods<'a>(
     // drawing more conclusions from its depends or breaks.
     let off_platform: Vec<&str> = loaded
         .iter()
-        .filter(|m| {
-            m.depends.iter().any(|d| {
-                matches!(platform_version(&d.id, t), Some(Some(have)) if platform_matches(d, have, t) == Some(false))
-            })
-        })
+        .filter(|m| is_off_platform(m, t))
         .map(|m| m.file.as_str())
         .collect();
     let mut present: BTreeMap<&str, Vec<(&str, &ModMeta)>> = BTreeMap::new();

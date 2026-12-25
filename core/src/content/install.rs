@@ -219,9 +219,9 @@ fn target(inst: &Instance) -> Target<'_> {
 
 /// With the dependencies already downloaded: removes (from the plan and from disk) those
 /// that the user had put by hand in `mods/` with another file name. The mod is recognized by
-/// the id its jar declares, and a jar for another loader does not count. If `mods/` cannot be
-/// read or the file cannot be deleted, the dependency stays as it was. `asking` are mods that
-/// need those dependencies and are not in the plan: a copy has to be good for them too.
+/// the id its jar declares, and a jar for another loader or Minecraft does not count. If `mods/`
+/// cannot be read or the file cannot be deleted, the dependency stays as it was. `asking` are mods
+/// that need those dependencies and are not in the plan: a copy has to be good for them too.
 async fn quitar_puestas_a_mano(
     inst: &Instance,
     game_dir: &Path,
