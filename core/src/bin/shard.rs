@@ -595,7 +595,8 @@ enum BackupCmd {
     Pin { instance: String, backup_id: String },
     /// Unpin a backup: the automatic pruning may delete it again.
     Unpin { instance: String, backup_id: String },
-    /// Configure the automatic backups of the instance.
+    /// Configure the automatic backups of the instance. They are made while the app is open and
+    /// the game is closed, or by `backup run-scheduler`.
     Auto {
         instance: String,
         /// Turn the automatic backups on.
@@ -4974,7 +4975,13 @@ async fn backup(core: &Core, out: &Out, cmd: BackupCmd) -> Result<()> {
                     settings
                         .max_count
                         .unwrap_or(lcore::backup::DEFAULT_MAX_AUTOMATIC)
-                )
+                );
+                if settings.auto {
+                    println!(
+                        "They are made while the app is open and the game is closed, or by \
+                         `shard backup run-scheduler`."
+                    );
+                }
             });
         }
         BackupCmd::RunScheduler => {

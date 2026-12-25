@@ -58,6 +58,23 @@ fn run(data: &Path, args: &[&str], bin: Option<&Path>) -> Run {
     }
 }
 
+/// What the command prints for a person, without `--json`. It has to end well.
+fn plain(data: &Path, args: &[&str], env: &[(&str, &str)]) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_shard"))
+        .arg("--data-dir")
+        .arg(data)
+        .arg("--offline")
+        .args(args)
+        .env_remove("SHARD_DATA_DIR")
+        .env("RUST_LOG", "off")
+        .envs(env.iter().copied())
+        .output()
+        .expect("shard starts");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{args:?}: {stderr}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
 /// Leaves in the HTTP cache a version manifest with only 1.21.1.
 fn seed_manifest(data: &Path) {
     let body = json!({
@@ -1553,6 +1570,20 @@ fn host_makes_a_server_that_waits_for_the_eula() {
     let r = shard(data, &["host", "remove", "con-amigos"]);
     assert_eq!(r.code, 0, "{}", r.stderr);
     assert_eq!(shard(data, &["host", "list"]).json, json!([]));
+}
+
+/// Only the open app makes the automatic backups: turning them on says so, like the app does
+/// under its switch.
+#[test]
+fn turning_on_automatic_backups_says_when_they_are_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let made = shard(data, &["instance", "create", "Humo", "--mc", "1.21.1"]);
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    let said = plain(data, &["backup", "auto", "humo", "--enable"], &[]);
+    assert!(said.contains("enabled"), "{said}");
+    assert!(said.contains("open"), "{said}");
 }
 
 /// `import prism` without a path uses the launcher folder found on the machine (here only
