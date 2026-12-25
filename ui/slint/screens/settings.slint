@@ -222,6 +222,7 @@ component BackgroundOption inherits GroupItem {
                     y: (parent.height - self.height) / 2;
                     background: root.card.background;
                     if root.card.atmosphere: Atmosphere {
+                        ground: root.card.background;
                         width: 1280px;
                         height: 800px;
                         animate: false;

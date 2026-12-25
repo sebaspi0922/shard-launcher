@@ -330,6 +330,24 @@ fn acento_guardado_sin_usar(a: &App) {
 }
 
 /// El último guardado de ajustes apuntado.
+/// The card of Graphite shows its own grey, whatever the style in use.
+fn the_graphite_card_has_its_own_colour(a: &App) {
+    open_settings(a);
+    scroll(a, 300.0);
+    let seen = ["Paisaje", "Grafito"].map(|style| {
+        click(&by_label(&a.ui, style));
+        let card = by_id(&a.ui, "option")
+            .into_iter()
+            .find(|e| e.accessible_label().as_deref() == Some("Grafito"))
+            .expect("the card of Graphite");
+        let shot = a.ui.window().take_snapshot().unwrap();
+        let (at, size) = (card.absolute_position(), card.size());
+        let (x, y) = ((at.x + size.width * 0.7) as usize, (at.y + 25.0) as usize);
+        shot.as_slice()[y * shot.width() as usize + x]
+    });
+    assert_eq!(seen[0], seen[1], "with Paisaje in use and with Grafito");
+}
+
 fn last_save(rec: &Recorder) -> String {
     rec.take()
         .into_iter()
@@ -1583,6 +1601,7 @@ fn fase5() {
     indice_de_ajustes(&app("es"));
     acento_guardado(&app("es"));
     acento_guardado_sin_usar(&app("es"));
+    the_graphite_card_has_its_own_colour(&app("es"));
     let a = app("es");
     ajustes(&a);
     doctor(&a);
