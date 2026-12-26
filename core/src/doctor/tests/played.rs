@@ -47,6 +47,17 @@ fn a_game_closed_with_stop_was_played_if_someone_joined_a_world() {
     }
 }
 
+/// The player left the first world, and the game froze while the second one was opening.
+#[test]
+fn an_earlier_world_does_not_count_for_the_one_that_was_opening() {
+    let none: [&str; 0] = [];
+    let frozen = [JOIN, STARTING, MIXIN].concat();
+    assert_eq!(found(&frozen, None, true), ["mixin_crash_unknown"]);
+    assert_eq!(found(&[&frozen, JOIN].concat(), None, true), none);
+    // Closed by itself without an error, it was not frozen.
+    assert_eq!(found(&frozen, EXIT(0), false), none);
+}
+
 #[test]
 fn a_world_joined_before_the_end_of_the_log_counts() {
     let with = |ending, stop_requested, joined| {

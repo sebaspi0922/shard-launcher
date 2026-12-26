@@ -15,8 +15,9 @@ use crate::fsutil::blocking;
 use crate::instance::GameVersion;
 use crate::sessions::{Ending, LaunchRecord};
 
-/// What the log says of a crash, of a player that joined a world, and of the computer's details
-/// that old Forge writes under the header of a crash report (see `without_specs`).
+/// What the log says of a crash, of a world that opens, of a player that joined it, and of the
+/// computer's details that old Forge writes under the header of a crash report (see
+/// `without_specs`).
 static SIGN: LazyLock<Regex> = LazyLock::new(|| {
     let crash = [
         "---- Minecraft Crash Report ----",
@@ -29,7 +30,7 @@ static SIGN: LazyLock<Regex> = LazyLock::new(|| {
     ]
     .join("|");
     Regex::new(&format!(
-        "(?i-u)(?<crash>{crash})|(?<joined>joined the game|logged in with entity id)|This is just a prompt for computer specs"
+        "(?i-u)(?<crash>{crash})|(?<opening>starting integrated minecraft server)|(?<joined>joined the game|logged in with entity id)|This is just a prompt for computer specs"
     ))
     .expect("valid regular expression")
 });
@@ -42,7 +43,7 @@ pub(crate) struct Signs {
     pub crashed: bool,
     /// There is one that no player joining a world comes after: the game did not survive it.
     pub fatal: bool,
-    /// A player joined a world, and no mark comes after.
+    /// A player joined a world, and after it there is no mark, nor another world that opens.
     pub joined: bool,
 }
 
@@ -63,6 +64,8 @@ impl Reader {
                     fatal: true,
                     joined: false,
                 };
+            } else if sign.name("opening").is_some() {
+                self.now.joined = false;
             } else if sign.name("joined").is_some() {
                 self.now.fatal = false;
                 self.now.joined = true;
