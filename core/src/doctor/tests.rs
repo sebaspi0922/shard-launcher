@@ -12,6 +12,7 @@ mod java_and_memory;
 mod libraries;
 mod loading;
 mod old_fabric;
+mod played;
 mod settings;
 
 fn m(name: &str) -> ModFile {
@@ -1953,6 +1954,7 @@ async fn an_extreme_launch_time_does_not_break_the_analysis() {
             running: false,
             ended_at: None,
             stop_requested: false,
+            game: None,
             ending: None,
         };
         core.write_launch_record(&inst.id, &record).await.unwrap();
@@ -1994,6 +1996,7 @@ async fn the_report_of_the_game_before_is_not_of_this_one() {
             running: false,
             ended_at: None,
             stop_requested: false,
+            game: None,
             ending: None,
         };
         core.write_launch_record(&inst.id, &record).await.unwrap();

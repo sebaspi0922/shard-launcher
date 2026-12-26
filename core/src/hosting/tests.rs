@@ -440,6 +440,7 @@ async fn a_world_is_not_copied_if_the_game_opens_meanwhile() {
             running: still_open,
             ended_at: None,
             stop_requested: false,
+            game: None,
             ending: None,
         };
         core.write_launch_record(&id, &record).await.unwrap();
@@ -484,6 +485,7 @@ async fn a_world_is_not_copied_while_another_instance_plays_it() {
             running: false,
             ended_at: None,
             stop_requested: false,
+            game: None,
             ending: None,
         };
         let copy = if before {

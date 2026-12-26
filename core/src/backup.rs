@@ -3139,6 +3139,7 @@ mod tests {
                         running: false,
                         ended_at: Some(now_secs()),
                         stop_requested: false,
+                        game: None,
                         ending: None,
                     };
                     core.write_launch_record(&id, &record).await.unwrap();
@@ -4957,6 +4958,7 @@ mod tests {
                     running: false,
                     ended_at: Some(now_secs()),
                     stop_requested: false,
+                    game: None,
                     ending: None,
                 };
                 // One of before does not matter.

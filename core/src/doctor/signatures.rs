@@ -8,7 +8,7 @@ use regex::Regex;
 
 use super::version::Version;
 use super::{Category, Diagnosis, DoctorInput, FixAction, JarMeta, ModFile, Severity, settled};
-use super::{closing, fabric_messages, metadata, rules};
+use super::{closing, fabric_messages, metadata, played, rules};
 use crate::instance::LoaderKind;
 
 macro_rules! re {
@@ -163,19 +163,6 @@ impl<'a> Ctx<'a> {
 /// What the server (also the one of a single-player world) logs when it stops by an error.
 pub(crate) const SERVER_EXCEPTION: &str = "Encountered an unexpected exception";
 
-/// Did the game open a world and then close by itself, without an error? Then nothing stopped it
-/// from starting, whatever the log complained about.
-pub(crate) fn played(ctx: &Ctx) -> bool {
-    !ctx.crashed
-        && ctx.input.ending.is_some_and(|e| !e.is_failure())
-        && ctx.has_any(&[
-            "joined the game",
-            "logged in with entity id",
-            "starting integrated minecraft server",
-            "]: done (",
-        ])
-}
-
 /// Was there an abnormal exit? Crash report, `hs_err`, how the process ended or marks in the log.
 pub(crate) fn is_crash(input: &DoctorInput) -> bool {
     if input.crash_text.is_some()
@@ -184,18 +171,10 @@ pub(crate) fn is_crash(input: &DoctorInput) -> bool {
     {
         return true;
     }
-    let log = input.log_tail.as_deref().unwrap_or("").to_lowercase();
-    [
-        "---- minecraft crash report ----",
-        "game crashed",
-        "a fatal error has been detected by the java runtime environment",
-        "error occurred during initialization of vm",
-        "could not create the java virtual machine",
-        "exception in thread \"main\"",
-        &SERVER_EXCEPTION.to_lowercase(),
-    ]
-    .iter()
-    .any(|m| log.contains(m))
+    // The marks that came before a world opened were of an error that the game survived, unless it
+    // failed later.
+    let signs = played::signs(input.log_tail.as_deref().unwrap_or(""));
+    signs.fatal || signs.crashed && input.ending.is_some_and(|e| e.is_failure())
 }
 
 // --- utilidades ---------------------------------------------------------------

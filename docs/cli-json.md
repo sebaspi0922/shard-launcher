@@ -646,6 +646,10 @@ gives its id for `shard backup restore`. A fix that is invalid, or was already
 applied, makes no backup. With the game open it fails without touching
 anything. If it fails after the backup, the error carries `backup`.
 
+If the last game opened a world and closed well with the same mods, Minecraft
+and loader, what the loader checks by itself (missing dependencies, versions
+and `breaks`) is not reported, and the duplicates of Forge go down to `info`.
+
 ### Evidence
 
 Each diagnosis can carry `evidence`: the line of the crash report, the
