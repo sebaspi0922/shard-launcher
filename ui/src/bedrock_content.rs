@@ -115,6 +115,23 @@ pub fn matches(c: &Item, filter: &str) -> bool {
     }
 }
 
+/// The worlds of the list, each with the name that tells it apart ([`world_labels`]).
+fn worlds_told_apart(items: &[Item]) -> Vec<Item> {
+    let mut worlds: Vec<Item> = items
+        .iter()
+        .filter(|c| c.kind == "world")
+        .cloned()
+        .collect();
+    let names: Vec<(String, String)> = worlds
+        .iter()
+        .map(|w| (w.file.clone(), w.name.clone()))
+        .collect();
+    for (w, label) in worlds.iter_mut().zip(world_labels(&names)) {
+        w.name = label;
+    }
+    worlds
+}
+
 /// Second line of the row: its type, the version and, for a pack, in which worlds it is active
 /// (by name); for a world, how many packs it has. Shard does not touch what comes from the
 /// Marketplace, and says so.
@@ -401,18 +418,12 @@ impl BedrockContent {
         let Some(pack) = items.iter().find(|c| c.file == file && c.activable()) else {
             return;
         };
-        let worlds: Vec<(String, String)> = items
+        let worlds: Vec<BedrockWorld> = worlds_told_apart(&items)
             .iter()
-            .filter(|w| w.kind == "world")
-            .map(|w| (w.file.clone(), w.name.clone()))
-            .collect();
-        let worlds: Vec<BedrockWorld> = worlds
-            .iter()
-            .zip(world_labels(&worlds))
-            .map(|((file, _), label)| BedrockWorld {
-                id: file.as_str().into(),
-                name: label.into(),
-                active: pack.worlds.contains(file),
+            .map(|w| BedrockWorld {
+                id: w.file.as_str().into(),
+                name: w.name.as_str().into(),
+                active: pack.worlds.contains(&w.file),
             })
             .collect();
         if let Some(ui) = self.ui.upgrade() {
@@ -435,11 +446,7 @@ impl BedrockContent {
         let lang = self.lang();
         let t = |k: &str| i18n::text(&lang, k);
         let items = self.items();
-        let worlds: Vec<Item> = items
-            .iter()
-            .filter(|c| c.kind == "world")
-            .cloned()
-            .collect();
+        let worlds = worlds_told_apart(&items);
         let filter = self.filter.borrow().clone();
         let rows: Vec<BedrockRow> = items
             .iter()
