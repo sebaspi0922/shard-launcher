@@ -861,7 +861,11 @@ impl Core {
                 return out;
             }
         };
-        for instance in instances.into_iter().filter(|i| i.backups.auto) {
+        // The worlds of Bedrock are the engine's: a copy of its folder has none of them, and
+        // `backup auto` no longer turns this on there.
+        let copied =
+            |i: &Instance| i.backups.auto && i.game.loader != crate::instance::LoaderKind::Bedrock;
+        for instance in instances.into_iter().filter(copied) {
             let worlds = self.worlds_of(&instance.id, true);
             if self
                 .ensure_worlds_free(&instance.id, &worlds)
@@ -4333,6 +4337,23 @@ mod tests {
         }
         fake_game(&core, "9", &a);
         assert!(core.run_backup_scheduler_once().await.is_empty());
+    }
+
+    /// An earlier Shard let automatic backups be turned on in Bedrock: they had no world inside.
+    #[tokio::test]
+    async fn a_bedrock_instance_gets_no_automatic_backup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        core.update_instance(&id, |i| {
+            i.game.loader = LoaderKind::Bedrock;
+            i.game.loader_version = Some("bedrock_on_linux".into());
+            i.backups.auto = true;
+        })
+        .await
+        .unwrap();
+        assert!(core.run_backup_scheduler_once().await.is_empty());
+        assert!(core.list_backups(&id).await.unwrap().is_empty());
     }
 
     /// The automatic backups of an instance are turned off, or made less often, while the pass is

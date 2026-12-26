@@ -616,6 +616,35 @@ async fn if_the_download_fails_the_old_files_stay() {
     );
 }
 
+/// An e4mc that was off and fits is turned on before Fabric API is downloaded: if that fails, it is
+/// off again.
+#[tokio::test]
+async fn if_the_download_fails_an_e4mc_that_was_off_stays_off() {
+    let env = env_con(false).await;
+    Mock::given(method("GET"))
+        .and(path("/files/fabric-api-0.141.0+1.21.11.jar"))
+        .respond_with(ResponseTemplate::new(503))
+        .with_priority(1)
+        .mount(&env.server)
+        .await;
+    modrinth(&env.server).await;
+    let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+    env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    env.content
+        .set_enabled(&inst.id, "mod/e4mc-fabric-6.2.3.jar", false)
+        .await
+        .unwrap();
+    // The same e4mc is for both versions; Fabric API is not.
+    cambiar_juego(&env, &inst, "1.21.11", LoaderKind::Fabric).await;
+    let before = mods(&env, &inst);
+
+    env.content
+        .lan_setup(&inst.id, todo(false))
+        .await
+        .unwrap_err();
+    assert_eq!(mods(&env, &inst), before);
+}
+
 /// The instance is deleted while the new files are downloaded: putting the old ones back does not
 /// make its folder again, or it could not come back from the trash with its own id.
 #[tokio::test]

@@ -381,6 +381,12 @@ impl Content {
                 if let Err(re) = self.put_back(&inst.id, old).await {
                     tracing::warn!(error = %re, "could not put back the mods that were removed");
                 }
+                if let Some(c) = good.as_ref().filter(|c| !c.enabled) {
+                    let key = format!("mod/{}", c.file);
+                    if let Err(re) = self.set_enabled(&inst.id, &key, false).await {
+                        tracing::warn!(error = %re, "could not turn e4mc off again");
+                    }
+                }
                 if switch {
                     let previous = inst.game.clone();
                     if let Err(re) = self
