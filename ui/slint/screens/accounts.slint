@@ -10,7 +10,7 @@ import { Txt, Para, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton } from "../components/buttons.slint";
 import { FormDialog, DialogActions, ConfirmDialog, ErrorNote } from "../components/feedback.slint";
 import { FocusRing } from "../components/focus.slint";
-import { ModalScope } from "../components/modal.slint";
+import { ModalScope, Veil } from "../components/modal.slint";
 import { LabeledField } from "../components/inputs.slint";
 import { PlayerAvatar, AccountChip } from "../components/shell.slint";
 
@@ -80,6 +80,7 @@ component AccountTile inherits Rectangle {
     accessible-label: account.name;
     accessible-description: kind-text;
     accessible-enabled: !account.unavailable;
+    accessible-item-selectable: true;
     accessible-item-selected: account.active;
     accessible-id: "account";
     accessible-action-default => { root.select(); }
@@ -200,7 +201,7 @@ export component AccountPanel inherits Rectangle {
     // Fundido y algo de desplazamiento al abrir (Motion.medium).
     property <bool> shown;
     init => { shown = true; }
-    TouchArea { clicked => { AccountsState.panel-open = false; } }
+    Veil { clicked => { AccountsState.panel-open = false; } }
     // Envuelve el panel desde fuera: al enfocarse no calcula antes de tiempo
     // la posición animada del panel (entraría desde otro sitio).
     ModalScope {

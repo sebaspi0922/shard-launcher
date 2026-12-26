@@ -24,8 +24,9 @@ use shard_ui::instances::Record;
 use shard_ui::servers::Servers;
 use shard_ui::window::{Shell, quit_from_tray};
 use shard_ui::{
-    ContentState, CurseforgeKey, HomeState, MainWindow, ModpackNotice, ModpackPhase, Notices,
-    Route, ServersState, Tips,
+    AccountsState, BackupsState, BedrockContentState, ContentState, CurseforgeKey, FriendsState,
+    HomeState, InstanceState, MainWindow, ModpackNotice, ModpackPhase, Notices, Route,
+    ScreenshotsState, SelectMenu, SelectOption, ServersState, ShotItem, Tips,
 };
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model};
@@ -1163,6 +1164,15 @@ fn los_controles_dicen_lo_que_se_busca() {
         .releases_loaded(vec!["1.21.4".into(), "1.8.9".into()]);
     open_content(&a);
     let value = |id: &str| by_id(&a.ui, id)[0].accessible_value().unwrap().to_string();
+    // To a screen reader too: the name of the control and the text of the option, not its id.
+    assert_eq!(
+        labels(&a.ui, "filter"),
+        ["Versión", "Loader", "Ordenar por"]
+    );
+    assert_eq!(
+        by_id(&a.ui, "filter")[2].accessible_value().unwrap(),
+        "Relevancia"
+    );
     click(&by_id(&a.ui, "filter")[0]);
     elegir(&a, "1.8.9");
     assert_eq!(value("filter"), "1.8.9");
@@ -1188,6 +1198,8 @@ fn los_controles_dicen_lo_que_se_busca() {
             .worlds_loaded(id, vec![("Mundo".into(), "Mundo nuevo".into())]);
     }
     settle();
+    assert_eq!(labels(&a.ui, "sheet-select"), ["Instalar en"]);
+    assert_eq!(labels(&a.ui, "world-select"), ["Mundo"]);
     click(&by_id(&a.ui, "world-select")[0]);
     elegir(&a, "Mundo nuevo");
     assert_eq!(value("world-select"), "Mundo");
@@ -1878,6 +1890,11 @@ fn servidores_dialogo() {
     assert_eq!(a.ui.global::<ServersState>().get_dialog_error(), "");
     a.ui.global::<ServersState>()
         .invoke_dialog_account_changed("a2".into());
+    settle();
+    let account = by_id(&a.ui, "select")[1].accessible_value().unwrap();
+    let accounts = fixtures::sample_accounts();
+    let chosen = accounts.iter().find(|a| a.id == "a2").unwrap();
+    assert_eq!(account, chosen.name.as_str(), "not the id of the account");
     a.ui.window()
         .dispatch_event(WindowEvent::KeyPressed { text: "\n".into() });
     a.ui.window()
@@ -2036,6 +2053,465 @@ fn modpack_avisos_en_el_idioma_de_la_interfaz() {
     }
 }
 
+/// Twelve servers in a window of 1280 × 720, with the list at its end.
+fn many_servers() -> App {
+    let a = app("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    let mut list = Vec::new();
+    for i in 0..12 {
+        let mut s = fixtures::sample_servers()[0].clone();
+        s.id = format!("m{i}");
+        s.name = format!("Servidor {i}");
+        list.push(s);
+    }
+    a.ctl.set_servers(list);
+    a.ui.set_route(Route::Servers);
+    settle();
+    a.rec.take();
+    comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], -5000.0);
+    a
+}
+
+/// The last server is where the list ends: its menu has no room below, and it is still whole.
+fn the_menu_of_the_last_server_is_inside_the_window() {
+    let a = many_servers();
+    let last = by_id(&a.ui, "server-more").pop().unwrap();
+    comun::assert_in_window(&a.ui, &last, "the button of the last server");
+    click(&last);
+    assert_eq!(a.ui.global::<ServersState>().get_menu(), "m11");
+    comun::assert_in_window(
+        &a.ui,
+        &by_id(&a.ui, "server-menu")[0],
+        "the menu of the last server",
+    );
+    click(&by_id(&a.ui, "menu-remove")[0]);
+    assert_eq!(a.ui.global::<ServersState>().get_confirm_id(), "m11");
+}
+
+/// With more instances than fit, the import menu stays in the window and its wheel reaches the
+/// last one.
+fn the_import_menu_with_many_instances_is_inside_the_window() {
+    let a = app("es");
+    let list = (0..30).map(|i| {
+        let mut r = fixtures::sample_instances()[0].clone();
+        r.id = format!("i{i}");
+        r.name = format!("Instancia {i}");
+        r
+    });
+    a.ctl.set_instances(list.collect());
+    open_servers(&a);
+    click(&by_id(&a.ui, "import")[0]);
+    let menu = by_id(&a.ui, "import-menu").remove(0);
+    comun::assert_in_window(&a.ui, &menu, "the import menu");
+    let items = a.ui.global::<ServersState>().get_import_items();
+    let last = items.row_data(items.row_count() - 1).unwrap();
+    comun::wheel(&a.ui, &menu, -5000.0);
+    let row = by_label(&a.ui, &last.label).pop().unwrap();
+    comun::assert_in_window(&a.ui, &row, "the last instance");
+    click(&row);
+    assert_eq!(a.rec.take(), [format!("import-servers {}", last.value)]);
+}
+
+/// With many instances the import menu opens over its button: a double click there does not
+/// choose the instance that appears under the pointer.
+fn a_double_click_on_import_chooses_nothing() {
+    let a = app("es");
+    let list = (0..30).map(|i| {
+        let mut r = fixtures::sample_instances()[0].clone();
+        r.id = format!("i{i}");
+        r
+    });
+    a.ctl.set_instances(list.collect());
+    open_servers(&a);
+    a.rec.take();
+    let e = comun::edges(&by_id(&a.ui, "import")[0]);
+    comun::double_click_at(&a.ui, ((e[0] + e[2]) / 2.0, (e[1] + e[3]) / 2.0));
+    let asked = a.rec.take();
+    assert!(asked.is_empty(), "the second click imports: {asked:?}");
+    assert_eq!(a.ui.global::<ServersState>().get_menu(), "import");
+}
+
+/// Without servers «Importar» is the last button on the right: its menu still fits.
+fn the_import_menu_without_servers_is_inside_the_window() {
+    for (w, h) in [(1280.0, 720.0), (960.0, 600.0)] {
+        let a = app("es");
+        a.ui.window().set_size(slint::LogicalSize::new(w, h));
+        a.ctl.set_servers(vec![]);
+        a.ui.set_route(Route::Servers);
+        settle();
+        click(&by_id(&a.ui, "import")[0]);
+        let menu = by_id(&a.ui, "import-menu").remove(0);
+        comun::assert_in_window(&a.ui, &menu, "the import menu");
+    }
+}
+
+/// A long instance name does not push the import menu out of the window.
+fn the_import_menu_with_a_long_name_is_inside_the_window() {
+    let a = app("es");
+    let mut list = fixtures::sample_instances();
+    list[0].name = "Un nombre de instancia que no cabe entero ".repeat(5);
+    a.ctl.set_instances(list);
+    open_servers(&a);
+    click(&by_id(&a.ui, "import")[0]);
+    let menu = by_id(&a.ui, "import-menu").remove(0);
+    comun::assert_in_window(&a.ui, &menu, "the import menu");
+}
+
+/// With more servers than fit, the handle moves the server at once: the list does not scroll in
+/// its place.
+fn a_quick_drag_moves_a_server_of_a_long_list() {
+    for n in [5, 12] {
+        let a = app("es");
+        a.ui.window()
+            .set_size(slint::LogicalSize::new(1280.0, 720.0));
+        let list = (0..n).map(|i| {
+            let mut s = fixtures::sample_servers()[0].clone();
+            s.id = format!("m{i}");
+            s
+        });
+        a.ctl.set_servers(list.collect());
+        a.ui.set_route(Route::Servers);
+        settle();
+        a.rec.take();
+        let p = by_id(&a.ui, "server")[0].absolute_position();
+        let from = (p.x + 20.0, p.y + 42.0);
+        comun::drag(&a.ui, from, (from.0, from.1 + 2.0 * 96.0));
+        assert_eq!(a.rec.take(), ["move-server m0 2"], "{n} servers");
+        assert_eq!(by_id(&a.ui, "server")[0].absolute_position(), p);
+    }
+}
+
+/// `n` projects of a search with 40 results, from `from` on.
+fn forty(from: usize, n: usize) -> Page {
+    let items = (from..from + n).map(|i| {
+        let mut p = fixtures::sample_projects()[0].clone();
+        p.id = format!("p{i}");
+        p.title = format!("Proyecto {i}");
+        p
+    });
+    Page {
+        items: items.collect(),
+        total: 40,
+    }
+}
+
+/// The card with the keyboard focus keeps it when more results arrive below.
+fn more_results_leave_the_focus_on_its_card() {
+    use comun::teclado;
+    let a = app("es");
+    a.ui.set_route(Route::Content);
+    a.ui.invoke_route_changed(Route::Content);
+    settle();
+    let g = a.content.search_state().generation();
+    a.content.page(g, Ok(forty(0, 20)));
+    settle();
+    a.rec.take();
+    teclado::tab_hasta(&a.ui, 60, |f| f.etiqueta == "Proyecto 3").expect("Tab reaches the card");
+    // The list is near its end: it asks for the next page.
+    a.ui.global::<ContentState>().invoke_scrolled(0.0);
+    let asked = searches(&a.rec);
+    assert_eq!(asked, [format!("search modrinth mod «» 20 g{g}")]);
+    let focus = || teclado::focused(&a.ui).map(|f| f.nombre());
+    assert_eq!(focus().as_deref(), Some("Proyecto 3"));
+    a.content.page(g, Ok(forty(20, 20)));
+    settle();
+    assert_eq!(a.ui.global::<ContentState>().get_items().row_count(), 40);
+    assert_eq!(focus().as_deref(), Some("Proyecto 3"), "the focus is lost");
+}
+
+/// A double click on ⋮ of the last server in view does not choose an entry of the menu that
+/// opens over the button.
+fn a_double_click_on_the_dots_of_the_last_server_chooses_nothing() {
+    let a = many_servers();
+    comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], 5000.0);
+    let e = by_id(&a.ui, "server-more")
+        .iter()
+        .map(comun::edges)
+        .rfind(|e| e[3] <= 720.0)
+        .unwrap();
+    comun::double_click_at(&a.ui, ((e[0] + e[2]) / 2.0, (e[1] + e[3]) / 2.0));
+    let st = a.ui.global::<ServersState>();
+    let removing = st.get_confirm_id();
+    assert_eq!(removing, "", "the second click asks to remove it");
+    assert!(!st.get_dialog_open(), "the second click edits it");
+    assert_eq!(a.ui.get_toast_message(), "", "the second click copies it");
+}
+
+/// With a menu, a drop-down, a dialog or a project's page open, the wheel does not move the list
+/// behind: the menu of a server would end up beside another one.
+fn the_wheel_does_not_move_what_is_behind_a_menu_a_dialog_or_a_page() {
+    let top = |a: &App, id: &str| by_id(&a.ui, id)[0].absolute_position().y;
+    let mut moved = Vec::new();
+
+    let a = many_servers();
+    comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], 5000.0);
+    let at = top(&a, "server");
+    let st = a.ui.global::<ServersState>();
+    click(&by_id(&a.ui, "server-more")[0]);
+    assert_eq!(st.get_menu(), "m0");
+    comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], -300.0);
+    // A menu that closes when its list moves is not beside another server either.
+    if st.get_menu() == "m0" && top(&a, "server") != at {
+        moved.push("the servers behind the menu of one of them");
+    }
+    st.set_menu("".into());
+    comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], 5000.0);
+    assert_eq!(top(&a, "server"), at);
+    click(&by_id(&a.ui, "add")[0]);
+    assert!(st.get_dialog_open());
+    comun::wheel(&a.ui, &by_id(&a.ui, "server-icon")[1], -300.0);
+    if top(&a, "server") != at {
+        moved.push("the servers behind «Añadir servidor»");
+    }
+    st.set_dialog_open(false);
+    settle();
+    // The layers of the other screens are the same with any page behind.
+    type Open = fn(&MainWindow, bool);
+    let layers: [(&str, Open); 6] = [
+        ("the menu of an instance", |ui, on| {
+            ui.global::<InstanceState>().set_menu_open(on)
+        }),
+        ("the menu of a backup", |ui, on| {
+            ui.global::<BackupsState>().set_menu_open(on)
+        }),
+        ("the menu of «Amigos»", |ui, on| {
+            ui.global::<FriendsState>().set_menu_open(on)
+        }),
+        ("the menu of a Bedrock pack", |ui, on| {
+            let file = if on { "pack" } else { "" };
+            ui.global::<BedrockContentState>()
+                .set_menu_file(file.into())
+        }),
+        ("the accounts", |ui, on| {
+            ui.global::<AccountsState>().set_panel_open(on)
+        }),
+        ("the viewer of screenshots", |ui, on| {
+            let st = ui.global::<ScreenshotsState>();
+            st.set_items([ShotItem::default()].into());
+            st.set_viewer_open(on)
+        }),
+    ];
+    for (name, open) in layers {
+        open(&a.ui, true);
+        settle();
+        comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], -300.0);
+        if top(&a, "server") != at {
+            moved.push(name);
+        }
+        open(&a.ui, false);
+        settle();
+        comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], 5000.0);
+        assert_eq!(top(&a, "server"), at);
+    }
+    comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], -300.0);
+    assert!(
+        top(&a, "server") < at,
+        "with nothing open the wheel moves it"
+    );
+
+    let a = app("es");
+    a.ui.set_route(Route::Content);
+    a.ui.invoke_route_changed(Route::Content);
+    settle();
+    let g = a.content.search_state().generation();
+    a.content.page(g, Ok(forty(0, 20)));
+    settle();
+    let at = top(&a, "card");
+    let wheel = |delta| comun::wheel(&a.ui, &by_id(&a.ui, "card-icon")[0], delta);
+    wheel(-300.0);
+    assert!(top(&a, "card") < at, "with nothing open the wheel moves it");
+    wheel(5000.0);
+    assert_eq!(top(&a, "card"), at);
+    click(&by_id(&a.ui, "filter")[0]);
+    assert_eq!(by_id(&a.ui, "select-menu").len(), 1);
+    wheel(-300.0);
+    if by_id(&a.ui, "select-menu").len() == 1 && top(&a, "card") != at {
+        moved.push("the projects behind a drop-down");
+    }
+    key(&a.ui, Key::Escape.into());
+    settle();
+    // A long list inside it does move.
+    let many = (0..30).map(|i| SelectOption {
+        value: format!("v{i}").into(),
+        label: format!("Opción {i}").into(),
+        ..Default::default()
+    });
+    a.ui.global::<SelectMenu>().invoke_show(
+        -1,
+        many.collect::<Vec<_>>().as_slice().into(),
+        "v0".into(),
+        200.0,
+        400.0,
+        100.0,
+        200.0,
+        40.0,
+    );
+    settle();
+    let first = top(&a, "select-option");
+    comun::wheel(&a.ui, &by_id(&a.ui, "select-menu")[0], -100.0);
+    let after = by_label(&a.ui, "Opción 2")[0].absolute_position().y;
+    assert!(
+        after < first + 38.0,
+        "the wheel moves the list of a drop-down"
+    );
+    key(&a.ui, Key::Escape.into());
+    settle();
+    wheel(5000.0);
+    assert_eq!(top(&a, "card"), at);
+    a.content.open_sheet("p0");
+    settle();
+    wheel(-300.0);
+    if top(&a, "card") != at {
+        moved.push("the projects beside the page of one of them");
+    }
+    wheel(5000.0);
+    comun::wheel(&a.ui, &by_id(&a.ui, "sheet")[0], -300.0);
+    if top(&a, "card") != at {
+        moved.push("the projects behind the page of one of them");
+    }
+    assert!(moved.is_empty(), "the wheel moves {moved:#?}");
+}
+
+/// The whole box of a field takes the click: also its magnifying glass and its padding.
+fn a_click_on_the_edge_of_a_field_puts_the_cursor_in_it() {
+    let a = app("es");
+    // `x` from the left of the field and `y` from its bottom.
+    let type_at = |id: &str, x: f32, y: f32| {
+        let b = comun::edges(&by_id(&a.ui, id)[0]);
+        comun::click_at(&a.ui, (b[0] + x, b[3] - y));
+        settle();
+        type_text(&a.ui, "z");
+        let field = by_id(&a.ui, id)[0].accessible_value().unwrap();
+        field.to_string()
+    };
+    let mut lost = Vec::new();
+    open_content(&a);
+    if type_at("search", 24.0, 24.0) != "z" {
+        lost.push("the magnifying glass of the search box");
+    }
+    open_servers(&a);
+    click(&by_id(&a.ui, "add")[0]);
+    if type_at("field-2", 6.0, 20.0) != "z" {
+        lost.push("the left edge of the name of a server");
+    }
+    assert!(lost.is_empty(), "typing after a click is lost on {lost:#?}");
+}
+
+/// The clipboard of Windows ends a copied cell or line with «\r\n». A one-line field keeps none of
+/// it: the «\r» draws a second line inside the box.
+fn a_pasted_line_break_does_not_split_a_one_line_field() {
+    use i_slint_core::platform::Clipboard;
+    use i_slint_core::window::WindowInner;
+
+    let a = app("es");
+    open_servers(&a);
+    click(&by_id(&a.ui, "add")[0]);
+    WindowInner::from_pub(a.ui.window())
+        .context()
+        .platform()
+        .set_clipboard_text("uno\r\ndos\r\n", Clipboard::DefaultClipboard);
+    let paste = || {
+        teclado::pulsar_texto(&a.ui, &[teclado::Mod::Ctrl], "v");
+        settle();
+    };
+    click(&by_id(&a.ui, "field-2")[0]);
+    paste();
+    let name = a.ui.global::<ServersState>().get_dialog_name();
+    a.ui.global::<ServersState>().invoke_dialog_close();
+    open_content(&a);
+    click(&by_id(&a.ui, "search")[0]);
+    paste();
+    let search = by_id(&a.ui, "search")[0].accessible_value().unwrap();
+    assert_eq!(
+        [name.trim_end(), search.trim_end()],
+        ["uno dos"; 2],
+        "the name of a server and the search box"
+    );
+
+    // The cursor stays after what has been pasted.
+    let set = |text: &str| {
+        WindowInner::from_pub(a.ui.window())
+            .context()
+            .platform()
+            .set_clipboard_text(text, Clipboard::DefaultClipboard)
+    };
+    set("1\r\n2");
+    teclado::pulsar_texto(&a.ui, &[teclado::Mod::Ctrl], "a");
+    type_text(&a.ui, "ab");
+    teclado::izquierda(&a.ui, &[]);
+    paste();
+    type_text(&a.ui, "z");
+    let search = by_id(&a.ui, "search")[0].accessible_value().unwrap();
+    assert_eq!(search, "a1 2zb");
+}
+
+/// Without a target, a click on «Instalar» or on a card of Explore opens the page of the project,
+/// where the instance is chosen. The second click of a double click neither installs there nor
+/// closes it.
+fn a_double_click_in_explore_leaves_the_page_open() {
+    let explore = || {
+        let a = app("es");
+        a.ui.window()
+            .set_size(slint::LogicalSize::new(1280.0, 720.0));
+        open_content(&a);
+        a
+    };
+    let versions = |a: &App| {
+        let list = fixtures::sample_versions("sodium", Some("1.21.4"), Some("fabric"));
+        a.content
+            .versions_loaded(a.content.versions_seq(), Ok(list));
+    };
+    let double = |a: &App, point: (f32, f32)| {
+        comun::click_at(&a.ui, point);
+        // The versions seen a moment ago come at once.
+        versions(a);
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(450);
+        comun::click_at(&a.ui, point);
+        settle();
+    };
+    let mut wrong = Vec::new();
+
+    let a = explore();
+    let plays: Vec<_> = by_id(&a.ui, "card-play").iter().map(comun::edges).collect();
+    let card = comun::edges(&by_id(&a.ui, "card")[0]);
+    a.content.open_sheet("sodium");
+    versions(&a);
+    settle();
+    let point = ["latest-play", "version-play"]
+        .iter()
+        .flat_map(|id| by_id(&a.ui, id))
+        .find_map(|b| {
+            let b = comun::edges(&b);
+            plays.iter().find_map(|p| comun::shared_point(*p, b))
+        })
+        .expect("an «Instalar» of the page over the one of a card");
+    a.ui.global::<ContentState>().invoke_sheet_close();
+    settle();
+    a.rec.take();
+    double(&a, point);
+    let asked = installs(&a.rec);
+    if !asked.is_empty() {
+        wrong.push(format!("the second click asked for this: {asked:?}"));
+    }
+
+    let a = explore();
+    double(&a, (card[0] + 30.0, card[3] - 20.0));
+    if !a.content.sheet_open() {
+        wrong.push("the second click closed the page".into());
+    }
+
+    let a = explore();
+    comun::click_at(&a.ui, (card[0] + 30.0, card[3] - 20.0));
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(150);
+    comun::click_at(&a.ui, (card[0] + 90.0, card[3] - 20.0));
+    settle();
+    if a.content.sheet_open() {
+        wrong.push("a quick click outside the page was lost".into());
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2079,4 +2555,16 @@ fn contenido_y_servidores() {
     servidores_estrecho_con_nombres_largos();
     servidores_dialogo();
     servidores_menu_importar_y_orden();
+    the_menu_of_the_last_server_is_inside_the_window();
+    the_import_menu_with_many_instances_is_inside_the_window();
+    a_double_click_on_import_chooses_nothing();
+    the_import_menu_without_servers_is_inside_the_window();
+    the_import_menu_with_a_long_name_is_inside_the_window();
+    a_double_click_on_the_dots_of_the_last_server_chooses_nothing();
+    a_quick_drag_moves_a_server_of_a_long_list();
+    more_results_leave_the_focus_on_its_card();
+    the_wheel_does_not_move_what_is_behind_a_menu_a_dialog_or_a_page();
+    a_click_on_the_edge_of_a_field_puts_the_cursor_in_it();
+    a_pasted_line_break_does_not_split_a_one_line_field();
+    a_double_click_in_explore_leaves_the_page_open();
 }

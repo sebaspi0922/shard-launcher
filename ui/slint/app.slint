@@ -3,10 +3,10 @@
 
 import { Palette, Theme, Type } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Fmt } from "fmt.slint";
+import { Fmt, OneLine } from "fmt.slint";
 import { Txt, Para } from "components/base.slint";
 import { FilledButton, OutlinedButton, TextButton, Checkbox, LaunchState, LaunchPhase } from "components/buttons.slint";
-import { EmptyState, FormDialog, DialogActions, Snackbar } from "components/feedback.slint";
+import { EmptyState, FormDialog, DialogActions, Snackbar, DoubleClick } from "components/feedback.slint";
 import { Atmosphere, NavRail, TitleBar, Route, AccountChip, Activity } from "components/shell.slint";
 import { InstancesPage, InstancesState, InstanceItem, LoadState } from "screens/instances.slint";
 import { AccountsLayer, AccountsState, AccountItem, LoginPhase } from "screens/accounts.slint";
@@ -14,6 +14,7 @@ import { SkinsPage, SkinsLayer, SkinsState, CapeItem, SkinView } from "screens/s
 import { HomePage, HomeState, HeroSun, ServerItem } from "screens/home.slint";
 import { LaunchFailure } from "components/feedback.slint";
 import { Notices, UpdatePhase, NoticeDock } from "components/banners.slint";
+import { CloseQuestion } from "components/modal.slint";
 import { TipLayer, Tips } from "components/common.slint";
 import { StopLayer, StopState } from "components/stop.slint";
 import { SelectMenuLayer, SelectMenu, SelectOption } from "components/select.slint";
@@ -40,7 +41,7 @@ import { FirstRunPage, FirstRunState, RoxyRow } from "screens/first_run.slint";
 import { DoctorLayer, DoctorState, DiagnosisItem } from "screens/doctor.slint";
 import { SettingsPage, SettingsState, StyleCard, JavaItem, JavaInstallItem } from "screens/settings.slint";
 
-export { Palette, Theme, Fmt, Route, AccountChip, Activity, InstancesState, InstanceItem, LoadState, LaunchState, LaunchPhase,
+export { Palette, Theme, Fmt, OneLine, Route, AccountChip, Activity, InstancesState, InstanceItem, LoadState, LaunchState, LaunchPhase,
     HomeState, HeroSun, ServerItem, LaunchFailure, Notices, UpdatePhase, Tips, StopState }
 export { AccountsState, AccountItem, LoginPhase, SkinsState, CapeItem, SkinView }
 export { SelectMenu, SelectOption }
@@ -91,7 +92,11 @@ component PageFade inherits Rectangle {
     property <bool> shown;
     opacity: shown ? 1 : 0;
     animate opacity { duration: Theme.motion ? Theme.page : 0ms; easing: cubic-bezier(0.215, 0.61, 0.355, 1); }
-    init => { shown = true; }
+    init => {
+        shown = true;
+        // It has changed under the pointer.
+        DoubleClick.hold();
+    }
     @children
 }
 
@@ -133,7 +138,9 @@ export component MainWindow inherits Window {
     // First-run wizard at full screen (no rail).
     in-out property <bool> first-run;
     // "¿Cerrar Shard?" dialog (close_behavior = ask).
-    in-out property <bool> close-dialog-open;
+    in-out property <bool> close-dialog-open <=> CloseQuestion.open;
+    // Under its buttons there is the page.
+    changed close-dialog-open => { if !self.close-dialog-open { DoubleClick.hold(); } }
     // Aviso breve.
     in property <string> toast-message;
     in property <bool> toast-error;
@@ -281,10 +288,11 @@ export component MainWindow inherits Window {
     WorldsLayer { }
     ScreenshotsLayer { }
     FriendsLayer { }
-    ContentLayer { covered: root.close-dialog-open; }
+    ContentLayer { }
     ServersLayer { }
     JoinLayer { }
-    StopLayer { covered: root.close-dialog-open; }
+    StopLayer { }
+    CurseforgeKeyLayer { }
     Snackbar {
         x: (parent.width - self.width) / 2;
         // Above the notices, whose buttons it would cover; they do not show in the first run.
@@ -293,8 +301,11 @@ export component MainWindow inherits Window {
         error: root.toast-error;
         shown: root.toast-shown;
         accessible-id: "toast";
+        // Gone from the screen, gone for a screen reader too.
+        visible: self.opacity > 0;
     }
     if root.close-dialog-open: FormDialog {
+        close-question: true;
         title: @tr("closeDialogTitle", "Shard");
         accessible-id: "close-dialog";
         dismissed => { root.close-dialog-open = false; }
@@ -333,7 +344,15 @@ export component MainWindow inherits Window {
             }
         }
     }
-    CurseforgeKeyLayer { }
+    property <int> clicks: DoubleClick.clicks;
+    changed clicks => { guard.restart(); }
+    guard := Timer { interval: 500ms; running: DoubleClick.recent; triggered => { DoubleClick.end(); } }
+    if DoubleClick.held: TouchArea {
+        x: DoubleClick.x;
+        y: DoubleClick.y;
+        width: DoubleClick.width;
+        height: DoubleClick.height;
+    }
     // Menu of an open SelectButton (above dialogs and panels).
     SelectMenuLayer { }
     TipLayer { }

@@ -23,7 +23,8 @@ use crate::prefs::UiPrefs;
 use crate::{
     AccountChip, Activity, ContentState, Fmt, HeroSun, HomeState, InstanceItem, InstanceTab,
     InstancesState, LaunchFailure, LaunchPhase, LaunchState, LoadState, MainWindow, Notices,
-    PillItem, Route, ServerItem, SettingsState, StopState, UpdatePhase, art, errors, face, i18n,
+    OneLine, PillItem, Route, SelectMenu, ServerItem, SettingsState, StopState, UpdatePhase, art,
+    errors, face, i18n,
 };
 
 /// What the UI asks to do outside itself (core, dialogs). The real app uses the core;
@@ -161,13 +162,14 @@ fn phase_state(p: Phase) -> LaunchState {
 /// Copies `new` into `model` touching only the rows that change (this way Slint does not
 /// recreate the cards and the hover is not lost).
 pub fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
-    if model.row_count() != new.len() {
-        model.set_vec(new);
-        return;
+    while model.row_count() > new.len() {
+        model.remove(model.row_count() - 1);
     }
     for (i, row) in new.into_iter().enumerate() {
-        if model.row_data(i).as_ref() != Some(&row) {
-            model.set_row_data(i, row);
+        match model.row_data(i) {
+            Some(old) if old == row => {}
+            Some(_) => model.set_row_data(i, row),
+            None => model.push(row),
         }
     }
 }
@@ -250,6 +252,18 @@ impl Controller {
             appearance: Appearance::new(ui),
         });
         ui.global::<Fmt>().set_decimal(i18n::decimal(lang).into());
+        ui.global::<Fmt>().on_one_line(|text, cursor| {
+            let before = text.get(..cursor as usize).unwrap_or(&text);
+            OneLine {
+                changed: text.contains('\r'),
+                cursor: before.replace('\r', "").len() as i32,
+                text: text.replace('\r', "").into(),
+            }
+        });
+        ui.global::<SelectMenu>().on_label_of(|options, value| {
+            let chosen = options.iter().find(|o| o.value == value);
+            chosen.map(|o| o.label).unwrap_or_default()
+        });
         let st = ui.global::<InstancesState>();
         st.set_items(ModelRc::from(ctl.items.clone()));
         st.set_edition_items(ModelRc::from(ctl.editions.clone()));

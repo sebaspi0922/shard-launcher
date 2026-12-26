@@ -17,6 +17,7 @@
 import { Palette, Theme, Type } from "../theme.slint";
 import { Txt, Icon } from "base.slint";
 import { FocusRing } from "focus.slint";
+import { CloseQuestion, Veil } from "modal.slint";
 
 export struct SelectOption {
     value: string,
@@ -68,6 +69,8 @@ export global SelectMenu {
     out property <int> cursor: -1;
     out property <int> active: -1;
     property <int> next: 0;
+    // Text of the option with that value (`value-name` of a button).
+    pure callback label-of([SelectOption], string) -> string;
 
     public function new-owner() -> int {
         self.next += 1;
@@ -159,13 +162,17 @@ export component SelectButton inherits Rectangle {
         }
     }
     init => { owner = SelectMenu.new-owner(); }
-    // Opened with the keyboard: when it closes, the focus returns to the button.
+    // When the menu closes the focus returns to the button, or nobody would have it and the
+    // dialog under it would lose Esc and Tab. With the ring only if it was opened with the
+    // keyboard. Not when «Close Shard?» has closed the menu: that question has it.
     property <bool> expanded: SelectMenu.open && SelectMenu.owner == root.owner;
     property <bool> by-key;
     changed expanded => {
-        if !expanded && by-key {
+        if !expanded {
+            if !CloseQuestion.open {
+                if by-key { fr.grab(); } else { fr.focus(); }
+            }
             by-key = false;
-            fr.grab();
         }
     }
     height: 48px;
@@ -295,31 +302,11 @@ export component SelectMenuLayer inherits Rectangle {
     property <length> row-h: 38px;
     property <length> pad: 6px;
     property <length> max-w: 480px;
+    // It would be on top of «Close Shard?».
+    property <bool> question: CloseQuestion.open;
+    changed question => { if self.question { SelectMenu.close(); } }
     if SelectMenu.open: Rectangle {
-        TouchArea { clicked => { SelectMenu.close(); } }
-        FocusScope {
-            init => { self.focus(); }
-            // Esc cierra; ↑/↓/Inicio/Fin resaltan; Intro o Espacio eligen.
-            key-pressed(e) => {
-                if e.text == Key.Escape {
-                    SelectMenu.close();
-                    return accept;
-                }
-                if e.text == Key.DownArrow || e.text == Key.UpArrow {
-                    SelectMenu.step(e.text == Key.DownArrow ? 1 : -1);
-                    return accept;
-                }
-                if e.text == Key.Home || e.text == Key.End {
-                    SelectMenu.go(e.text == Key.Home ? 0 : SelectMenu.options.length - 1);
-                    return accept;
-                }
-                if e.text == Key.Return || e.text == " " {
-                    SelectMenu.pick-active();
-                    return accept;
-                }
-                reject
-            }
-        }
+        Veil { clicked => { SelectMenu.close(); } }
         menu := Rectangle {
             property <length> want-h: min(360px, list.preferred-height + 2 * root.pad + 2px);
             // MenuAnchor: 4 below; if it does not fit, above.
@@ -338,6 +325,32 @@ export component SelectMenuLayer inherits Rectangle {
             drop-shadow-offset-y: 6px;
             accessible-role: AccessibleRole.list;
             accessible-id: "select-menu";
+            accessible-delegate-focus: SelectMenu.active >= 0 ? SelectMenu.active : SelectMenu.cursor;
+            // In the list, so that a screen reader follows it to the highlighted option.
+            FocusScope {
+                init => { self.focus(); }
+                // Esc cierra; ↑/↓/Inicio/Fin resaltan; Intro o Espacio eligen.
+                key-pressed(e) => {
+                    // Tab too: it would go to the page behind.
+                    if e.text == Key.Escape || e.text == Key.Tab || e.text == Key.Backtab {
+                        SelectMenu.close();
+                        return accept;
+                    }
+                    if e.text == Key.DownArrow || e.text == Key.UpArrow {
+                        SelectMenu.step(e.text == Key.DownArrow ? 1 : -1);
+                        return accept;
+                    }
+                    if e.text == Key.Home || e.text == Key.End {
+                        SelectMenu.go(e.text == Key.Home ? 0 : SelectMenu.options.length - 1);
+                        return accept;
+                    }
+                    if e.text == Key.Return || e.text == " " {
+                        SelectMenu.pick-active();
+                        return accept;
+                    }
+                    reject
+                }
+            }
             TouchArea { }
             flick := Flickable {
                 x: root.pad + 1px;
@@ -362,6 +375,7 @@ export component SelectMenuLayer inherits Rectangle {
                         background: item-ta.has-hover || active ? Palette.hover : transparent;
                         accessible-role: list-item;
                         accessible-label: o.label;
+                        accessible-item-index: i;
                         accessible-checkable: true;
                         accessible-checked: on;
                         accessible-id: "select-option";

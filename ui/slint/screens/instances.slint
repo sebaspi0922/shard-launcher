@@ -9,7 +9,7 @@ import { Txt, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton, SegmentedIcons, PlayButton, LaunchState, LaunchPhase } from "../components/buttons.slint";
 import { StopState } from "../components/stop.slint";
 import { TextField } from "../components/inputs.slint";
-import { EmptyState, ErrorNote } from "../components/feedback.slint";
+import { EmptyState, ErrorNote, DoubleClick } from "../components/feedback.slint";
 import { TipArea, MetaLine } from "../components/common.slint";
 import { PillTabs, PillItem } from "../components/pills.slint";
 
@@ -118,6 +118,7 @@ export component InstanceIcon inherits Rectangle {
 // Tarjeta de la rejilla (InstanceCard).
 component InstanceCard inherits ListCell {
     activate => { root.open(); }
+    subject: item.id;
     in property <InstanceItem> item;
     callback open;
     callback play;
@@ -138,7 +139,7 @@ component InstanceCard inherits ListCell {
         tip-y: inner.y + name.y;
         tip-height: line.y + line.height - name.y;
         mouse-cursor: pointer;
-        clicked => { root.press(); }
+        clicked => { root.press(); DoubleClick.hold-spot(self.absolute-position, self.mouse-x, self.mouse-y); }
     }
     // The cover stays behind the ring without changing the Tab order.
     cover := Image {
@@ -173,6 +174,7 @@ component InstanceCard inherits ListCell {
             y: 12px;
             state: root.item.launch;
             label: Fmt.launch-label(root.item.launch);
+            subject: "play " + root.item.id;
             opacity: root.hovered || self.has-focus || root.item.launch.phase != LaunchPhase.idle ? 1 : 0;
             animate opacity { duration: Theme.fast; }
             accessible-id: "card-play";
@@ -208,6 +210,7 @@ global ListColumns {
 // Row of the list (InstanceRow): flat, on the panel `InstancesPage` paints behind each column.
 component InstanceRow inherits ListCell {
     activate => { root.open(); }
+    subject: item.id;
     in property <InstanceItem> item;
     // Line on top (all but the first row of the panel).
     in property <bool> divider;
@@ -224,7 +227,7 @@ component InstanceRow inherits ListCell {
         + ", " + @tr("instanceLastPlayed") + ": " + Fmt.relative(root.item.last-ago);
     accessible-action-default => { open(); }
     if root.divider && !root.hovered: Rectangle { x: 12px; y: 0; width: parent.width - 24px; height: Theme.hairline; background: Palette.border; }
-    ta := TipArea { tip: name.elided ? root.item.name : line.elided ? root.item.meta : ""; mouse-cursor: pointer; clicked => { root.press(); } }
+    ta := TipArea { tip: name.elided ? root.item.name : line.elided ? root.item.meta : ""; mouse-cursor: pointer; clicked => { root.press(); DoubleClick.hold-spot(self.absolute-position, self.mouse-x, self.mouse-y); } }
     HorizontalLayout {
         padding-left: 16px;
         padding-right: 12px;
@@ -269,6 +272,7 @@ component InstanceRow inherits ListCell {
                 y: (parent.height - self.height) / 2;
                 state: root.item.launch;
                 label: Fmt.launch-label(root.item.launch);
+                subject: "play " + root.item.id;
                 accessible-id: "row-play";
                 clicked => { root.play(); }
                 stop => { StopState.ask(root.item.id); }

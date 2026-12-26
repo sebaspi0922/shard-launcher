@@ -5,7 +5,10 @@
 //! a new window.
 
 mod comun;
-use comun::{by_id, by_label, click_y_settle as click, mixta, settle, teclado, type_text};
+use comun::{
+    by_id, by_label, click_y_settle as click, double_click_at, edges, mixta, settle, shared_point,
+    teclado, type_text,
+};
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -23,8 +26,8 @@ use shard_ui::theme::Style;
 use shard_ui::window::{Shell, scale_changed};
 use shard_ui::{
     AccountsState, Backdrop, BackdropKind, ContentState, Fmt, HeroSun, HomeState, InstanceState,
-    InstancesState, LaunchPhase, LoadState, MainWindow, ModpackNotice, Notices, Palette, Route,
-    StopState, Theme, Tips, UpdatePhase, fixtures,
+    InstanceTab, InstancesState, LaunchPhase, LoadState, MainWindow, ModpackNotice, Notices,
+    Palette, Route, StopState, Theme, Tips, UpdatePhase, fixtures,
 };
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
@@ -1197,6 +1200,22 @@ fn los_avisos_ocupan_su_sitio() {
     }
 }
 
+/// A notice that has gone from the screen is not read on every page as if it were happening now.
+fn an_old_toast_is_not_said() {
+    let a = home_app("es");
+    let said = || {
+        ElementHandle::find_by_accessible_label(&a.ui, "Copiado")
+            .filter(|e| e.accessible_role() == Some(AccessibleRole::Text))
+            .count()
+    };
+    a.ctl.toast("Copiado", false);
+    settle();
+    assert!(said() > 0 && by_id(&a.ui, "toast").len() == 1);
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(4_000);
+    settle();
+    assert_eq!(said(), 0);
+}
+
 /// Home with the crash and another notice docked, at 960 × 600 and in the smallest window: the
 /// button to press is always in view, and with an account and a game that opens nothing scrolls.
 fn inicio_cabe_con_dos_avisos() {
@@ -2019,6 +2038,184 @@ fn resize_physical(ui: &MainWindow, w: f32, h: f32) {
     settle();
 }
 
+/// The library at 1280 × 720 and a point that a card, out of its button, shares with an element
+/// of the page it opens.
+fn card_over(id: &str, wanted: impl Fn(&ElementHandle) -> bool) -> (App, (f32, f32)) {
+    let a = app("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    let detail = InstanceDetail::new(
+        &a.ui,
+        a.ctl.clone(),
+        Box::new(fixtures::Recorder::default()),
+    );
+    settle();
+    let cards: Vec<_> = by_id(&a.ui, "card").iter().map(edges).collect();
+    let play: Vec<_> = by_id(&a.ui, "card-play").iter().map(edges).collect();
+    click(&by_id(&a.ui, "card")[0]);
+    let point = by_id(&a.ui, id)
+        .iter()
+        .filter(|e| wanted(e))
+        .find_map(|e| {
+            let under = |c: &[f32; 4]| shared_point(*c, edges(e));
+            let free = |p: &(f32, f32)| {
+                let here = [p.0 - 3.0, p.1 - 3.0, p.0 + 3.0, p.1 + 3.0];
+                !play.iter().any(|b| shared_point(*b, here).is_some())
+            };
+            cards.iter().filter_map(under).find(free)
+        })
+        .unwrap_or_else(|| panic!("no card over «{id}»"));
+    detail.close();
+    settle();
+    assert_eq!(by_id(&a.ui, "card").len(), cards.len());
+    a.log.0.borrow_mut().clear();
+    (a, point)
+}
+
+/// A double click on a card opens its instance, like a click: the second one does not choose the
+/// tab that appears under the pointer.
+fn a_double_click_on_a_card_does_not_change_the_tab() {
+    let other = |e: &ElementHandle| e.accessible_item_selected() == Some(false);
+    let (a, point) = card_over("tab", other);
+    double_click_at(&a.ui, point);
+    let st = a.ui.global::<InstanceState>();
+    assert_ne!(st.get_id(), "", "the instance opens");
+    assert_eq!(st.get_tab(), InstanceTab::Settings);
+}
+
+/// Nor does it start the game of the instance it opens.
+fn a_double_click_on_a_card_does_not_play() {
+    let (a, point) = card_over("header-play", |_| true);
+    double_click_at(&a.ui, point);
+    assert_ne!(a.ui.global::<InstanceState>().get_id(), "", "it opens");
+    let asked = a.log.0.borrow().clone();
+    assert!(
+        asked.is_empty(),
+        "the second click asked for this: {asked:?}"
+    );
+}
+
+/// A double click in «Cambiar instancia» chooses one, like a click: the second one does not open
+/// the recent instance that was behind the menu.
+fn a_double_click_in_the_picker_stays_on_home() {
+    let a = home_app("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    let _detail = InstanceDetail::new(
+        &a.ui,
+        a.ctl.clone(),
+        Box::new(fixtures::Recorder::default()),
+    );
+    settle();
+    let recent: Vec<_> = by_id(&a.ui, "recent").iter().map(edges).collect();
+    click(&by_id(&a.ui, "hero-picker-btn")[0]);
+    // The places inside a popup are relative to it, and it opens 6 px under its button.
+    let button = edges(&by_id(&a.ui, "hero-picker-btn")[0]);
+    let (x, y) = (button[0], button[3] + 6.0);
+    let point = by_id(&a.ui, "picker-item")
+        .iter()
+        .map(edges)
+        .map(|b| [b[0] + x, b[1] + y, b[2] + x, b[3] + y])
+        .find_map(|b| recent.iter().find_map(|r| shared_point(b, *r)))
+        .expect("an entry of the menu over a recent instance");
+    double_click_at(&a.ui, point);
+    assert_ne!(hero_id(&a.ui), "survival-amigos", "the first click chooses");
+    assert_eq!(
+        a.ui.get_route(),
+        Route::Home,
+        "the second click leaves Home"
+    );
+}
+
+/// Once the menu closes, a quick click on a recent instance that was under it, away from the entry
+/// chosen, opens it.
+fn a_quick_click_on_a_recent_after_the_picker_opens_it() {
+    let a = home_app("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    let _detail = InstanceDetail::new(
+        &a.ui,
+        a.ctl.clone(),
+        Box::new(fixtures::Recorder::default()),
+    );
+    settle();
+    click(&by_id(&a.ui, "hero-picker-btn")[0]);
+    let button = edges(&by_id(&a.ui, "hero-picker-btn")[0]);
+    let (x, y) = (button[0], button[3] + 6.0);
+    let entries: Vec<_> = by_id(&a.ui, "picker-item").iter().map(edges).collect();
+    let menu = [x, y, x + entries[0][2], y + entries[4][3]];
+    let entry = (
+        x + entries[1][0] + 60.0,
+        y + (entries[1][1] + entries[1][3]) / 2.0,
+    );
+    comun::click_at(&a.ui, entry);
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(350);
+    assert_ne!(hero_id(&a.ui), "survival-amigos", "the entry is chosen");
+    let recent = by_id(&a.ui, "recent")
+        .iter()
+        .map(edges)
+        .rev()
+        .find_map(|r| shared_point(menu, r))
+        .expect("a recent instance under the menu");
+    let away = (recent.0 - entry.0).hypot(recent.1 - entry.1);
+    assert!(away > 60.0, "not the same place: {away}");
+    comun::click_at(&a.ui, recent);
+    settle();
+    assert_ne!(
+        a.ui.get_route(),
+        Route::Home,
+        "the click, {away} px away, was lost"
+    );
+}
+
+/// Only the second click of a double click is ignored: one that goes to a tab right after opening
+/// the instance chooses it, although the card or the row was there too.
+fn a_quick_click_on_a_tab_after_opening_chooses_it() {
+    for grid in [true, false] {
+        let a = app("es");
+        a.ui.window()
+            .set_size(slint::LogicalSize::new(1280.0, 720.0));
+        let _detail = InstanceDetail::new(
+            &a.ui,
+            a.ctl.clone(),
+            Box::new(fixtures::Recorder::default()),
+        );
+        settle();
+        if !grid {
+            click(&by_label(&a.ui, "Lista"));
+        }
+        let item = edges(&by_id(&a.ui, if grid { "card" } else { "row" })[0]);
+        // The name: at the bottom of the card, at the left of the row.
+        let name = if grid {
+            (item[0] + 40.0, item[3] - 20.0)
+        } else {
+            (item[0] + 80.0, (item[1] + item[3]) / 2.0)
+        };
+        comun::click_at(&a.ui, name);
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(350);
+        let st = a.ui.global::<InstanceState>();
+        assert_ne!(st.get_id(), "", "the instance opens");
+        assert_eq!(st.get_tab(), InstanceTab::Settings);
+        // The last tab, of the ones not open, whose middle was over the card or the row.
+        let tab = by_id(&a.ui, "tab")
+            .iter()
+            .filter(|e| e.accessible_item_selected() == Some(false))
+            .map(edges)
+            .map(|b| ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0))
+            .rfind(|p| p.0 > item[0] && p.0 < item[2] && p.1 > item[1] && p.1 < item[3])
+            .expect("a tab over the card");
+        let away = (tab.0 - name.0).hypot(tab.1 - name.1);
+        assert!(away > 60.0, "not the same place: {away}");
+        comun::click_at(&a.ui, tab);
+        settle();
+        assert_ne!(
+            st.get_tab(),
+            InstanceTab::Settings,
+            "the click on the tab, {away} px away, was lost (cards: {grid})"
+        );
+    }
+}
+
 #[test]
 fn interacciones() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2057,10 +2254,15 @@ fn interacciones() {
     cierre_por_senal();
     aviso_de_version_nueva();
     los_avisos_ocupan_su_sitio();
+    an_old_toast_is_not_said();
     inicio_cabe_con_dos_avisos();
     la_franja_del_modpack();
     los_globos_no_tapan_su_aviso();
     entrar_a_un_servidor();
+    a_double_click_on_a_card_does_not_change_the_tab();
+    a_double_click_on_a_card_does_not_play();
+    a_double_click_in_the_picker_stays_on_home();
+    a_quick_click_on_a_recent_after_the_picker_opens_it();
     jugar_visible_en_ventanas_bajas();
     sin_cuenta_una_linea();
     jugar_bedrock_y_horizon_desde_inicio();
@@ -2077,4 +2279,5 @@ fn interacciones() {
     cabe_en_1366x768_con_escala_alta();
     la_escala_cambia_con_la_ventana_abierta();
     se_adapta_al_ancho_de_la_ventana();
+    a_quick_click_on_a_tab_after_opening_chooses_it();
 }

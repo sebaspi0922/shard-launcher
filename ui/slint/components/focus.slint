@@ -19,6 +19,53 @@ import { Palette, Theme } from "../theme.slint";
 // (`changed has-focus`), or the next click on a button would take it away.
 export global FocusRings {
     in-out property <bool> focused;
+    // `subject` of the ring that had the focus and that now shows another one.
+    in-out property <string> moved;
+    // Row of the list whose button got the focus back when its dialog closed; -1, none. If the dialog
+    // removes that row and it was the last one, the list passes the focus on.
+    in-out property <int> returned-row: -1;
+}
+
+// «Close Shard?» goes above any other layer: `MainWindow` says here when it is open.
+export global CloseQuestion {
+    in-out property <bool> open;
+}
+
+// Where the last click on a control was. It can put something else under the pointer, such as a
+// dialog or another page: for a moment `MainWindow` ignores the second click of a double click
+// there. Every dialog, panel and menu asks for it on its own when it opens (ModalScope).
+// A click somewhere else or a key in the layer that has opened ends it before.
+export global DoubleClick {
+    // For as long as a second click can make it double.
+    out property <bool> recent;
+    // It has opened something: the second click is ignored.
+    out property <bool> held;
+    out property <length> x;
+    out property <length> y;
+    out property <length> width;
+    out property <length> height;
+    // One more with each click: the time starts again, also when one is still held.
+    out property <int> clicks;
+    public function clicked(at: Point, width: length, height: length) {
+        self.x = at.x;
+        self.y = at.y;
+        self.width = width;
+        self.height = height;
+        self.held = false;
+        self.recent = true;
+        self.clicks += 1;
+    }
+    public function hold() { self.held = self.recent; }
+    // For something big, like a card, or that opens a page: only around the click, which is `x`,
+    // `y` inside it. What opens can have other things to click where the rest of the card was.
+    public function hold-spot(at: Point, x: length, y: length) {
+        self.clicked({ x: at.x + x - 12px, y: at.y + y - 12px }, 24px, 24px);
+        self.held = true;
+    }
+    public function end() {
+        self.recent = false;
+        self.held = false;
+    }
 }
 
 // The painted mark, 4 px around the shape it surrounds. On a dark page the black line is not
@@ -53,12 +100,42 @@ export component FocusRing inherits FocusScope {
     callback activated;
     // Other keys (arrows...); `reject` passes them to the parent.
     callback other-key(KeyEvent) -> EventResult;
+    // What it acts on, in a list that changes its order under the focus: the focus goes with it to
+    // its new place. If it has none, or without a ring, nobody has it: Enter would act on another.
+    in property <string> subject;
+    property <string> was;
+    property <string> moved: FocusRings.moved;
+    init => { was = subject; }
+    changed subject => {
+        if self.focus-visible || self.keep { FocusRings.moved = root.was; }
+        self.clear-focus();
+        root.was = root.subject;
+    }
+    changed moved => {
+        if root.moved != "" && root.moved == root.subject && root.enabled { root.grab(); }
+    }
+    // The dialog or the menu it opens is open. If it was opened with the keyboard, the focus comes
+    // back when it closes, or nobody would have it.
+    in property <bool> layer-open;
+    // The row it is in, if it is in a list.
+    in property <int> list-row: -1;
+    property <bool> by-key;
+    changed layer-open => {
+        if !root.layer-open {
+            if root.by-key && root.enabled && !CloseQuestion.open {
+                root.grab();
+                FocusRings.returned-row = root.list-row;
+            }
+            root.by-key = false;
+        }
+    }
     focus-on-click: false;
     key-pressed(e) => {
         // Slint delivers keys to a disabled FocusScope that already
         // had focus (e.g. a button that turns off while working).
         if !root.enabled { return reject; }
         if !e.repeat && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && (e.text == Key.Return || e.text == " ") {
+            root.by-key = root.focus-visible;
             root.activated();
             return accept;
         }
@@ -68,7 +145,10 @@ export component FocusRing inherits FocusScope {
     property <bool> keep;
     focus-gained(reason) => {
         FocusRings.focused = true;
-        self.focus-visible = reason == FocusReason.window-activation ? self.keep : reason == FocusReason.tab-navigation;
+        FocusRings.moved = "";
+        FocusRings.returned-row = -1;
+        // `focus-visible`: it took the focus while the window did not have it.
+        self.focus-visible = reason == FocusReason.window-activation ? self.keep || self.focus-visible : reason == FocusReason.tab-navigation;
     }
     focus-lost(reason) => {
         FocusRings.focused = false;
@@ -78,8 +158,10 @@ export component FocusRing inherits FocusScope {
 
     // A click on the control: it takes focus (without a ring) if another one had it.
     public function clicked() {
+        DoubleClick.clicked(self.absolute-position, self.width, self.height);
         if FocusRings.focused { self.focus(); }
         self.focus-visible = false;
+        self.by-key = false;
     }
 
     // Takes focus with a ring (keyboard navigation: arrows of a

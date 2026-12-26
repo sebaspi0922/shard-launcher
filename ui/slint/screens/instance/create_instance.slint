@@ -12,10 +12,11 @@ import { Txt, Icon, Spinner, Para } from "../../components/base.slint";
 import { ListCell } from "../../components/list.slint";
 import { InstancesState } from "../instances.slint";
 import { FilledButton, TextButton } from "../../components/buttons.slint";
-import { FormDialog, DialogActions, ErrorNote } from "../../components/feedback.slint";
+import { FormDialog, DialogActions, ErrorNote, DoubleClick } from "../../components/feedback.slint";
 import { TextField, LabeledField, FieldLabel } from "../../components/inputs.slint";
 import { SelectButton, SelectOption } from "../../components/select.slint";
 import { GroupItem } from "../../components/group.slint";
+import { FocusRing } from "../../components/focus.slint";
 
 // Una fila de la lista de versiones.
 export struct VersionRow {
@@ -49,6 +50,8 @@ export struct PickerData {
     error-detail: string,
     snapshots: bool,
     selected: string,
+    // The chosen one is among `rows` (a search can leave it out).
+    selected-listed: bool,
     loader: string,
     // Campo de versión del loader: 0 = no se ve, 1 = cargando, 2 = lista,
     // 3 = no hay versiones, 4 = error.
@@ -96,6 +99,8 @@ export global CreateInstanceState {
     in property <[EditionInfo]> editions;
     in property <PickerData> picker;
     in-out property <string> name;
+    // The app wrote the name: typing replaces it.
+    in property <bool> name-suggested;
     in-out property <string> search;
     // «Ponle un nombre.» tras pulsar «Crear» con el nombre vacío.
     in property <string> name-error;
@@ -157,21 +162,30 @@ component SmallSwitch inherits Rectangle {
             }
         }
     }
-    TouchArea { mouse-cursor: pointer; clicked => { root.toggled(!root.checked); } }
+    // The ring surrounds the track.
+    fr := FocusRing {
+        ring-x: 9.2px;
+        ring-y: 11.2px;
+        ring-width: 41.6px;
+        ring-height: 25.6px;
+        ring-radius: self.ring-height / 2;
+        activated => { root.toggled(!root.checked); }
+    }
+    TouchArea { mouse-cursor: pointer; clicked => { fr.clicked(); root.toggled(!root.checked); } }
 }
 
 // Fila de la lista (itemExtent 36): seleccionada en el contenedor de acento.
-component VersionItem inherits Rectangle {
+component VersionItem inherits GroupItem {
     in property <VersionRow> version;
-    in property <bool> selected;
-    callback clicked;
+    vertical: true;
+    inset: 4px;
     height: 36px;
     border-radius: 6px;
     background: root.selected ? Palette.accent-container : ta.has-hover ? Palette.hover : transparent;
     accessible-role: list-item;
     accessible-label: version.id;
     accessible-checkable: true;
-    accessible-checked: selected;
+    accessible-checked: root.selected;
     accessible-id: "version";
     accessible-action-default => { root.clicked(); }
     HorizontalLayout {
@@ -197,7 +211,7 @@ component VersionItem inherits Rectangle {
         }
         if root.selected: Icon { glyph: Icons.check; size: 18px; color: Palette.on-accent-container; y: (parent.height - self.height) / 2; }
     }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
 }
 
 // VersionPicker: título, snapshots, buscador y lista.
@@ -212,6 +226,7 @@ export component VersionPicker inherits VerticalLayout {
     callback search-edited(string);
     callback snapshots(bool);
     callback select(string);
+    property <int> destination: -1;
     HorizontalLayout {
         height: 48px;
         Txt { text: @tr("createVersion"); style: Type.title-small; width: self.preferred-width; y: (parent.height - self.height) / 2; }
@@ -263,6 +278,11 @@ export component VersionPicker inherits VerticalLayout {
                 y: 4px + i * 36px;
                 width: parent.width - 8px;
                 version: r;
+                position: i;
+                total: root.data.rows.length;
+                target <=> root.destination;
+                // Without the chosen one in the list, Tab enters by the first.
+                button: i == 0 && !root.data.selected-listed;
                 selected: r.id == root.data.selected;
                 clicked => { root.select(r.id); }
             }
@@ -309,7 +329,8 @@ component LoaderOption inherits GroupItem {
 component EngineItem inherits Rectangle {
     in property <EngineRow> engine;
     in property <bool> selected;
-    callback clicked;
+    // With the keyboard or not.
+    callback clicked(bool);
     callback action;
     min-height: 56px;
     border-radius: Theme.radius-control;
@@ -321,11 +342,22 @@ component EngineItem inherits Rectangle {
     accessible-checked: root.selected;
     accessible-enabled: root.engine.selectable;
     accessible-id: "engine";
-    accessible-action-default => { if root.engine.selectable { root.clicked(); } }
+    accessible-action-default => { if root.engine.selectable { root.clicked(false); } }
+    fr := FocusRing {
+        enabled: root.engine.selectable;
+        ring-x: 4px;
+        ring-y: 4px;
+        ring-width: self.width - 8px;
+        ring-height: self.height - 8px;
+        activated => { root.clicked(true); }
+    }
     ta := TouchArea {
         enabled: root.engine.selectable;
         mouse-cursor: root.engine.selectable ? pointer : default;
-        clicked => { root.clicked(); }
+        clicked => { fr.clicked(); root.clicked(false); }
+    }
+    public function take-focus(by-key: bool) {
+        if by-key { fr.grab(); } else { fr.clicked(); }
     }
     HorizontalLayout {
         padding-left: 12px;
@@ -380,6 +412,8 @@ component EngineItem inherits Rectangle {
 // motor (Bedrock), según `data.lv-state`.
 component LoaderVersionBox inherits VerticalLayout {
     in property <PickerData> data;
+    // Off where the height is fixed: there the dialog shows the error under the columns.
+    in property <bool> show-error: true;
     callback select-version(string);
     property <string> label: root.data.loader == "horizon" ? @tr("createHorizonBuild") : root.data.loader == "bedrock" ? @tr("createBedrockVersion") : @tr("createLoaderVersion");
     if root.data.lv-state == 1: Rectangle {
@@ -409,7 +443,7 @@ component LoaderVersionBox inherits VerticalLayout {
         }
     }
     if root.data.lv-state == 3: Txt { text: root.data.lv-empty; style: Type.body-small; color: Palette.warning; }
-    if root.data.lv-state == 4: ErrorNote { message: root.data.lv-error; detail: root.data.lv-error-detail; details-label: @tr("details"); }
+    if root.show-error && root.data.lv-state == 4: ErrorNote { message: root.data.lv-error; detail: root.data.lv-error-detail; details-label: @tr("details"); }
 }
 
 // Columna del loader: título, las cinco opciones de Java y, abajo, su versión.
@@ -434,6 +468,7 @@ export component LoaderColumn inherits VerticalLayout {
     }
     Rectangle { vertical-stretch: 1; }
     LoaderVersionBox {
+        show-error: false;
         data: root.data;
         select-version(v) => { root.select-version(v); }
     }
@@ -455,7 +490,7 @@ component EditionTile inherits ListCell {
     accessible-description: root.info.line;
     accessible-id: "edition";
     accessible-action-default => { root.picked(); }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); DoubleClick.hold-spot(self.absolute-position, self.mouse-x, self.mouse-y); } }
     // La portada queda detrás del anillo sin cambiar el orden de Tab.
     Image {
         z: -1;
@@ -529,6 +564,10 @@ component BedrockForm inherits HorizontalLayout {
     callback select-version(string);
     // Los demás motores a la vista.
     property <bool> more;
+    // One of them was just chosen: its row goes up to the first list and takes the focus with it,
+    // or nobody would have it and the dialog would lose Esc and Tab.
+    property <bool> chosen;
+    property <bool> by-key;
     // Hay algo que desplegar: otros motores de este sistema o el aviso de Android (sin motor
     // elegido ya se ven todos).
     property <bool> can-change: root.data.engine != "" && (root.data.android-blocked || root.data.more-engines);
@@ -557,6 +596,12 @@ component BedrockForm inherits HorizontalLayout {
                         engine: e;
                         selected: e.id == root.data.engine;
                         clicked => { root.select(e.id); }
+                        init => {
+                            if root.chosen {
+                                root.chosen = false;
+                                self.take-focus(root.by-key);
+                            }
+                        }
                         action => { root.action(e.id); }
                     }
                     Rectangle { height: 8px; }
@@ -569,7 +614,11 @@ component BedrockForm inherits HorizontalLayout {
                     EngineItem {
                         engine: e;
                         selected: false;
-                        clicked => { root.select(e.id); }
+                        clicked(by-key) => {
+                            root.chosen = true;
+                            root.by-key = by-key;
+                            root.select(e.id);
+                        }
                         action => { root.action(e.id); }
                     }
                     Rectangle { height: 8px; }
@@ -644,6 +693,9 @@ component CreateInstanceDialog inherits FormDialog {
     title: CreateInstanceState.picking || !root.has-editions ? @tr("createTitle") : @tr("createTitleEdition", CreateInstanceState.edition-name);
     panel-width: 720px;
     dismissed => { CreateInstanceState.cancel(); }
+    // «Back» changes what is under the pointer.
+    property <bool> picking: CreateInstanceState.picking;
+    changed picking => { if root.picking { DoubleClick.hold(); } }
     if CreateInstanceState.picking: EditionStep {
         pick(e) => { CreateInstanceState.select-edition(e); }
     }
@@ -656,7 +708,9 @@ component CreateInstanceDialog inherits FormDialog {
             accessible-id: "field";
             edited(t) => { CreateInstanceState.name-edited(t); }
             // Al abrir ya en el formulario o al llegar desde las tarjetas.
-            init => { self.focus-input(); }
+            property <string> current: CreateInstanceState.name;
+            changed current => { if CreateInstanceState.name-suggested && self.has-focus { self.select-all(); } }
+            init => { self.focus-input(); if CreateInstanceState.name-suggested { self.select-all(); } }
         }
         Rectangle { height: 16px; }
         if CreateInstanceState.edition == "java": HorizontalLayout {
@@ -677,6 +731,10 @@ component CreateInstanceDialog inherits FormDialog {
                 select(l) => { CreateInstanceState.select-loader(l); }
                 select-version(v) => { CreateInstanceState.select-loader-version(v); }
             }
+        }
+        if CreateInstanceState.edition == "java" && CreateInstanceState.picker.lv-state == 4: VerticalLayout {
+            Rectangle { height: 16px; }
+            ErrorNote { message: CreateInstanceState.picker.lv-error; detail: CreateInstanceState.picker.lv-error-detail; details-label: @tr("details"); }
         }
         if CreateInstanceState.edition == "bedrock": BedrockForm {
             data: CreateInstanceState.picker;
@@ -727,5 +785,8 @@ component CreateInstanceDialog inherits FormDialog {
 }
 
 export component CreateInstanceLayer inherits Rectangle {
+    // Under its buttons there are instances.
+    property <bool> shown: CreateInstanceState.open;
+    changed shown => { if !self.shown { DoubleClick.hold(); } }
     if CreateInstanceState.open: CreateInstanceDialog { }
 }

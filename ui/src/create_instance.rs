@@ -11,11 +11,11 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::accounts::fill;
 use crate::backend::Backend;
-use crate::controller::Controller;
+use crate::controller::{Controller, sync};
 use crate::core_notice;
 use crate::errors::Failure;
 use crate::instances::{edition_label, loader_label};
@@ -527,6 +527,9 @@ impl Picker {
                 latest: Some(v.id.as_str()) == latest,
             })
             .collect();
+        let selected_listed = rows
+            .iter()
+            .any(|r| Some(r.id.as_str()) == self.mc.as_deref());
         let latest_label = i18n::text(
             lang,
             if self.loader == BEDROCK {
@@ -548,6 +551,7 @@ impl Picker {
                 .into(),
             snapshots: self.snapshots,
             selected: self.mc.clone().unwrap_or_default().into(),
+            selected_listed,
             loader: self.loader.as_str().into(),
             lv_value: self.loader_version.clone().unwrap_or_default().into(),
             lv_label: self
@@ -738,6 +742,23 @@ pub fn with(f: impl FnOnce(&CreateInstance)) {
     crate::slot::with_slot(&CREATE, |x| f(x));
 }
 
+/// `new` with its rows in the models that `old` shows: another model recreates the rows and the
+/// focused one loses the focus.
+pub(crate) fn keep_rows(old: PickerData, new: PickerData) -> PickerData {
+    fn keep<T: Clone + PartialEq + 'static>(old: ModelRc<T>, new: ModelRc<T>) -> ModelRc<T> {
+        if let Some(model) = old.as_any().downcast_ref::<VecModel<T>>() {
+            sync(model, new.iter().collect());
+            return old;
+        }
+        new
+    }
+    PickerData {
+        rows: keep(old.rows, new.rows),
+        engines: keep(old.engines, new.engines),
+        ..new
+    }
+}
+
 /// State of the open dialog.
 struct Session {
     picker: Picker,
@@ -759,6 +780,9 @@ pub struct CreateInstance {
     session: RefCell<Option<Session>>,
     /// Changes on open and on close: a result from another attempt does not touch the dialog.
     attempt: Cell<u64>,
+    /// The cards of the first step. Always the same model: a new one recreates them and the
+    /// focused one loses the focus.
+    editions: Rc<VecModel<EditionInfo>>,
 }
 
 impl CreateInstance {
@@ -775,9 +799,11 @@ impl CreateInstance {
             actions,
             session: RefCell::default(),
             attempt: Cell::new(0),
+            editions: Rc::default(),
         });
         CREATE.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<CreateInstanceState>();
+        st.set_editions(ModelRc::from(me.editions.clone()));
         on!(me, st, on_cancel, |c| c.close());
         on!(me, st, on_create, |c| c.create());
         on!(me, st, on_name_edited, |c, t| c.update(|s| {
@@ -796,11 +822,7 @@ impl CreateInstance {
             .update(|s| s.picker.select_mc(&id)));
         on!(me, st, on_select_loader, |c, l| c
             .update(|s| s.picker.select_loader(&l)));
-        on!(me, st, on_select_edition, |c, e| c.update(|s| {
-            if s.picker.select_edition(&e) {
-                s.picking = false;
-            }
-        }));
+        on!(me, st, on_select_edition, |c, e| c.select_edition(&e));
         on!(me, st, on_back, |c| c.update(|s| s.picking = true));
         on!(me, st, on_select_engine, |c, id| c
             .update(|s| s.picker.select_engine(&id)));
@@ -883,7 +905,11 @@ impl CreateInstance {
             }
             if !s.name_edited
                 && (s.picker.mc.clone(), s.picker.loader.clone()) != before
-                && let Some(mc) = &s.picker.mc
+                && let Some(mc) = match s.picker.loader.as_str() {
+                    // Their name does not have the version, which may not have arrived.
+                    HORIZON | BEDROCK => Some(""),
+                    _ => s.picker.mc.as_deref(),
+                }
             {
                 s.name = suggested_name(&lang, &s.picker.loader, mc);
             }
@@ -910,7 +936,8 @@ impl CreateInstance {
         let Some(s) = guard.as_ref() else { return };
         let lang = self.lang();
         let st = ui.global::<CreateInstanceState>();
-        st.set_picker(s.picker.view(&lang));
+        st.set_picker(keep_rows(st.get_picker(), s.picker.view(&lang)));
+        st.set_name_suggested(!s.name_edited);
         if st.get_name().as_str() != s.name {
             st.set_name(s.name.as_str().into());
         }
@@ -928,7 +955,7 @@ impl CreateInstance {
         let edition = edition_of(&s.picker.loader);
         st.set_edition(edition.into());
         st.set_edition_name(edition_name(&lang, edition).into());
-        st.set_editions(ModelRc::new(VecModel::from(self.edition_infos(&lang, s))));
+        sync(&self.editions, self.edition_infos(&lang, s));
         st.set_error(
             s.error
                 .as_ref()
@@ -1038,6 +1065,21 @@ impl CreateInstance {
                 s.error = Some(f);
             }
         });
+    }
+
+    /// Card of an edition. Without an engine for Bedrock it looks for them again: the Store or a
+    /// web page may have installed one since the dialog opened.
+    fn select_edition(&self, edition: &str) {
+        let mut look = false;
+        self.update(|s| {
+            if s.picker.select_edition(edition) {
+                s.picking = false;
+            }
+            look = s.picker.loader == BEDROCK && s.picker.engines().is_some() && !s.picker.ready();
+        });
+        if look {
+            self.actions.bedrock_engines();
+        }
     }
 
     /// Button of a missing engine.

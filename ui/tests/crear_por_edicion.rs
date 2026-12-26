@@ -6,7 +6,7 @@
 
 mod comun;
 use comun::teclado;
-use comun::{NoActions, by_id, by_label, click_y_settle as click};
+use comun::{NoActions, by_id, by_label, click_at, click_y_settle as click, double_click_at};
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -15,6 +15,7 @@ use shard_ui::controller::Controller;
 use shard_ui::create_instance::{
     self, CreateActions, CreateInstance, Engine, EngineInstall, NewInstance,
 };
+use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::{CreateInstanceState, MainWindow, Route, trash};
 use slint::{ComponentHandle, Model};
@@ -200,6 +201,248 @@ fn montar_con(lang: &str, actions: impl FnOnce(Recorder) -> Box<dyn CreateAction
         create,
         rec,
     }
+}
+
+/// The focus of the first step stays on its card when the versions and the engines arrive.
+fn the_first_card_keeps_the_focus_when_the_answers_arrive() {
+    for late in ["versions", "engines"] {
+        let a = montar("es");
+        a.ctl.new_instance();
+        // One for its timer and one for what it changes.
+        teclado::settle();
+        teclado::settle();
+        let focus = || teclado::focused(&a.ui).map(|f| f.nombre());
+        assert_eq!(focus().as_deref(), Some("Java"));
+        create_instance::with(|d| match late {
+            "versions" => d.versions_loaded(false, Ok(fixtures::versions::sample_versions(false))),
+            _ => d.engines_loaded(Ok(linux(Some("3.0.2")))),
+        });
+        teclado::settle();
+        assert_eq!(focus().as_deref(), Some("Java"), "after the {late}");
+        teclado::tab(&a.ui);
+        assert_eq!(focus().as_deref(), Some("Bedrock"), "after the {late}");
+        teclado::esc(&a.ui);
+        assert!(!a.st().get_open(), "Esc after the {late}");
+        a.ui.hide().unwrap();
+    }
+}
+
+/// The second click of a double click on «Nueva instancia» lands on the scrim and does not close
+/// the dialog it just opened; a later one does.
+fn a_double_click_on_new_instance_leaves_it_open() {
+    let a = montar("es");
+    teclado::settle();
+    let button = by_label(&a.ui, "Nueva instancia");
+    let (p, size) = (button.absolute_position(), button.size());
+    double_click_at(&a.ui, (p.x + size.width / 2.0, p.y + size.height / 2.0));
+    assert_eq!(
+        a.rec.take(),
+        ["versions false", "bedrock-engines"],
+        "the first click opens the dialog"
+    );
+    assert!(a.st().get_open(), "the second click closes the dialog");
+    click_at(&a.ui, (1200.0, 780.0));
+    teclado::settle();
+    assert!(!a.st().get_open(), "a later click on the scrim closes it");
+    a.ui.hide().unwrap();
+}
+
+/// The same without instances, where the button is in the middle of the page. Only its place
+/// ignores the second click: one on a card right after opening the dialog chooses it.
+fn a_quick_click_on_a_card_from_the_empty_library_chooses_it() {
+    let a = montar("es");
+    a.ctl.set_instances(vec![]);
+    teclado::settle();
+    let button = comun::edges(&by_id(&a.ui, "empty-action")[0]);
+    let button = ((button[0] + button[2]) / 2.0, (button[1] + button[3]) / 2.0);
+    double_click_at(&a.ui, button);
+    assert!(a.st().get_open(), "the second click closes the dialog");
+    assert!(a.st().get_picking(), "the second click chooses a card");
+    a.create.close();
+    teclado::settle();
+
+    click_at(&a.ui, button);
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(350);
+    let java = comun::edges(&tarjeta(&a.ui, "Java"));
+    click_at(
+        &a.ui,
+        ((java[0] + java[2]) / 2.0, (java[1] + java[3]) / 2.0),
+    );
+    teclado::settle();
+    assert!(!a.st().get_picking(), "the click on the card was lost");
+    a.ui.hide().unwrap();
+}
+
+/// «Atrás» goes back one step also with a double click: the first step is shorter, and the second
+/// click is outside it.
+fn a_double_click_on_back_leaves_the_dialog_open() {
+    let a = montar("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    a.abrir(linux(Some("3.0.2")));
+    teclado::settle();
+    click(&tarjeta(&a.ui, "Java"));
+    teclado::settle();
+    assert!(!a.st().get_picking());
+    let back = comun::edges(&by_id(&a.ui, "back")[0]);
+    double_click_at(
+        &a.ui,
+        ((back[0] + back[2]) / 2.0, (back[1] + back[3]) / 2.0),
+    );
+    assert!(a.st().get_open(), "the second click closes the dialog");
+    assert!(a.st().get_picking());
+    a.ui.hide().unwrap();
+}
+
+/// The second click of a double click on a card does not choose what the form has at that point.
+fn a_double_click_on_java_keeps_the_latest_version() {
+    let a = montar("es");
+    a.abrir(linux(Some("3.0.2")));
+    teclado::settle();
+    let java = tarjeta(&a.ui, "Java");
+    let (card, card_size) = (java.absolute_position(), java.size());
+    click(&java);
+    // The third version, which is not the latest, is painted where the card was.
+    let row = by_id(&a.ui, "version").remove(2);
+    let (p, size) = (row.absolute_position(), row.size());
+    let (x, y) = (p.x + 60.0, p.y + size.height / 2.0);
+    assert!(
+        (card.x..card.x + card_size.width).contains(&x)
+            && (card.y..card.y + card_size.height).contains(&y),
+        "({x}, {y}) is not on the card: {card:?} {card_size:?}"
+    );
+    a.create.close();
+
+    a.abrir(linux(Some("3.0.2")));
+    teclado::settle();
+    double_click_at(&a.ui, (x, y));
+    assert_eq!(a.st().get_edition(), "java");
+    assert!(!a.st().get_picking());
+    let chosen = || {
+        let new = a.create.pending().unwrap();
+        (new.mc, new.name)
+    };
+    assert_eq!(
+        chosen(),
+        ("1.21.5".into(), "Minecraft 1.21.5".into()),
+        "the second click chose another version"
+    );
+    // A click on purpose does choose.
+    click_at(&a.ui, (x, y));
+    teclado::settle();
+    assert_ne!(chosen().0, "1.21.5");
+    a.create.close();
+
+    // Also a quick one, when it is far from the click on the card.
+    a.abrir(linux(Some("3.0.2")));
+    teclado::settle();
+    let corner = (card.x + card_size.width - 20.0, card.y + 20.0);
+    assert!((corner.0 - x).hypot(corner.1 - y) > 60.0);
+    click_at(&a.ui, corner);
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(350);
+    click_at(&a.ui, (x, y));
+    teclado::settle();
+    assert_ne!(chosen().0, "1.21.5", "the click on the version was lost");
+    // The wheel moves the list of a dialog.
+    let first = || by_id(&a.ui, "version")[0].absolute_position().y;
+    let at = first();
+    comun::wheel(&a.ui, &by_id(&a.ui, "version")[2], -50.0);
+    assert!(first() < at, "the versions do not move");
+    a.ui.hide().unwrap();
+}
+
+/// «Cambiar motor» with the keyboard: Tab reaches the other engine and Enter chooses it.
+fn engine_with_keyboard() {
+    let a = montar("es");
+    let mut engines = linux(Some("3.0.2"));
+    engines[3] = engine("mcpelauncher", "mcpelauncher", true, Some("1.0"));
+    a.abrir(engines);
+    click(&tarjeta(&a.ui, "Bedrock"));
+    assert_eq!(a.st().get_picker().engine, "bedrock_on_linux");
+    teclado::tab_hasta(&a.ui, 20, |f| f.id == "change-engine").expect("Tab reaches the button");
+    teclado::enter(&a.ui);
+    assert_eq!(by_id(&a.ui, "engine").len(), 2);
+    teclado::tab_hasta(&a.ui, 20, |f| {
+        f.id == "engine" && f.etiqueta == "mcpelauncher"
+    })
+    .expect("Tab reaches the other engine");
+    teclado::enter(&a.ui);
+    assert_eq!(a.st().get_picker().engine, "mcpelauncher");
+    let focus = teclado::focused(&a.ui).expect("the engine chosen keeps the focus");
+    assert_eq!(focus.etiqueta, "mcpelauncher");
+    // With the mouse too, although its row also moves to the top.
+    teclado::settle();
+    let other = by_id(&a.ui, "engine")
+        .into_iter()
+        .find(|e| e.accessible_label().as_deref() == Some("BedrockOnLinux"));
+    click(&other.expect("the other engine"));
+    assert_eq!(a.st().get_picker().engine, "bedrock_on_linux");
+    teclado::esc(&a.ui);
+    assert!(!a.st().get_open(), "Esc closes the dialog");
+    a.ui.hide().unwrap();
+}
+
+/// The name is already suggested when the form opens from its card: typing replaces it.
+fn typed_name_replaces_the_suggested_one() {
+    for (card, suggested) in [
+        ("Java", "Minecraft 1.21.5"),
+        ("Bedrock", "Bedrock"),
+        ("Horizon", "Horizon"),
+    ] {
+        let a = montar("es");
+        a.abrir(linux(Some("3.0.2")));
+        click(&tarjeta(&a.ui, card));
+        assert_eq!(a.st().get_name(), suggested);
+        assert_eq!(teclado::focused(&a.ui).unwrap().nombre(), "Nombre");
+        comun::type_text(&a.ui, "Bosque");
+        assert_eq!(a.st().get_name(), "Bosque", "{card}");
+        a.ui.hide().unwrap();
+    }
+}
+
+/// The Store or a web page installs the engine outside Shard: choosing Bedrock again looks for
+/// it again, without closing the dialog.
+fn an_engine_installed_outside_is_found() {
+    let a = montar("es");
+    let mut missing = windows();
+    missing[0].installed = false;
+    missing[0].version = None;
+    a.abrir(missing);
+    click(&tarjeta(&a.ui, "Bedrock"));
+    a.rec.take();
+    click(&by_label(&a.ui, "Instalar"));
+    assert_eq!(a.rec.take(), ["engine-action windows_store"]);
+    click(&by_label(&a.ui, "Atrás"));
+    click(&tarjeta(&a.ui, "Bedrock"));
+    assert_eq!(a.rec.take(), ["bedrock-engines"], "it looks again");
+    a.create.engines_loaded(Ok(windows()));
+    assert!(a.st().get_can_create());
+    a.ui.hide().unwrap();
+}
+
+fn offline() -> Failure {
+    Failure {
+        kind: "network".into(),
+        cause: None,
+        message: "Sin conexión".into(),
+        detail: "network: x".into(),
+    }
+}
+
+/// Bedrock and Horizon have the same name for any Minecraft version: without the version list
+/// it is suggested too.
+fn the_name_does_not_need_the_version_list() {
+    let a = montar("es");
+    for edition in ["Horizon", "Bedrock"] {
+        a.ctl.new_instance();
+        a.create.versions_loaded(false, Err(offline()));
+        a.create.engines_loaded(Ok(linux(Some("3.0.2"))));
+        click(&tarjeta(&a.ui, edition));
+        assert!(a.st().get_can_create(), "{edition}");
+        assert_eq!(a.st().get_name(), edition, "suggested name");
+        a.create.close();
+    }
+    a.ui.hide().unwrap();
 }
 
 #[test]
@@ -424,6 +667,15 @@ fn crear_por_edicion() {
         "sin otras ediciones no hay a dónde volver"
     );
     j.ui.hide().unwrap();
+    the_first_card_keeps_the_focus_when_the_answers_arrive();
+    a_double_click_on_new_instance_leaves_it_open();
+    a_quick_click_on_a_card_from_the_empty_library_chooses_it();
+    a_double_click_on_java_keeps_the_latest_version();
+    a_double_click_on_back_leaves_the_dialog_open();
+    engine_with_keyboard();
+    typed_name_replaces_the_suggested_one();
+    an_engine_installed_outside_is_found();
+    the_name_does_not_need_the_version_list();
 }
 
 /// The card of an edition in «Nueva instancia». By label alone it would collide with the

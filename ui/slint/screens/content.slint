@@ -8,15 +8,15 @@
 import { GroupItem } from "../components/group.slint";
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
-import { FocusRing } from "../components/focus.slint";
+import { FocusRing, DoubleClick } from "../components/focus.slint";
 import { ListCell } from "../components/list.slint";
 import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton } from "../components/buttons.slint";
 import { TextField, LabeledField } from "../components/inputs.slint";
 import { EmptyState, ErrorNote, FormDialog, DialogActions, CloseButton } from "../components/feedback.slint";
-import { ModalScope } from "../components/modal.slint";
+import { ModalScope, Veil } from "../components/modal.slint";
 import { TipArea } from "../components/common.slint";
-import { SelectButton, SelectOption } from "../components/select.slint";
+import { SelectButton, SelectMenu, SelectOption } from "../components/select.slint";
 import { PillTabs, PillItem } from "../components/pills.slint";
 import { CurseforgeKey } from "../components/curseforge_key.slint";
 import { InstanceIcon, InstanceItem, LoadState } from "instances.slint";
@@ -293,10 +293,14 @@ component ProjectCard inherits ListCell {
     accessible-label: item.title;
     accessible-id: "card";
     accessible-action-default => { open(); }
+    function press-at(at: Point, x: length, y: length) {
+        self.press();
+        DoubleClick.hold-spot(at, x, y);
+    }
     // El contenido va dentro: así la tarjeta sigue encendida con el puntero sobre el botón.
     ta := TouchArea {
         mouse-cursor: pointer;
-        clicked => { root.press(); }
+        clicked => { root.press-at(self.absolute-position, self.mouse-x, self.mouse-y); }
         ProjectIcon {
             x: 16px;
             y: 16px;
@@ -342,7 +346,7 @@ component ProjectCard inherits ListCell {
                     width: title.width;
                     tip: root.item.title;
                     mouse-cursor: pointer;
-                    clicked => { root.press(); }
+                    clicked => { root.press-at(self.absolute-position, self.mouse-x, self.mouse-y); }
                 }
             }
             if root.item.installed: HorizontalLayout {
@@ -627,8 +631,10 @@ export component ContentPage inherits Rectangle {
         Rectangle { width: ContentState.uses-mc || ContentState.has-target ? 8px : 12px; }
         SelectButton {
             icon: Icons.sort;
+            accessible-label: @tr("sortBy");
             options: ContentState.sort-options;
             value <=> ContentState.sort;
+            value-name: SelectMenu.label-of(self.options, self.value);
             accessible-id: "filter";
             changed(v) => { ContentState.sort-changed(v); }
         }
@@ -835,7 +841,6 @@ component VersionRow inherits Rectangle {
 // Ficha del proyecto (ProjectSheet): panel de 580 a la derecha, sobre un
 // velo; entra deslizándose.
 component ProjectSheet inherits Rectangle {
-    in property <bool> covered;
     property <ProjectItem> p: ContentState.sheet-project;
     property <bool> shown;
     init => { shown = true; }
@@ -843,10 +848,10 @@ component ProjectSheet inherits Rectangle {
     opacity: shown ? 1 : 0;
     animate opacity { duration: Theme.motion ? Theme.medium : 0ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
     accessible-role: none;
-    TouchArea { clicked => { ContentState.sheet-close(); } }
+    Veil { clicked => { ContentState.sheet-close(); } }
     // Fuera del panel, como en AccountPanel: no adelanta su animación.
     ModalScope {
-        covered: root.covered || ContentState.modpack-open;
+        covered: ContentState.modpack-open;
         dismissed => { ContentState.sheet-close(); }
         panel := Rectangle {
             x: parent.width - 580px + (root.shown ? 0 : 145px);
@@ -909,6 +914,7 @@ component ProjectSheet inherits Rectangle {
                     Txt { text: @tr("installIn"); style: Type.label-large; }
                     Rectangle { height: 8px; }
                     SelectButton {
+                        accessible-label: @tr("installIn");
                         options: ContentState.sheet-instance-options;
                         value <=> ContentState.sheet-instance;
                         menu-min-width: 472px;
@@ -922,6 +928,7 @@ component ProjectSheet inherits Rectangle {
                         if !ContentState.sheet-has-worlds: Txt { text: @tr("worldsNone"); style: Type.body-small; color: Palette.text-secondary; }
                         if ContentState.sheet-has-worlds: SelectButton {
                             icon: Icons.public;
+                            accessible-label: ContentState.sheet-world-label;
                             options: ContentState.sheet-world-options;
                             value <=> ContentState.sheet-world;
                             accessible-id: "world-select";
@@ -1043,11 +1050,9 @@ component StageProgress inherits VerticalLayout {
 
 // Instalar un modpack (ModpackDialog): formulario, progreso y resultado.
 component ModpackDialog inherits Rectangle {
-    in property <bool> covered;
     property <bool> can-install: ContentState.modpack-fixed
         || (ContentState.modpack-from-url ? ContentState.modpack-url != "" : ContentState.modpack-file != "");
     if ContentState.modpack-phase == ModpackPhase.form: FormDialog {
-        covered: root.covered;
         title: ContentState.modpack-title;
         panel-width: 500px;
         dismissible: false;
@@ -1110,7 +1115,6 @@ component ModpackDialog inherits Rectangle {
     }
     // It can go on without the dialog: Esc and the veil do the same as the button.
     if ContentState.modpack-phase == ModpackPhase.installing: FormDialog {
-        covered: root.covered;
         title: ContentState.modpack-title;
         panel-width: 500px;
         accessible-id: "modpack-dialog";
@@ -1123,7 +1127,6 @@ component ModpackDialog inherits Rectangle {
         }
     }
     if ContentState.modpack-phase == ModpackPhase.done: FormDialog {
-        covered: root.covered;
         title: @tr("modpackDoneTitle");
         accessible-id: "modpack-done";
         dismissed => { ContentState.modpack-close(); }
@@ -1154,8 +1157,6 @@ component ModpackDialog inherits Rectangle {
 
 // Lo que va encima de toda la ventana: la ficha y el diálogo del modpack.
 export component ContentLayer inherits Rectangle {
-    // The close dialog is on top.
-    in property <bool> covered;
-    if ContentState.sheet-open: ProjectSheet { covered: root.covered; }
-    if ContentState.modpack-open: ModpackDialog { covered: root.covered; }
+    if ContentState.sheet-open: ProjectSheet { }
+    if ContentState.modpack-open: ModpackDialog { }
 }

@@ -3,6 +3,7 @@
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icon, Txt, Wrapped } from "base.slint";
 import { FocusRings } from "focus.slint";
+import { Fmt } from "../fmt.slint";
 
 // Horizontal scroll of a single-line TextInput inside a clip of width
 // `view`, like Slint 1.19's LineEditBase (TextInput does not scroll by itself).
@@ -51,13 +52,15 @@ export component TextField inherits Rectangle {
     forward-focus: input;
     property <length> lead: prefix-icon != "" ? 48px : 14px;
     property <length> trail: clearable && text != "" ? 48px : 14px;
+    // Its icon and its padding too; the text and the clear button keep their own clicks.
+    TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
     if prefix-icon != "": Icon {
         x: (48px - self.width) / 2;
         glyph: prefix-icon;
         size: 18px;
         color: Palette.text-muted;
     }
-    if text == "": Text {
+    if text == "" && input.preedit-text == "": Text {
         x: root.lead + 4px;
         width: parent.width - self.x - root.trail;
         text: root.placeholder;
@@ -90,7 +93,14 @@ export component TextField inherits Rectangle {
             single-line: true;
             accessible-role: none;
             cursor-position-changed(p) => { self.computed-x = TextScroll.follow(self.computed-x, p.x, self.text-cursor-width, parent.width); }
-            edited => { root.edited(self.text); }
+            edited => {
+                let line = Fmt.one-line(self.text, self.cursor-position-byte-offset);
+                if line.changed {
+                    self.text = line.text;
+                    self.set-selection-offsets(line.cursor, line.cursor);
+                }
+                root.edited(self.text);
+            }
             accepted => { root.accepted(self.text); }
             changed has-focus => { if self.has-focus { FocusRings.focused = false; } }
         }
@@ -164,8 +174,9 @@ export component LabeledField inherits VerticalLayout {
         background: Palette.surface1;
         border-width: input.has-focus ? max(1.5px, Theme.hairline) : Theme.hairline;
         border-color: root.edge;
+        TouchArea { enabled: root.enabled; mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
         // 12 px, where the text of a `SelectButton` starts: the values of a dialog line up.
-        if root.text == "": Text {
+        if root.text == "" && input.preedit-text == "": Text {
             x: 12px;
             width: parent.width - 24px;
             text: root.placeholder;
@@ -197,7 +208,16 @@ export component LabeledField inherits VerticalLayout {
                 enabled: root.enabled;
                 accessible-role: none;
                 cursor-position-changed(p) => { self.computed-x = TextScroll.follow(self.computed-x, p.x, self.text-cursor-width, parent.width); }
-                edited => { root.edited(self.text); }
+                edited => {
+                    let line = Fmt.one-line(self.text, self.cursor-position-byte-offset);
+                    if line.changed {
+                        self.text = line.text;
+                        self.set-selection-offsets(line.cursor, line.cursor);
+                    }
+                    root.edited(self.text);
+                }
+                // Without repeat: an Enter that was left pressed on open does not accept.
+                key-pressed(e) => { e.text == Key.Return && e.repeat ? accept : reject }
                 accepted => { root.accepted(self.text); }
                 changed has-focus => { if self.has-focus { FocusRings.focused = false; } }
             }

@@ -12,7 +12,7 @@ use comun::{by_id, by_label, teclado};
 
 use std::rc::Rc;
 
-use i_slint_backend_testing::ElementHandle;
+use i_slint_backend_testing::{ElementHandle, ElementRoot};
 use shard_ui::accounts::Accounts;
 use shard_ui::controller::{Actions, Controller};
 use shard_ui::curseforge::KeyActions;
@@ -1569,6 +1569,40 @@ fn importar_lo_que_quedo_sin_marcar() {
     );
 }
 
+/// The warning of too much memory is read whole: in the 320 px of its column it needs two lines.
+fn memory_warning_is_read_whole() {
+    for (lang, start) in [("es", "Supera el 75 %"), ("en", "Over 75%")] {
+        let a = app(lang);
+        a.ui.set_route(Route::Settings);
+        a.ui.invoke_route_changed(Route::Settings);
+        a.settings.loaded(
+            a.settings.last_load(),
+            Ok(fixtures::sample_values(Some(lang))),
+        );
+        a.ui.global::<SettingsState>()
+            .invoke_memory_changed(fixtures::TOTAL_MB as i32);
+        settle();
+        scroll(&a, 900.0);
+        let warning =
+            a.ui.root_element()
+                .query_descendants()
+                .match_predicate(move |e| {
+                    e.accessible_label()
+                        .is_some_and(|label| label.starts_with(start))
+                })
+                .find_first()
+                .expect("the warning");
+        let (text, size) = (warning.accessible_label().unwrap(), warning.size());
+        assert!(
+            size.height > 30.0,
+            "{lang}: «{text}» has one line of {} x {} px",
+            size.width,
+            size.height
+        );
+        a.ui.hide().unwrap();
+    }
+}
+
 #[test]
 fn fase5() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -1597,4 +1631,5 @@ fn fase5() {
     lo_que_no_se_puede_leer_se_puede_reintentar();
     saltar_mientras_importa();
     importar_lo_que_quedo_sin_marcar();
+    memory_warning_is_read_whole();
 }
