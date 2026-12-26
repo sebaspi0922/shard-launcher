@@ -62,6 +62,8 @@ Con las seis ramas juntas, en su versión final y al día con `main`:
 
 La última revisión de mis propios cambios encontró dos cosas que yo había roto y dos arreglos a medias. Están corregidos, con su prueba.
 
+Casi todas las correcciones llevan una prueba que fallaba antes. Las pocas excepciones están dichas en «How it was tested» de cada PR.
+
 Las capturas se hicieron en una pantalla virtual de Linux, a 1280x720 y 960x600, en español y en inglés, con datos inventados.
 
 ## Qué falta
