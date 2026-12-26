@@ -786,7 +786,9 @@ export component BackupsLayer inherits Rectangle {
     if BackupsState.rename-open: RenameBackupDialog { }
     if BackupsState.delete-open: ConfirmDialog {
         title: @tr("backupDeleteTitle");
-        body: @tr("backupDeleteBody", BackupsState.menu-item.title);
+        // Without a label the title only says the kind, the same in all of them.
+        body: @tr("backupDeleteBody", BackupsState.menu-item.label != "" ? BackupsState.menu-item.title
+            : BackupsState.menu-item.title + " · " + BackupsState.menu-item.date);
         action: @tr("delete");
         cancel-label: @tr("cancel");
         danger: true;

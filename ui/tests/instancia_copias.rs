@@ -922,6 +922,47 @@ fn the_wheel_does_not_leave_the_menu_beside_another_backup() {
     );
 }
 
+/// Without a label every backup is called the same: the question to delete one says its date, as the
+/// one to restore it does.
+fn deleting_a_backup_without_a_label_says_which_one() {
+    let a = app("es");
+    let entries: Vec<BackupEntry> = ["backup-4", "backup-1"]
+        .into_iter()
+        .map(|id| {
+            let mut e = entry(id, false, None);
+            e.automatic = true;
+            e
+        })
+        .collect();
+    a.b.listed(ID, Ok(entries));
+    settle();
+    let (first, second) = (a.item(0), a.item(1));
+    assert_eq!(first.title, second.title, "their titles say nothing");
+    assert_ne!(first.date, second.date);
+    let mut silent = Vec::new();
+    for (i, backup) in [first, second].iter().enumerate() {
+        click(&by_id(&a.ui, "dots")[i]);
+        click(&by_label(&a.ui, "Eliminar").into_iter().last().unwrap());
+        // The text of the question, not the row behind it.
+        let says = by_id(&a.ui, "confirm-delete-backup")[0]
+            .query_descendants()
+            .match_predicate(|e| {
+                e.accessible_label()
+                    .is_some_and(|l| l.starts_with("Se borra "))
+            })
+            .find_first()
+            .and_then(|e| e.accessible_label())
+            .expect("the text of the question");
+        if !says.contains(backup.date.as_str()) {
+            silent.push(format!("{}: {says}", backup.date));
+        }
+        key(&a.ui, Key::Escape.into());
+        settle();
+        assert!(!a.st().get_delete_open());
+    }
+    assert!(silent.is_empty(), "which one is deleted? {silent:#?}");
+}
+
 #[test]
 fn pestana_copias() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -953,4 +994,5 @@ fn pestana_copias() {
     a_held_enter_does_not_create_the_backup();
     a_held_enter_does_not_close_the_rename_dialog();
     the_wheel_does_not_leave_the_menu_beside_another_backup();
+    deleting_a_backup_without_a_label_says_which_one();
 }
