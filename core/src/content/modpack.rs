@@ -1157,7 +1157,18 @@ pub(crate) fn mrpack_para_fuzz(bytes: &[u8]) {
         }
         Err(e) => acotado(&e.to_string(), bytes, "mrpack"),
     }
-    for f in &index.files {
+    let Ok(files) = index_files(index.files) else {
+        return;
+    };
+    let mut places = HashSet::new();
+    for f in &files {
+        assert!(safe_join(Path::new("/"), &f.path).is_ok(), "{:?}", f.path);
+        assert!(
+            !f.path.contains('\\') && f.path.split('/').all(|s| !matches!(s, "" | "." | "..")),
+            "{:?}",
+            f.path
+        );
+        assert!(places.insert(&f.path), "{:?} is there twice", f.path);
         unida_en_base(Path::new("/"), &f.path);
         comprobar_entrada(&f.path);
         for u in &f.downloads {
@@ -1220,6 +1231,25 @@ fn comprobar_entrada(path: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    proptest::proptest! {
+        #![proptest_config(crate::proptest_util::config(512))]
+
+        /// Whatever the separators, what is accepted stays inside the folder, is written in one way
+        /// only and is the same file that `safe_join` gives.
+        #[test]
+        fn a_path_of_the_index_stays_inside(path in crate::proptest_util::tricky_path()) {
+            if let Ok(clean) = index_path(&path) {
+                assert!(!clean.contains('\\'), "{path:?} -> {clean:?}");
+                assert!(clean.split('/').all(|s| !matches!(s, "" | "." | "..")), "{path:?} -> {clean:?}");
+                assert_eq!(index_path(&clean).unwrap(), clean);
+                let base = Path::new("/base");
+                let joined = safe_join(base, &clean).unwrap();
+                assert!(joined.starts_with(base) && joined != base);
+                assert_eq!(joined, safe_join(base, &path.replace('\\', "/")).unwrap());
+            }
+        }
+    }
 
     #[test]
     fn ids_de_modrinth_desde_la_url_del_cdn() {
