@@ -1855,7 +1855,12 @@ fn corrupted_archive(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         let mut words = key.iter().chain(&["zipexception", "zip file is empty"]);
         words.any(|k| ctx.primary.contains(k))
     };
-    if ctx.input.crash_text.is_some() && in_list.is_none() && !in_report() {
+    // Unless what the report misses is a class that nobody has: that file could be the one with it.
+    if let Some(report) = &ctx.input.crash_text
+        && in_list.is_none()
+        && !in_report()
+        && !rules::lacks_a_class_of_nobody(ctx.input, report)
+    {
         return;
     }
     // A name near the error says nothing of a file that is known to open.

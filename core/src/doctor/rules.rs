@@ -464,13 +464,18 @@ pub(crate) fn missing_library(input: &DoctorInput) -> Option<Diagnosis> {
             .map_or("", |(i, _)| &class[..=i]);
         let log = input.log_tail.as_deref()?;
         LOGGED_ERROR.find_iter(log).find_map(|m| {
-            let trace = &log[m.start()..];
-            let trace = &trace[..trace.find("\n[").unwrap_or(trace.len())];
+            let trace = trace_at(log, m.start());
             let head = log[..m.start()].rfind("\n[").map_or(0, |i| i + 1);
             (!package.is_empty() && log[head..m.start() + trace.len()].contains(package))
                 .then(|| missing_library_in(input, trace))?
         })
     })
+}
+
+/// The error of the log that starts there, up to the next entry.
+fn trace_at(log: &str, start: usize) -> &str {
+    let trace = &log[start..];
+    &trace[..trace.find("\n[").unwrap_or(trace.len())]
 }
 
 /// The number that tells old versions of the game apart: 12 in 1.12.2.
@@ -516,6 +521,17 @@ pub(crate) fn missing_library_in(input: &DoctorInput, text: &str) -> Option<Diag
         d = d.param("required_by", id);
     }
     Some(d)
+}
+
+/// Does `text` miss a class that is not of an installed mod, nor of the platform or of a library that
+/// is known to be missing?
+pub(crate) fn lacks_a_class_of_nobody(input: &DoctorInput, text: &str) -> bool {
+    missing_library_in(input, text).is_none()
+        && MISSING_CLASS.captures_iter(text).any(|c| {
+            let class = c[1].replace('/', ".");
+            let whole = !c[0].to_lowercase().starts_with("nosuch");
+            whole && !is_platform(&class) && class_owner(input, &class).is_none()
+        })
 }
 
 /// Was the code that only runs with that library the one that asked for it, like
@@ -810,11 +826,27 @@ pub(crate) fn of_the_computer(input: &DoctorInput) -> bool {
     closing_error(input).is_some_and(|t| OF_THE_COMPUTER.is_match(t))
 }
 
+re!(
+    NOT_INITIALIZED,
+    r"NoClassDefFoundError: Could not initialize class ([\w$.]+)"
+);
+
+/// Up to Java 16, the reason why a class does not start is only in its first error, and the ones
+/// that close the game later do not say it.
+fn first_failure<'a>(input: &'a DoctorInput, closing: &str) -> Option<&'a str> {
+    let start = format!("{}.<clinit>(", &NOT_INITIALIZED.captures(closing)?[1]);
+    let log = input.log_tail.as_deref()?;
+    (LOGGED_ERROR.find_iter(log))
+        .map(|m| trace_at(log, m.start()))
+        .find(|trace| trace.contains(&start))
+}
+
 /// A class (or a method) of an installed mod is missing: that mod is in a different
 /// version than the one the others expect.
 pub(crate) fn missing_class_of_installed_mod(input: &DoctorInput) -> Option<Diagnosis> {
     // Mixin also warns of the classes of the parts that are optional, and goes on.
     let text = closing_error(input)?;
+    let text = first_failure(input, text).unwrap_or(text);
     for c in MISSING_CLASS.captures_iter(text) {
         let class = &c[1];
         let Some(owner) = class_owner(input, class).filter(|m| names_the_mod(class, m)) else {

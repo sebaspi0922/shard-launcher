@@ -54,6 +54,25 @@ fn a_class_that_closed_the_game() {
     }
 }
 
+/// Java only says once why a class does not start.
+#[test]
+fn the_reason_of_a_class_that_does_not_start_is_in_the_log() {
+    let report = REPORT.replace(
+        "java.lang.NullPointerException: seeds",
+        "java.lang.NoClassDefFoundError: Could not initialize class org.trees.Config",
+    );
+    let log = "[10:00:00] [main/ERROR]: Failed\njava.lang.ExceptionInInitializerError\n\tat org.trees.Trees.init(Trees.java:3)\nCaused by: java.lang.NoClassDefFoundError: org/leaves/api/Thing\n\tat org.trees.Config.<clinit>(Config.java:5)\n[10:00:01] [main/INFO]: Going on\n";
+    let d = analyze(&closed(&report, log));
+    assert_eq!(d[0].kind, "dependency_version_mismatch");
+    assert_eq!(param(&d[0], "mod_file"), "leaves-2.0.jar");
+    // The error of another class says nothing of this one.
+    let other = log.replace("org.trees.Config.<clinit>", "org.trees.Seeds.<clinit>");
+    assert_eq!(
+        kinds(&analyze(&closed(&report, &other))),
+        ["mod_code_crash"]
+    );
+}
+
 /// Forge up to 1.12 stops the exit of the game, and Java says the thread without its error.
 #[test]
 fn the_last_words_of_a_thread_can_be_empty() {
@@ -123,6 +142,20 @@ fn a_damaged_file_that_the_game_did_without() {
             "{error}"
         );
     }
+    // What closed the game is a class that nobody has, and it could be in that file: Forge up to 1.12
+    // also loads `mods/1.7.10/`, which is not in the list.
+    let lacks = |class: &str| {
+        let error = format!("java.lang.NoClassDefFoundError: {class}");
+        let mut input = closed(
+            &REPORT.replace("java.lang.NullPointerException: seeds", &error),
+            ZIP,
+        );
+        input.jars = Some(vec![]);
+        analyze(&input)[0].kind.clone()
+    };
+    assert_eq!(lacks("org/roots/api/Root"), "corrupted_archive");
+    assert_ne!(lacks("org/leaves/api/Leaf"), "corrupted_archive");
+    assert_ne!(lacks("net/minecraft/entity/Tree"), "corrupted_archive");
     // A mod that cannot be opened now, but not one that is disabled.
     let jar = |file: &str, enabled| JarMeta::Corrupt {
         file: file.into(),
