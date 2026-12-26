@@ -183,6 +183,15 @@ fn opening_settings_shows_what_is_on_disk() {
         let st = ui.global::<InstSettingsState>();
         st.get_ready() && st.get_memory_mb() == 5120 && st.get_jvm() == "-Dagent=1"
     });
+
+    // The same when the page was already open and the person comes back from the terminal.
+    rt.block_on(core.update_instance(ID, |i| i.java.memory_mb = Some(6144)))
+        .unwrap();
+    shard_ui::window::came_back();
+    let w = ui.as_weak();
+    wait("an open Settings shows what is on disk", move || {
+        w.unwrap().global::<InstSettingsState>().get_memory_mb() == 6144
+    });
     ui.hide().unwrap();
 }
 

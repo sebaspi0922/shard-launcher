@@ -300,6 +300,15 @@ impl BedrockContent {
         }
     }
 
+    /// The Store and mcpelauncher open the game on their own and nobody says when it closes: its
+    /// folder may be there only now.
+    pub fn came_back(&self) {
+        let id = self.id.borrow().clone();
+        if let Some(id) = id {
+            self.request_list(&id);
+        }
+    }
+
     fn request_list(&self, id: &str) {
         self.seq.set(self.seq.get() + 1);
         self.actions.list(id, self.seq.get());

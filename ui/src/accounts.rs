@@ -308,12 +308,13 @@ impl Accounts {
         }
     }
 
-    /// List from the core (or the error from reading it: no accounts, like Flutter).
+    /// List from the core. If it cannot be read, the one that was known stays: it is read again on
+    /// each return to the window.
     pub fn set_accounts(&self, list: Result<Vec<Account>, Failure>) {
         let read = list.is_ok();
         let list = list.unwrap_or_else(|f| {
             tracing::warn!(detail = %f.detail, "no se pudieron leer las cuentas");
-            Vec::new()
+            self.accounts()
         });
         for url in list.iter().filter_map(|a| a.skin_url.clone()) {
             if !self.faces.borrow().contains_key(&url) {

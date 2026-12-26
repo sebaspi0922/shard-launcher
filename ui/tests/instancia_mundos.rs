@@ -374,6 +374,19 @@ fn a_world_being_deleted_says_so_and_is_deleted_once() {
     assert_eq!(delete().len(), 1);
 }
 
+/// A world made in another program is not in the list: pressing the open tab reads it again.
+fn pressing_the_open_tab_reads_the_worlds_again() {
+    let a = app();
+    worlds_loaded(&a);
+    a.rec.take();
+    let tab = ElementHandle::find_by_accessible_label(&a.ui, "Mundos")
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Tab))
+        .expect("the Worlds tab");
+    click(&tab);
+    let asked = a.rec.take();
+    assert!(asked.contains(&format!("worlds {ID}")), "{asked:?}");
+}
+
 /// Deleting a world can wait for a backup, and by then the person may be on another page: a failure
 /// is said there too, with the world it is about.
 fn a_world_that_was_not_deleted_is_said_on_any_page() {
@@ -697,6 +710,7 @@ fn mundos_y_capturas() {
     mundos_modo_dificultad_hardcore_y_trucos();
     mundos_renombrar_y_borrar();
     a_world_being_deleted_says_so_and_is_deleted_once();
+    pressing_the_open_tab_reads_the_worlds_again();
     a_world_that_was_not_deleted_is_said_on_any_page();
     mundos_datapacks();
     mundo_ilegible_en_el_idioma_de_la_interfaz();

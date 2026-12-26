@@ -57,10 +57,12 @@ pub fn apply_window_event(
 }
 
 /// The person comes back to the window: meanwhile the hours have passed, a server may have started
-/// or closed and a terminal may have changed the active account.
+/// or closed and a terminal may have changed the active account or the instance of the open page.
 pub fn came_back() {
     crate::backend::post(|c| c.came_back());
     crate::accounts::post(|a| a.reload());
+    crate::instance::post(|d| d.reload());
+    crate::bedrock_content::post(|c| c.came_back());
 }
 
 /// X11: takes over the change of the system scale, which winit 0.30 and Slint 1.19 turn into a

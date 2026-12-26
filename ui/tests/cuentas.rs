@@ -846,6 +846,25 @@ fn an_account_takes_the_no_account_note_away() {
     );
 }
 
+/// The accounts are read on each return to the window: one reading that fails does not leave the
+/// person without an account.
+fn a_failed_reading_keeps_the_known_accounts() {
+    let ui = MainWindow::new().unwrap();
+    let ctl = Controller::new(&ui, "en", Box::new(|| fixtures::NOW), Box::new(NoActions));
+    let acc = Accounts::new(&ui, ctl, Box::new(Recorder::default()), Box::new(|| 0));
+    acc.set_accounts(Ok(fixtures::sample_accounts()));
+    let name = ui.get_account().name;
+    acc.set_accounts(Err(Failure::new(
+        "en",
+        &lcore::Error::Io {
+            path: "accounts.json".into(),
+            source: std::io::Error::other("busy"),
+        },
+    )));
+    assert!(ui.get_account().present);
+    assert_eq!(ui.get_account().name, name);
+}
+
 /// Signing in again, as the note asks, takes it away. Signing in to another account does not: the
 /// expired one is still the one that plays.
 fn signing_in_again_takes_the_expired_note_away() {
@@ -967,6 +986,7 @@ fn cuentas_y_skins() {
     skins_resultados_viejos_y_reintentos();
     skins_sin_cuenta_y_offline();
     an_account_takes_the_no_account_note_away();
+    a_failed_reading_keeps_the_known_accounts();
     signing_in_again_takes_the_expired_note_away();
     el_escenario_es_neutro();
     choosing_another_account_takes_the_expired_note_away();
