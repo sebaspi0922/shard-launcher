@@ -360,7 +360,8 @@ impl Shell {
     pub fn set_tray_last(&self, name: &str) {
         // The menu of the system takes a single one of these as the mark of the shortcut.
         let name: slint::SharedString = if cfg!(target_os = "linux") {
-            name.replace('_', "__").into()
+            let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+            linux_menu_text(name, &desktop).into()
         } else if cfg!(windows) {
             name.replace('&', "&&").into()
         } else {
@@ -370,6 +371,19 @@ impl Shell {
         if let Some(t) = self.tray.borrow().as_ref() {
             t.set_last_instance(name);
         }
+    }
+}
+
+/// `name` with its `_` as the menu of the tray needs them to paint it whole. `desktop` is
+/// `XDG_CURRENT_DESKTOP`.
+fn linux_menu_text(name: &str, desktop: &str) -> String {
+    // These two say GNOME as well, but their menu is not the one of GNOME Shell.
+    let other = desktop.contains("Budgie") || desktop.contains("Flashback");
+    if desktop.contains("GNOME") && !other {
+        // Its AppIndicator extension only undoes the first one.
+        name.replacen('_', "__", 1)
+    } else {
+        name.replace('_', "__")
     }
 }
 
@@ -585,6 +599,39 @@ mod tests {
         };
         let tray = shell.tray.borrow();
         assert_eq!(tray.as_ref().unwrap().get_last_instance(), expected);
+    }
+
+    /// Most desktops take every `_` of the menu as a mark. The AppIndicator extension of GNOME
+    /// Shell takes out one and paints the rest as they come.
+    #[test]
+    fn every_linux_desktop_paints_the_underscores_of_the_name() {
+        // `gtk_label_set_text_with_mnemonic`
+        let every = |text: &str| {
+            let mut chars = text.chars();
+            let mut painted = String::new();
+            while let Some(c) = chars.next() {
+                painted.extend(if c == '_' { chars.next() } else { Some(c) });
+            }
+            painted
+        };
+        // `label.replace(/_([^_])/, '$1')`
+        let first = |text: &str| {
+            let chars: Vec<char> = text.chars().collect();
+            let mark = chars.windows(2).position(|w| w[0] == '_' && w[1] != '_');
+            let painted = chars.iter().enumerate().filter(|(i, _)| Some(*i) != mark);
+            painted.map(|(_, c)| c).collect()
+        };
+        for name in ["Pack", "a_b", "My_Cool_Pack_1", "a__b_c", "_a_", "__"] {
+            for desktop in ["GNOME", "ubuntu:GNOME", "GNOME-Classic:GNOME"] {
+                let text = format!("«{}»", linux_menu_text(name, desktop));
+                let painted: String = first(&text);
+                assert_eq!(painted, format!("«{name}»"), "{desktop}");
+            }
+            for desktop in ["", "KDE", "Budgie:GNOME", "GNOME-Flashback:GNOME"] {
+                let text = format!("«{}»", linux_menu_text(name, desktop));
+                assert_eq!(every(&text), format!("«{name}»"), "{desktop}");
+            }
+        }
     }
 
     /// Shard hidden in the tray, and «Jugar …» clicked there.
