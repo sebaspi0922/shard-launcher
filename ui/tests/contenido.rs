@@ -1209,6 +1209,41 @@ fn los_controles_dicen_lo_que_se_busca() {
     assert_eq!(value("world-select"), "");
 }
 
+/// The options of a dropdown go away with the first click: the second one of a double click does not
+/// open what was behind.
+fn a_double_click_on_an_option_presses_nothing_behind() {
+    let a = app("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    open_content(&a);
+    let cards: Vec<_> = by_id(&a.ui, "card").iter().map(comun::edges).collect();
+    click(by_id(&a.ui, "filter").last().unwrap());
+    let point = by_id(&a.ui, "select-option")
+        .iter()
+        .map(comun::edges)
+        .find_map(|o| cards.iter().find_map(|c| comun::shared_point(o, *c)))
+        .expect("an option over a card");
+    comun::click_at(&a.ui, point);
+    // The filter asks for the list again, and the cards are back before the second click.
+    let s = a.content.search_state();
+    a.content.page(
+        s.generation(),
+        Ok(fixtures::search_page(
+            &s.filters,
+            0,
+            shard_ui::content::PAGE,
+        )),
+    );
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(300);
+    comun::click_at(&a.ui, point);
+    settle();
+    assert!(by_id(&a.ui, "select-option").is_empty());
+    assert!(
+        !a.content.sheet_open(),
+        "the second click opened the project that was behind"
+    );
+}
+
 /// In the smallest window «Instalar en» is whole, whatever the name of the instance measures,
 /// and nothing covers anything.
 fn explorar_en_960() {
@@ -2540,6 +2575,7 @@ fn contenido_y_servidores() {
     sin_instancia_deja_el_foco_en_buscar();
     los_controles_dicen_lo_que_se_busca();
     explorar_en_960();
+    a_double_click_on_an_option_presses_nothing_behind();
     curseforge_solo_con_clave();
     modpacks();
     modpack_en_segundo_plano();

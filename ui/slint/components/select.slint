@@ -16,7 +16,7 @@
 
 import { Palette, Theme, Type } from "../theme.slint";
 import { Txt, Icon } from "base.slint";
-import { FocusRing } from "focus.slint";
+import { FocusRing, DoubleClick } from "focus.slint";
 import { CloseQuestion, Veil } from "modal.slint";
 
 export struct SelectOption {
@@ -402,7 +402,7 @@ export component SelectMenuLayer inherits Rectangle {
                                 if on: Icon { glyph: "\u{e668}"; size: 18px; color: Palette.accent; }
                             }
                         }
-                        item-ta := TouchArea { mouse-cursor: pointer; clicked => { SelectMenu.pick(o.value); } }
+                        item-ta := TouchArea { mouse-cursor: pointer; clicked => { DoubleClick.hold-spot(self.absolute-position, self.mouse-x, self.mouse-y); SelectMenu.pick(o.value); } }
                     }
                 }
             }

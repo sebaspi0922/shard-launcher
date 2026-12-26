@@ -56,6 +56,8 @@ export global DoubleClick {
         self.clicks += 1;
     }
     public function hold() { self.held = self.recent; }
+    // One more click there, which was ignored: a third one is not answered either.
+    public function ignored() { self.clicks += 1; }
     // For something big, like a card, or that opens a page: only around the click, which is `x`,
     // `y` inside it. What opens can have other things to click where the rest of the card was.
     public function hold-spot(at: Point, x: length, y: length) {

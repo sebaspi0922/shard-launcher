@@ -352,6 +352,7 @@ export component MainWindow inherits Window {
         y: DoubleClick.y;
         width: DoubleClick.width;
         height: DoubleClick.height;
+        clicked => { DoubleClick.ignored(); }
     }
     // Menu of an open SelectButton (above dialogs and panels).
     SelectMenuLayer { }
