@@ -7,7 +7,7 @@
 //! app, `fixtures::Recorder` in the tests) that delivers the results with [`post`].
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -113,6 +113,8 @@ pub struct Worlds {
     list: RefCell<Vec<WorldInfo>>,
     /// Folder of the chosen world.
     selected: RefCell<Option<String>>,
+    /// Worlds being deleted (instance, folder): it can wait for a backup of the instance.
+    deleting: RefCell<HashSet<(String, String)>>,
     running: Cell<bool>,
     /// Number of the last read requested: only its answer is applied.
     list_seq: Cell<u64>,
@@ -141,6 +143,7 @@ impl Worlds {
             instance: RefCell::default(),
             list: RefCell::default(),
             selected: RefCell::default(),
+            deleting: RefCell::default(),
             running: Cell::new(false),
             list_seq: Cell::new(0),
             list_seen: Cell::new(0),
@@ -363,11 +366,8 @@ impl Worlds {
 
     fn item(&self, w: &WorldInfo, lang: &str, now: i64) -> WorldItem {
         let ctl = self.detail.controller();
-        let mc = self
-            .instance
-            .borrow()
-            .as_deref()
-            .and_then(|id| ctl.model.borrow().by_id(id).map(|r| r.mc.clone()));
+        let instance = self.instance.borrow().clone().unwrap_or_default();
+        let mc = ctl.model.borrow().by_id(&instance).map(|r| r.mc.clone());
         let (icon, icon_large) = match self.icon(w.icon.as_deref()) {
             Some(img) => (img.clone(), img),
             None => {
@@ -397,6 +397,10 @@ impl Worlds {
                 .into(),
             icon,
             icon_large,
+            deleting: self
+                .deleting
+                .borrow()
+                .contains(&(instance, w.folder.clone())),
         }
     }
 
@@ -466,8 +470,13 @@ impl Worlds {
     }
 
     fn delete(&self) {
-        if let Some((id, w)) = self.current() {
+        let Some((id, w)) = self.current() else {
+            return;
+        };
+        let key = (id.clone(), w.folder.clone());
+        if self.deleting.borrow_mut().insert(key) {
             self.actions.delete(&id, &w.folder, &w.name);
+            self.refresh(false);
         }
     }
 
@@ -506,6 +515,13 @@ impl Worlds {
 
     /// Resultado de [`WorldActions::delete`].
     pub fn deleted(&self, instance: &str, folder: &str, name: &str, result: Result<(), Failure>) {
+        self.deleting
+            .borrow_mut()
+            .remove(&(instance.to_owned(), folder.to_owned()));
+        if let Err(f) = &result {
+            // Also on another page: it may have waited for minutes.
+            self.detail.controller().toast(&f.message, true);
+        }
         if self.instance.borrow().as_deref() != Some(instance) {
             return;
         }
@@ -518,8 +534,8 @@ impl Worlds {
                 self.refresh(true);
                 self.discard_read_under_way(instance);
             }
-            Err(f) => {
-                self.detail.controller().toast(&f.message, true);
+            Err(_) => {
+                self.refresh(false);
                 // Its folder may be gone (deleted in the file manager).
                 self.load();
             }
