@@ -693,6 +693,9 @@ component CreateInstanceDialog inherits FormDialog {
     title: CreateInstanceState.picking || !root.has-editions ? @tr("createTitle") : @tr("createTitleEdition", CreateInstanceState.edition-name);
     panel-width: 720px;
     dismissed => { CreateInstanceState.cancel(); }
+    // «Back» changes what is under the pointer.
+    property <bool> picking: CreateInstanceState.picking;
+    changed picking => { if root.picking { DoubleClick.hold(); } }
     if CreateInstanceState.picking: EditionStep {
         pick(e) => { CreateInstanceState.select-edition(e); }
     }

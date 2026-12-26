@@ -9,7 +9,7 @@ import { Fmt } from "../../fmt.slint";
 import { Icons } from "../../icons.slint";
 import { Txt, Icon, Spinner, Wrapped } from "../../components/base.slint";
 import { OutlinedButton, TextButton } from "../../components/buttons.slint";
-import { FormDialog, ErrorNote, EmptyState, ConfirmDialog } from "../../components/feedback.slint";
+import { FormDialog, ErrorNote, EmptyState, ConfirmDialog, DoubleClick } from "../../components/feedback.slint";
 import { TipArea, Tips, MetaLine } from "../../components/common.slint";
 import { InstanceIcon, InstancesState } from "../instances.slint";
 
@@ -241,9 +241,9 @@ component TrashDialog inherits FormDialog {
 
 export component TrashLayer inherits Rectangle {
     // While it recovers an instance the pointer is on its row, with the name in a tooltip. When
-    // that closes the trash, the tooltip would stay.
+    // that closes the trash, the tooltip would stay. And under «Close» there is an instance.
     property <bool> shown: TrashState.open;
-    changed shown => { if !self.shown { Tips.hide(); } }
+    changed shown => { if !self.shown { Tips.hide(); DoubleClick.hold(); } }
     if TrashState.open: TrashDialog { }
     if TrashState.open && TrashState.confirm-open: ConfirmDialog {
         title: TrashState.confirm-name != "" ? @tr("trashPurgeTitle", TrashState.confirm-name) : @tr("trashEmptyTitle" | "trashEmptyTitle" % TrashState.confirm-count);

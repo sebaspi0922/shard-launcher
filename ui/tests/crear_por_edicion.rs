@@ -273,6 +273,27 @@ fn a_quick_click_on_a_card_from_the_empty_library_chooses_it() {
     a.ui.hide().unwrap();
 }
 
+/// «Atrás» goes back one step also with a double click: the first step is shorter, and the second
+/// click is outside it.
+fn a_double_click_on_back_leaves_the_dialog_open() {
+    let a = montar("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    a.abrir(linux(Some("3.0.2")));
+    teclado::settle();
+    click(&tarjeta(&a.ui, "Java"));
+    teclado::settle();
+    assert!(!a.st().get_picking());
+    let back = comun::edges(&by_id(&a.ui, "back")[0]);
+    double_click_at(
+        &a.ui,
+        ((back[0] + back[2]) / 2.0, (back[1] + back[3]) / 2.0),
+    );
+    assert!(a.st().get_open(), "the second click closes the dialog");
+    assert!(a.st().get_picking());
+    a.ui.hide().unwrap();
+}
+
 /// The second click of a double click on a card does not choose what the form has at that point.
 fn a_double_click_on_java_keeps_the_latest_version() {
     let a = montar("es");
@@ -650,6 +671,7 @@ fn crear_por_edicion() {
     a_double_click_on_new_instance_leaves_it_open();
     a_quick_click_on_a_card_from_the_empty_library_chooses_it();
     a_double_click_on_java_keeps_the_latest_version();
+    a_double_click_on_back_leaves_the_dialog_open();
     engine_with_keyboard();
     typed_name_replaces_the_suggested_one();
     an_engine_installed_outside_is_found();

@@ -92,7 +92,11 @@ component PageFade inherits Rectangle {
     property <bool> shown;
     opacity: shown ? 1 : 0;
     animate opacity { duration: Theme.motion ? Theme.page : 0ms; easing: cubic-bezier(0.215, 0.61, 0.355, 1); }
-    init => { shown = true; }
+    init => {
+        shown = true;
+        // It has changed under the pointer.
+        DoubleClick.hold();
+    }
     @children
 }
 

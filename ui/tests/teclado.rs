@@ -2714,6 +2714,133 @@ fn tab_does_not_go_behind_an_open_dropdown() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// The second click of a double click does not press what a page or a dialog leaves under the
+/// pointer when it changes or closes.
+fn a_double_click_does_not_press_what_the_next_page_has_there() {
+    use shard_ui::fixtures::inst_content;
+    use shard_ui::inst_content::InstContent;
+
+    const ID: &str = "survival-amigos";
+    let small = |route| {
+        let a = app(route);
+        a.ui.window()
+            .set_size(slint::LogicalSize::new(1280.0, 720.0));
+        settle();
+        a
+    };
+    let double = |a: &App, point: (f32, f32), core: &dyn Fn()| {
+        comun::click_at(&a.ui, point);
+        core();
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(160);
+        comun::click_at(&a.ui, point);
+        settle();
+    };
+    let mut wrong: Vec<String> = Vec::new();
+
+    // «Añadir» of the contents of an instance, over «Instalar» of a result. The results come at
+    // once: Explore has just shown them.
+    let a = small(Route::Instances);
+    let inst = InstContent::new(&a.ui, &a.detail, Box::new(a.rec.clone()));
+    let explore = || {
+        inst.go_browse(ID, "mod");
+        let s = a.content.search_state();
+        let page = fixtures::search_page(&s.filters, 0, shard_ui::content::PAGE);
+        a.content.page(s.generation(), Ok(page));
+    };
+    let contents = || {
+        a.detail.open(ID, Some(InstanceTab::Content));
+        a.detail
+            .loaded(ID, Ok(fixtures::detail::sample_detail(ID).unwrap()));
+        inst_content::deliver(&inst, ID);
+    };
+    explore();
+    settle();
+    let results: Vec<_> = by_id(&a.ui, "card-play").iter().map(comun::edges).collect();
+    let back = comun::edges(&by_id(&a.ui, "back-to-instance")[0]);
+    contents();
+    settle();
+    let back = comun::shared_point(back, comun::edges(&by_id(&a.ui, "back")[0]))
+        .expect("the arrow of Explore over the one of the instance");
+    let add = comun::edges(&by_id(&a.ui, "content-add-play")[0]);
+    let point = results
+        .iter()
+        .find_map(|r| comun::shared_point(add, *r))
+        .expect("«Añadir» over «Instalar» of a result");
+    a.rec.take();
+    double(&a, point, &explore);
+    assert_eq!(a.ui.get_route(), Route::Content);
+    let asked = a.rec.take();
+    if let Some(install) = asked.iter().find(|r| r.starts_with("install ")) {
+        wrong.push(format!("«Añadir»: {install}"));
+    }
+
+    // The arrow of Explore, over the one of the instance.
+    double(&a, back, &contents);
+    if a.detail.id().as_deref() != Some(ID) {
+        wrong.push("the arrow of Explore: goes back twice".into());
+    }
+
+    // «Cerrar» of the trash, over the card of an instance.
+    let a = small(Route::Instances);
+    let one = fixtures::sample_instances().remove(0);
+    a.ctl.set_instances(
+        (0..12)
+            .map(|i| {
+                let mut r = one.clone();
+                r.id = format!("i{i}");
+                r
+            })
+            .collect(),
+    );
+    settle();
+    let cards: Vec<_> = by_id(&a.ui, "card").iter().map(comun::edges).collect();
+    a.trash.open();
+    a.trash
+        .listed(Ok(fixtures::trash::sample_trash()[..1].to_vec()));
+    settle();
+    let close = comun::edges(&comun::boton_del_dialogo(&a.ui, "Cerrar"));
+    let point = cards
+        .iter()
+        .find_map(|c| comun::shared_point(close, *c))
+        .expect("«Cerrar» over a card");
+    double(&a, point, &|| {});
+    assert!(!a.trash.is_open());
+    if let Some(id) = a.detail.id() {
+        wrong.push(format!("«Cerrar» of the trash: opens {id}"));
+    }
+
+    // «Ver todos» of the servers of Inicio, over the «⋮» of a server.
+    let five = |a: &App| {
+        let one = fixtures::sample_servers().remove(0);
+        let list = (0..5).map(|i| {
+            let mut s = one.clone();
+            s.id = format!("s{i}");
+            s
+        });
+        a.ctl.set_servers(list.collect());
+        settle();
+    };
+    let a = small(Route::Servers);
+    five(&a);
+    let dots: Vec<_> = by_id(&a.ui, "server-more")
+        .iter()
+        .map(comun::edges)
+        .collect();
+    let a = small(Route::Home);
+    five(&a);
+    let all = comun::all_by_label(&a.ui, "Ver todos")
+        .iter()
+        .map(comun::edges)
+        .find_map(|b| dots.iter().find_map(|d| comun::shared_point(b, *d)))
+        .expect("«Ver todos» over the «⋮» of a server");
+    double(&a, all, &|| {});
+    assert_eq!(a.ui.get_route(), Route::Servers);
+    if !a.ui.global::<ServersState>().get_menu().is_empty() {
+        wrong.push("«Ver todos» of the servers: opens the menu of one".into());
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// The plan of the Doctor gets the keyboard back from «Close Shard?», and does not take it when it
 /// arrives under the question.
 fn the_close_question_over_the_plan_of_the_doctor() {
@@ -2845,6 +2972,7 @@ fn recorridos_con_tab() {
     quick_clicks_open_close_and_open_a_menu();
     the_close_question_closes_an_open_dropdown();
     tab_does_not_go_behind_an_open_dropdown();
+    a_double_click_does_not_press_what_the_next_page_has_there();
     the_close_question_over_the_plan_of_the_doctor();
     a_click_on_the_edge_of_the_jvm_arguments_puts_the_cursor_in_them();
 }
