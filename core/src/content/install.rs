@@ -168,6 +168,8 @@ struct Plan {
     said: HashSet<String>,
     /// Dependencies that were already there, active: (name, file in `mods/`).
     kept: Vec<(String, String)>,
+    /// The file that the update takes away.
+    replacing: String,
 }
 
 /// The updates that are made in a row.
@@ -290,8 +292,14 @@ async fn active_jars(inst: &Instance, game_dir: &Path) -> Option<Vec<JarMeta>> {
 }
 
 /// Does the game have the mod of one of the disabled `files` of `mods/` anyway, from another jar (a
-/// copy put by hand)?
-async fn given_by_another(inst: &Instance, game_dir: &Path, files: Vec<String>) -> bool {
+/// copy put by hand)? The one that the update `replacing` takes away does not count.
+async fn given_by_another(
+    inst: &Instance,
+    game_dir: &Path,
+    replacing: &str,
+    files: Vec<String>,
+) -> bool {
+    let dir = game_dir.join("mods");
     let off = files
         .into_iter()
         .map(|f| ModFile {
@@ -299,14 +307,15 @@ async fn given_by_another(inst: &Instance, game_dir: &Path, files: Vec<String>) 
             enabled: false,
         })
         .collect();
-    let Ok(off) = read_jars(&game_dir.join("mods"), off).await else {
+    let (Ok(off), Ok(mut on)) = (read_jars(&dir, off).await, list_mods(&dir).await) else {
         return false;
     };
     let ids = mods_de(off).concat();
     if ids.is_empty() {
         return false;
     }
-    let jars = active_jars(inst, game_dir).await.unwrap_or_default();
+    on.retain(|m| m.enabled && m.file_name != replacing);
+    let jars = read_jars_for(inst, &dir, on).await.unwrap_or_default();
     ids.iter().any(|m| is_present(&jars, &target(inst), &m.id))
 }
 
@@ -986,6 +995,7 @@ impl Content {
 
         let mut plan = Plan {
             said: updating.run.said.lock().unwrap().clone(),
+            replacing: updating.file.to_owned(),
             ..Plan::default()
         };
         while let Some(work) = queue.pop_front() {
@@ -1218,7 +1228,7 @@ impl Content {
                     None => {
                         let off = installed_files(index, site, &project.id, asked, world);
                         let off = off.map(|e| e.file.clone()).collect();
-                        if !given_by_another(inst, game_dir, off).await {
+                        if !given_by_another(inst, game_dir, &plan.replacing, off).await {
                             plan.disabled_dependency(&project.title)?;
                         }
                     }
@@ -1384,7 +1394,7 @@ impl Content {
             // Another build of the dependency, put by hand: it is left as it is.
             Err(Error::InvalidInput(_)) if !root => {
                 if !dest.exists() {
-                    if given_by_another(inst, game_dir, vec![entry_file]).await {
+                    if given_by_another(inst, game_dir, &plan.replacing, vec![entry_file]).await {
                         return Ok(());
                     }
                     return plan.disabled_dependency(&project.title);
@@ -1403,7 +1413,7 @@ impl Content {
         };
         if !root
             && matches!(state, DestState::Identical { disabled: true })
-            && !given_by_another(inst, game_dir, vec![entry_file.clone()]).await
+            && !given_by_another(inst, game_dir, &plan.replacing, vec![entry_file.clone()]).await
         {
             plan.disabled_dependency(&project.title)?;
         }
@@ -2037,8 +2047,6 @@ impl Content {
             // old one at the start and copies it later. Not before the download, which would make
             // the backups wait for the network.
             let (_, turn) = self.core.copy_turn(&inst.id).await?;
-            // The game may have been opened in the meantime.
-            self.core.ensure_instance_stopped(&inst.id).await?;
             // The backup and the download take a while: the file may be on or off since then.
             let now = UpdateAvailable {
                 enabled: enabled_now(&game_dir, update)?,
