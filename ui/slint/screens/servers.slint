@@ -109,6 +109,8 @@ component IconAction inherits Rectangle {
     in property <string> tooltip;
     in property <bool> enabled: true;
     in property <bool> busy;
+    // As in `FocusRing`.
+    in property <bool> layer-open;
     callback clicked;
     width: 48px;
     height: 48px;
@@ -116,7 +118,7 @@ component IconAction inherits Rectangle {
     accessible-label: tooltip;
     accessible-enabled: enabled && !busy;
     accessible-action-default => { if enabled && !busy { clicked(); } }
-    fr := FocusRing { enabled: root.enabled && !root.busy; activated => { root.clicked(); } }
+    fr := FocusRing { enabled: root.enabled && !root.busy; layer-open: root.layer-open; activated => { root.clicked(); } }
     Rectangle {
         width: 40px;
         height: 40px;
@@ -206,6 +208,8 @@ component Favicon inherits Rectangle {
 component ServerCardView inherits ListCell {
     activate => { root.more(more-btn.absolute-position.x, more-btn.absolute-position.y + more-btn.height); }
     in property <ServerCard> item;
+    // The menu of a card, which also opens from the card, or what an entry of the menu opens.
+    layer-open: ServersState.menu != "" || ServersState.confirm-id != "" || ServersState.dialog-open;
     // Offset while dragging.
     // Offset while dragging (in window coordinates: the
     // card moves with the pointer).
@@ -355,6 +359,7 @@ component ServerCardView inherits ListCell {
                     icon-size: 19px;
                     tooltip: @tr("instanceMore");
                     accessible-id: "server-more";
+                    layer-open: root.layer-open;
                     clicked => { root.more(self.absolute-position.x, self.absolute-position.y + self.height); }
                 }
             }

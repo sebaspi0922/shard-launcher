@@ -159,13 +159,15 @@ component RowIconButton inherits Rectangle {
     // `false`: the icon only shows with the pointer or the keyboard focus on it. The button keeps
     // its place and its Tab stop.
     in property <bool> shown: true;
+    // As in `FocusRing`.
+    in property <bool> layer-open;
     callback clicked;
     width: 48px;
     height: 48px;
     accessible-role: button;
     accessible-label: tooltip;
     accessible-action-default => { clicked(); }
-    fr := FocusRing { activated => { root.clicked(); } }
+    fr := FocusRing { layer-open: root.layer-open; activated => { root.clicked(); } }
     Rectangle {
         width: 40px;
         height: 40px;
@@ -279,6 +281,8 @@ component BackupRow inherits ListCell {
                 icon: Icons.more-vert;
                 tooltip: @tr("instanceMore");
                 accessible-id: "dots";
+                // Its menu or what an entry of the menu opens.
+                layer-open: BackupsState.menu-open || BackupsState.rename-open || BackupsState.delete-open;
                 clicked => {
                     // MenuAnchor con alignmentOffset (-140, 4).
                     BackupsState.menu-item = root.item;

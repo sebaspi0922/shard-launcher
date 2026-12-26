@@ -23,6 +23,11 @@ export global FocusRings {
     in-out property <string> moved;
 }
 
+// «Close Shard?» goes above any other layer: `MainWindow` says here when it is open.
+export global CloseQuestion {
+    in-out property <bool> open;
+}
+
 // Where the last click on a control was. It can put something else under the pointer, such as a
 // dialog or another page: for a moment `MainWindow` ignores the second click of a double click
 // there. Every dialog, panel and menu asks for it on its own when it opens (ModalScope).
@@ -106,12 +111,23 @@ export component FocusRing inherits FocusScope {
     changed moved => {
         if root.moved != "" && root.moved == root.subject && root.enabled { root.grab(); }
     }
+    // The dialog or the menu it opens is open. If it was opened with the keyboard, the focus comes
+    // back when it closes, or nobody would have it.
+    in property <bool> layer-open;
+    property <bool> by-key;
+    changed layer-open => {
+        if !root.layer-open {
+            if root.by-key && root.enabled && !CloseQuestion.open { root.grab(); }
+            root.by-key = false;
+        }
+    }
     focus-on-click: false;
     key-pressed(e) => {
         // Slint delivers keys to a disabled FocusScope that already
         // had focus (e.g. a button that turns off while working).
         if !root.enabled { return reject; }
         if !e.repeat && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && (e.text == Key.Return || e.text == " ") {
+            root.by-key = root.focus-visible;
             root.activated();
             return accept;
         }
@@ -136,6 +152,7 @@ export component FocusRing inherits FocusScope {
         DoubleClick.clicked(self.absolute-position, self.width, self.height);
         if FocusRings.focused { self.focus(); }
         self.focus-visible = false;
+        self.by-key = false;
     }
 
     // Takes focus with a ring (keyboard navigation: arrows of a

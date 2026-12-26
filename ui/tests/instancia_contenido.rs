@@ -616,6 +616,53 @@ fn vacio_error_e_ingles() {
     assert_eq!(toast(&a), "1 file updated");
 }
 
+/// A dialog gives the keyboard back when it closes: after «Cancel» to the button that opened it,
+/// and after removing the file, whose button is gone, to somewhere in the list. Without it the
+/// next Tab starts again at the rail.
+fn the_keyboard_goes_back_to_the_list_after_a_dialog() {
+    use comun::teclado;
+    let a = loaded("es");
+    let on_remove = |f: &teclado::Foco| f.etiqueta == "Quitar";
+    teclado::tab_hasta(&a.ui, 80, on_remove).expect("Tab reaches «Quitar» of a row");
+    let mut lost = Vec::new();
+
+    // The file whose button has the focus, to come back to the same one.
+    teclado::enter(&a.ui);
+    let name = st(&a).get_remove_name();
+    assert!(!name.is_empty(), "Enter asks before removing");
+    teclado::esc(&a.ui);
+    assert!(by_id(&a.ui, "confirm-remove").is_empty());
+    let after = teclado::focused(&a.ui);
+    if !after.as_ref().is_some_and(on_remove) {
+        lost.push(format!("cancelled: {after:?}"));
+        teclado::tab_hasta(&a.ui, 80, on_remove).expect("Tab reaches «Quitar» again");
+    }
+
+    teclado::enter(&a.ui);
+    assert_eq!(st(&a).get_remove_name(), name, "the same row");
+    let on_button =
+        |f: &teclado::Foco| f.rol == "Button" && f.etiqueta == "Quitar" && f.ancho > 60.0;
+    teclado::tab_hasta(&a.ui, 5, on_button).expect("Tab reaches «Quitar» of the dialog");
+    a.rec.take();
+    teclado::enter(&a.ui);
+    let asked = a.rec.take();
+    assert!(
+        asked.len() == 1 && asked[0].starts_with("content-remove "),
+        "{asked:?}"
+    );
+    a.content.removed(ID, &name, Ok(()));
+    let mut left = fx::sample_content();
+    left.retain(|c| !asked[0].contains(&c.file));
+    a.content.listed(ID, Ok(left));
+    settle();
+    teclado::tab(&a.ui);
+    let next = teclado::focused(&a.ui).expect("Tab goes somewhere");
+    if next.etiqueta == "Instancias" {
+        lost.push("removed: the next Tab starts at the rail".into());
+    }
+    assert!(lost.is_empty(), "the focus is lost: {lost:#?}");
+}
+
 #[test]
 fn pestana_contenido() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -636,4 +683,5 @@ fn pestana_contenido() {
     actualizar_uno_y_todos();
     identificar_desconocidos();
     vacio_error_e_ingles();
+    the_keyboard_goes_back_to_the_list_after_a_dialog();
 }

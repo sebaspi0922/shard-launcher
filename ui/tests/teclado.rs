@@ -2985,6 +2985,156 @@ fn the_focus_follows_the_instance_that_was_played() {
     assert!(wrong.is_empty(), "Enter opens another game: {wrong:#?}");
 }
 
+/// Closing a dialog gives the focus back to the button that opened it, like the dropdowns: the
+/// next Tab goes on from there and not from the rail.
+fn closing_a_dialog_of_a_row_gives_the_focus_back() {
+    use shard_ui::{BackupsState, InstContentState, WorldsState};
+    let id = "survival-amigos";
+    let a = app(Route::Instances);
+    a.ctl.set_servers(fixtures::sample_servers());
+    a.ctl.set_statuses(fixtures::sample_statuses_all());
+    let ui = &a.ui;
+    let mods = shard_ui::inst_content::InstContent::new(ui, &a.detail, Box::new(a.rec.clone()));
+    let worlds = shard_ui::worlds::Worlds::new(
+        ui,
+        &a.detail,
+        Box::new(a.rec.clone()),
+        Box::new(|| fixtures::NOW),
+    );
+    let backups = shard_ui::backups::Backups::new(ui, a.detail.clone(), Box::new(a.rec.clone()));
+    let focus = || {
+        WindowInner::from_pub(ui.window())
+            .focus_item
+            .borrow()
+            .upgrade()
+            .filter(|_| teclado::focused(ui).is_some())
+    };
+    let mut lost = vec![];
+    // The second button with that name, or the first if there is only one.
+    let mut check = |button: &str, times: usize, open: &dyn Fn() -> bool| {
+        teclado::quitar_foco(ui);
+        for _ in 0..times {
+            tab_hasta(ui, 160, |f| f.id == button)
+                .unwrap_or_else(|| panic!("Tab reaches {button}"));
+        }
+        let before = focus();
+        assert!(before.is_some());
+        teclado::enter(ui);
+        assert!(open(), "Enter opens the dialog of {button}");
+        teclado::esc(ui);
+        assert!(!open(), "Esc closes the dialog of {button}");
+        if focus() != before {
+            teclado::tab(ui);
+            lost.push(format!(
+                "{button}: the next Tab goes to «{}»",
+                nombre_foco(ui)
+            ));
+        }
+    };
+
+    a.detail.open(id, Some(InstanceTab::Content));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    fixtures::inst_content::deliver(&mods, id);
+    settle();
+    check("content-remove", 2, &|| {
+        !ui.global::<InstContentState>().get_remove_key().is_empty()
+    });
+    a.detail.select_tab(InstanceTab::Worlds);
+    worlds.listed(id, Ok(fixtures::worlds::sample_worlds()));
+    settle();
+    check("delete-world", 1, &|| {
+        ui.global::<WorldsState>().get_delete_open()
+    });
+    a.detail.select_tab(InstanceTab::Backups);
+    backups.listed(id, Ok(fixtures::backups::sample_backups()));
+    settle();
+    check("dots", 2, &|| ui.global::<BackupsState>().get_menu_open());
+    a.detail.close();
+    ui.set_route(Route::Servers);
+    ui.invoke_route_changed(Route::Servers);
+    settle();
+    check("server-more", 2, &|| {
+        !ui.global::<ServersState>().get_menu().is_empty()
+    });
+    assert!(lost.is_empty(), "the place is lost: {lost:#?}");
+}
+
+/// The button that opened a layer does not take the keyboard while another one has it.
+fn a_button_waits_for_the_last_layer_to_take_the_focus_back() {
+    use shard_ui::{InstContentState, WorldsState};
+    let id = "survival-amigos";
+    let a = app(Route::Servers);
+    a.ctl.set_servers(fixtures::sample_servers());
+    let ui = &a.ui;
+    let here = || teclado::focused(ui).map(|f| f.id).unwrap_or_default();
+
+    // Menu › Edit: the button waits for the dialog. The card opens the same menu.
+    tab_hasta(ui, 60, |f| f.id == "server-more").unwrap();
+    teclado::enter(ui);
+    tab_hasta(ui, 5, |f| f.id == "menu-edit").unwrap();
+    teclado::enter(ui);
+    assert!(a.servers.dialog_open());
+    assert_ne!(here(), "server-more", "behind the dialog");
+    teclado::esc(ui);
+    assert!(!a.servers.dialog_open());
+    assert_eq!(here(), "server-more");
+    tab_hasta(ui, 60, |f| f.id == "server").unwrap();
+    teclado::enter(ui);
+    teclado::esc(ui);
+    assert_eq!(here(), "server");
+    // With the mouse there was no focus to give back.
+    teclado::quitar_foco(ui);
+    click(&by_id(ui, "server-more")[0]);
+    teclado::esc(ui);
+    assert_eq!(anillos(ui), 0);
+
+    // A file that arrives moves the rows behind the question.
+    ui.set_route(Route::Instances);
+    ui.invoke_route_changed(Route::Instances);
+    let mods = shard_ui::inst_content::InstContent::new(ui, &a.detail, Box::new(a.rec.clone()));
+    a.detail.open(id, Some(InstanceTab::Content));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    fixtures::inst_content::deliver(&mods, id);
+    settle();
+    let asked = || !ui.global::<InstContentState>().get_remove_key().is_empty();
+    tab_hasta(ui, 160, |f| f.id == "content-remove").unwrap();
+    teclado::enter(ui);
+    assert!(asked());
+    let mut list = fixtures::inst_content::sample_content();
+    list.remove(0);
+    mods.listed(id, Ok(list));
+    settle();
+    assert_ne!(here(), "content-remove", "behind the question");
+    teclado::esc(ui);
+    assert!(!asked());
+
+    // The world goes away with «Close Shard?» on top: the keyboard is of that question.
+    let worlds = shard_ui::worlds::Worlds::new(
+        ui,
+        &a.detail,
+        Box::new(a.rec.clone()),
+        Box::new(|| fixtures::NOW),
+    );
+    a.detail.select_tab(InstanceTab::Worlds);
+    let mut list = fixtures::worlds::sample_worlds();
+    worlds.listed(id, Ok(list.clone()));
+    settle();
+    tab_hasta(ui, 160, |f| f.id == "delete-world").unwrap();
+    teclado::enter(ui);
+    let asked = || ui.global::<WorldsState>().get_delete_open();
+    assert!(asked());
+    ui.set_close_dialog_open(true);
+    settle();
+    list.remove(0);
+    worlds.listed(id, Ok(list));
+    settle();
+    assert!(!asked() && ui.get_close_dialog_open());
+    teclado::esc(ui);
+    assert!(!ui.get_close_dialog_open(), "Esc no longer closes it");
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -3051,4 +3201,6 @@ fn recorridos_con_tab() {
     the_close_question_over_the_plan_of_the_doctor();
     a_click_on_the_edge_of_the_jvm_arguments_puts_the_cursor_in_them();
     the_focus_follows_the_instance_that_was_played();
+    closing_a_dialog_of_a_row_gives_the_focus_back();
+    a_button_waits_for_the_last_layer_to_take_the_focus_back();
 }

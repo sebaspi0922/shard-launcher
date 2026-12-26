@@ -93,6 +93,8 @@ export component IconBtn inherits Rectangle {
     in property <length> icon-size: 20px;
     in property <string> tooltip;
     in property <bool> busy;
+    // As in `FocusRing`.
+    in property <bool> layer-open;
     // accessible-id of the visible area (what Flutter measures with byTooltip).
     in property <string> visible-id;
     callback clicked;
@@ -102,7 +104,7 @@ export component IconBtn inherits Rectangle {
     accessible-label: tooltip;
     accessible-enabled: !busy;
     accessible-action-default => { if !busy { clicked(); } }
-    fr := FocusRing { enabled: !root.busy; activated => { root.clicked(); } }
+    fr := FocusRing { enabled: !root.busy; layer-open: root.layer-open; activated => { root.clicked(); } }
     Rectangle {
         width: 40px;
         height: 40px;
@@ -328,6 +330,7 @@ component RowView inherits ListCell {
             icon-size: 19px;
             tooltip: @tr("remove");
             accessible-id: "content-remove";
+            layer-open: InstContentState.remove-key != "";
             y: (parent.height - self.height) / 2;
             clicked => {
                 InstContentState.remove-name = root.item.name;
