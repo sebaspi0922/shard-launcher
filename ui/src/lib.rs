@@ -34,6 +34,7 @@ pub mod content;
 pub mod content_backend;
 pub mod controller;
 pub mod core_notice;
+pub mod crash_log;
 pub mod curseforge;
 pub mod doctor;
 pub mod errors;
