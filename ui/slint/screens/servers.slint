@@ -107,25 +107,24 @@ component IconAction inherits Rectangle {
     in property <string> icon;
     in property <length> icon-size: 20px;
     in property <string> tooltip;
-    in property <bool> enabled: true;
     in property <bool> busy;
     callback clicked;
     width: 48px;
     height: 48px;
     accessible-role: button;
     accessible-label: tooltip;
-    accessible-enabled: enabled && !busy;
-    accessible-action-default => { if enabled && !busy { clicked(); } }
-    fr := FocusRing { enabled: root.enabled && !root.busy; activated => { root.clicked(); } }
+    accessible-enabled: !busy;
+    accessible-action-default => { if !busy { clicked(); } }
+    fr := FocusRing { enabled: !root.busy; activated => { root.clicked(); } }
     Rectangle {
         width: 40px;
         height: 40px;
         border-radius: 20px;
-        background: ta.has-hover && root.enabled && !root.busy ? Palette.hover : transparent;
-        if !root.busy: Icon { glyph: root.icon; size: root.icon-size; color: root.enabled ? Palette.text-secondary : Palette.text-muted; }
+        background: ta.has-hover && !root.busy ? Palette.hover : transparent;
+        if !root.busy: Icon { glyph: root.icon; size: root.icon-size; color: Palette.text-secondary; }
         if root.busy: Spinner { size: 16px; stroke: 2px; }
     }
-    ta := TipArea { tip: root.tooltip; enabled: root.enabled && !root.busy; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
+    ta := TipArea { tip: root.tooltip; enabled: !root.busy; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
 // «Entrar» of a row, the same weight in all: neutral at rest, amber only under the pointer or

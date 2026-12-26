@@ -10,13 +10,6 @@ pub const DEFAULT_YGGDRASIL_BASE_URL: &str = "https://auth.sebaspi.com/authlib-i
 
 pub const SETTINGS_SCHEMA: u32 = 1;
 
-/// Obsolete: premium login uses SISU and does not consult this variable. It is kept
-/// so old settings and calls still compile.
-pub const MSA_CLIENT_ID_ENV: &str = "SHARD_MSA_CLIENT_ID";
-
-/// Obsolete: SISU uses the official launcher's application, without an Azure client ID.
-pub const DEFAULT_MSA_CLIENT_ID: Option<&str> = None;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum CloseBehavior {
@@ -93,17 +86,6 @@ impl Settings {
         let r = Self::DESCARGAS_SIMULTANEAS;
         self.max_concurrent_downloads = self.max_concurrent_downloads.clamp(*r.start(), *r.end());
         self
-    }
-
-    /// Effective Microsoft client id: environment variable, setting or the compiled-in
-    /// one. Obsolete like them: nothing in the app asks for it.
-    pub fn effective_msa_client_id(&self) -> Option<String> {
-        std::env::var(MSA_CLIENT_ID_ENV)
-            .ok()
-            .filter(|v| !v.trim().is_empty())
-            .or_else(|| self.msa_client_id.clone().filter(|v| !v.trim().is_empty()))
-            .or_else(|| DEFAULT_MSA_CLIENT_ID.map(str::to_owned))
-            .map(|v| v.trim().to_owned())
     }
 }
 

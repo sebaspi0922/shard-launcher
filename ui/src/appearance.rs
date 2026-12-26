@@ -149,10 +149,6 @@ impl Appearance {
         p.clone()
     }
 
-    pub fn colors(&self) -> Colors {
-        self.colors.get()
-    }
-
     /// Changes the preferences and applies everything again.
     pub fn set_prefs(self: &Rc<Self>, p: UiPrefs) {
         *self.prefs.borrow_mut() = p;
@@ -272,7 +268,6 @@ impl Appearance {
         pal.set_on_accent(color(c.accent.on_accent));
         pal.set_accent_container(color(c.accent.container));
         pal.set_on_accent_container(color(c.accent.on_container));
-        pal.set_glow(color(c.accent.glow));
         pal.set_success(color(c.success));
         pal.set_warning(color(c.warning));
         pal.set_danger(color(c.danger));

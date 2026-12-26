@@ -52,7 +52,6 @@ fn restos_en_literal(texto: &str) -> Option<String> {
 fn muestras() -> Vec<Error> {
     let json = serde_json::from_str::<u8>("x").unwrap_err();
     let auth = [
-        AuthError::MissingClientId,
         AuthError::DeviceCodeExpired,
         AuthError::DeviceCodeDeclined,
         AuthError::Msa {
@@ -66,7 +65,6 @@ fn muestras() -> Vec<Error> {
             xerr: 1,
             message: "m".into(),
         },
-        AuthError::AppNotApproved,
         AuthError::NotEntitled,
         AuthError::NoProfile,
         AuthError::RefreshTokenMissing,
@@ -218,15 +216,13 @@ fn sin_variantes_olvidadas(e: &Error, a: &AuthError) {
         | Error::ImportRunning => {}
     }
     match a {
-        AuthError::MissingClientId
-        | AuthError::DeviceCodeExpired
+        AuthError::DeviceCodeExpired
         | AuthError::DeviceCodeDeclined
         | AuthError::Msa { .. }
         | AuthError::SessionExpired
         | AuthError::LegacyMsaSession
         | AuthError::InvalidCredentials
         | AuthError::Xbox { .. }
-        | AuthError::AppNotApproved
         | AuthError::NotEntitled
         | AuthError::NoProfile
         | AuthError::RefreshTokenMissing

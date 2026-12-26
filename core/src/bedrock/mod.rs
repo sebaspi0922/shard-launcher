@@ -400,11 +400,6 @@ impl Core {
         engines_with(&self.bedrock_host()).await
     }
 
-    /// Estado de un motor.
-    pub async fn bedrock_engine(&self, engine: EngineId) -> EngineStatus {
-        status(engine, &self.bedrock_host()).await
-    }
-
     /// Versions the engine can open. Empty if the engine does not let you choose.
     pub async fn bedrock_versions(&self, engine: EngineId) -> Result<Vec<GameBuild>> {
         let host = self.bedrock_host();

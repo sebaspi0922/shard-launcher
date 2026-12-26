@@ -36,7 +36,7 @@ The portal menus change often: if a name does not match, look for the equivalent
 
 ### Configure the client ID in Shard
 
-`shard settings set msa-client-id <UUID>` saves the identifier in the settings. For a temporary test, set `SHARD_MSA_CLIENT_ID` in the environment you start Shard with. The variable takes priority over the saved setting. [Validation from the app](plan.md#next-step-2026-11-20).
+`shard settings set msa-client-id <UUID>` saves the identifier in the settings. [Validation from the app](plan.md#next-step-2026-11-20).
 
 **Errors you may see afterwards:**
 - `403 Invalid app registration` in `login_with_xbox`: the app is not approved yet.

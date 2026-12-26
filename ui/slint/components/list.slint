@@ -13,15 +13,13 @@ export component ListCell inherits Rectangle {
     in property <bool> card;
     // The row's own TouchArea has the pointer.
     in property <bool> hovered;
-    in property <bool> selected;
     border-radius: card ? Theme.radius-card : 0px;
-    background: hovered || selected ? Palette.card(Palette.surface2) : card ? Palette.card(Palette.surface1) : transparent;
-    border-width: selected ? 2px : card ? Theme.card-edge : 0px;
-    border-color: selected ? Palette.accent : Palette.border;
+    background: hovered ? Palette.card(Palette.surface2) : card ? Palette.card(Palette.surface1) : transparent;
+    border-width: card ? Theme.card-edge : 0px;
+    border-color: Palette.border;
     animate background { duration: Theme.motion ? Theme.fast : 0ms; }
-    // `FocusRing` paints 4 px outside its shape: 5 px puts the ring at 1..3 px from the edge, on
-    // top of a 2 px selected edge of the same amber. Selected, it moves to 5..7 px.
-    property <length> ring-in: selected ? 9px : 5px;
+    // `FocusRing` paints 4 px outside its shape: 5 px puts the ring at 1..3 px from the edge.
+    property <length> ring-in: 5px;
     callback activate;
     changed destination => {
         if root.destination == root.index {

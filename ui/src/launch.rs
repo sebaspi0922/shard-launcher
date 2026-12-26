@@ -142,14 +142,6 @@ impl Launches {
         self.unverified.get(id).map_or(&[], Vec::as_slice)
     }
 
-    /// Ids with something to show (not idle).
-    pub fn ids(&self) -> impl Iterator<Item = &str> {
-        self.states
-            .iter()
-            .filter(|(_, s)| s.phase != Phase::Idle)
-            .map(|(k, _)| k.as_str())
-    }
-
     fn set(&mut self, id: &str, s: State) {
         // The notice is a detail of the preparation: it does not outlive it.
         if !matches!(s.phase, Phase::Preparing | Phase::Downloading { .. }) {

@@ -521,7 +521,6 @@ mod tests {
             ("on-accent", c.accent.on_accent),
             ("accent-container", c.accent.container),
             ("on-accent-container", c.accent.on_container),
-            ("glow", c.accent.glow),
             ("success", c.success),
             ("warning", c.warning),
             ("danger", c.danger),

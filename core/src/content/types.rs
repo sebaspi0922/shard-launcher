@@ -94,11 +94,6 @@ impl ContentKind {
         matches!(self, ContentKind::Mod | ContentKind::Modpack)
     }
 
-    /// `project_type` de Modrinth.
-    pub fn modrinth_type(self) -> &'static str {
-        self.as_str()
-    }
-
     /// `classId` de CurseForge.
     pub fn curseforge_class(self) -> u32 {
         match self {
