@@ -6,7 +6,7 @@
 import { Palette, Theme, Type } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
 import { Fmt } from "../../fmt.slint";
-import { FocusRing } from "../../components/focus.slint";
+import { FocusRing, FocusRings } from "../../components/focus.slint";
 import { ListCell } from "../../components/list.slint";
 import { Txt, Icon, Spinner } from "../../components/base.slint";
 import { OutlinedButton, TextButton } from "../../components/buttons.slint";
@@ -95,6 +95,7 @@ export component IconBtn inherits Rectangle {
     in property <bool> busy;
     // As in `FocusRing`.
     in property <bool> layer-open;
+    in property <int> list-row: -1;
     // accessible-id of the visible area (what Flutter measures with byTooltip).
     in property <string> visible-id;
     callback clicked;
@@ -104,7 +105,7 @@ export component IconBtn inherits Rectangle {
     accessible-label: tooltip;
     accessible-enabled: !busy;
     accessible-action-default => { if !busy { clicked(); } }
-    fr := FocusRing { enabled: !root.busy; layer-open: root.layer-open; activated => { root.clicked(); } }
+    fr := FocusRing { enabled: !root.busy; layer-open: root.layer-open; list-row: root.list-row; activated => { root.clicked(); } }
     Rectangle {
         width: 40px;
         height: 40px;
@@ -331,6 +332,7 @@ component RowView inherits ListCell {
             tooltip: @tr("remove");
             accessible-id: "content-remove";
             layer-open: InstContentState.remove-key != "";
+            list-row: root.index;
             y: (parent.height - self.height) / 2;
             clicked => {
                 InstContentState.remove-name = root.item.name;
@@ -343,6 +345,13 @@ component RowView inherits ListCell {
 export component ContentTab inherits Rectangle {
     in property <string> instance-id;
     property <int> row-target: -1;
+    // The last row has gone with the focus.
+    property <int> rows: InstContentState.rows.length;
+    changed rows => {
+        if FocusRings.focused && FocusRings.returned-row >= root.rows {
+            if root.rows > 0 { root.row-target = root.rows - 1; } else { search.focus(); }
+        }
+    }
     // Always there while there are files or the list is on its way: an answer that comes late
     // does not move the rows under the pointer. Datapacks are not listed here, but this is the
     // only place that updates them.

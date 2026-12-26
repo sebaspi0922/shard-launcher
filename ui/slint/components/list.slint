@@ -40,6 +40,7 @@ export component ListCell inherits Rectangle {
         enabled: root.available;
         subject: root.subject;
         layer-open: root.layer-open;
+        list-row: root.index;
         // Covers and lists clip at the card's edge.
         ring-x: root.ring-in;
         ring-y: root.ring-in;

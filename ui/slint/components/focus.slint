@@ -21,6 +21,9 @@ export global FocusRings {
     in-out property <bool> focused;
     // `subject` of the ring that had the focus and that now shows another one.
     in-out property <string> moved;
+    // Row of the list whose button got the focus back when its dialog closed; -1, none. If the dialog
+    // removes that row and it was the last one, the list passes the focus on.
+    in-out property <int> returned-row: -1;
 }
 
 // «Close Shard?» goes above any other layer: `MainWindow` says here when it is open.
@@ -114,10 +117,15 @@ export component FocusRing inherits FocusScope {
     // The dialog or the menu it opens is open. If it was opened with the keyboard, the focus comes
     // back when it closes, or nobody would have it.
     in property <bool> layer-open;
+    // The row it is in, if it is in a list.
+    in property <int> list-row: -1;
     property <bool> by-key;
     changed layer-open => {
         if !root.layer-open {
-            if root.by-key && root.enabled && !CloseQuestion.open { root.grab(); }
+            if root.by-key && root.enabled && !CloseQuestion.open {
+                root.grab();
+                FocusRings.returned-row = root.list-row;
+            }
             root.by-key = false;
         }
     }
@@ -138,6 +146,7 @@ export component FocusRing inherits FocusScope {
     focus-gained(reason) => {
         FocusRings.focused = true;
         FocusRings.moved = "";
+        FocusRings.returned-row = -1;
         // `focus-visible`: it took the focus while the window did not have it.
         self.focus-visible = reason == FocusReason.window-activation ? self.keep || self.focus-visible : reason == FocusReason.tab-navigation;
     }

@@ -3156,6 +3156,87 @@ fn a_button_waits_for_the_last_layer_to_take_the_focus_back() {
     assert!(!ui.get_close_dialog_open(), "Esc no longer closes it");
 }
 
+/// Also when what is removed is the last of its list, or the only one: its button goes away.
+fn removing_the_last_row_does_not_send_the_keyboard_to_the_rail() {
+    use shard_ui::BackupsState;
+    let id = "survival-amigos";
+    let mut lost = vec![];
+    // Tab reaches the last button with that name and `keys` removes its row.
+    let remove = |a: &App, button: &str, times: usize, keys: &[&str]| {
+        teclado::quitar_foco(&a.ui);
+        for _ in 0..times {
+            tab_hasta(&a.ui, 160, |f| f.id == button).unwrap();
+        }
+        teclado::enter(&a.ui);
+        a.rec.take();
+        for key in keys {
+            tab_hasta(&a.ui, 5, |f| f.etiqueta == *key && f.id != button).unwrap();
+            teclado::enter(&a.ui);
+        }
+        a.rec.take().join(" ")
+    };
+    let mut check = |a: &App, what: &str, left: usize| {
+        settle();
+        let here = teclado::focused(&a.ui).is_some();
+        teclado::tab(&a.ui);
+        let next = nombre_foco(&a.ui);
+        if !here || ["Instancias", "Servidores"].contains(&next.as_str()) {
+            lost.push(format!(
+                "{what}, {left} left: the next Tab goes to «{next}»"
+            ));
+        }
+    };
+
+    let a = app(Route::Instances);
+    let mods = shard_ui::inst_content::InstContent::new(&a.ui, &a.detail, Box::new(a.rec.clone()));
+    let backups = shard_ui::backups::Backups::new(&a.ui, a.detail.clone(), Box::new(a.rec.clone()));
+    a.detail.open(id, Some(InstanceTab::Content));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    let mut list = fixtures::inst_content::sample_content();
+    list.truncate(2);
+    for left in [1, 0] {
+        mods.listed(id, Ok(list.clone()));
+        settle();
+        let asked = remove(&a, "content-remove", left + 1, &["Quitar"]);
+        // The page sorts them by name.
+        let gone = list.iter().position(|c| asked.contains(&c.file)).unwrap();
+        let name = list.remove(gone).name().to_string();
+        mods.removed(id, &name, Ok(()));
+        mods.listed(id, Ok(list.clone()));
+        check(&a, "mod", left);
+    }
+
+    a.detail.select_tab(InstanceTab::Backups);
+    let mut list = fixtures::backups::sample_backups();
+    list.truncate(2);
+    for left in [1, 0] {
+        backups.listed(id, Ok(list.clone()));
+        settle();
+        let asked = remove(&a, "dots", left + 1, &["Eliminar", "Eliminar"]);
+        let gone = list.pop().unwrap();
+        assert_eq!(asked, format!("backup-delete {id} {}", gone.id));
+        assert!(!a.ui.global::<BackupsState>().get_delete_open());
+        backups.deleted(id, Ok(()));
+        backups.listed(id, Ok(list.clone()));
+        check(&a, "backup", left);
+    }
+
+    let a = app(Route::Servers);
+    let mut list = fixtures::sample_servers();
+    list.truncate(2);
+    for left in [1, 0] {
+        a.ctl.set_servers(list.clone());
+        settle();
+        let asked = remove(&a, "server-more", left + 1, &["Quitar", "Quitar"]);
+        let gone = list.pop().unwrap();
+        assert!(asked.contains(&format!("remove-server {}", gone.id)));
+        a.ctl.set_servers(list.clone());
+        check(&a, "server", left);
+    }
+    assert!(lost.is_empty(), "the place is lost: {lost:#?}");
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -3225,4 +3306,5 @@ fn recorridos_con_tab() {
     the_focus_follows_the_instance_that_was_played();
     closing_a_dialog_of_a_row_gives_the_focus_back();
     a_button_waits_for_the_last_layer_to_take_the_focus_back();
+    removing_the_last_row_does_not_send_the_keyboard_to_the_rail();
 }
