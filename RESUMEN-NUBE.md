@@ -1,6 +1,6 @@
 # Errores de la app, el comando `shard`, el MCP y los textos, antes de la 0.2.1
 
-**PROVISIONAL.** La sesión sigue: falta terminar la quinta ronda de búsqueda y la revisión final.
+**PROVISIONAL.** La sesión sigue: van siete rondas de búsqueda; está en marcha la octava, con la revisión final de los seis PR completos.
 
 ## Qué quedó hasta ahora
 
@@ -19,7 +19,7 @@ La tabla de errores de cada uno está en su PR.
 
 ## Números hasta ahora
 
-- Rondas 1 a 4: más de 180 errores comprobados con una prueba que falla. El número exacto irá en la versión final.
+- Errores comprobados con una prueba que falla, por ronda: 110, 45, 25, 12, 14, 7 y 12. En las cuatro últimas, solo uno impedía jugar y ninguno perdía datos.
 - Seguridad: 1, sin publicar.
 
 ## Lo que ya se sabe para fusionar
