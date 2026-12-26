@@ -8,20 +8,10 @@ mod comun;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use comun::abrir_sin_red;
+use comun::{abrir_sin_red, config};
 use lcore::Core;
 use lcore::instance::{GameVersion, LoaderKind, NewInstance};
 use proptest::prelude::*;
-use proptest::test_runner::{Config, RngSeed};
-
-fn config(cases: u32) -> Config {
-    Config {
-        cases,
-        rng_seed: RngSeed::Fixed(0x53_4841_5244),
-        failure_persistence: None,
-        ..Config::default()
-    }
-}
 
 const NOMBRES: [&str; 2] = ["Alfa", "Beta"];
 

@@ -116,19 +116,10 @@ mod tests {
 
     /// Propiedades contra un modelo de referencia (lista ordenada por uso).
     mod propiedades {
+        use crate::proptest_util::config;
         use proptest::prelude::*;
-        use proptest::test_runner::{Config, RngSeed};
 
         use super::*;
-
-        fn config(cases: u32) -> Config {
-            Config {
-                cases,
-                rng_seed: RngSeed::Fixed(0x53_4841_5244),
-                failure_persistence: None,
-                ..Config::default()
-            }
-        }
 
         #[derive(Clone, Debug)]
         enum Op {

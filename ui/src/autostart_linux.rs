@@ -543,19 +543,10 @@ mod tests {
     /// Properties: any environment and any launch command give a valid `.desktop` in the
     /// place XDG says.
     mod propiedades {
+        use crate::proptest_util::config;
         use proptest::prelude::*;
-        use proptest::test_runner::{Config, RngSeed};
 
         use super::*;
-
-        fn config(cases: u32) -> Config {
-            Config {
-                cases,
-                rng_seed: RngSeed::Fixed(0x53_4841_5244),
-                failure_persistence: None,
-                ..Config::default()
-            }
-        }
 
         /// A possible `XDG_CONFIG_HOME`: unset, empty, relative or absolute (with spaces,
         /// unicode and trailing slashes).

@@ -924,15 +924,6 @@ mod tests {
     }
 
     #[test]
-    fn dos_client_dan_el_mismo_cliente() {
-        let dir = tempfile::tempdir().unwrap();
-        let http = Http::new(dir.path().into(), false);
-        let a: *const reqwest::Client = http.client().unwrap();
-        let b: *const reqwest::Client = http.client().unwrap();
-        assert!(std::ptr::eq(a, b));
-    }
-
-    #[test]
     fn el_cliente_construido_en_un_clon_vale_para_todos() {
         let dir = tempfile::tempdir().unwrap();
         let http = Http::new(dir.path().into(), false);

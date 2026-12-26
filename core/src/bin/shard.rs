@@ -5444,21 +5444,21 @@ mod tests {
         assert_eq!(fmt_bytes(5 * 1024 * 1024 * 1024), "5.0 GB");
     }
 
+    /// Fixed seed and no persistence for the properties below.
+    fn config() -> proptest::test_runner::Config {
+        proptest::test_runner::Config {
+            cases: 256,
+            rng_seed: proptest::test_runner::RngSeed::Fixed(0x53_4841_5244),
+            failure_persistence: None,
+            ..proptest::test_runner::Config::default()
+        }
+    }
+
     /// If `content updates --apply` fails after the previous backup, the error JSON carries it
     /// (`backup.id`) and warns how to go back.
     mod actualizacion_a_medias_propiedades {
         use super::*;
         use proptest::prelude::*;
-        use proptest::test_runner::{Config, RngSeed};
-
-        fn config() -> ProptestConfig {
-            Config {
-                cases: 256,
-                rng_seed: RngSeed::Fixed(0x53_4841_5244),
-                failure_persistence: None,
-                ..Config::default()
-            }
-        }
 
         fn backup(id: String, automatic: bool) -> BackupEntry {
             BackupEntry {
@@ -5528,17 +5528,8 @@ mod tests {
     /// is not a version number (snapshots like `24w10a`).
     mod newer_than_propiedades {
         use super::super::newer_than;
+        use super::config;
         use proptest::prelude::*;
-        use proptest::test_runner::{Config, RngSeed};
-
-        fn config() -> ProptestConfig {
-            Config {
-                cases: 256,
-                rng_seed: RngSeed::Fixed(0x53_4841_5244),
-                failure_persistence: None,
-                ..Config::default()
-            }
-        }
 
         fn texto(t: &(u32, u32, Option<u32>)) -> String {
             match t.2 {
@@ -5604,19 +5595,10 @@ mod tests {
     /// one server.
     mod find_server_propiedades {
         use super::super::find_server;
+        use super::config;
         use lcore::Error;
         use lcore::servers::Server;
         use proptest::prelude::*;
-        use proptest::test_runner::{Config, RngSeed};
-
-        fn config() -> ProptestConfig {
-            Config {
-                cases: 256,
-                rng_seed: RngSeed::Fixed(0x53_4841_5244),
-                failure_persistence: None,
-                ..Config::default()
-            }
-        }
 
         fn servidor(id: &str, name: &str) -> Server {
             Server {

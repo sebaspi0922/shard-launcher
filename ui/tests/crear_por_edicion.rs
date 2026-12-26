@@ -6,15 +6,13 @@
 
 mod comun;
 use comun::teclado;
-use comun::{NoActions, by_id, by_label, click_y_settle as click};
+use comun::{NoActions, by_id, by_label, click_y_settle as click, engine, linux, snap, windows};
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use shard_ui::controller::Controller;
-use shard_ui::create_instance::{
-    self, CreateActions, CreateInstance, Engine, EngineInstall, NewInstance,
-};
+use shard_ui::create_instance::{self, CreateActions, CreateInstance, Engine, NewInstance};
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::{CreateInstanceState, MainWindow, Route, trash};
 use slint::{ComponentHandle, Model};
@@ -56,38 +54,6 @@ fn out_dir() -> PathBuf {
     dir
 }
 
-fn snap(ui: &MainWindow, path: &Path) {
-    i_slint_backend_testing::testing_backend::mock_elapsed_time(1000);
-    i_slint_backend_testing::testing_backend::mock_elapsed_time(0);
-    let buf = ui.window().take_snapshot().expect("captura");
-    let file = std::fs::File::create(path).unwrap();
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), buf.width(), buf.height());
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    enc.write_header()
-        .unwrap()
-        .write_image_data(buf.as_bytes())
-        .unwrap();
-}
-
-fn engine(id: &str, name: &str, available: bool, version: Option<&str>) -> Engine {
-    Engine {
-        id: id.into(),
-        name: name.into(),
-        available,
-        installed: version.is_some(),
-        version: version.filter(|v| !v.is_empty()).map(str::to_owned),
-        install: match id {
-            "windows_store" => EngineInstall::Store("ms-windows-store://pdp/?productid=x".into()),
-            "bedrock_on_linux" | "blockintosh" => EngineInstall::Verified,
-            _ => EngineInstall::Page("https://example.invalid".into()),
-        },
-        chooses_version: id == "bedrock_on_linux",
-        warning: None,
-        version_warning: None,
-    }
-}
-
 /// Linux with BedrockOnLinux 4.0.0 when Shard was tested with 3.0.2.
 fn con_aviso_de_version() -> Vec<Engine> {
     let mut motores = linux(Some("4.0.0"));
@@ -97,31 +63,6 @@ fn con_aviso_de_version() -> Vec<Engine> {
         "4.0.0",
     ));
     motores
-}
-
-/// What Linux sees; `bol` = installed version of BedrockOnLinux.
-fn linux(bol: Option<&str>) -> Vec<Engine> {
-    vec![
-        engine("windows_store", "Microsoft Store", false, None),
-        engine("bedrock_on_linux", "BedrockOnLinux", true, bol),
-        engine("blockintosh", "Blockintosh", false, None),
-        engine("mcpelauncher", "mcpelauncher", true, None),
-    ]
-}
-
-/// What Windows sees with the Store game.
-fn windows() -> Vec<Engine> {
-    vec![
-        engine(
-            "windows_store",
-            "Microsoft Store",
-            true,
-            Some("1.21.13004.0"),
-        ),
-        engine("bedrock_on_linux", "BedrockOnLinux", false, None),
-        engine("blockintosh", "Blockintosh", false, None),
-        engine("mcpelauncher", "mcpelauncher", false, None),
-    ]
 }
 
 /// A system where there is nothing to open Bedrock with.

@@ -3,10 +3,10 @@
 //! `target/ediciones-capturas/` (or `EDICIONES_CAPTURAS`) for review.
 
 mod comun;
-use comun::{by_id, click_y_settle, juego_de, mixta, settle, teclado};
+use comun::{by_id, click_y_settle, juego_de, mixta, settle, snap, teclado};
 
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use i_slint_backend_testing::ElementHandle;
@@ -38,20 +38,6 @@ fn out_dir() -> PathBuf {
         });
     std::fs::create_dir_all(&dir).unwrap();
     dir
-}
-
-fn snap(ui: &MainWindow, path: &Path) {
-    i_slint_backend_testing::testing_backend::mock_elapsed_time(1000);
-    i_slint_backend_testing::testing_backend::mock_elapsed_time(0);
-    let buf = ui.window().take_snapshot().expect("captura");
-    let file = std::fs::File::create(path).unwrap();
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), buf.width(), buf.height());
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    enc.write_header()
-        .unwrap()
-        .write_image_data(buf.as_bytes())
-        .unwrap();
 }
 
 fn solo_java() -> Vec<Record> {

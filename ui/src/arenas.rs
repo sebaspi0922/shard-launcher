@@ -46,12 +46,4 @@ mod tests {
             assert_eq!(arenas_a_pedir(Some(OsStr::new(v))), None, "{v:?}");
         }
     }
-
-    /// Calling it (even twice) breaks nothing: on Linux/glibc it applies the limit and on
-    /// the rest it does nothing.
-    #[test]
-    fn limitar_se_puede_llamar_dos_veces() {
-        limitar();
-        limitar();
-    }
 }

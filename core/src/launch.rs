@@ -1326,15 +1326,7 @@ mod tests {
     use crate::meta::VersionInfo;
     use crate::meta::rules::{Arch, Os};
     use crate::secrets::Secret;
-
-    fn load(path: &str) -> VersionInfo {
-        let text = std::fs::read_to_string(format!(
-            "{}/tests/fixtures/{path}",
-            env!("CARGO_MANIFEST_DIR")
-        ))
-        .unwrap();
-        serde_json::from_str(&text).unwrap()
-    }
+    use crate::testutil::load;
 
     /// Only the conversion: with these numbers a real signal would close every program of the
     /// person who runs the tests.

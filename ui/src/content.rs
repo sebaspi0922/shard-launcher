@@ -2825,6 +2825,7 @@ impl Content {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::proptest_util::config;
     use proptest::prelude::*;
 
     fn p(id: &str) -> Project {
@@ -3000,16 +3001,6 @@ mod tests {
         assert_eq!(s.load_more(), None, "con error no pide más");
         let g2 = s.reload();
         assert!(g2 > g && s.error.is_none() && s.loading);
-    }
-
-    /// Fixed seed and no persistence, so CI is deterministic.
-    fn config(cases: u32) -> proptest::test_runner::Config {
-        proptest::test_runner::Config {
-            cases,
-            rng_seed: proptest::test_runner::RngSeed::Fixed(0x53_4841_5244),
-            failure_persistence: None,
-            ..Default::default()
-        }
     }
 
     /// What can happen to the search: the user and the core's responses, which arrive in any

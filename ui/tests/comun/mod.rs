@@ -5,12 +5,15 @@
 pub mod teclado;
 
 use std::cell::Cell;
+use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
 use lcore::instance::{GameVersion, LoaderKind};
+use proptest::test_runner::{Config, RngSeed};
 use shard_ui::controller::{Actions, Controller};
+use shard_ui::create_instance::{Engine, EngineInstall};
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::{Phase, Record};
@@ -262,4 +265,74 @@ pub fn papelera_mixta() -> Vec<Trashed> {
         }
     })
     .into()
+}
+
+/// Fixed seed and no persistence: deterministic CI.
+pub fn config(cases: u32) -> Config {
+    Config {
+        cases,
+        rng_seed: RngSeed::Fixed(0x53_4841_5244),
+        failure_persistence: None,
+        ..Config::default()
+    }
+}
+
+/// Saves a screenshot of the window as PNG.
+pub fn snap(ui: &MainWindow, path: &Path) {
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(1000);
+    // Another turn for the deferred landscape (0 ms Timer).
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(0);
+    let buf = ui.window().take_snapshot().expect("captura");
+    let file = std::fs::File::create(path).unwrap();
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), buf.width(), buf.height());
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header()
+        .unwrap()
+        .write_image_data(buf.as_bytes())
+        .unwrap();
+}
+
+/// A Bedrock engine as the backend would report it.
+pub fn engine(id: &str, name: &str, available: bool, version: Option<&str>) -> Engine {
+    Engine {
+        id: id.into(),
+        name: name.into(),
+        available,
+        installed: version.is_some(),
+        version: version.filter(|v| !v.is_empty()).map(str::to_owned),
+        install: match id {
+            "windows_store" => EngineInstall::Store("ms-windows-store://pdp/?productid=x".into()),
+            "bedrock_on_linux" | "blockintosh" => EngineInstall::Verified,
+            _ => EngineInstall::Page("https://example.invalid".into()),
+        },
+        chooses_version: id == "bedrock_on_linux",
+        warning: None,
+        version_warning: None,
+    }
+}
+
+/// What Linux sees; `bol` = installed version of BedrockOnLinux.
+pub fn linux(bol: Option<&str>) -> Vec<Engine> {
+    vec![
+        engine("windows_store", "Microsoft Store", false, None),
+        engine("bedrock_on_linux", "BedrockOnLinux", true, bol),
+        engine("blockintosh", "Blockintosh", false, None),
+        engine("mcpelauncher", "mcpelauncher", true, None),
+    ]
+}
+
+/// What Windows sees with the Store game.
+pub fn windows() -> Vec<Engine> {
+    vec![
+        engine(
+            "windows_store",
+            "Microsoft Store",
+            true,
+            Some("1.21.13004.0"),
+        ),
+        engine("bedrock_on_linux", "BedrockOnLinux", false, None),
+        engine("blockintosh", "Blockintosh", false, None),
+        engine("mcpelauncher", "mcpelauncher", false, None),
+    ]
 }
