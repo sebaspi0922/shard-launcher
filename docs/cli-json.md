@@ -490,7 +490,8 @@ config), `content.json` and the settings. It does not copy its backups, the
 record of its game, Doctor's undo, a half-done bisection or symbolic links (as
 when importing), and the play time starts from zero. The default name is
 «<name> (copia)» (in the code it is Spanish, "<name> (copy)"); the id comes from the name as on create (`-2`,
-`-3`… if taken), so it never overwrites another instance. With the game open,
+`-3`… if taken), so it never overwrites another instance. With the game open, or
+that of another instance that plays these worlds by a link,
 `instance_running` (7); a backup or a restore of the instance that is under way is
 waited for. On Bedrock only the record is copied: the packs and
 worlds are in the engine's folder, which they share. It returns the new
