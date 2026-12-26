@@ -397,9 +397,9 @@ pub struct InstallArgs {
     #[serde(default)]
     #[schemars(extend("default" = false))]
     pub dry_run: bool,
-    /// Java and Horizon: folder in saves/ of the world that a datapack goes into; required for
-    /// datapacks. Bedrock: world (folder id or exact name) where the installed packs are turned
-    /// on; without it they are installed but not turned on. Example: "Survival".
+    /// Java and Horizon: folder in saves/ of the world a datapack goes into; only for
+    /// datapacks, which need it. Bedrock: world (folder id or exact name) where the installed
+    /// packs are turned on; without it they are installed but not turned on. Example: "Survival".
     #[serde(default)]
     pub world: Option<String>,
     #[doc = confirm_doc_dry_run!()]
@@ -1263,15 +1263,18 @@ impl Shard {
                        dependencies; a datapack goes into the world that `world` names. Horizon: projects from the official Horizon mod \
                        registry, each file checked against the registry's SHA-256 and the \
                        author's signature; mods are turned on in horizon-mods.txt. Both are \
-                       all or nothing. Bedrock: CurseForge projects (ids from search_content \
-                       with edition bedrock) with the user's key, into the engine's folders; \
-                       `world` turns the packs on in that world. If a Bedrock author does not \
-                       allow downloads from other apps, it fails with the project page: \
+                       all or nothing, and a datapack needs `world`. Bedrock: CurseForge \
+                       projects (ids from search_content with edition bedrock) with the \
+                       user's key, into the engine's folders; `world` turns the packs on in \
+                       that world. If a Bedrock author does not allow downloads from other \
+                       apps, it fails with the project page: \
                        download the file there and use import_content. Use import_content \
                        for a local file and install_modpack for a whole modpack. Call it \
                        with `dry_run: true` first and review the returned plan (Java and \
                        Horizon: `installed`, `skipped`, `warnings`; Bedrock: `projects`, \
-                       `warnings`). On Java and Horizon it backs up the instance first \
+                       `warnings`). The `warnings` of a Java install also say if a new mod \
+                       and another one do not go together: the game may not open. \
+                       On Java and Horizon it backs up the instance first \
                        (returned as `backup`; undo with restore_backup), unless everything is \
                        already on disk; Bedrock makes no backup and replaces a pack with the \
                        same uuid. Without dry_run it needs `confirm: true`. Needs network. \
@@ -1316,10 +1319,22 @@ impl Shard {
             }
             let (id, source) = (inst.id, Source::default_for(inst.game.loader));
             let projects: Vec<&str> = a.projects.iter().map(String::as_str).collect();
+            let world = a.world.as_deref();
             let content = self.core.content();
             let plan = content
                 .install_many(&id, source, &projects, None, world, true)
                 .await?;
+            if world.is_some()
+                && !plan.installed.is_empty()
+                && plan
+                    .installed
+                    .iter()
+                    .all(|i| i.kind != ContentKind::Datapack)
+            {
+                return Err(Failed::from(Error::InvalidInput(
+                    "`world` is only for datapacks: call it again without it.".into(),
+                )));
+            }
             if a.dry_run {
                 return Ok(WithBackup {
                     backup: None,
@@ -1358,7 +1373,11 @@ impl Shard {
                        check_updates or `dry_run: true` and warn the user if any is a beta or \
                        alpha; to update only some projects, use remove_content and then \
                        install_content for those. Returns {updates (as check_updates lists \
-                       them), applied: [{kind, file, from_version, to_version}], backup}. \
+                       them), applied: [{kind, file, from_version, to_version}], dependencies \
+                       (required by the new versions, missing and installed too), warnings (those \
+                       that could not be installed, are disabled or do not fit, a loader too old \
+                       for a mod, and mods that no longer go with each other: the game may not \
+                       open), backup}. \
                        Without dry_run it needs `confirm: true`, backs up the instance \
                        before changing anything (undo with restore_backup) and stops at the \
                        first update that fails. Needs network and a closed game.",

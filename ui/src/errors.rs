@@ -31,6 +31,7 @@ fn cause_key(kind: &str, cause: &str) -> Option<&'static str> {
         ("auth_unexpected", "shard_account") => "errAuthShardUnexpected",
         ("invalid_input", "bedrock_not_installed") => "errBedrockNotInstalled",
         ("invalid_input", "bedrock_other_system") => "errBedrockOtherSystem",
+        ("invalid_input", "pack_file_gone") => "errPackFileGone",
         _ => return None,
     })
 }
@@ -88,9 +89,10 @@ fn kind_key(kind: &str) -> &'static str {
 /// `curseforge_key` (all it asks for is the key) and, for an unexpected failure of the
 /// Shard account, `shard_account`. The service only travels in the variant, not in the
 /// `kind`, and that error is not a Microsoft one. A Minecraft Bedrock, or its engine, that is not
-/// there is `bedrock_not_installed`, and an engine of another system `bedrock_other_system`.
-/// Whatever keeps only the `kind` and the cause (a failed launch on the card) still tells them
-/// apart.
+/// there is `bedrock_not_installed`, and an engine of another system `bedrock_other_system`. A
+/// modpack that needs a file that is no longer on CurseForge is `pack_file_gone`: the person
+/// entered nothing wrong. Whatever keeps only the `kind` and the cause (a failed launch on the
+/// card) still tells them apart.
 pub fn cause(e: &lcore::Error) -> Option<&'static str> {
     match e {
         lcore::Error::Auth(lcore::auth::AuthError::Unexpected { service, .. })
@@ -107,6 +109,9 @@ pub fn cause(e: &lcore::Error) -> Option<&'static str> {
         }
         lcore::Error::InvalidInput(why) if why.contains(lcore::bedrock::OTHER_SYSTEM) => {
             Some("bedrock_other_system")
+        }
+        lcore::Error::InvalidInput(why) if why.contains(lcore::notice::GONE_FROM_CURSEFORGE) => {
+            Some("pack_file_gone")
         }
         _ => e.cause(),
     }
