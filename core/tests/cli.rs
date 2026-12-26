@@ -2447,7 +2447,7 @@ fn a_server_name_wins_over_the_id_prefix_of_another() {
 
 /// Playing again a BedrockOnLinux instance whose first game is still open does not lose the time
 /// of the first one: its record is overwritten by the new one.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn relaunching_an_open_bedrock_on_linux_game_keeps_the_time_of_the_first() {
     use std::os::unix::fs::PermissionsExt;
