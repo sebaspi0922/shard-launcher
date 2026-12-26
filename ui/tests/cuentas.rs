@@ -314,9 +314,9 @@ fn login_de_microsoft_con_codigo_y_caducidad() {
     // «Pedir otro código» starts another attempt; a result from the old one does not count.
     click(&by_label(&a.ui, "Pedir otro código")[0]);
     assert_eq!(a.rec.take(), ["login 2"]);
-    a.acc.login_done(1, "Viejo");
+    a.acc.login_done(1, "a3", "Viejo");
     assert!(st.get_login_open());
-    a.acc.login_done(2, "NadiaK");
+    a.acc.login_done(2, "a1", "NadiaK");
     settle();
     assert!(!st.get_login_open());
     assert_eq!(toast(&a.ui), "Sesión iniciada como NadiaK");
@@ -800,6 +800,153 @@ fn campo_con_etiqueta_se_desplaza_hasta_el_cursor() {
     settle();
 }
 
+/// The note «there's no account to play with» goes away once there is one, on every instance
+/// that shows it. A launch that failed for another reason keeps its note.
+fn an_account_takes_the_no_account_note_away() {
+    let ui = MainWindow::new().unwrap();
+    let ctl = Controller::new(&ui, "en", Box::new(|| fixtures::NOW), Box::new(NoActions));
+    ctl.set_instances(fixtures::sample_instances());
+    let rec = Recorder::default();
+    let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec), Box::new(|| 0));
+    acc.set_accounts(Ok(Vec::new()));
+    let fails = |id: &str, e: lcore::Error| {
+        let failure = shard_ui::launch::Failure::from_error(&e);
+        ctl.model
+            .borrow_mut()
+            .launches
+            .force(id, shard_ui::instances::Phase::Error, Some(failure));
+        ctl.refresh();
+    };
+    let no_account = || lcore::Error::AccountNotFound(String::new());
+    fails("survival-amigos", no_account());
+    fails("vanilla-puro", no_account());
+    fails(
+        "create-aeronautica",
+        lcore::Error::InstanceRunning("create-aeronautica".into()),
+    );
+    let note = |id: &str| ctl.launch_failure(id).present;
+    // Reading the list again, still empty, changes nothing: the note is still true.
+    acc.set_accounts(Ok(Vec::new()));
+    assert!(note("survival-amigos"));
+
+    acc.set_accounts(Ok(fixtures::offline_accounts()));
+    assert!(ui.get_account().present, "the avatar shows the account");
+    for id in ["survival-amigos", "vanilla-puro"] {
+        assert!(
+            !note(id),
+            "{id} still says there is no account: «{}»",
+            ctl.launch_failure(id).title
+        );
+        let phase = ctl.model.borrow().launches.phase(id);
+        assert_eq!(phase, shard_ui::instances::Phase::Idle);
+    }
+    assert!(
+        note("create-aeronautica"),
+        "that one is about something else"
+    );
+}
+
+/// Signing in again, as the note asks, takes it away. Signing in to another account does not: the
+/// expired one is still the one that plays.
+fn signing_in_again_takes_the_expired_note_away() {
+    use lcore::auth::AuthError;
+    for e in [AuthError::SessionExpired, AuthError::RefreshTokenMissing] {
+        let ui = MainWindow::new().unwrap();
+        let ctl = Controller::new(&ui, "en", Box::new(|| fixtures::NOW), Box::new(NoActions));
+        ctl.set_instances(fixtures::sample_instances());
+        let rec = Recorder::default();
+        let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec), Box::new(|| 0));
+        acc.set_accounts(Ok(fixtures::sample_accounts()));
+        let id = "survival-amigos";
+        assert!(ctl.model.borrow_mut().launches.begin(id));
+        let failure = shard_ui::launch::Failure::from_error(&lcore::Error::Auth(e));
+        ctl.launch_done(id, Err(failure));
+        let note = || ctl.launch_failure(id).present;
+        // Reading the list again says nothing about the session.
+        acc.set_accounts(Ok(fixtures::sample_accounts()));
+        assert!(note());
+
+        ui.global::<AccountsState>().invoke_add_microsoft();
+        acc.login_done(1, "a2", "Pruebas_01");
+        assert!(note(), "the account that plays is still signed out");
+
+        ui.global::<AccountsState>().invoke_add_microsoft();
+        acc.login_done(2, "a1", "NadiaK");
+        assert!(!note(), "still says: «{}»", ctl.launch_failure(id).detail);
+    }
+}
+
+/// Choosing another account takes away the note of the one whose session expired: Play uses the
+/// new one.
+fn choosing_another_account_takes_the_expired_note_away() {
+    use lcore::auth::AuthError;
+    for e in [AuthError::SessionExpired, AuthError::RefreshTokenMissing] {
+        let ui = MainWindow::new().unwrap();
+        let ctl = Controller::new(&ui, "en", Box::new(|| fixtures::NOW), Box::new(NoActions));
+        ctl.set_instances(fixtures::sample_instances());
+        let rec = Recorder::default();
+        let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec), Box::new(|| 0));
+        let mut list = fixtures::sample_accounts();
+        acc.set_accounts(Ok(list.clone()));
+        let id = "survival-amigos";
+        assert!(ctl.model.borrow_mut().launches.begin(id));
+        let failure = shard_ui::launch::Failure::from_error(&lcore::Error::Auth(e));
+        ctl.launch_done(id, Err(failure));
+        let note = || ctl.launch_failure(id).present;
+        acc.set_accounts(Ok(list.clone()));
+        assert!(note(), "the same account still plays");
+        let unread =
+            shard_ui::errors::Failure::new("en", &lcore::Error::Offline { url: "x".into() });
+        acc.set_accounts(Err(unread));
+        acc.set_accounts(Ok(list.clone()));
+        assert!(note(), "a list that could not be read changes no account");
+
+        for a in &mut list {
+            a.active = a.id == "a2";
+        }
+        acc.activated(Ok(()));
+        acc.set_accounts(Ok(list));
+        settle();
+        assert!(
+            !note(),
+            "with Pruebas_01 it still says: «{}»",
+            ctl.launch_failure(id).detail
+        );
+    }
+}
+
+/// The account is changed while its session is still being checked: the late answer is told, but
+/// it does not stay next to the new one.
+fn an_expired_answer_after_choosing_another_account_leaves_no_note() {
+    use shard_ui::instances::Phase;
+    let ui = MainWindow::new().unwrap();
+    let ctl = Controller::new(&ui, "en", Box::new(|| fixtures::NOW), Box::new(NoActions));
+    ctl.set_instances(fixtures::sample_instances());
+    let rec = Recorder::default();
+    let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec), Box::new(|| 0));
+    let mut list = fixtures::sample_accounts();
+    acc.set_accounts(Ok(list.clone()));
+    let id = "survival-amigos";
+    let expired = || {
+        let e = lcore::Error::Auth(lcore::auth::AuthError::SessionExpired);
+        ctl.launch_done(id, Err(shard_ui::launch::Failure::from_error(&e)));
+        ctl.model.borrow().launches.phase(id)
+    };
+    assert!(ctl.model.borrow_mut().launches.begin(id));
+    for a in &mut list {
+        a.active = a.id == "a2";
+    }
+    acc.set_accounts(Ok(list));
+    let phase = expired();
+    let note = ctl.launch_failure(id);
+    assert_eq!(phase, Phase::Idle, "with Pruebas_01: «{}»", note.detail);
+    assert!(ui.get_toast_error() && toast(&ui).contains("session expired"));
+
+    // The next one plays with the new account: its note stays.
+    assert!(ctl.model.borrow_mut().launches.begin(id));
+    assert_eq!(expired(), Phase::Error);
+}
+
 #[test]
 fn cuentas_y_skins() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -819,5 +966,9 @@ fn cuentas_y_skins() {
     skins_cambiar_modelo_capa_y_restablecer();
     skins_resultados_viejos_y_reintentos();
     skins_sin_cuenta_y_offline();
+    an_account_takes_the_no_account_note_away();
+    signing_in_again_takes_the_expired_note_away();
     el_escenario_es_neutro();
+    choosing_another_account_takes_the_expired_note_away();
+    an_expired_answer_after_choosing_another_account_leaves_no_note();
 }

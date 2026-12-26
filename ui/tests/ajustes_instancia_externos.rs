@@ -133,6 +133,59 @@ fn con_el_nucleo_real() {
     ui.hide().unwrap();
 }
 
+/// The CLI or an agent changes the instance while another tab is open: opening Settings shows what
+/// is on disk, so that saving does not remove arguments that were never on the screen.
+fn opening_settings_shows_what_is_on_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let core = rt
+        .block_on(Core::open(Options {
+            data_dir: Some(dir.path().to_path_buf()),
+            offline: true,
+            secrets: Some(Arc::new(lcore::secrets::MemoryStore::default())),
+            ..Default::default()
+        }))
+        .unwrap();
+    rt.block_on(fixtures::seed(&core)).unwrap();
+    let backend = Backend::new(core.clone(), rt.handle().clone());
+    let ui = MainWindow::new().unwrap();
+    ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    ui.set_animate_background(false);
+    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
+    shard_ui::backend::install(ctl.clone());
+    let detail = InstanceDetail::new(
+        &ui,
+        ctl.clone(),
+        Box::new(shard_ui::instance::CoreInstance(backend.clone())),
+    );
+    let _settings = InstSettings::new(&ui, &detail, Box::new(CoreInstSettings(backend.clone())));
+    ui.show().unwrap();
+    backend.load();
+    let c = ctl.clone();
+    wait("instancias", move || c.instance_item(ID).is_some());
+    detail.open(ID, Some(InstanceTab::Content));
+    let d = detail.clone();
+    wait("the instance", move || d.detail().is_some());
+
+    rt.block_on(core.update_instance(ID, |i| {
+        i.java.memory_mb = Some(5120);
+        i.java.jvm_args = Some(vec!["-Dagent=1".into()]);
+    }))
+    .unwrap();
+    detail.select_tab(InstanceTab::Settings);
+    let w = ui.as_weak();
+    wait("Settings shows what is on disk", move || {
+        let ui = w.unwrap();
+        let st = ui.global::<InstSettingsState>();
+        st.get_ready() && st.get_memory_mb() == 5120 && st.get_jvm() == "-Dagent=1"
+    });
+    ui.hide().unwrap();
+}
+
 /// In-memory `instance.json`: `save` applies it as `CoreInstSettings` would and the result
 /// is delivered afterwards.
 #[derive(Clone)]
@@ -338,4 +391,5 @@ fn ajustes_instancia_externos() {
             comprobar(editados, externos)
         })
         .unwrap_or_else(|e| panic!("{e}"));
+    opening_settings_shows_what_is_on_disk();
 }

@@ -56,6 +56,8 @@ export global AccountsState {
     in-out property <string> remove-id;
     in-out property <string> remove-name;
 
+    // The panel opened.
+    callback shown;
     callback select(string);
     callback remove(string);
     callback add-microsoft;
@@ -199,7 +201,7 @@ export component AccountPanel inherits Rectangle {
     accessible-role: none;
     // Fundido y algo de desplazamiento al abrir (Motion.medium).
     property <bool> shown;
-    init => { shown = true; }
+    init => { shown = true; AccountsState.shown(); }
     TouchArea { clicked => { AccountsState.panel-open = false; } }
     // Envuelve el panel desde fuera: al enfocarse no calcula antes de tiempo
     // la posición animada del panel (entraría desde otro sitio).

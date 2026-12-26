@@ -519,12 +519,27 @@ impl Core {
     /// none, even if the last log has it. It does not open the mods: the app asks every few
     /// seconds.
     pub async fn lan_domain(&self, instance: &str) -> Result<Option<String>> {
+        Ok(match self.lan_log(instance).await? {
+            Some(LanLogLine::Link(domain)) => Some(domain),
+            _ => None,
+        })
+    }
+
+    /// What the log says about the link of the open game: the current one, or that there is none.
+    /// `None` = the log is longer than what `read_log` reads, and that part does not mention it: a
+    /// link that was already known still counts.
+    pub async fn lan_log(&self, instance: &str) -> Result<Option<LanLogLine>> {
         let inst = self.find_instance(instance).await?;
         if !self.is_instance_running(&inst.id).await {
-            return Ok(None);
+            return Ok(Some(LanLogLine::Ended));
         }
         let log = self.read_log(&inst.id, LogSource::Latest, 0).await?;
-        Ok(link_in(log.lines.iter().map(String::as_str)))
+        let lines = || log.lines.iter().map(String::as_str);
+        Ok(match link_in(lines()) {
+            Some(domain) => Some(LanLogLine::Link(domain)),
+            None if log.truncated && lines().all(|l| parse_log_line(l).is_none()) => None,
+            None => Some(LanLogLine::Ended),
+        })
     }
 
     /// The e4mc link of the open game ([`Core::lan_domain`]) and what the friend receives.

@@ -47,6 +47,9 @@ pub(crate) struct Inner {
     pub accounts_lock: Mutex<()>,
     /// Serializes the read-modify-write cycles of `instance.json`.
     pub instances_lock: Mutex<()>,
+    /// How many times each instance was deleted in this process: a launch being prepared does not
+    /// open the game of one that was deleted, even if it came back from the trash.
+    pub deletions: std::sync::Mutex<HashMap<String, u64>>,
     /// Serializes the read-modify-write cycles of the `server.json` files under `hosting/`.
     pub hosting_lock: Mutex<()>,
     /// Partidas en marcha por `game_id`.
@@ -113,6 +116,7 @@ impl Core {
                 endpoints: opts.endpoints,
                 accounts_lock: Mutex::new(()),
                 instances_lock: Mutex::new(()),
+                deletions: std::sync::Mutex::new(HashMap::new()),
                 hosting_lock: Mutex::new(()),
                 games: Mutex::new(HashMap::new()),
                 sessions_lock: Mutex::new(()),

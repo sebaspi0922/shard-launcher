@@ -34,6 +34,12 @@ pub const THUMB_WIDTH: u32 = 600;
 /// placeholder in the grid so the new ones fit (the viewer still opens them, with the full
 /// image).
 pub const THUMBS_MAX_BYTES: usize = 128 << 20;
+
+/// Different placeholder landscapes in the grid; the rows after them repeat them. Each one is
+/// painted on the UI thread: one per screenshot froze the window with a long list. These fit
+/// together in the cache of the controller, also on a screen at 200 %.
+const LANDSCAPES: usize = 32;
+
 /// Bytes (RGBA) of a thumbnail.
 fn thumb_cost(img: &Image) -> usize {
     let size = img.size();
@@ -353,11 +359,13 @@ impl Screenshots {
         let ctl = self.detail.controller();
         let list = self.list.borrow();
         let mut items = Vec::with_capacity(list.len());
-        for s in list.iter() {
+        for (i, s) in list.iter().enumerate() {
             let image = match self.thumbs.borrow().get(&s.path) {
                 Some(img) => img.clone(),
                 // BlockLandscape(seed: archivo, block: 12) mientras tanto.
-                None if w >= 1.0 && h >= 1.0 => ctl.landscape(&s.file, 12.0, w, h),
+                None if w >= 1.0 && h >= 1.0 => {
+                    ctl.landscape(&list[i % LANDSCAPES].file, 12.0, w, h)
+                }
                 None => Image::default(),
             };
             let caption = match s.modified {
@@ -518,6 +526,8 @@ impl Screenshots {
         }
         if let Err(f) = result {
             self.detail.controller().toast(&f.message, true);
+            // Its file may be gone (deleted in the file manager).
+            self.load();
             return;
         }
         let Some(ui) = self.ui.upgrade() else { return };

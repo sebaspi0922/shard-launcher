@@ -21,9 +21,10 @@ use crate::launch::{self, Failure};
 use crate::notices::{CrashNotice, Crashes, Update, UpdateStatus, UpdateView};
 use crate::prefs::UiPrefs;
 use crate::{
-    AccountChip, Activity, ContentState, Fmt, HeroSun, HomeState, InstanceItem, InstanceTab,
-    InstancesState, LaunchFailure, LaunchPhase, LaunchState, LoadState, MainWindow, Notices,
-    PillItem, Route, ServerItem, SettingsState, StopState, UpdatePhase, art, errors, face, i18n,
+    AccountChip, Activity, ContentState, Fmt, HeroSun, HomeState, InstanceItem, InstanceState,
+    InstanceTab, InstancesState, LaunchFailure, LaunchPhase, LaunchState, LoadState, MainWindow,
+    Notices, PillItem, Route, ServerItem, SettingsState, StopState, UpdatePhase, art, errors, face,
+    i18n,
 };
 
 /// What the UI asks to do outside itself (core, dialogs). The real app uses the core;
@@ -40,8 +41,10 @@ pub trait Actions {
     fn new_instance(&self) {}
     /// Trash (if there are no dialog hooks).
     fn show_trash(&self) {}
-    /// Reads the instances again («Reintentar», "Retry").
-    fn load_instances(&self) {}
+    /// Reads the instances again («Reintentar», "Retry"). `false`: nobody will.
+    fn load_instances(&self) -> bool {
+        false
+    }
     /// Launch going straight into a server, with its account if it has one.
     fn join_server(&self, instance_id: &str, _address: &str, _account: Option<&str>) {
         self.play(instance_id)
@@ -59,7 +62,7 @@ pub trait Actions {
     /// Open the new AppImage and exit.
     fn restart_update(&self, _path: &std::path::Path) {}
     fn open_url(&self, _url: &str) {}
-    /// Query the servers' status again (on entering Home).
+    /// Query the servers' status again (on entering Home and on coming back to the window).
     fn refresh_servers(&self) {}
     /// Save `ui.json` (the Library's edition filter).
     fn save_prefs(&self, _prefs: &UiPrefs) {}
@@ -107,6 +110,8 @@ pub struct Controller {
     toast_timer: slint::Timer,
     /// Groups of ids that differ only in case that were already reported (see `case_conflicts`).
     case_conflicts: RefCell<Vec<Vec<String>>>,
+    /// `created_at` of each instance in the lists read, to know when an id has passed to another.
+    created: RefCell<HashMap<String, i64>>,
     listeners: RefCell<Vec<Listener>>,
     opener: RefCell<Option<Opener>>,
     new_instance_hook: RefCell<Option<Hook>>,
@@ -232,6 +237,7 @@ impl Controller {
             actions,
             toast_timer: slint::Timer::default(),
             case_conflicts: RefCell::default(),
+            created: RefCell::default(),
             listeners: RefCell::default(),
             opener: RefCell::default(),
             new_instance_hook: RefCell::default(),
@@ -392,6 +398,10 @@ impl Controller {
             if r == Route::Home {
                 c.actions.refresh_servers();
             }
+            // «Hace 2 horas» is worked out when it is painted: hours may have passed.
+            if matches!(r, Route::Home | Route::Instances) {
+                c.refresh();
+            }
             // Outside Skins the viewer's depth buffer is not needed.
             if r != Route::Skins {
                 crate::skin_mesh::soltar_profundidad();
@@ -404,6 +414,20 @@ impl Controller {
         ctl.refresh();
         ctl.refresh_notices();
         ctl
+    }
+
+    /// The person comes back to the window: meanwhile the hours have passed and the servers may
+    /// have changed (the core keeps each ping for 30 s).
+    pub fn came_back(&self) {
+        self.refresh();
+        let seen = self
+            .ui
+            .upgrade()
+            .is_some_and(|ui| matches!(ui.get_route(), Route::Home | Route::Servers));
+        // At startup the list is on its way, with its statuses.
+        if seen && self.servers.borrow().is_some() {
+            self.actions.refresh_servers();
+        }
     }
 
     /// Calls `f` every time the model changes (tray, etc.).
@@ -484,10 +508,12 @@ impl Controller {
         }
     }
 
-    /// Another instance may take the id of a deleted one: neither its error nor its unexpected-exit
-    /// notice are for it.
+    /// Another instance may take the id of a deleted one: neither its launch, its error, its
+    /// console nor its unexpected-exit notice are for it.
     pub fn instance_deleted(&self, id: &str) {
-        self.model.borrow_mut().launches.dismiss(id);
+        crate::console::with(|c| c.instance_deleted(id));
+        self.created.borrow_mut().remove(id);
+        self.model.borrow_mut().launches.forget(id);
         let mut crashes = self.crashes.borrow_mut();
         if crashes.notice.as_ref().is_some_and(|n| n.instance_id == id) {
             crashes.dismiss();
@@ -495,6 +521,24 @@ impl Controller {
         drop(crashes);
         self.refresh();
         self.refresh_notices();
+    }
+
+    /// There is an account to play with: the launches that failed for lack of one no longer say so.
+    pub fn account_available(&self) {
+        self.dismiss_launches(&["account_not_found"]);
+    }
+
+    /// The account that plays has just signed in, or is another one: the launches that asked to
+    /// sign in no longer do.
+    pub fn account_signed_in(&self) {
+        self.model.borrow_mut().launches.session_changed();
+        self.dismiss_launches(&launch::SESSION_KINDS);
+    }
+
+    fn dismiss_launches(&self, kinds: &[&str]) {
+        if self.model.borrow_mut().launches.dismiss_kinds(kinds) {
+            self.refresh();
+        }
     }
 
     /// Closes the unexpected-exit notice and returns its instance.
@@ -573,12 +617,13 @@ impl Controller {
 
     /// Toast with a text about an instance (`{name}`).
     fn toast_about(&self, id: &str, key: &str, error: bool) {
-        let name = self.model.borrow().by_id(id).map(|r| r.name.clone());
-        let name = name.as_deref().unwrap_or(id);
-        self.toast(
-            &fill(i18n::text(&self.lang(), key), &[("name", name)]),
-            error,
-        );
+        let msg = i18n::text(&self.lang(), key);
+        self.toast(&fill(msg, &[("name", &self.name_of(id))]), error);
+    }
+
+    fn name_of(&self, id: &str) -> String {
+        let m = self.model.borrow();
+        m.by_id(id).map_or(id, |r| r.name.as_str()).to_owned()
     }
 
     /// «Entrar» de un servidor (Inicio y Servidores).
@@ -609,17 +654,61 @@ impl Controller {
         begun
     }
 
+    /// Answer of the `Core::launch` that `holder` (`Launches::holder`) asked for: if that instance
+    /// was deleted meanwhile, it is for nobody.
+    pub fn launch_answered(
+        &self,
+        id: &str,
+        holder: u64,
+        result: Result<lcore::launch::GameInfo, Failure>,
+    ) {
+        if self.model.borrow().launches.holder(id) != holder {
+            return;
+        }
+        match result {
+            Ok(game) => self.launched(id, &game),
+            Err(f) => self.launch_done(id, Err(f)),
+        }
+    }
+
     /// Resultado de `Core::launch`.
     pub fn launch_done(&self, id: &str, result: Result<u64, Failure>) {
+        let failed = result.is_err();
+        let mut outdated = false;
         let timers = match result {
             Ok(game) => self.model.borrow_mut().launches.launched(id, game),
             Err(f) => {
-                self.model.borrow_mut().launches.failed(id, f);
+                let launches = &mut self.model.borrow_mut().launches;
+                outdated = launches.outdated(id, &f);
+                launches.failed(id, f);
                 vec![]
             }
         };
         self.timers(timers);
+        if failed && (outdated || !self.shows_failure(id)) {
+            let name = self.name_of(id);
+            let why = self.launch_failure(id).detail;
+            let msg = i18n::text(&self.lang(), "launchFailedWhy");
+            self.toast(&fill(msg, &[("reason", &why), ("name", &name)]), true);
+        }
+        // It does not stay as a note next to an account that can play.
+        if outdated {
+            self.model.borrow_mut().launches.dismiss(id);
+        }
         self.refresh();
+    }
+
+    /// The page in view says why `id` did not open: the big card of Home and the page of the
+    /// instance do; a card or a row only says that it failed.
+    fn shows_failure(&self, id: &str) -> bool {
+        let Some(ui) = self.ui.upgrade() else {
+            return false;
+        };
+        match ui.get_route() {
+            Route::Home => self.home_instance_id().as_deref() == Some(id),
+            Route::Instances => ui.global::<InstanceState>().get_id() == id,
+            _ => false,
+        }
     }
 
     fn timers(&self, list: Vec<launch::Timer>) {
@@ -669,6 +758,11 @@ impl Controller {
         self.refresh();
         // The e4mc link (`LanLink`, `LanLinkEnded`) belongs to the Friends tab.
         crate::friends::with(|f| f.on_event(e));
+        // The first game of Bedrock creates the folder of its worlds, and any of them can leave
+        // new ones.
+        if let Event::GameExited { instance_id, .. } = e {
+            crate::bedrock_content::with(|b| b.game_ended(instance_id));
+        }
         // BedrockOnLinux's Xbox sign-in, on the detail of whichever of its instances is open.
         if let Event::BedrockSignIn {
             instance_id,
@@ -760,10 +854,27 @@ impl Controller {
     }
 
     fn listed(&self, n: usize) {
+        self.forget_replaced();
         self.refresh();
         crate::timing::ready(n);
         // The name of the notice's instance may have arrived now.
         self.refresh_notices();
+    }
+
+    /// Deleted from outside (CLI, MCP) and created again with the same id: nobody else says it.
+    /// One that is only missing may come back from the trash, and its launch goes on.
+    fn forget_replaced(&self) {
+        let mut replaced = vec![];
+        for r in &self.model.borrow().all {
+            let before = self.created.borrow_mut().insert(r.id.clone(), r.created_at);
+            if before.is_some_and(|b| b != r.created_at) {
+                replaced.push((r.id.clone(), r.created_at));
+            }
+        }
+        for (id, created_at) in replaced {
+            self.instance_deleted(&id);
+            self.created.borrow_mut().insert(id, created_at);
+        }
     }
 
     pub fn set_failed(&self, message: String, detail: String) {
@@ -773,9 +884,10 @@ impl Controller {
 
     /// «Reintentar» ("Retry") after a failed read of the list.
     pub fn retry_instances(&self) {
-        self.model.borrow_mut().load = Load::Loading;
-        self.refresh();
-        self.actions.load_instances();
+        if self.actions.load_instances() {
+            self.model.borrow_mut().load = Load::Loading;
+            self.refresh();
+        }
     }
 
     /// Like `set_failed`, for the failure of read number `seq`.
@@ -1163,7 +1275,7 @@ impl Controller {
         let lang = self.lang();
         let statuses = self.statuses.borrow();
         let st = statuses.get(&s.address);
-        let instance = s.instance_id.as_deref().and_then(|id| m.by_id(id));
+        let instance = crate::servers::joins_with(m, s);
         let ls = instance
             .map(|r| m.launches.state(&r.id))
             .unwrap_or_default();

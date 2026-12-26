@@ -1767,6 +1767,69 @@ fn servidores_lista_y_entrar() {
     assert!(!a.ui.global::<ServersState>().get_pinging());
 }
 
+/// If the game does not open after «Entrar», the page says so.
+fn a_failed_join_is_told_on_servers() {
+    let a = app("es");
+    open_servers(&a);
+    click(&by_id(&a.ui, "server-play")[0]);
+    assert_eq!(
+        a.rec.take(),
+        ["join survival-amigos mc.amigos.example None"]
+    );
+    a.ctl.launch_done(
+        "survival-amigos",
+        Err(shard_ui::launch::Failure::Launch {
+            kind: "java_required".into(),
+            cause: None,
+            message: "hace falta Java 21".into(),
+        }),
+    );
+    settle();
+    use i_slint_backend_testing::ElementRoot;
+    let told = |text: &str| {
+        text.contains("No se pudo iniciar") || text.contains("Falta la versión de Java")
+    };
+    let shown = a.ui.get_toast_shown() && told(&toast(&a.ui));
+    let on_page =
+        a.ui.root_element()
+            .query_descendants()
+            .match_predicate(move |e| e.accessible_label().is_some_and(|l| told(&l)))
+            .find_first()
+            .is_some();
+    assert!(
+        shown || on_page,
+        "the join failed and the page says nothing"
+    );
+}
+
+/// The servers are Java ones, and no Bedrock engine opens the game on a server: its instances
+/// are not offered to join with, nor to import from.
+fn a_bedrock_instance_is_not_offered_for_a_server() {
+    let a = app("es");
+    a.ctl.set_instances(comun::mixta());
+    open_servers(&a);
+    let bedrock = "survival-amigos";
+    assert_eq!(a.ctl.home_instance_id().as_deref(), Some(bedrock));
+    click(&by_id(&a.ui, "add")[0]);
+    let st = a.ui.global::<ServersState>();
+    let options: Vec<String> = st
+        .get_dialog_instance_options()
+        .iter()
+        .map(|o| o.value.to_string())
+        .collect();
+    assert!(options.iter().any(|o| o == "vanilla-puro"), "{options:?}");
+    assert!(!options.iter().any(|o| o == bedrock), "{options:?}");
+    assert_ne!(st.get_dialog_instance(), bedrock);
+    assert!(st.get_import_items().iter().all(|i| i.value != bedrock));
+    st.invoke_dialog_close();
+    // One that was already linked to it cannot be joined, and says that an instance is missing.
+    let linked = st.get_items().row_data(0).unwrap();
+    assert!(!linked.can_join && !linked.has_instance);
+    assert_eq!(linked.join_tooltip, "Sin instancia asignada");
+    st.invoke_edit(linked.id);
+    assert_eq!(st.get_dialog_instance(), "");
+}
+
 /// In the smallest window, names and addresses that do not fit are cut and nothing else is: the
 /// states and the buttons stay whole and in their columns.
 fn servidores_estrecho_con_nombres_largos() {
@@ -2036,6 +2099,100 @@ fn modpack_avisos_en_el_idioma_de_la_interfaz() {
     }
 }
 
+/// The dialog of a server shows what applies when its instance or its account is gone: the chosen
+/// value is always one of the options, or the field would be blank.
+fn the_server_dialog_shows_what_applies_when_its_instance_or_account_is_gone() {
+    let a = app("en");
+    let mut list = fixtures::sample_servers();
+    list.truncate(1);
+    list[0].instance_id = Some("deleted".into());
+    list[0].account_id = Some("removed".into());
+    open_servers(&a);
+    a.ctl.set_servers(list);
+    settle();
+    let st = a.ui.global::<ServersState>();
+    let card = st.get_items().row_data(0).unwrap();
+    assert_eq!(card.join_tooltip, "No instance assigned");
+    st.invoke_edit(card.id);
+    settle();
+    let shown = |options: slint::ModelRc<shard_ui::SelectOption>, value: slint::SharedString| {
+        options
+            .iter()
+            .find(|o| o.value == value)
+            .map(|o| o.label.to_string())
+    };
+    let instance = shown(st.get_dialog_instance_options(), st.get_dialog_instance());
+    let account = shown(st.get_dialog_account_options(), st.get_dialog_account());
+    let default = |options: slint::ModelRc<shard_ui::SelectOption>| {
+        Some(options.row_data(0).unwrap().label.to_string())
+    };
+    assert_eq!(
+        (instance, account),
+        (
+            default(st.get_dialog_instance_options()),
+            default(st.get_dialog_account_options())
+        ),
+        "(instance, account) written in the dialog"
+    );
+}
+
+/// A link to an instance or an account that is gone stays while nobody touches it, and choosing
+/// the option shown in its place takes it away.
+fn a_server_link_that_is_gone_can_be_taken_away() {
+    let a = app("en");
+    let mut list = fixtures::sample_servers();
+    list.truncate(1);
+    list[0].instance_id = Some("deleted".into());
+    list[0].account_id = Some("removed".into());
+    open_servers(&a);
+    a.ctl.set_servers(list);
+    settle();
+    let st = a.ui.global::<ServersState>();
+    let id = st.get_items().row_data(0).unwrap().id;
+    let save = || {
+        a.rec.take();
+        click(by_id(&a.ui, "filled").last().unwrap());
+        a.rec.take().concat()
+    };
+    st.invoke_edit(id.clone());
+    settle();
+    let untouched = save();
+    assert!(
+        untouched.ends_with(r#" Some("deleted") Some("removed")"#),
+        "{untouched}"
+    );
+    st.invoke_dialog_close();
+    st.invoke_edit(id);
+    settle();
+    for (select, first) in [(0, "None"), (1, "Active account")] {
+        click(&by_id(&a.ui, "select")[select]);
+        let option = &by_id(&a.ui, "select-option")[0];
+        let label = option.accessible_label().unwrap();
+        assert!(label.starts_with(first), "{label}");
+        click(option);
+    }
+    let chosen = save();
+    assert!(chosen.ends_with(" None None"), "{chosen}");
+}
+
+/// A command had deleted the instance of that name; the pack installed again in the background
+/// takes its id, and the list that comes after the install does not take its notice away.
+fn the_notice_of_a_pack_that_takes_the_id_of_a_deleted_one() {
+    let a = installing_over_a_sheet();
+    click(&by_id(&a.ui, "modpack-background")[0]);
+    let mut done = installed(1).unwrap();
+    done.instance.created_at += 1000;
+    let mut list = fixtures::sample_instances();
+    assert_eq!(list[0].id, done.instance.id);
+    list[0].created_at = done.instance.created_at;
+    a.content.modpack_done(1, Ok(done));
+    settle();
+    assert_eq!(modpack_notice(&a).0, ModpackNotice::Ready);
+    a.ctl.set_instances(list);
+    settle();
+    assert_eq!(modpack_notice(&a).0, ModpackNotice::Ready, "after the list");
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2046,6 +2203,7 @@ fn contenido_y_servidores() {
         },
     )))
     .unwrap();
+    the_notice_of_a_pack_that_takes_the_id_of_a_deleted_one();
     busqueda_filtros_y_texto();
     sin_resultados_ofrece_salida();
     mas_resultados_al_bajar();
@@ -2076,7 +2234,11 @@ fn contenido_y_servidores() {
     avisos_del_modpack();
     modpack_avisos_en_el_idioma_de_la_interfaz();
     servidores_lista_y_entrar();
+    a_failed_join_is_told_on_servers();
+    a_bedrock_instance_is_not_offered_for_a_server();
     servidores_estrecho_con_nombres_largos();
     servidores_dialogo();
     servidores_menu_importar_y_orden();
+    the_server_dialog_shows_what_applies_when_its_instance_or_account_is_gone();
+    a_server_link_that_is_gone_can_be_taken_away();
 }

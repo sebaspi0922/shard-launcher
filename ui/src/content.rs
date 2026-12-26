@@ -1198,6 +1198,7 @@ impl Content {
         if !self.releases_asked.replace(true) {
             self.actions.load_releases();
         }
+        crate::curseforge::recheck();
         if self.editions
             && !self.edition_restored.replace(true)
             && self.target.borrow().is_none()

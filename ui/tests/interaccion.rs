@@ -7,7 +7,7 @@
 mod comun;
 use comun::{by_id, by_label, click_y_settle as click, mixta, settle, teclado, type_text};
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
@@ -46,8 +46,9 @@ impl Actions for Log {
     fn show_trash(&self) {
         self.0.borrow_mut().push("trash".into());
     }
-    fn load_instances(&self) {
+    fn load_instances(&self) -> bool {
         self.0.borrow_mut().push("load".into());
+        true
     }
     fn join_server(&self, id: &str, address: &str, account: Option<&str>) {
         self.0
@@ -202,6 +203,26 @@ fn biblioteca_vacia_y_con_error() {
     settle();
     assert_eq!(by_id(&a.ui, "card").len(), 5);
     assert_eq!(by_id(&a.ui, "search").len(), 1);
+}
+
+/// Without a core (`NoCore` in `main.rs`) nobody reads the list again: the error that explains why
+/// must not give way to a wait without end.
+fn retrying_without_a_core_keeps_the_error() {
+    let ui = MainWindow::new().unwrap();
+    ui.set_animate_background(false);
+    let now = Box::new(|| fixtures::NOW);
+    let ctl = Controller::new(&ui, "en", now, Box::new(comun::NoActions));
+    ctl.set_failed("Disk error".into(), "io: denied".into());
+    ui.set_route(Route::Instances);
+    ui.show().unwrap();
+    settle();
+    assert_eq!(by_id(&ui, "error").len(), 1);
+    // If it cannot be tried again, the button may not be there at all.
+    for retry in by_id(&ui, "retry") {
+        click(&retry);
+    }
+    assert!(by_id(&ui, "loading").is_empty(), "it waits for nobody");
+    assert_eq!(by_id(&ui, "error").len(), 1);
 }
 
 /// The key `k` pressed `n` times in a row. Arrow keys are used to go to the start or the
@@ -557,6 +578,75 @@ fn sin_bandeja_minimiza_en_vez_de_ocultar() {
     );
     assert!(a.ui.window().is_minimized());
     drop(shell);
+}
+
+/// Playing from the library, in cards or in a list: if the game does not open, it says why there.
+fn a_failed_launch_in_the_library_says_why() {
+    use i_slint_backend_testing::ElementRoot;
+    for (list, button) in [(false, "card-play"), (true, "row-play")] {
+        let a = app("es");
+        if list {
+            click(&by_label(&a.ui, "Lista"));
+        }
+        settle();
+        click(&by_id(&a.ui, button)[0]);
+        assert_eq!(*a.log.0.borrow(), ["play survival-amigos"]);
+        a.ctl.launch_done(
+            "survival-amigos",
+            Err(Failure::Launch {
+                kind: "java_required".into(),
+                cause: None,
+                message: "hace falta Java 21".into(),
+            }),
+        );
+        settle();
+        let told = |text: &str| text.contains("Falta la versión de Java");
+        let toast = a.ui.get_toast_shown() && told(&a.ui.get_toast_message());
+        let on_page =
+            a.ui.root_element()
+                .query_descendants()
+                .match_predicate(move |e| e.accessible_label().is_some_and(|l| told(&l)))
+                .find_first()
+                .is_some();
+        assert!(toast || on_page, "{button}: the reason is nowhere");
+    }
+}
+
+/// Joining from Home with an instance that is not in sight: if the game does not open, it says so.
+fn a_failed_join_is_told_on_home() {
+    let a = home_app("es");
+    let mut servers = fixtures::sample_servers();
+    servers[0].instance_id = Some("quilt-pruebas".into());
+    a.ctl.set_servers(servers);
+    settle();
+    let name = "Pruebas de shaders";
+    assert!(!labels(&a.ui, "recent").iter().any(|r| r == name));
+    click(&by_id(&a.ui, "server-join")[0]);
+    assert_eq!(
+        *a.log.0.borrow(),
+        ["join quilt-pruebas mc.amigos.example None"]
+    );
+    a.ctl.launch_done(
+        "quilt-pruebas",
+        Err(Failure::Launch {
+            kind: "java_required".into(),
+            cause: None,
+            message: "hace falta Java 21".into(),
+        }),
+    );
+    settle();
+    use i_slint_backend_testing::ElementRoot;
+    let told = |text: &str| {
+        text.contains("No se pudo iniciar") || text.contains("Falta la versión de Java")
+    };
+    let toast = a.ui.get_toast_shown() && told(&a.ui.get_toast_message());
+    let on_page =
+        a.ui.root_element()
+            .query_descendants()
+            .match_predicate(move |e| e.accessible_label().is_some_and(|l| told(&l)))
+            .find_first()
+            .is_some();
+    assert!(toast || on_page, "the join failed and Home says nothing");
 }
 
 /// Inicio with the sample data.
@@ -2009,6 +2099,40 @@ fn se_adapta_al_ancho_de_la_ventana() {
     );
 }
 
+/// Shard stays open for two days: Home and Instances say how long ago it was played now, not when
+/// they were last painted.
+fn last_played_is_up_to_date_when_a_page_opens() {
+    let ui = MainWindow::new().unwrap();
+    ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    ui.set_animate_background(false);
+    let now = Rc::new(Cell::new(fixtures::NOW));
+    let clock = now.clone();
+    let ctl = Controller::new(
+        &ui,
+        "es",
+        Box::new(move || clock.get()),
+        Box::new(Log::default()),
+    );
+    ctl.set_instances(fixtures::sample_instances());
+    ui.set_route(Route::Instances);
+    ui.show().unwrap();
+    settle();
+    assert_eq!(
+        labels(&ui, "card-line")[0],
+        "1.21.4 · Fabric · hace 2 horas"
+    );
+
+    now.set(fixtures::NOW + 48 * 3600);
+    click(&by_label(&ui, "Inicio"));
+    assert_eq!(
+        labels(&ui, "hero-meta"),
+        ["1.21.4 · Fabric · 86 h jugadas · última partida hace 2 días"]
+    );
+    now.set(fixtures::NOW + 72 * 3600);
+    click(&by_label(&ui, "Instancias"));
+    assert_eq!(labels(&ui, "card-line")[0], "1.21.4 · Fabric · hace 3 días");
+}
+
 /// Resize as winit sends it: physical size converted with the window's current scale (the
 /// test backend would use scale 1).
 fn resize_physical(ui: &MainWindow, w: f32, h: f32) {
@@ -2032,6 +2156,7 @@ fn interacciones() {
     buscar_filtra_y_borrar_restaura();
     la_biblioteca_dice_cuantas_y_como_salir();
     biblioteca_vacia_y_con_error();
+    retrying_without_a_core_keeps_the_error();
     buscador_se_desplaza_hasta_el_cursor();
     cambiar_a_lista_y_jugar();
     botones_de_la_cabecera();
@@ -2048,6 +2173,7 @@ fn interacciones() {
     jugar_con_progreso_hasta_en_juego();
     iniciando_pasa_a_en_juego_a_los_20_s();
     fallo_al_lanzar_y_cerrar_el_aviso();
+    a_failed_launch_in_the_library_says_why();
     el_fallo_no_mueve_el_hero();
     el_aviso_de_descarga_no_mueve_el_hero();
     el_mismo_fallo_en_otra_instancia_llega_cerrado();
@@ -2061,6 +2187,7 @@ fn interacciones() {
     la_franja_del_modpack();
     los_globos_no_tapan_su_aviso();
     entrar_a_un_servidor();
+    a_failed_join_is_told_on_home();
     jugar_visible_en_ventanas_bajas();
     sin_cuenta_una_linea();
     jugar_bedrock_y_horizon_desde_inicio();
@@ -2077,4 +2204,5 @@ fn interacciones() {
     cabe_en_1366x768_con_escala_alta();
     la_escala_cambia_con_la_ventana_abierta();
     se_adapta_al_ancho_de_la_ventana();
+    last_played_is_up_to_date_when_a_page_opens();
 }

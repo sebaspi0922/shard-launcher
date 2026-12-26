@@ -13,6 +13,7 @@ use comun::{NoActions, by_id, click_y_settle as click, settle};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use lcore::events::Event;
 use lcore::instance::{Edition, GameVersion, LoaderKind};
 use shard_ui::bedrock_content::{BedrockContent, Listing};
 use shard_ui::content::{
@@ -28,7 +29,7 @@ use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::{Record, meta_line};
 use shard_ui::prefs::UiPrefs;
 use shard_ui::{
-    BedrockContentState, ContentState, InstContentState, InstanceTab, MainWindow, Route,
+    BedrockContentState, ContentState, InstContentState, InstanceTab, LoadState, MainWindow, Route,
 };
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, Model};
@@ -836,6 +837,65 @@ fn contenido_bedrock(a: &App, out: &Path, lang: &str) {
     a.rec.take();
 }
 
+/// The page says to open the game, close it and come back: when that game ends, the folder of the
+/// worlds and the content are read again, without the player leaving the tab.
+fn el_final_de_la_partida_vuelve_a_leer_bedrock(a: &App) {
+    a.detail.open(BEDROCK, Some(InstanceTab::Content));
+    settle();
+    a.bedrock.listed_now(BEDROCK, Ok(Listing::NoDataFolder));
+    a.rec.take();
+    let ended = |id: &str| {
+        a.ctl.on_event(&Event::GameExited {
+            game_id: 7,
+            instance_id: id.into(),
+            code: Some(0),
+            seconds_played: 60,
+        });
+        a.rec.take()
+    };
+    let asked = ended(BEDROCK);
+    let list = format!("bedrock-list {BEDROCK} ");
+    assert!(
+        asked.contains(&format!("load-instance {BEDROCK}"))
+            && asked.iter().any(|x| x.starts_with(&list)),
+        "{asked:?}"
+    );
+    // Meanwhile the page stays as it was.
+    let st = a.ui.global::<BedrockContentState>();
+    assert_ne!(st.get_load(), LoadState::Loading);
+    a.bedrock.listed_now(
+        BEDROCK,
+        Ok(Listing::Items(fixtures::sample_bedrock_content())),
+    );
+    settle();
+    assert!(st.get_rows().row_count() > 0);
+    // The game of another instance changes nothing here.
+    assert!(ended(HORIZON).is_empty());
+}
+
+/// A CurseForge key saved with `shard` while the app is open: Explore notices when it opens, and
+/// Bedrock can be searched.
+fn la_clave_guardada_desde_fuera_llega_a_explorar() {
+    let a = montar("es");
+    a.keys.state(false);
+    ir_a_contenido(&a);
+    a.ui.global::<ContentState>()
+        .invoke_edition_changed("bedrock".into());
+    settle();
+    assert!(a.st().get_needs_key());
+    a.ui.set_route(Route::Home);
+    a.ui.invoke_route_changed(Route::Home);
+    settle();
+    a.rec.take();
+    ir_a_contenido(&a);
+    assert!(a.rec.take().contains(&"check-key".to_owned()));
+    a.keys.state(true);
+    settle();
+    assert!(!a.st().get_needs_key());
+    assert_eq!(a.busquedas().len(), 1);
+    a.ui.hide().unwrap();
+}
+
 /// Horizon: the `.hmod` files with their switch (writes `horizon-mods.txt` through the core)
 /// and Settings without memory or JVM.
 fn contenido_horizon(a: &App, out: &Path, lang: &str) {
@@ -947,10 +1007,13 @@ fn contenido_por_edicion() {
         explorar_por_chips(&a, &out, lang);
         explorar_con_destino_bedrock(&a, &out, lang);
         contenido_bedrock(&a, &out, lang);
+        el_final_de_la_partida_vuelve_a_leer_bedrock(&a);
         contenido_horizon(&a, &out, lang);
         descarga_bloqueada_sin_su_ficha(&a);
         a.ui.hide().unwrap();
     }
+
+    la_clave_guardada_desde_fuera_llega_a_explorar();
 
     // On opening, without a destination, the edition chosen last time is explored.
     let a = montar("es");

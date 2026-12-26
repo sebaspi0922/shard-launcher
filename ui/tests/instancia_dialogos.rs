@@ -531,12 +531,23 @@ fn actualizar_loader_desde_el_menu() {
         "mientras se actualiza no se pide otra vez"
     );
     st.set_menu_open(false);
+    // Opening Settings meanwhile reads the instance again, which still has the old loader.
+    a.detail.loader_checked("survival-amigos", "0.17.0");
+    click(&by_label(&a.ui, "Más opciones"));
+    assert!(
+        !hay(&a.ui, "Actualizar loader a 0.17.0"),
+        "it can be asked for twice after opening Settings"
+    );
+    st.set_menu_open(false);
 
     // It fails (e.g. with the game open): the reason is reported.
     a.detail.loader_updated("survival-amigos", Err(failure()));
     settle();
     assert_eq!(toast(&a.ui), "Sin conexión");
     assert!(a.ui.get_toast_error());
+    // From then on it can be offered again.
+    a.detail.loader_checked("survival-amigos", "0.17.0");
+    assert_eq!(st.get_loader_update(), "0.17.0");
 
     // It works: notice, and the detail is reloaded.
     a.detail
@@ -672,6 +683,19 @@ fn papelera_recuperar_borrar_y_vaciar() {
     let _ = &a.ctl;
 }
 
+/// Recovering fails if the instance is no longer in the trash (the CLI took it out): the list is
+/// read again, as after a failed «Borrar para siempre».
+fn a_failed_restore_reads_the_trash_again() {
+    let a = app("es");
+    a.trash.open();
+    a.trash.listed(Ok(fixtures::trash::sample_trash()));
+    settle();
+    click(&by_id(&a.ui, "outlined")[0]);
+    a.rec.take();
+    a.trash.restored(Err(failure()));
+    assert_eq!(a.rec.take(), ["trash"]);
+}
+
 /// The trash says of each edition the same as the other lists, and the confirmation does not
 /// promise to delete the worlds of Bedrock, which are not in the trash.
 fn papelera_de_las_tres_ediciones() {
@@ -770,6 +794,94 @@ fn papelera_de_las_tres_ediciones() {
     }
 }
 
+/// Another instance takes the id of a deleted one, also when that one was still being prepared to
+/// play: it was never opened, so it is idle and the answer of the old launch is not for it.
+fn an_instance_created_again_does_not_inherit_a_launch() {
+    use lcore::events::Event;
+    use shard_ui::instances::Phase;
+    let a = app("en");
+    let id = "survival-amigos";
+    a.detail.open(id, Some(InstanceTab::Settings));
+    a.ctl.play(id);
+    let holder = || a.ctl.model.borrow().launches.holder(id);
+    let old = holder();
+    let progress = Event::Progress {
+        task_id: 7,
+        owner: Some(id.into()),
+        stage: "assets".into(),
+        done: 1,
+        total: 2,
+        unit: lcore::events::ProgressUnit::Files,
+    };
+    a.ctl.on_event(&progress);
+    assert!(matches!(
+        a.ctl.model.borrow().phase(id),
+        Phase::Downloading { .. }
+    ));
+
+    a.detail.deleted(id, "Survival", Ok(()));
+    // Created again with the same name: it has the same id.
+    a.ctl.set_instances(fixtures::sample_instances());
+    settle();
+    let fresh = a.ctl.model.borrow().phase(id);
+
+    // The old launch ends.
+    let gone = lcore::Error::InstanceNotFound(id.into());
+    let gone = || Err(shard_ui::launch::Failure::from_error(&gone));
+    a.ctl.launch_answered(id, old, gone());
+    settle();
+    let late = a.ctl.model.borrow().phase(id);
+    assert_eq!(
+        (fresh, late, a.ctl.launch_failure(id).present),
+        (Phase::Idle, Phase::Idle, false),
+        "(once created again, after the old launch ends, its failure) of an instance never opened"
+    );
+    assert!(!a.ui.get_toast_error(), "«{}»", toast(&a.ui));
+
+    // Play in the new one before the old launch ends: each answer is for its own.
+    a.ctl.play(id);
+    a.ctl.on_event(&progress);
+    a.ctl.launch_answered(id, old, gone());
+    assert_eq!(a.ctl.model.borrow().phase(id), Phase::Preparing);
+    a.ctl.launch_answered(id, holder(), gone());
+    assert_eq!(a.ctl.model.borrow().phase(id), Phase::Error);
+}
+
+/// The same when the CLI or an agent deletes it: the app only reads the list again. One that
+/// comes back from the trash is the same one, and its launch goes on.
+fn an_instance_replaced_from_outside_does_not_inherit_a_launch() {
+    use shard_ui::instances::Phase;
+    let a = app("en");
+    let id = "survival-amigos";
+    let holder = || a.ctl.model.borrow().launches.holder(id);
+    let phase = || a.ctl.model.borrow().phase(id);
+    a.ctl.play(id);
+    let old = holder();
+    let mut list = fixtures::sample_instances();
+    list.retain(|r| r.id != id);
+    a.ctl.set_instances(list);
+    a.ctl.set_instances(fixtures::sample_instances());
+    assert_eq!((phase(), holder()), (Phase::Preparing, old), "recovered");
+
+    let mut list = fixtures::sample_instances();
+    list.iter_mut().find(|r| r.id == id).unwrap().created_at += 60;
+    a.ctl.set_instances(list.clone());
+    let fresh = phase();
+    let gone = lcore::Error::InstanceNotFound(id.into());
+    let gone = shard_ui::launch::Failure::from_error(&gone);
+    a.ctl.launch_answered(id, old, Err(gone));
+    assert_eq!(
+        (fresh, phase()),
+        (Phase::Idle, Phase::Idle),
+        "created again"
+    );
+
+    // Its own launch is not touched by reading the same list again.
+    a.ctl.play(id);
+    a.ctl.set_instances(list);
+    assert_eq!(phase(), Phase::Preparing);
+}
+
 #[test]
 fn dialogos_de_instancias() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -788,5 +900,8 @@ fn dialogos_de_instancias() {
     cambiar_version_con_y_sin_copia();
     actualizar_loader_desde_el_menu();
     papelera_recuperar_borrar_y_vaciar();
+    a_failed_restore_reads_the_trash_again();
     papelera_de_las_tres_ediciones();
+    an_instance_created_again_does_not_inherit_a_launch();
+    an_instance_replaced_from_outside_does_not_inherit_a_launch();
 }

@@ -60,6 +60,10 @@ impl AccountActions for CoreAccounts {
         });
     }
 
+    fn panel_opened(&self) {
+        self.load();
+    }
+
     fn set_active(&self, id: &str) {
         let (core, lang, id) = (self.backend.core.clone(), self.lang.clone(), id.to_owned());
         self.backend.rt.spawn(async move {
@@ -123,7 +127,7 @@ impl AccountActions for CoreAccounts {
             };
             accounts::post(move |a| a.login_code(attempt, view));
             match core.complete_msa_login(&code).await {
-                Ok(acc) => accounts::post(move |a| a.login_done(attempt, &acc.name)),
+                Ok(acc) => accounts::post(move |a| a.login_done(attempt, &acc.id, &acc.name)),
                 Err(e) => {
                     let f = fail(&lang, &e);
                     accounts::post(move |a| a.login_failed(attempt, f));

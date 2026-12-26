@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use lcore::Core;
 use lcore::events::Event;
+use lcore::instance::LoaderKind;
 use lcore::launch::LaunchOptions;
 use lcore::update::{Package, UpdateInfo};
 use tokio::runtime::Handle;
@@ -483,6 +484,9 @@ pub async fn relay<F, Fut>(
                     continue;
                 }
                 tandas.cerrar();
+                if matches!(e, Event::TaskFinished { .. }) {
+                    crate::backups::post(|b| b.task_finished());
+                }
                 post(move |c| c.on_event(&e));
                 if recargar {
                     // Time played, last game or account changed.
@@ -619,21 +623,23 @@ impl CoreActions {
     fn launch(&self, id: &str, mut opts: LaunchOptions) {
         let id = id.to_owned();
         let core = self.0.core.clone();
+        let mut holder = 0;
+        with_controller(|c| holder = c.model.borrow().launches.holder(&id));
         self.0.rt.spawn(async move {
             let result = async {
-                let account = launch_account(&core, opts.account.as_deref()).await?;
-                opts.account = Some(account.id.clone());
+                // Bedrock signs in inside its engine, without a Shard account.
+                if core.get_instance(&id).await?.game.loader != LoaderKind::Bedrock {
+                    let account = launch_account(&core, opts.account.as_deref()).await?;
+                    opts.account = Some(account.id);
+                }
                 core.launch(&id, opts).await
             }
             .await;
-            match result {
-                Ok(game) => post(move |c| c.launched(&id, &game)),
-                Err(e) => {
-                    tracing::warn!(id, error = %e, "no se pudo lanzar");
-                    let failure = Failure::from_error(&e);
-                    post(move |c| c.launch_done(&id, Err(failure)));
-                }
-            }
+            let result = result.map_err(|e| {
+                tracing::warn!(id, error = %e, "no se pudo lanzar");
+                Failure::from_error(&e)
+            });
+            post(move |c| c.launch_answered(&id, holder, result));
         });
     }
 }
@@ -684,8 +690,9 @@ impl Actions for CoreActions {
         );
     }
 
-    fn load_instances(&self) {
+    fn load_instances(&self) -> bool {
         self.0.load();
+        true
     }
 
     fn add_server(&self) {

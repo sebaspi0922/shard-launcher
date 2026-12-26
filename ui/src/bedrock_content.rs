@@ -284,6 +284,22 @@ impl BedrockContent {
         self.refresh();
     }
 
+    /// A game of `id` ended. If its page is the open one, its folder and its content are read
+    /// again, with the rows and the filter as they are meanwhile.
+    pub fn game_ended(&self, id: &str) {
+        if self.ctl.loader_of(id).as_deref() != Some("bedrock") {
+            return;
+        }
+        crate::instance::with(|d| {
+            if d.id().as_deref() == Some(id) {
+                d.reload();
+            }
+        });
+        if self.is_current(id) {
+            self.request_list(id);
+        }
+    }
+
     fn request_list(&self, id: &str) {
         self.seq.set(self.seq.get() + 1);
         self.actions.list(id, self.seq.get());

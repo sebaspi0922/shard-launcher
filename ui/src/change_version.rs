@@ -34,7 +34,10 @@ pub struct Current {
 
 impl Current {
     pub fn from_detail(d: &Detail) -> Self {
-        let i = &d.instance;
+        Self::from_instance(&d.instance)
+    }
+
+    fn from_instance(i: &lcore::instance::Instance) -> Self {
         Self {
             id: i.id.clone(),
             name: i.name.clone(),
@@ -128,6 +131,9 @@ pub trait ChangeVersionActions {
     /// → [`ChangeVersion::loader_versions_loaded`], through [`ChangeVersion::answer`] with the
     /// same `attempt`.
     fn loader_versions(&self, loader: &str, mc: &str, attempt: u64);
+    /// The version on disk when the dialog opens → [`ChangeVersion::current_read`], through
+    /// [`ChangeVersion::answer`] with the same `attempt`. Without a core there is nothing to read.
+    fn read_current(&self, _id: &str, _attempt: u64) {}
     /// Backs up (if requested), changes, reloads the list and → [`ChangeVersion::done`].
     fn change(&self, change: &Change, attempt: u64);
 }
@@ -213,6 +219,7 @@ impl ChangeVersion {
     pub fn open(&self, current: Current) {
         self.attempt.set(self.attempt.get() + 1);
         let picker = current.picker();
+        let id = current.id.clone();
         *self.session.borrow_mut() = Some(Session {
             current,
             picker,
@@ -226,6 +233,23 @@ impl ChangeVersion {
             st.set_open(true);
         }
         self.update(|_| {});
+        self.actions.read_current(&id, self.attempt.get());
+    }
+
+    /// The CLI or an agent may have changed the version since the instance was opened: the dialog
+    /// starts from what is on disk, unless something else was already chosen in it.
+    pub fn current_read(&self, current: Current) {
+        self.update(|s| {
+            if s.busy || s.current == current {
+                return;
+            }
+            if !changed(&s.current, &s.picker) {
+                let query = std::mem::take(&mut s.picker.query);
+                s.picker = current.picker();
+                s.picker.query = query;
+            }
+            s.current = current;
+        });
     }
 
     pub fn close(&self) {
@@ -415,6 +439,16 @@ impl ChangeVersionActions for CoreChangeVersion {
                     )
                 })
             });
+        });
+    }
+
+    fn read_current(&self, id: &str, attempt: u64) {
+        let (core, id) = (self.0.core.clone(), id.to_owned());
+        self.0.rt.spawn(async move {
+            if let Ok(i) = core.get_instance(&id).await {
+                let current = Current::from_instance(&i);
+                post(move |c| c.answer(attempt, |c| c.current_read(current)));
+            }
         });
     }
 
