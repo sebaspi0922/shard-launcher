@@ -627,6 +627,7 @@ fn meta(file: &str, id: &str) -> metadata::ModMeta {
         depends: vec![],
         breaks: vec![],
         conflicts: vec![],
+        nested: vec![],
     }
 }
 
@@ -3281,6 +3282,7 @@ fn jar_with(id: &str, file: &str) -> JarMeta {
             depends: vec![],
             breaks: vec![],
             conflicts: vec![],
+            nested: vec![],
         }],
         packages: vec![],
     }
@@ -3390,6 +3392,7 @@ fn an_old_loader_is_updated_and_the_mod_stays() {
             depends: vec![rule],
             breaks: vec![],
             conflicts: vec![],
+            nested: vec![],
         }],
         packages: vec![],
     }]);

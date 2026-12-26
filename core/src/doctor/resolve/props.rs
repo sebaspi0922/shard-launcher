@@ -75,6 +75,7 @@ fn mod_con_plataforma(n: usize, l: LoaderKind, mc_roto: bool, loader_roto: bool)
             ],
             breaks: Vec::new(),
             conflicts: Vec::new(),
+            nested: Vec::new(),
         }],
         packages: Vec::new(),
     }

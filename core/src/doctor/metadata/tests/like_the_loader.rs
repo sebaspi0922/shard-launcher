@@ -228,7 +228,7 @@ fn a_nested_copy_that_is_not_loaded_does_not_clash() {
         (&FORGE_1_20_1, Some("5.3.5"), &[], clash),
         (&FORGE_1_20_1, None, &["5.3.5", "5.3.1"], clash),
         (&FORGE_1_20_1, None, &["5.3.5", "5.11.0"], nothing),
-        // Fabric takes the newest, wherever it is.
+        // Fabric can take any of them.
         (&fabric_t, Some("5.11.0"), &["5.3.5"], nothing),
         (&fabric_t, Some("5.3.5"), &["5.11.0"], nothing),
         (&fabric_t, Some("5.3.5"), &["5.3.1"], clash),
@@ -525,4 +525,179 @@ fn the_mod_that_koremods_hands_over_is_there() {
     assert_eq!(kinds_with(&[(locator, b"some.mod.Locator\n")]), [""; 0]);
     // Nobody hands it over.
     assert_eq!(kinds_with(&[]), ["missing_dependency"]);
+}
+
+// --- Copies that do not save the game -----------------------------------------------------
+
+const FABRIC_1_20_1: Target = Target {
+    mc: "1.20.1",
+    loader: LoaderKind::Fabric,
+    loader_version: Some("0.16.10"),
+};
+
+const QUILT_1_20_1: Target = Target {
+    mc: "1.20.1",
+    loader: LoaderKind::Quilt,
+    loader_version: Some("0.27.0"),
+};
+
+/// A mod of Fabric that carries those others.
+fn carrying(file: &str, mut meta: serde_json::Value, inner: &[serde_json::Value]) -> JarMeta {
+    let names: Vec<_> = (0..inner.len()).map(|i| format!("n{i}.jar")).collect();
+    meta["jars"] = names.iter().map(|n| json!({"file": n})).collect();
+    let meta = meta.to_string();
+    let jars: Vec<_> = inner.iter().map(|m| fabric_jar(m.clone())).collect();
+    let mut entries = vec![("fabric.mod.json", meta.as_bytes())];
+    entries.extend(names.iter().zip(&jars).map(|(n, j)| (n.as_str(), &j[..])));
+    read(file, jar(&entries))
+}
+
+/// The copy in `mods/` asks for something that is not there, and the nested one is no way out.
+#[test]
+fn a_nested_copy_that_does_not_load_either_hides_nothing() {
+    let t = FABRIC_1_20_1;
+    let x = || {
+        fabric(
+            "x.jar",
+            json!({"id": "x", "version": "2.0", "depends": {"y": "*"}}),
+        )
+    };
+    let carrier = |inner| carrying("b.jar", json!({"id": "b", "version": "1"}), &[inner]);
+    let good = carrier(json!({"id": "x", "version": "1.0"}));
+    assert_eq!(kinds(&check(&[x(), good.clone()], &t, &[])), [""; 0]);
+    // It asks for the same.
+    let same = carrier(json!({"id": "x", "version": "1.0", "depends": {"y": "*"}}));
+    assert_eq!(kinds(&check(&[x(), same], &t, &[])), ["missing_dependency"]);
+    let other_game = json!({"id": "x", "version": "1.0", "depends": {"minecraft": "1.16.5"}});
+    let other_game = check(&[x(), carrier(other_game)], &t, &[]);
+    assert_eq!(kinds(&other_game), ["missing_dependency"]);
+    // Another mod does not accept it.
+    let user = json!({"id": "a", "version": "1", "depends": {"x": ">=2"}});
+    let ds = check(&[x(), good, fabric("a.jar", user)], &t, &[]);
+    assert_eq!(kinds(&ds), ["missing_dependency"]);
+    assert_eq!(ds[0].culprit.as_deref(), Some("y"));
+}
+
+/// Sodium says that it is Indium too: it is there, and Fabric and Quilt cannot leave it out.
+#[test]
+fn what_a_mod_provides_is_not_nested() {
+    for t in [FABRIC_1_20_1, QUILT_1_20_1] {
+        let sodium = json!({"id": "sodium", "version": "0.8.0", "provides": ["indium"]});
+        let breaks = json!({"id": "old", "version": "1", "breaks": {"indium": "*"}});
+        let mut jars = vec![fabric("sodium.jar", sodium), fabric("old.jar", breaks)];
+        let name = t.loader.as_str();
+        assert_eq!(
+            kinds(&check(&jars, &t, &[])),
+            ["incompatible_mods"],
+            "{name}"
+        );
+        // Neither with a copy that goes with it.
+        let breaks = json!({"id": "old", "version": "1", "breaks": {"indium": "<1"}});
+        jars[1] = fabric("old.jar", breaks);
+        let indium = json!({"id": "indium", "version": "1.0"});
+        jars.push(carrying(
+            "b.jar",
+            json!({"id": "b", "version": "1"}),
+            &[indium],
+        ));
+        assert_eq!(
+            kinds(&check(&jars, &t, &[])),
+            ["incompatible_mods"],
+            "{name}"
+        );
+    }
+}
+
+/// There is a copy that goes with Quark, but it is not the one that the game loads.
+#[test]
+fn a_copy_that_cannot_be_the_loaded_one_does_not_save_the_game() {
+    // Another mod only accepts the one that clashes.
+    let t = FABRIC_1_20_1;
+    let user = json!({"id": "user", "version": "1", "depends": {"curios": "<5.4.0"}});
+    let jars = [
+        quark(&t),
+        curios(&t, "5.3.5"),
+        carries(&t, "carrier.jar", "carrier", "1.0", "5.11.0"),
+        fabric("user.jar", user),
+    ];
+    assert_eq!(kinds(&check(&jars, &t, &[])), ["incompatible_mods"]);
+
+    // Forge takes the newest of the nested ones.
+    let t = FORGE_1_20_1;
+    let rule = "[[dependencies.quark]]\nmodId=\"curios\"\nmandatory=false\n\
+        versionRange=\"[5,5.10)\"\n";
+    let jars = [
+        mod_for(&t, "quark.jar", &mod_toml("quark", "4.0", rule), &[]),
+        carries(&t, "a.jar", "a", "1.0", "5.3.5"),
+        carries(&t, "b.jar", "b", "1.0", "5.11.0"),
+    ];
+    assert_eq!(kinds(&check(&jars, &t, &[])), ["incompatible_mods"]);
+}
+
+/// Fabric and Quilt can leave out what is nested, but not what the mods in `mods/` end up asking for.
+#[test]
+fn what_a_nested_mod_needs_cannot_be_left_out() {
+    let curios = json!({"id": "curios", "version": "5.3.5"});
+    let middle = json!({"id": "middle", "version": "1", "depends": {"curios": "*"}});
+    for t in [FABRIC_1_20_1, QUILT_1_20_1] {
+        let found = |depends| {
+            let meta = json!({"id": "carrier", "version": "1", "depends": depends});
+            let carrier = carrying("carrier.jar", meta, &[middle.clone(), curios.clone()]);
+            let ds = check(&[quark(&t), carrier], &t, &[]);
+            ds.into_iter().map(|d| d.kind).collect::<Vec<_>>()
+        };
+        assert_eq!(found(json!({"middle": "*"})), ["incompatible_mods"]);
+        // Nobody needs the one that needs it.
+        assert_eq!(found(json!({})), [""; 0]);
+    }
+}
+
+/// `conflicts` only warns, about the copy that is loaded.
+#[test]
+fn a_nested_mod_with_problems_still_has_its_warning() {
+    let t = FABRIC_1_20_1;
+    let picky = json!({"id": "picky", "version": "1", "conflicts": {"curios": "<5.4.0"}});
+    let jars = [
+        fabric("picky.jar", picky),
+        carries(&t, "carrier.jar", "carrier", "1.0", "5.3.5"),
+    ];
+    let ds = check(&jars, &t, &[]);
+    assert_eq!(kinds(&ds), ["incompatible_mods"]);
+    assert_eq!(ds[0].severity, Severity::Warning);
+}
+
+/// Connector is a service too, and it hands over the mod that it carries: the loader does check what
+/// that one asks for.
+#[test]
+fn the_mod_that_a_service_hands_over_is_checked() {
+    let locator = "META-INF/services/net.neoforged.neoforgespi.locating.IDependencyLocator";
+    let toml = mod_toml(
+        "connector",
+        "2.0",
+        &dep("connector", "neoforge", "[21.1.97,)"),
+    );
+    let inner = jar(&[("META-INF/neoforge.mods.toml", toml.as_bytes())]);
+    let fabric = json!({"id": "a", "version": "1"}).to_string();
+    let entries = [
+        (
+            "META-INF/MANIFEST.MF",
+            &b"Automatic-Module-Name: org.sinytra.connector\n"[..],
+        ),
+        (SERVICE, b"some.mod.Service\n"),
+        (locator, b"some.mod.Locator\n"),
+        (
+            "META-INF/jarjar/metadata.json",
+            br#"{"jars": [{"path": "mod.jar"}]}"#,
+        ),
+        ("mod.jar", &inner),
+        ("fabric.mod.json", fabric.as_bytes()),
+    ];
+    // Also if the jar has the metadata of Fabric.
+    for entries in [&entries[..5], &entries] {
+        for (version, expected) in [("21.1.90", &["loader_too_old"][..]), ("21.1.200", &[])] {
+            let t = target(LoaderKind::NeoForge, "1.21.1", version);
+            let ds = check(&[read_for("connector.jar", entries, &t)], &t, &[]);
+            assert_eq!(kinds(&ds), expected, "{version}");
+        }
+    }
 }

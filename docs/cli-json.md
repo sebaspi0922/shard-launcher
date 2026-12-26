@@ -625,8 +625,9 @@ mods for another loader and damaged jars. Forge before 1.13 does not read
 Forge 1.13 or later. A jar that Forge (since 1.15) or NeoForge (up to 1.21.8)
 starts as a transformation service, and a mod that only needs a newer loader,
 count as installed for the others. If a mod is there several times, nested or
-not, a `breaks` only counts if it rejects the copy that the loader takes. Two
-kinds of fix use the network:
+not, a `breaks` only counts if it rejects the copy that the loader takes, and in
+Fabric what the one in `mods/` needs does not count if a nested one can be
+loaded instead. Two kinds of fix use the network:
 
 - `{"type": "install_dependency", "mod_id": "fabric-screen-api-v1"}`: looks up
   on Modrinth the project with that id (with aliases: the Fabric API modules

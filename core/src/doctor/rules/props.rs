@@ -28,6 +28,7 @@ fn meta(file: &str, id: &str) -> JarMeta {
             depends: Vec::new(),
             breaks: Vec::new(),
             conflicts: Vec::new(),
+            nested: Vec::new(),
         }],
         packages: Vec::new(),
     }
