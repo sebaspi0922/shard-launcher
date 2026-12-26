@@ -217,7 +217,8 @@ the settings it had.
 something did not come in. With `--json`, the `warnings` of the error say what
 was left out and why, and which instances did come in (`imported: …`).
 `backup run-scheduler` does the same when a backup fails: the `warnings` say how
-each instance went.
+each instance went. They also name an instance that cannot be read, and if the
+folder of the instances cannot be read, the command fails.
 Only one import at a time works in a data folder: the second one fails with
 `import_running` (7).
 

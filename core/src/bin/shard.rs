@@ -5092,6 +5092,10 @@ async fn backup(core: &Core, out: &Out, cmd: BackupCmd) -> Result<()> {
             });
         }
         BackupCmd::RunScheduler => {
+            // The pass only sees the instances that can be read.
+            for e in core.unreadable_instances().await? {
+                out.warn(e.to_string());
+            }
             let results = core.run_backup_scheduler_once().await;
             let failed = results.iter().any(|(_, r)| r.is_err());
             if !out.json {
