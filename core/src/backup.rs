@@ -1796,9 +1796,13 @@ impl RestoreJob {
         })?;
 
         // The updates under way stop here: they would change the files that are going in.
-        if self.mode != RestoreMode::WorldsOnly {
+        {
             let mut restores = self.core.inner.restores.lock().unwrap();
-            *restores.count.entry(self.instance_id.clone()).or_default() += 1;
+            let count = restores.count.entry(self.instance_id.clone()).or_default();
+            match self.mode {
+                RestoreMode::WorldsOnly => count.worlds += 1,
+                RestoreMode::Full | RestoreMode::ModsAndSettings => count.files += 1,
+            }
         }
 
         // Swap: the current one is set aside, the restored one goes in and only then is the old one

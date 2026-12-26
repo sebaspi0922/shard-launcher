@@ -86,10 +86,18 @@ pub(crate) struct Inner {
 
 #[derive(Default)]
 pub(crate) struct Restores {
-    /// How many times the files of each instance were replaced.
-    pub count: HashMap<String, u64>,
-    /// That number when the backup before some updates was made, by instance and backup.
-    pub at_backup: HashMap<(String, String), u64>,
+    pub count: HashMap<String, RestoreCount>,
+    /// The count when the backup before some updates was made, by instance and backup.
+    pub at_backup: HashMap<(String, String), RestoreCount>,
+}
+
+/// How many times something of an instance was put back.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct RestoreCount {
+    /// Everything, or the mods and settings.
+    pub files: u64,
+    /// Only the worlds, which have the data packs.
+    pub worlds: u64,
 }
 
 /// How long a save waits for the one of another process. They are short: after this, that process

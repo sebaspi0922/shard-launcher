@@ -227,3 +227,150 @@ async fn an_options_file_that_cannot_be_written_does_not_fail_the_update() {
     assert!(!game.join("resourcepacks/tex-1.zip").exists());
     assert_eq!(std::fs::read_to_string(&shared).unwrap(), chosen);
 }
+
+/// «Restaurar» is under way (it holds the turn of the backups) and the person presses
+/// «Actualizar todo»: the update waits for it, so it is the last thing asked for.
+#[tokio::test(flavor = "multi_thread")]
+async fn update_all_after_a_restore_that_has_not_ended() {
+    let mut wrong = vec![];
+    for one_by_one in [false, true] {
+        let env = env().await;
+        let inst = instancia_con_dos_actualizaciones(&env).await;
+        let game = game_dir(&env, &inst);
+        // Something that takes a moment to extract.
+        let mut x = 1u64;
+        let big: Vec<u8> = (0..16_000_000 / 8)
+            .flat_map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                x.to_le_bytes()
+            })
+            .collect();
+        std::fs::write(game.join("config/big.bin"), big).unwrap();
+        let first = env
+            .content
+            .backup_before(&inst.id, "the one to go back to")
+            .await
+            .unwrap();
+        let (core, id, b) = (env.core.clone(), inst.id.clone(), first.id.clone());
+        let restore = tokio::spawn(async move {
+            core.restore_backup_without_safety_copy(&id, &b, crate::backup::RestoreMode::Full)
+                .await
+        });
+        let dir = env.core.instance_dir(&inst.id).unwrap();
+        while !std::fs::read_dir(&dir).unwrap().any(|e| {
+            let n = e.unwrap().file_name();
+            n.to_string_lossy().starts_with("game.new-")
+        }) {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        let mut backup = None;
+        let mut errors = vec![];
+        if one_by_one {
+            for key in ["mod/a-1.jar", "mod/b-1.jar"] {
+                let r = env
+                    .content
+                    .update_with_backup(&inst.id, key, &mut backup)
+                    .await;
+                errors.extend(r.err().map(|e| e.to_string()));
+            }
+        } else {
+            let r = env
+                .content
+                .apply_updates(&inst.id, false, &mut backup)
+                .await;
+            errors.extend(r.err().map(|e| e.to_string()));
+        }
+        restore.await.unwrap().unwrap();
+        let names = mod_names(&env, &inst);
+        if names != ["a-2.jar", "b-2.jar"] {
+            wrong.push(format!("one_by_one={one_by_one}: {names:?} {errors:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// changing the version downloads the new dependencies between its backup and the file.
+#[tokio::test]
+async fn change_version_does_not_change_a_backup_restored_meanwhile() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    for (project, file) in [("A", "a-1.jar"), ("B", "b.jar")] {
+        mount_simple(&env.server, project, "mod", file, file.as_bytes()).await;
+    }
+    env.content
+        .install(&inst.id, Source::Modrinth, "A", None, None)
+        .await
+        .unwrap();
+    let mut newer = Ver::new("v2", "A", "a-2.jar", b"dos");
+    newer.deps = vec![("B", "required")];
+    Mock::given(method("GET"))
+        .and(path("/v2/version/v2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(newer.json(&env.server)))
+        .mount(&env.server)
+        .await;
+    mount_file(&env.server, "a-2.jar", b"dos").await;
+    slow_download(&env, "b.jar").await;
+    let before = mods_con_bytes(&env, &inst);
+    let (r, ()) = tokio::join!(
+        env.content.change_version(&inst.id, "mod/a-1.jar", "v2"),
+        async {
+            downloading(&env, "b.jar").await;
+            let backup = env.core.list_backups(&inst.id).await.unwrap().remove(0);
+            env.core
+                .restore_backup(&inst.id, &backup.id, crate::backup::RestoreMode::Full)
+                .await
+                .unwrap();
+            assert_eq!(mods_con_bytes(&env, &inst), before, "restored");
+        }
+    );
+    assert!(r.is_err(), "it has to say that it stopped");
+    assert!(mod_names(&env, &inst).contains(&"a-1.jar".to_owned()));
+}
+
+/// the data packs live in the worlds, and «Solo los mundos» puts them back too.
+#[tokio::test]
+async fn a_data_pack_update_does_not_change_worlds_restored_meanwhile() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let packs = game_dir(&env, &inst).join("saves/Mundo/datapacks");
+    std::fs::create_dir_all(&packs).unwrap();
+    std::fs::write(packs.parent().unwrap().join("level.dat"), b"x").unwrap();
+    mount_simple(&env.server, "T", "datapack", "t-1.zip", b"uno").await;
+    env.content
+        .install(&inst.id, Source::Modrinth, "T", None, Some("Mundo"))
+        .await
+        .unwrap();
+    let mut v = Ver::new("T2", "T", "t-2.zip", b"t-2.zip");
+    v.number = "2.0.0";
+    v.loader = "datapack";
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ sha1_hex(b"uno"): v.json(&env.server) })),
+        )
+        .mount(&env.server)
+        .await;
+    mount_file(&env.server, "t-2.zip", b"t-2.zip").await;
+    slow_download(&env, "t-2.zip").await;
+    let (r, ()) = tokio::join!(
+        env.content.update(&inst.id, "datapack/Mundo/t-1.zip"),
+        async {
+            downloading(&env, "t-2.zip").await;
+            let backup = env.core.list_backups(&inst.id).await.unwrap().remove(0);
+            env.core
+                .restore_backup(&inst.id, &backup.id, crate::backup::RestoreMode::WorldsOnly)
+                .await
+                .unwrap();
+            assert!(packs.join("t-1.zip").exists(), "restored");
+        }
+    );
+    assert!(r.is_err(), "it has to say that it stopped");
+    let names: Vec<_> = std::fs::read_dir(&packs)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names, ["t-1.zip"]);
+}

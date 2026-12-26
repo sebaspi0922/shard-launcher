@@ -24,6 +24,7 @@ use crate::download::{DownloadTask, Verify, download_all, download_one, part_pat
 use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::install::next_task_id;
 use crate::instance::Instance;
+use crate::launcher::RestoreCount;
 use crate::paths::single_segment;
 use crate::{Error, Result};
 
@@ -1076,7 +1077,7 @@ impl Content {
         // Before the backup: an update that cannot be applied must not leave a zip of the whole
         // instance.
         check_update(self, &self.core.instance_game_dir(&inst.id)?, u).await?;
-        self.backup_once(&inst.id, "antes de actualizar contenido", backup)
+        self.backup_once_for(&inst.id, u.kind, "antes de actualizar contenido", backup)
             .await?;
         Ok(Some(self.apply_update(&inst.id, u).await?))
     }
@@ -1130,8 +1131,14 @@ impl Content {
                 update.kind.as_str()
             )));
         }
-        self.backup_once(&inst.id, "antes de actualizar contenido", &mut None)
-            .await?;
+        self.backup_once_for(
+            &inst.id,
+            update.kind,
+            "antes de actualizar contenido",
+            &mut None,
+        )
+        .await?;
+        let restores = self.restores(&inst.id);
         // The dependencies go first: if they cannot be downloaded, the file stays as it was.
         let deps: VecDeque<Work> = update
             .latest
@@ -1150,6 +1157,7 @@ impl Content {
                 .install_queue(inst.clone(), source, deps, world, false)
                 .await?
                 .installed;
+            self.ensure_not_restored(&inst.id, update.kind, restores)?;
         }
         Ok((self.apply_update(&inst.id, &update).await?, added))
     }
@@ -1177,9 +1185,10 @@ impl Content {
     /// none and, if it is already made (it is reused), it only checks that the game is still
     /// closed, because `create_backup` is what checks that, and that no backup was restored
     /// since. It fails without anything touched.
-    pub(crate) async fn backup_once(
+    async fn backup_once_for(
         &self,
         instance_id: &str,
+        kind: ContentKind,
         label: &str,
         backup: &mut Option<BackupEntry>,
     ) -> Result<()> {
@@ -1191,12 +1200,13 @@ impl Content {
                 restores.at_backup.get(&key).copied()
             };
             return match before {
-                Some(before) => self.ensure_not_restored(instance_id, before),
+                Some(before) => self.ensure_not_restored(instance_id, kind, before),
                 None => Ok(()),
             };
         }
-        let before = self.restores(instance_id);
         let made = self.backup_before(instance_id, label).await?;
+        // After it, because it waits for a restore under way: that one comes before the update.
+        let before = self.restores(instance_id);
         let key = (instance_id.to_owned(), made.id.clone());
         let mut restores = self.core.inner.restores.lock().unwrap();
         restores.at_backup.insert(key, before);
@@ -1204,19 +1214,37 @@ impl Content {
         Ok(())
     }
 
-    fn restores(&self, instance_id: &str) -> u64 {
+    /// Like `backup_once_for`, for whoever changes mods.
+    pub(crate) async fn backup_once(
+        &self,
+        instance_id: &str,
+        label: &str,
+        backup: &mut Option<BackupEntry>,
+    ) -> Result<()> {
+        self.backup_once_for(instance_id, ContentKind::Mod, label, backup)
+            .await
+    }
+
+    fn restores(&self, instance_id: &str) -> RestoreCount {
         let restores = self.core.inner.restores.lock().unwrap();
-        restores.count.get(instance_id).copied().unwrap_or(0)
+        restores.count.get(instance_id).copied().unwrap_or_default()
     }
 
     /// Going back to a backup is the last thing the person asked for: what was being updated
     /// does not change it.
-    fn ensure_not_restored(&self, instance_id: &str, before: u64) -> Result<()> {
-        if self.restores(instance_id) == before {
+    fn ensure_not_restored(
+        &self,
+        instance_id: &str,
+        kind: ContentKind,
+        before: RestoreCount,
+    ) -> Result<()> {
+        let now = self.restores(instance_id);
+        let worlds = kind == ContentKind::Datapack && now.worlds != before.worlds;
+        if now.files == before.files && !worlds {
             return Ok(());
         }
         Err(Error::InvalidInput(
-            "a backup was restored during the update: the rest was not updated".into(),
+            "a backup was being restored during the update: the rest was not updated".into(),
         ))
     }
 
@@ -1251,7 +1279,7 @@ impl Content {
         *backup = None;
         for u in &report.updates {
             // Each time: the one before can take minutes to download, and the game may have opened.
-            self.backup_once(&inst.id, "antes de actualizar contenido", backup)
+            self.backup_once_for(&inst.id, u.kind, "antes de actualizar contenido", backup)
                 .await?;
             report.applied.push(self.apply_update(&inst.id, u).await?);
         }
@@ -1303,7 +1331,7 @@ impl Content {
                     update.file
                 )))
             }
-            Ok(_) => self.ensure_not_restored(&inst.id, restores),
+            Ok(_) => self.ensure_not_restored(&inst.id, update.kind, restores),
         };
         if let Err(e) = ready {
             let _ = tokio::fs::remove_file(&tmp).await;
