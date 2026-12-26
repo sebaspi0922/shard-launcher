@@ -831,6 +831,37 @@ fn a_rejected_skin_link_is_not_a_lost_connection() {
     assert_ne!(toast(&a.ui), shard_ui::i18n::text("en", "errNetwork"));
 }
 
+/// Changing only the model sends no image: the notice is not about a PNG.
+fn a_rejected_model_does_not_blame_the_png() {
+    let a = app("en");
+    a.ui.set_route(Route::Skins);
+    settle();
+    let st = a.ui.global::<SkinsState>();
+    a.skins
+        .set_profile("a1", a.skins.profile_seq(), Ok(fixtures::sample_profile()));
+    settle();
+    let error = lcore::Error::HttpStatus {
+        status: 400,
+        url: "https://api.minecraftservices.com/minecraft/profile/skins".into(),
+    };
+    let rejected = || {
+        click(&by_id(&a.ui, "apply")[0]);
+        assert!(st.get_busy());
+        let f = Failure::new("en", &error);
+        a.skins.changed("a1", a.skins.apply_turn(), false, Err(f));
+        settle();
+        toast(&a.ui)
+    };
+    let png = shard_ui::i18n::text("en", "skinsInvalidPng");
+    click(&by_label(&a.ui, "Classic")[0]);
+    assert_ne!(rejected(), png);
+    // With a link there is an image, and it does say so.
+    click(&by_label(&a.ui, "URL")[0]);
+    click(&by_id(&a.ui, "url")[0]);
+    type_text(&a.ui, "https://x.y/page.html");
+    assert_eq!(rejected(), png);
+}
+
 /// «Vuelve a iniciar sesión», says Skins. Once it is done, it reads the profile again.
 fn signing_in_again_takes_the_expired_session_away() {
     let a = app("es");
@@ -948,6 +979,7 @@ fn cuentas_y_skins() {
     skins_cambiar_modelo_capa_y_restablecer();
     skins_resultados_viejos_y_reintentos();
     a_rejected_skin_link_is_not_a_lost_connection();
+    a_rejected_model_does_not_blame_the_png();
     skins_sin_cuenta_y_offline();
     signing_in_again_takes_the_expired_session_away();
     what_is_typed_while_a_skin_is_applied_stays();

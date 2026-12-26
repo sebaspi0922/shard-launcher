@@ -162,8 +162,15 @@ impl Keys {
             }
             Err(f) => self.shell.toast(&f.message, true),
         }
+        // Only if its dialog still waits for it: closing it takes the key back.
         let next = self.next.take();
-        if let Some((dialog, key)) = next {
+        if let Some((dialog, key)) = next
+            && dialog == self.dialog.get()
+            && self
+                .ui
+                .upgrade()
+                .is_some_and(|ui| ui.global::<CurseforgeKey>().get_dialog_open())
+        {
             self.send(dialog, &key);
         }
     }
@@ -220,13 +227,18 @@ impl KeyActions for CoreKeys {
     }
 }
 
-/// Without a core: no key.
+/// Without a core: no key, and nowhere to save one.
 pub struct NoKeys;
 
 impl KeyActions for NoKeys {
     fn check(&self) {
         post(|k| k.state(false));
     }
-    fn set(&self, _: &str) {}
+    fn set(&self, _: &str) {
+        post(|k| {
+            let e = lcore::Error::Secrets("the data folder could not be opened".into());
+            k.saved(Err(Failure::new(&k.shell.lang(), &e)));
+        });
+    }
     fn clear(&self) {}
 }

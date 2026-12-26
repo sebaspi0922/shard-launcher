@@ -9,6 +9,7 @@
 mod comun;
 use comun::*;
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -18,8 +19,9 @@ use shard_ui::accounts::Accounts;
 use shard_ui::accounts_backend::{CoreAccounts, CoreSkins};
 use shard_ui::backend::Backend;
 use shard_ui::controller::Controller;
+use shard_ui::curseforge::{Keys, NoKeys};
 use shard_ui::skins::Skins;
-use shard_ui::{AccountsState, LoginPhase, MainWindow, Route, SkinsState};
+use shard_ui::{AccountsState, CurseforgeKey, LoginPhase, MainWindow, Route, SkinsState};
 use slint::platform::PointerEventButton;
 use slint::{ComponentHandle, Model};
 
@@ -84,7 +86,7 @@ fn cuentas_con_el_nucleo_real() {
     );
     let _skins = Skins::new(
         &ui,
-        ctl,
+        ctl.clone(),
         acc.clone(),
         Box::new(CoreSkins {
             backend: backend.clone(),
@@ -184,6 +186,21 @@ fn cuentas_con_el_nucleo_real() {
     assert_eq!(rt.block_on(core.accounts()).unwrap().accounts.len(), 1);
 
     a_repeated_offline_account_is_not_invalid_input(&ui);
+    without_a_core_the_key_dialog_does_not_wait_forever(&ui, ctl);
+}
+
+/// The data folder could not be opened: there is nowhere to save the key, and the dialog says so.
+fn without_a_core_the_key_dialog_does_not_wait_forever(ui: &MainWindow, ctl: Rc<Controller>) {
+    let _keys = Keys::new(ui, ctl, Box::new(NoKeys));
+    let ck = ui.global::<CurseforgeKey>();
+    ck.invoke_open_dialog();
+    ck.invoke_save("abc123".into());
+    assert!(ck.get_saving());
+    let w = ui.as_weak();
+    wait("the answer", move || {
+        !w.unwrap().global::<CurseforgeKey>().get_saving()
+    });
+    assert!(ck.get_dialog_open() && ui.get_toast_error());
 }
 
 /// Adding the account that is already there: the name is fine, so the error says something else.

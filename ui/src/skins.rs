@@ -696,8 +696,13 @@ impl Skins {
                 self.accounts.reload();
             }
             Err(f) => {
-                // The service answered and did not take the skin: it is not the connection.
-                if !reset && f.kind == "http_status" && f.cause.is_none() {
+                // The service answered and did not take the skin: it is not the connection. Only
+                // changing the model sends no image.
+                let image = {
+                    let m = self.model.borrow();
+                    m.sent.0.is_some() || !m.sent.1.is_empty()
+                };
+                if !reset && image && f.kind == "http_status" && f.cause.is_none() {
                     self.shell
                         .toast(&i18n::text(&self.lang(), "skinsInvalidPng"), true);
                 } else {

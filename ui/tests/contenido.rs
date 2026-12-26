@@ -1389,6 +1389,47 @@ fn a_late_answer_does_not_close_the_next_key_dialog() {
     assert!(!open());
 }
 
+/// A key that waits for the keyring is not sent if its dialog was closed meanwhile.
+fn a_key_that_waits_is_taken_back_by_closing_its_dialog() {
+    let a = app("es");
+    let press = |id: &str| click(&by_id(&a.ui, id).last().unwrap().clone());
+    let write = |key: &str| {
+        a.ui.global::<CurseforgeKey>().invoke_open_dialog();
+        settle();
+        type_text(&a.ui, key);
+        press("filled");
+    };
+    write("wrong1");
+    press("cancel");
+    a.rec.take();
+    write("wrong22");
+    press("cancel");
+    a.keys.saved(Err(fail()));
+    settle();
+    assert!(
+        a.rec.take().is_empty(),
+        "the key of a closed dialog is saved"
+    );
+    // Nor the previous one when another dialog is open.
+    write("wrong1");
+    press("cancel");
+    write("wrong22");
+    press("cancel");
+    a.ui.global::<CurseforgeKey>().invoke_open_dialog();
+    settle();
+    a.rec.take();
+    a.keys.saved(Err(fail()));
+    settle();
+    assert!(
+        a.rec.take().is_empty(),
+        "the key of a closed dialog is saved"
+    );
+    // The keyring is free again.
+    type_text(&a.ui, "right-key");
+    press("filled");
+    assert_eq!(a.rec.take(), ["set-key (9 caracteres)"]);
+}
+
 fn modpacks() {
     let a = app("es");
     open_content(&a);
@@ -2196,6 +2237,7 @@ fn contenido_y_servidores() {
     a_key_that_was_not_saved_stays_in_its_dialog();
     the_key_dialog_waits_under_the_close_question();
     a_late_answer_does_not_close_the_next_key_dialog();
+    a_key_that_waits_is_taken_back_by_closing_its_dialog();
     modpacks();
     modpack_en_segundo_plano();
     modpack_que_falla_en_segundo_plano();
