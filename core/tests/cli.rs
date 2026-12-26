@@ -893,6 +893,12 @@ fn the_command_to_create_the_first_instance_of_an_edition_is_complete() {
         assert_eq!(none.code, 3, "{}", none.stderr);
         let said = none.json["message"].as_str().unwrap();
         let command = said.split('`').nth(1).expect("a command in the message");
+        // `docs/cli-json.md` gives the Java command in full.
+        if edition == "java" {
+            let docs = include_str!("../../docs/cli-json.md");
+            let docs = docs.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(docs.contains(command), "the docs do not say `{command}`");
+        }
         let filled = command
             .replace("<name>", "First")
             .replace("<version>", "1.21.1");

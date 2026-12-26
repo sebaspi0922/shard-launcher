@@ -31,8 +31,9 @@ returns the game's record (the same as `--detach`: `game_id`, `instance_id`,
 the most recently played one of that edition (`last_played`; if none was
 played, the most recently created). With none, `instance_not_found` (3) with
 «No <edition> instances. Create one with `shard instance create <name>
---edition <edition>`.». With an instance and an edition that is not its own,
-`invalid_input`.
+--edition <edition>`.»; for Java the command also carries the version:
+`shard instance create <name> --edition java --mc <version>`. With an instance
+and an edition that is not its own, `invalid_input`.
 
 With BedrockOnLinux, when the game's first lines say it starts signed out of
 Xbox Live, `launch` in text mode adds one line to stderr: `note:
