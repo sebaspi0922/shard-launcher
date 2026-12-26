@@ -341,6 +341,7 @@ fn copias_con_el_nucleo_real() {
 
     opening_backups_shows_the_settings_on_disk(&ui, &detail, &core, &rt);
     the_open_tab_shows_the_automatic_backup_just_made(&ui, &backend);
+    the_dialog_does_not_show_the_backup_of_another_instance(&ui, &backend, &instance);
 }
 
 /// The automatic backups run while the app is open: the one they make shows in the open tab.
@@ -356,6 +357,62 @@ fn the_open_tab_shows_the_automatic_backup_just_made(ui: &MainWindow, backend: &
         .block_on(backend.core.create_backup(ID, automatic))
         .unwrap();
     wait_items(ui, before + 1);
+}
+
+/// The backups of two instances can be made at once: the dialog only shows the progress of its own.
+fn the_dialog_does_not_show_the_backup_of_another_instance(
+    ui: &MainWindow,
+    backend: &Backend,
+    base: &Instance,
+) {
+    let core = &backend.core;
+    let other = Instance {
+        id: "vecina".into(),
+        name: "Vecina".into(),
+        ..base.clone()
+    };
+    backend.rt.block_on(core.save_instance(&other)).unwrap();
+    let saves = core.instance_game_dir(&other.id).unwrap().join("saves/m");
+    std::fs::create_dir_all(&saves).unwrap();
+    for i in 0..100 {
+        std::fs::write(saves.join(format!("{i}.mca")), "x").unwrap();
+    }
+    // As long as another process has the turn of this instance, its own backup has not started.
+    let locks = core.paths().root().join("locks");
+    let turn = std::fs::File::create(locks.join(format!("backup-{ID}.lock"))).unwrap();
+    turn.lock().unwrap();
+    let before = ui.global::<BackupsState>().get_items().row_count();
+    click(&by_id(ui, "create-play")[0]);
+    let w = ui.as_weak();
+    wait("the dialog", move || {
+        w.unwrap().global::<BackupsState>().get_create_open()
+    });
+    type_line(ui, "Mine");
+    let st = ui.global::<BackupsState>();
+    assert!(st.get_create_busy());
+    let made = backend.rt.spawn({
+        let core = core.clone();
+        async move { core.create_backup("vecina", Default::default()).await }
+    });
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let (w, log, ended) = (ui.as_weak(), seen.clone(), std::cell::Cell::new(0));
+    wait("the backup of the other instance", move || {
+        let text = w.unwrap().global::<BackupsState>().get_progress_text();
+        if !text.is_empty() && log.borrow().last().is_none_or(|t| t != text.as_str()) {
+            log.borrow_mut().push(text.into());
+        }
+        // Some turns more, for what is still on its way to the window.
+        ended.set(ended.get() + u32::from(made.is_finished()));
+        ended.get() > 20
+    });
+    assert!(st.get_create_busy(), "its own backup still waits");
+    drop(turn);
+    wait_items(ui, before + 1);
+    assert!(
+        seen.borrow().is_empty(),
+        "the dialog shows the progress of another backup: {:?}",
+        seen.borrow()
+    );
 }
 
 /// The CLI changes the automatic backups while another tab is open: opening Backups shows them as

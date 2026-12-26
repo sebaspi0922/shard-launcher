@@ -832,24 +832,28 @@ impl CoreBackups {
         }
     }
 
-    /// Forwards to the tab the progress of the `backup` and `restore` stages until the
-    /// returned task is aborted.
-    fn watch_progress(&self) -> tokio::task::AbortHandle {
+    /// Forwards to the tab the progress of the `backup` and `restore` stages of `instance` until
+    /// the returned task is aborted. Those of other instances can go on at the same time.
+    fn watch_progress(&self, instance: &str) -> tokio::task::AbortHandle {
         use lcore::events::{Event, ProgressUnit};
         use tokio::sync::broadcast::error::RecvError;
         let mut rx = self.backend.core.subscribe();
+        let instance = instance.to_owned();
         self.backend
             .rt
             .spawn(async move {
                 loop {
                     match rx.recv().await {
                         Ok(Event::Progress {
+                            owner,
                             stage,
                             done,
                             total,
                             unit,
                             ..
-                        }) if stage == "backup" || stage == "restore" => {
+                        }) if (stage == "backup" || stage == "restore")
+                            && owner.as_deref() == Some(instance.as_str()) =>
+                        {
                             post(move |b| {
                                 b.progress(&stage, done, total, unit == ProgressUnit::Bytes)
                             });
@@ -885,7 +889,7 @@ impl BackupActions for CoreBackups {
 
     fn create(&self, instance: &str, label: Option<String>, pinned: bool) {
         let (core, id) = (self.backend.core.clone(), instance.to_owned());
-        let watch = self.watch_progress();
+        let watch = self.watch_progress(instance);
         self.backend.rt.spawn(async move {
             let r = core
                 .create_backup(
@@ -944,7 +948,7 @@ impl BackupActions for CoreBackups {
             instance.to_owned(),
             backup.to_owned(),
         );
-        let watch = self.watch_progress();
+        let watch = self.watch_progress(instance);
         let mode = if worlds_only {
             RestoreMode::WorldsOnly
         } else {
