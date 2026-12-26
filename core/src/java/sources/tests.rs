@@ -46,6 +46,14 @@ fn azul_package(platform: &Platform, link: &str, name: &str, bytes: &[u8]) -> Va
     })
 }
 
+/// The sources of the app, in its order, on the servers `apis`.
+fn app_sources(apis: [&str; 3]) -> [Source<'_>; 3] {
+    std::array::from_fn(|i| Source {
+        vendor: SOURCES[i].vendor,
+        api: apis[i],
+    })
+}
+
 async fn mount_adoptium(server: &MockServer, answer: ResponseTemplate) {
     Mock::given(method("GET"))
         .and(path("/v3/assets/latest/21/hotspot"))
@@ -62,22 +70,31 @@ async fn mount_adoptium_file(server: &MockServer, bytes: &[u8], file: ResponseTe
     mount_file(server, "/files/adoptium.tar.gz", file).await;
 }
 
-/// Azul has a Java 21, whose archive should be `bytes`; its download answers `file`.
-async fn mount_azul_file(server: &MockServer, bytes: &[u8], file: ResponseTemplate) {
-    let platform = Platform::current();
-    let name = format!("zulu21-jre.{}", azul_target(&platform).archive);
-    let link = format!("{}/files/{name}", server.uri());
+async fn mount_azul(server: &MockServer, answer: ResponseTemplate) {
     Mock::given(method("GET"))
         .and(path("/metadata/v1/zulu/packages/"))
         .and(query_param("java_version", "21"))
         .and(query_param("java_package_type", "jre"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!([azul_package(&platform, &link, &name, bytes)])),
-        )
+        .respond_with(answer)
         .mount(server)
         .await;
-    mount_file(server, &format!("/files/{name}"), file).await;
+}
+
+/// Azul has a Java 21, whose archive should be `bytes`, on the server `files`.
+async fn mount_azul_list(server: &MockServer, files: &str, bytes: &[u8]) -> String {
+    let platform = Platform::current();
+    let at = format!("/files/zulu21-jre.{}", azul_target(&platform).archive);
+    let name = at.trim_start_matches("/files/");
+    let package = azul_package(&platform, &format!("{files}{at}"), name, bytes);
+    let list = ResponseTemplate::new(200).set_body_json(json!([package]));
+    mount_azul(server, list).await;
+    at
+}
+
+/// Azul has a Java 21, whose archive should be `bytes`; its download answers `file`.
+async fn mount_azul_file(server: &MockServer, bytes: &[u8], file: ResponseTemplate) {
+    let at = mount_azul_list(server, &server.uri(), bytes).await;
+    mount_file(server, &at, file).await;
 }
 
 async fn mount_file(server: &MockServer, at: &str, file: ResponseTemplate) {
@@ -132,10 +149,23 @@ async fn slow_server(length: usize, pieces: Vec<Vec<u8>>) -> String {
     uri
 }
 
-/// Everything that can go wrong with Adoptium ends in Azul's Java, soon and in the same task.
+#[test]
+fn azul_is_the_first_then_corretto_and_adoptium_the_last() {
+    let order: Vec<_> = SOURCES.iter().map(|s| (s.name(), s.api)).collect();
+    assert_eq!(
+        order,
+        [
+            ("Azul", "https://api.azul.com"),
+            ("Amazon Corretto", "https://corretto.aws"),
+            ("Adoptium", "https://api.adoptium.net"),
+        ]
+    );
+}
+
+/// Everything that can go wrong with Azul ends in Corretto's Java, soon and in the same task.
 #[cfg(unix)]
 #[tokio::test]
-async fn whatever_fails_in_adoptium_the_java_comes_from_azul() {
+async fn whatever_fails_in_azul_the_java_comes_from_corretto() {
     use crate::java::tests::fake_jre_tar_gz;
 
     let never = Duration::from_secs(600);
@@ -167,68 +197,67 @@ async fn whatever_fails_in_adoptium_the_java_comes_from_azul() {
     for case in cases {
         let (good, cut, stuck) = (good.clone(), cut.clone(), stuck.clone());
         runs.spawn(async move {
-            let (adoptium, azul) = (MockServer::start().await, MockServer::start().await);
-            let mut uri = adoptium.uri();
+            let (azul, corretto) = (MockServer::start().await, MockServer::start().await);
+            let adoptium = MockServer::start().await;
+            let mut uri = azul.uri();
             let ok = || ResponseTemplate::new(200);
             match case {
-                "403" => mount_adoptium(&adoptium, page(403)).await,
-                "503" => mount_adoptium(&adoptium, page(503)).await,
+                "403" => mount_azul(&azul, page(403)).await,
+                "503" => mount_azul(&azul, page(503)).await,
                 "429 with a long wait" => {
-                    mount_adoptium(&adoptium, page(429).insert_header("retry-after", "600")).await
+                    mount_azul(&azul, page(429).insert_header("retry-after", "600")).await
                 }
-                "no answer" => mount_adoptium(&adoptium, page(200).set_delay(never)).await,
+                "no answer" => mount_azul(&azul, page(200).set_delay(never)).await,
                 "no connection" => uri = "http://127.0.0.1:1".into(),
-                "not JSON" => mount_adoptium(&adoptium, page(200)).await,
-                "404" => mount_adoptium(&adoptium, page(404)).await,
-                "empty list" => mount_adoptium(&adoptium, ok().set_body_string("[]")).await,
-                "download 403" => mount_adoptium_file(&adoptium, &good, page(403)).await,
+                "not JSON" => mount_azul(&azul, page(200)).await,
+                "404" => mount_azul(&azul, page(404)).await,
+                "empty list" => mount_azul(&azul, ok().set_body_string("[]")).await,
+                "download 403" => mount_azul_file(&azul, &good, page(403)).await,
                 "download cut" | "download stuck halfway" => {
                     let from = if case == "download cut" { cut } else { stuck };
-                    let list = asset_json(&format!("{from}/x"), "x.tar.gz", &[0; 1000]);
-                    mount_adoptium(&adoptium, ok().set_body_string(list)).await;
+                    mount_azul_list(&azul, &from, &[0; 1000]).await;
                 }
                 "download without data" => {
                     let file = ok().set_body_bytes(good.clone()).set_delay(never);
-                    mount_adoptium_file(&adoptium, &good, file).await;
+                    mount_azul_file(&azul, &good, file).await;
                 }
                 "another content" => {
                     let file = ok().set_body_bytes(fake_jre_tar_gz("21.6.6"));
-                    mount_adoptium_file(&adoptium, &good, file).await;
+                    mount_azul_file(&azul, &good, file).await;
                 }
                 "not an archive" => {
-                    let link = format!("{}/files/adoptium.rar", adoptium.uri());
-                    let list = asset_json(&link, "adoptium.rar", b"x");
-                    mount_adoptium(&adoptium, ok().set_body_string(list)).await;
-                    mount_file(&adoptium, "/files/adoptium.rar", ok().set_body_bytes(*b"x")).await;
+                    mount_azul_file(&azul, b"x", ok().set_body_bytes(*b"x")).await;
                 }
                 "a broken archive" => {
                     let broken = &good[..good.len() / 2];
                     let file = ok().set_body_bytes(broken);
-                    mount_adoptium_file(&adoptium, broken, file).await;
+                    mount_azul_file(&azul, broken, file).await;
                 }
                 "another version" => {
                     let old = fake_jre_tar_gz("17.0.2");
                     let file = ok().set_body_bytes(old.clone());
-                    mount_adoptium_file(&adoptium, &old, file).await;
+                    mount_azul_file(&azul, &old, file).await;
                 }
                 _ => unreachable!("{case}"),
             }
             let bytes = fake_jre_tar_gz("21.0.9");
-            mount_azul_file(&azul, &bytes, ok().set_body_bytes(bytes.clone())).await;
+            mount_corretto_file(&corretto, &bytes, ok().set_body_bytes(bytes.clone())).await;
 
             let dir = tempfile::tempdir().unwrap();
             let core = core(dir.path()).await;
             let mut events = core.subscribe();
             let task = next_task_id();
             let started = Instant::now();
-            let azul = azul.uri();
-            let sources = [Source::adoptium(&uri), Source::azul(&azul)];
+            let (second, last) = (corretto.uri(), adoptium.uri());
+            let sources = app_sources([&uri, &second, &last]);
             let java = install(&core, &sources, task)
                 .await
                 .unwrap_or_else(|e| panic!("{case}: {e:?}"));
             assert_eq!(java.version, "21.0.9", "{case}");
             assert_eq!(java.path, dir.path().join("java/21/bin/java"), "{case}");
             assert!(started.elapsed() < Duration::from_secs(20), "{case}");
+            let asked = adoptium.received_requests().await.unwrap();
+            assert!(asked.is_empty(), "{case}");
 
             let mut closes = 0;
             while let Ok(event) = events.try_recv() {
@@ -254,36 +283,41 @@ async fn whatever_fails_in_adoptium_the_java_comes_from_azul() {
     runs.join_all().await;
 }
 
-/// With two down in a row, each in its way, the third one gives it, without a long wait.
+/// With two down in a row, or with files that are not the published ones, Adoptium gives it,
+/// without a long wait.
 #[cfg(unix)]
 #[tokio::test]
-async fn if_the_first_two_fail_the_java_comes_from_the_third() {
-    let servers = [
-        MockServer::start().await,
-        MockServer::start().await,
-        MockServer::start().await,
-    ];
-    let [adoptium, azul, corretto] = &servers;
+async fn if_azul_and_corretto_fail_the_java_comes_from_adoptium() {
     let never = Duration::from_secs(600);
     let ok = || ResponseTemplate::new(200);
-    mount_adoptium(adoptium, page(403).set_delay(never)).await;
     let bytes = crate::java::tests::fake_jre_tar_gz("21.0.13");
-    let stuck = ok().set_body_bytes(bytes.clone()).set_delay(never);
-    mount_azul_file(azul, &bytes, stuck).await;
-    mount_corretto_file(corretto, &bytes, ok().set_body_bytes(bytes.clone())).await;
+    for case in ["down", "another content"] {
+        let servers = [
+            MockServer::start().await,
+            MockServer::start().await,
+            MockServer::start().await,
+        ];
+        let [azul, corretto, adoptium] = &servers;
+        if case == "down" {
+            mount_azul(azul, page(403).set_delay(never)).await;
+            let stuck = ok().set_body_bytes(bytes.clone()).set_delay(never);
+            mount_corretto_file(corretto, &bytes, stuck).await;
+        } else {
+            let tampered = || ok().set_body_bytes(crate::java::tests::fake_jre_tar_gz("21.6.6"));
+            mount_azul_file(azul, &bytes, tampered()).await;
+            mount_corretto_file(corretto, &bytes, tampered()).await;
+        }
+        mount_adoptium_file(adoptium, &bytes, ok().set_body_bytes(bytes.clone())).await;
 
-    let dir = tempfile::tempdir().unwrap();
-    let core = core(dir.path()).await;
-    let uris = servers.each_ref().map(|s| s.uri());
-    let sources = [
-        Source::adoptium(&uris[0]),
-        Source::azul(&uris[1]),
-        Source::corretto(&uris[2]),
-    ];
-    let started = Instant::now();
-    let java = install(&core, &sources, next_task_id()).await.unwrap();
-    assert_eq!(java.version, "21.0.13");
-    assert!(started.elapsed() < Duration::from_secs(20));
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let uris = servers.each_ref().map(|s| s.uri());
+        let sources = app_sources(uris.each_ref().map(|s| s.as_str()));
+        let started = Instant::now();
+        let java = install(&core, &sources, next_task_id()).await.unwrap();
+        assert_eq!(java.version, "21.0.13", "{case}");
+        assert!(started.elapsed() < Duration::from_secs(20), "{case}");
+    }
 }
 
 /// Trying a second source is still one task: cut while that one downloads, or failing in both, it
@@ -291,20 +325,21 @@ async fn if_the_first_two_fail_the_java_comes_from_the_third() {
 #[tokio::test]
 async fn with_several_sources_the_task_closes_once() {
     use crate::testutil::{closes, drop_at_first_progress, vaciar};
-    let (adoptium, azul) = (MockServer::start().await, MockServer::start().await);
-    mount_adoptium(&adoptium, page(403)).await;
+    let (azul, corretto) = (MockServer::start().await, MockServer::start().await);
+    mount_azul(&azul, page(403)).await;
     // Another content: it is asked again after a wait, and then the install fails.
     let served = ResponseTemplate::new(200).set_body_bytes(b"what is served!!!!");
-    mount_azul_file(&azul, b"what was published", served).await;
+    mount_corretto_file(&corretto, b"what was published", served).await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path()).await;
-    let (first, second) = (adoptium.uri(), azul.uri());
-    let sources = [Source::adoptium(&first), Source::azul(&second)];
+    let (first, second) = (azul.uri(), corretto.uri());
+    let sources = [Source::azul(&first), Source::corretto(&second)];
     let install = || core.install_java_de(None, &sources, 21, next_task_id());
 
     let events = drop_at_first_progress(&core, install()).await;
     assert_eq!(closes(&events), [(false, None)]);
-    assert_eq!(azul.received_requests().await.unwrap().len(), 2);
+    // The SHA-256 of the JRE, which it does not have, that of the JDK and the file.
+    assert_eq!(corretto.received_requests().await.unwrap().len(), 3);
 
     let mut rx = core.subscribe();
     let error = install().await.unwrap_err();
@@ -312,7 +347,7 @@ async fn with_several_sources_the_task_closes_once() {
     assert_eq!(closes(&vaciar(&mut rx)), [(false, Some(error.to_string()))]);
 }
 
-/// A slow connection is not a stopped one: while something arrives, Adoptium is not left.
+/// A slow connection is not a stopped one: while something arrives, Azul is not left.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_slow_download_that_goes_on_is_not_cut() {
@@ -323,12 +358,11 @@ async fn a_slow_download_that_goes_on_is_not_cut() {
         .map(Vec::from)
         .collect();
     let slow = slow_server(bytes.len(), pieces).await;
-    let list = asset_json(&format!("{slow}/x"), "x.tar.gz", &bytes);
-    mount_adoptium(&server, ResponseTemplate::new(200).set_body_string(list)).await;
+    mount_azul_list(&server, &slow, &bytes).await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path()).await;
     let uri = server.uri();
-    let sources = [Source::adoptium(&uri), Source::azul(&uri)];
+    let sources = [Source::azul(&uri), Source::corretto(&uri)];
     let started = Instant::now();
     let java = install(&core, &sources, next_task_id()).await.unwrap();
     assert_eq!(java.version, "21.0.5");
@@ -340,46 +374,41 @@ async fn a_slow_download_that_goes_on_is_not_cut() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_java_that_does_not_run_here_is_not_asked_to_another() {
-    let (adoptium, azul) = (MockServer::start().await, MockServer::start().await);
+    let (azul, corretto) = (MockServer::start().await, MockServer::start().await);
     let bytes = crate::java::tests::fake_jre_tar_gz("not-a-version");
     let file = ResponseTemplate::new(200).set_body_bytes(bytes.clone());
-    mount_adoptium_file(&adoptium, &bytes, file).await;
+    mount_azul_file(&azul, &bytes, file).await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path()).await;
-    let (first, other) = (adoptium.uri(), azul.uri());
-    let sources = [Source::adoptium(&first), Source::azul(&other)];
+    let (first, other) = (azul.uri(), corretto.uri());
+    let sources = [Source::azul(&first), Source::corretto(&other)];
     let e = install(&core, &sources, next_task_id()).await.unwrap_err();
     assert_eq!(e.kind(), "invalid_input");
-    assert!(azul.received_requests().await.unwrap().is_empty());
+    assert!(corretto.received_requests().await.unwrap().is_empty());
 }
 
-/// While Adoptium works, the others are not even asked.
+/// While Azul works, the others are not even asked.
 #[cfg(unix)]
 #[tokio::test]
-async fn with_adoptium_working_no_other_is_asked() {
-    let (adoptium, azul) = (MockServer::start().await, MockServer::start().await);
+async fn with_azul_working_no_other_is_asked() {
+    let (azul, others) = (MockServer::start().await, MockServer::start().await);
     let bytes = crate::java::tests::fake_jre_tar_gz("21.0.5");
     let file = ResponseTemplate::new(200).set_body_bytes(bytes.clone());
-    mount_adoptium_file(&adoptium, &bytes, file).await;
+    mount_azul_file(&azul, &bytes, file).await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path()).await;
-    let (adoptium, other) = (adoptium.uri(), azul.uri());
-    let sources = [Source::adoptium(&adoptium), Source::azul(&other)];
+    let (first, other) = (azul.uri(), others.uri());
+    let sources = app_sources([&first, &other, &other]);
     let java = install(&core, &sources, next_task_id()).await.unwrap();
     assert_eq!(java.version, "21.0.5");
-    assert!(azul.received_requests().await.unwrap().is_empty());
+    assert!(others.received_requests().await.unwrap().is_empty());
 }
 
-/// What an install says when the three sources fail, each as its server is set up.
+/// What an install says when the three sources of the app fail, each as its server is set up.
 async fn all_three_fail(servers: [&str; 3]) -> Error {
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path()).await;
-    let [adoptium, azul, corretto] = servers;
-    let sources = [
-        Source::adoptium(adoptium),
-        Source::azul(azul),
-        Source::corretto(corretto),
-    ];
+    let sources = app_sources(servers);
     let e = install(&core, &sources, next_task_id()).await.unwrap_err();
     assert!(!dir.path().join("java/21").exists());
     if let Ok(left) = std::fs::read_dir(dir.path().join("java/.tmp")) {
@@ -408,7 +437,7 @@ async fn if_all_fail_the_error_says_what_happened_and_what_to_do() {
         MockServer::start().await,
         MockServer::start().await,
     ];
-    let [adoptium, azul, corretto] = &servers;
+    let [azul, corretto, adoptium] = &servers;
     mount_adoptium(adoptium, page(403)).await;
     for (server, answer) in [(azul, page(500)), (corretto, page(200))] {
         Mock::given(method("GET"))
@@ -422,8 +451,8 @@ async fn if_all_fail_the_error_says_what_happened_and_what_to_do() {
     assert_eq!(azul.received_requests().await.unwrap().len(), 1);
     assert_eq!(
         e.to_string(),
-        "Java 21 could not be downloaded: none of its sources worked (Adoptium, Azul, Amazon \
-         Corretto). Try again in a while, or install Java 21 yourself and Shard will use it"
+        "Java 21 could not be downloaded: none of its sources worked (Azul, Amazon Corretto, \
+         Adoptium). Try again in a while, or install Java 21 yourself and Shard will use it"
     );
     let detail = e.detail();
     for why in [
@@ -655,11 +684,11 @@ async fn has_every_java_of_minecraft(source: Source<'static>) {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "downloads ~1 GB from Azul"]
 async fn azul_has_every_java_of_minecraft() {
-    has_every_java_of_minecraft(SOURCES[1]).await;
+    has_every_java_of_minecraft(SOURCES[0]).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "downloads ~3.5 GB from Amazon"]
 async fn corretto_has_every_java_of_minecraft() {
-    has_every_java_of_minecraft(SOURCES[2]).await;
+    has_every_java_of_minecraft(SOURCES[1]).await;
 }

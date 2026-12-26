@@ -1610,6 +1610,27 @@ fn unique<'a>(items: impl Iterator<Item = &'a str>) -> Vec<String> {
 
 re!(JAR_NAME, r"[^\s,\[\]()/\\'\x22]+\.jar");
 re!(DUP_ID, r"mod ids?:? (?:\[|')?([a-z0-9_\-]+)");
+// Forge up to 1.12, with the whole path of each file.
+re!(
+    OLD_DUPLICATE,
+    r"(?i)found a duplicate mod ([^\s\[\]]+) at \[([^\n]+)\]"
+);
+re!(
+    IN_MODS,
+    r"(?i)[/\\]mods[/\\]([^/\\:]+(?:[/\\][^/\\:]+)?\.jar)$"
+);
+
+/// The first mod that old Forge found twice, where, and its files as they are seen from `mods/`.
+fn old_duplicate(input: &DoctorInput) -> Option<(String, String, Vec<String>)> {
+    let texts = [&input.crash_text, &input.log_tail].into_iter().flatten();
+    let found = texts.filter_map(|t| OLD_DUPLICATE.captures(t)).next()?;
+    let files = found[2].split(", ").map(|path| {
+        let file = IN_MODS.captures(path)?;
+        Some(file[1].replace('\\', "/"))
+    });
+    let files = files.collect::<Option<_>>().unwrap_or_default();
+    Some((found[1].to_lowercase(), found[2].to_lowercase(), files))
+}
 
 /// To sort names by the numbers in them, not by their digits.
 fn natural_order(name: &str) -> Vec<(u64, String)> {
@@ -1649,19 +1670,29 @@ fn duplicate_mods(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         Some(at) => &w[..w[at..].find("\n-- ").map_or(w.len(), |end| at + end)],
         None => w,
     };
-    let id = DUP_ID.captures(w).map(|c| c[1].to_owned());
+    let old = old_duplicate(ctx.input);
+    let id = (old.as_ref().map(|(id, ..)| id.clone()))
+        .or_else(|| DUP_ID.captures(w).map(|c| c[1].to_owned()));
+    // Old Forge has a line for each mod, and the next ones are about others.
+    let names: Vec<String> = match &old {
+        Some((.., named)) if !named.is_empty() => named.iter().map(|f| f.to_lowercase()).collect(),
+        _ => (JAR_NAME.find_iter(old.as_ref().map_or(w, |(_, paths, _)| paths)))
+            .map(|j| j.as_str().to_owned())
+            .collect(),
+    };
     let mut files: Vec<&ModFile> = Vec::new();
-    for j in JAR_NAME.find_iter(w) {
+    for name in &names {
         if let Some(m) = ctx
             .mods()
             .iter()
-            .find(|m| m.enabled && m.file_name.to_lowercase() == j.as_str())
+            .find(|m| m.enabled && m.file_name.to_lowercase() == *name)
             && !files.contains(&m)
         {
             files.push(m);
         }
     }
     if files.len() < 2
+        && old.is_none()
         && let Some(id) = &id
     {
         files = ctx.files_of(id);
@@ -1694,6 +1725,11 @@ fn duplicate_mods(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             });
         d.explanation
             .push_str(&format!(" Disabling {} is proposed.", files[0].file_name));
+    } else if let Some((.., named)) = old.filter(|(.., n)| n.len() >= 2) {
+        // One is not in `mods/` itself: Forge takes it out of another jar, and would do it again.
+        let named = named.join(", ");
+        d.explanation.push_str(&format!(" They are {named}."));
+        d = d.param("files", named);
     }
     out.push(d);
 }

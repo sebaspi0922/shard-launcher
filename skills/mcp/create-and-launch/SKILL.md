@@ -50,5 +50,5 @@ Shard does not sign in to Microsoft for Bedrock and keeps no Xbox login: the eng
 | `instance_running` | That instance is already open. |
 | `game_already_running` | Another game is open. The user closes it or allows several games at once in Shard's settings. |
 | `java_required` | Shard is offline and the Java this version needs is missing. |
-| `java_download_failed` | None of the sites Shard gets Java from (Adoptium, Azul, Amazon Corretto) worked. Retry in a while, or the user installs that version of Java and Shard finds it. |
+| `java_download_failed` | None of the sites Shard gets Java from (Azul, Amazon Corretto, Adoptium) worked. Retry in a while, or the user installs that version of Java and Shard finds it. |
 | `offline`, `network` | No connection. Retry when the user is back online. |
