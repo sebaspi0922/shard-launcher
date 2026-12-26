@@ -49,6 +49,8 @@ struct Budget {
     recortado: bool,
     /// Whether the jar has no mods of its own and only carries them (see [`library_mods`]).
     library: bool,
+    /// See [`LoaderReading::line_breaks`].
+    line_breaks: bool,
 }
 
 impl Budget {
@@ -61,6 +63,7 @@ impl Budget {
             output: MAX_OUTPUT_BYTES,
             recortado: false,
             library: false,
+            line_breaks: false,
         }
     }
 
@@ -86,6 +89,15 @@ impl Budget {
             .map(|v| std::mem::size_of::<String>() + v.len())
             .sum();
         self.cobrar::<Rule>(r.id.len() + versiones)
+    }
+
+    /// Charges a whole copy of a mod.
+    fn cobrar_copia(&mut self, m: &ModMeta) -> bool {
+        self.cobrar_mod(&m.id, &m.version, m.name.as_deref())
+            && (m.provides.iter())
+                .all(|(id, v)| self.cobrar::<(String, String)>(id.len() + v.len()))
+            && (m.depends.iter().chain(&m.breaks).chain(&m.conflicts)).all(|r| self.cobrar_regla(r))
+            && m.nested.iter().all(|n| self.cobrar_copia(n))
     }
 
     /// Charges a mod without its lists.
@@ -161,6 +173,10 @@ pub struct ModMeta {
     pub breaks: Vec<Rule>,
     /// Fabric's `conflicts` or NeoForge's `discouraged`: it works, but badly.
     pub conflicts: Vec<Rule>,
+    /// The mods in its nested jars, of any level, if it is of Fabric or Quilt: those loaders take
+    /// or leave each one on its own. Their ids are in `provides` too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nested: Vec<ModMeta>,
 }
 
 impl ModMeta {
@@ -190,10 +206,50 @@ pub enum JarMeta {
     },
 }
 
+/// What only some versions of a loader do when they read a jar. [`read_jar`] does none of it.
+#[derive(Clone, Copy, Default)]
+struct LoaderReading {
+    /// Forge accepts raw line breaks inside the texts of `mods.toml` up to 1.17.1. Since 1.18, and
+    /// in NeoForge, the game stops with one.
+    line_breaks: bool,
+    /// Forge since 1.15, and NeoForge up to 1.21.8, start a jar with [`TRANSFORMATION_SERVICE`]
+    /// before they look for mods, and never read its `mods.toml`. The format is that of their mods.
+    services: Option<MetaFormat>,
+}
+
+/// How to read a jar as the loader of `t` does.
+pub(crate) fn reader_for(
+    t: &Target,
+) -> impl Fn(&Path, &str, bool) -> JarMeta + Copy + Send + Sync + use<> {
+    let ignores_toml = forge_ignores_toml(t);
+    let reading = LoaderReading {
+        line_breaks: t.loader == LoaderKind::Forge
+            && !is_before(t.mc, "1.13.2")
+            && is_before(t.mc, "1.18"),
+        services: match t.loader {
+            LoaderKind::Forge => (!is_before(t.mc, "1.15")).then_some(MetaFormat::Forge),
+            LoaderKind::NeoForge if is_before(t.mc, "1.20.5") => Some(MetaFormat::Forge),
+            LoaderKind::NeoForge => is_before(t.mc, "1.21.9").then_some(MetaFormat::NeoForge),
+            _ => None,
+        },
+    };
+    move |path: &Path, file: &str, enabled: bool| {
+        if ignores_toml {
+            read_jar_for_old_forge(path, file, enabled)
+        } else {
+            read_jar_as(path, file, enabled, reading)
+        }
+    }
+}
+
 /// Lee un jar de disco.
 pub fn read_jar(path: &Path, file: &str, enabled: bool) -> JarMeta {
+    read_jar_as(path, file, enabled, LoaderReading::default())
+}
+
+fn read_jar_as(path: &Path, file: &str, enabled: bool, reading: LoaderReading) -> JarMeta {
     match std::fs::File::open(path) {
-        Ok(f) => read_archive(f, file, enabled),
+        Ok(f) => read_archive_as(f, file, enabled, reading),
         Err(e) => JarMeta::Corrupt {
             file: file.into(),
             enabled,
@@ -242,9 +298,19 @@ pub fn read_jar_for_old_forge(path: &Path, file: &str, enabled: bool) -> JarMeta
 
 /// Reads the metadata of a jar (for tests, from memory).
 pub fn read_archive<R: Read + Seek>(reader: R, file: &str, enabled: bool) -> JarMeta {
+    read_archive_as(reader, file, enabled, LoaderReading::default())
+}
+
+fn read_archive_as<R: Read + Seek>(
+    reader: R,
+    file: &str,
+    enabled: bool,
+    reading: LoaderReading,
+) -> JarMeta {
     match zip::ZipArchive::new(reader) {
         Ok(mut zip) => {
             let mut budget = Budget::new();
+            budget.line_breaks = reading.line_breaks;
             let mut mods = mods_in(&mut zip, file, 0, &mut budget);
             if budget.recortado {
                 tracing::warn!(
@@ -253,9 +319,32 @@ pub fn read_archive<R: Read + Seek>(reader: R, file: &str, enabled: bool) -> Jar
                     MAX_OUTPUT_BYTES >> 20
                 );
             }
+            let service = reading
+                .services
+                .filter(|_| zip.index_for_name(TRANSFORMATION_SERVICE).is_some());
+            // It starts even if the only mod that it declares is for Fabric.
+            if let Some(format) = service
+                && !mods.is_empty()
+                && !mods
+                    .iter()
+                    .any(|m| matches!(m.format, MetaFormat::Forge | MetaFormat::NeoForge))
+            {
+                mods.truncate(1);
+                mods[0].format = format;
+            }
+            // The mod that a service finds inside its own jar is checked like any other.
+            let finds = LOCATOR_SERVICES
+                .iter()
+                .any(|s| zip.index_for_name(s).is_some());
             for m in &mut mods {
                 m.file = file.to_owned();
                 m.enabled = enabled;
+                // Nobody checks what it asks for. It keeps its id: other mods can look for it.
+                if service.is_some() && !(finds && (budget.library || m.is_library())) {
+                    m.depends.clear();
+                    m.breaks.clear();
+                    m.conflicts.clear();
+                }
             }
             JarMeta::Mods {
                 mods,
@@ -473,6 +562,10 @@ const LOCATOR_SERVICES: [&str; 5] = [
     "META-INF/services/net.neoforged.neoforgespi.locating.IModFileCandidateLocator",
 ];
 
+/// The service of ModLauncher that changes classes: see [`LoaderReading::services`].
+const TRANSFORMATION_SERVICE: &str =
+    "META-INF/services/cpw.mods.modlauncher.api.ITransformationService";
+
 /// An attribute of a `MANIFEST.MF`, already without its line cuts.
 fn attribute<'a>(manifest: &'a str, name: &str) -> Option<&'a str> {
     manifest
@@ -484,6 +577,28 @@ fn attribute<'a>(manifest: &'a str, name: &str) -> Option<&'a str> {
 /// What a mod covers for others: its id and what it provides.
 fn covered(m: ModMeta) -> impl Iterator<Item = (String, String)> {
     std::iter::once((m.id, m.version)).chain(m.provides)
+}
+
+/// Puts in `owner` the mods of one of its nested jars.
+fn carry(owner: &mut ModMeta, mods: Vec<ModMeta>, budget: &mut Budget) {
+    for mut m in mods {
+        let chosen = match owner.format {
+            MetaFormat::Fabric => m.format == MetaFormat::Fabric,
+            MetaFormat::Quilt => matches!(m.format, MetaFormat::Fabric | MetaFormat::Quilt),
+            MetaFormat::Forge | MetaFormat::NeoForge => false,
+        };
+        if !chosen {
+            owner.provides.extend(covered(m));
+            continue;
+        }
+        let ids =
+            std::iter::once((&m.id, &m.version)).chain(m.provides.iter().map(|(i, v)| (i, v)));
+        let ids = cobrar_provides(ids.map(|(i, v)| (i.clone(), v.clone())), budget);
+        owner.provides.extend(ids);
+        let inner = std::mem::take(&mut m.nested);
+        owner.nested.push(m);
+        owner.nested.extend(inner);
+    }
 }
 
 /// The mods of a library jar: one without mods of its own that carries them nested (Kotlin for
@@ -590,9 +705,11 @@ fn mods_in<R: Read + Seek>(
     let locates = LOCATOR_SERVICES
         .iter()
         .any(|s| zip.index_for_name(s).is_some());
-    // Where Connector 1.x says that its mod is; since 2.0 it uses the list of jarjar.
-    if locates && let Some(p) = attribute(&manifest, "Embedded-Dependencies-Mod") {
-        carries(p.to_owned(), &JARJAR);
+    // Where Connector 1.x and Koremods say that their mod is; Connector 2.0 uses the list of jarjar.
+    for name in ["Embedded-Dependencies-Mod", "Additional-Dependencies-Mod"] {
+        if locates && let Some(p) = attribute(&manifest, name) {
+            carries(p.to_owned(), &JARJAR);
+        }
     }
     // Forge ignores a jar without mods unless it says what it is or it is a service that finds
     // them; a nested one is a library.
@@ -647,7 +764,6 @@ fn mods_in<R: Read + Seek>(
         }
         // Nested content is covered by the main mod of the format that carries it.
         for (formats, mods) in nested {
-            let provides: Vec<_> = mods.into_iter().flat_map(covered).collect();
             let mut owners: Vec<usize> = formats
                 .iter()
                 .filter_map(|f| out.iter().position(|m| m.format == *f))
@@ -660,11 +776,14 @@ fn mods_in<R: Read + Seek>(
             // Each copy counts for what a jar can take up.
             let last = owners.pop();
             for i in owners {
-                let copy = cobrar_provides(provides.iter().cloned(), budget);
-                out[i].provides.extend(copy);
+                let copy = mods
+                    .iter()
+                    .map_while(|m| budget.cobrar_copia(m).then(|| m.clone()));
+                let copy = copy.collect();
+                carry(&mut out[i], copy, budget);
             }
             if let Some(i) = last {
-                out[i].provides.extend(provides);
+                carry(&mut out[i], mods, budget);
             }
         }
     }
@@ -703,6 +822,7 @@ fn new_meta(format: MetaFormat, id: &str, version: &str) -> ModMeta {
         depends: Vec::new(),
         breaks: Vec::new(),
         conflicts: Vec::new(),
+        nested: Vec::new(),
     }
 }
 
@@ -954,13 +1074,63 @@ fn parse_quilt(text: &str, budget: &mut Budget) -> Option<(ModMeta, Vec<String>)
     Some((m, jars))
 }
 
+/// The TOML with a space in place of each raw line break inside a `"…"` or `'…'`: what it says is
+/// the same for the Doctor, and the rest is left as it was, so what else is wrong still is.
+fn without_line_breaks(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    // What is open: a text, by its quotes, or a comment.
+    let mut open: Option<&str> = None;
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let mut len = c.len_utf8();
+        match open {
+            None => {
+                open = ["\"\"\"", "'''", "\"", "'", "#"]
+                    .into_iter()
+                    .find(|s| rest.starts_with(s));
+                len = open.map_or(len, str::len);
+            }
+            Some("#") => {
+                if c == '\n' {
+                    open = None;
+                }
+            }
+            Some(quotes) if rest.starts_with(quotes) => {
+                len = quotes.len();
+                // A block can end in one or two quotes of its own, before those that close it.
+                if len == 3 {
+                    len += rest[3..].chars().take(2).take_while(|q| *q == c).count();
+                }
+                open = None;
+            }
+            // What is escaped does not close the text; a line break cannot be.
+            Some("\"" | "\"\"\"") if c == '\\' => {
+                len += rest[1..].chars().next().map_or(0, char::len_utf8);
+            }
+            Some("\"" | "'") if matches!(c, '\r' | '\n') => {
+                out.push(' ');
+                rest = &rest[len..];
+                continue;
+            }
+            Some(_) => {}
+        }
+        out.push_str(&rest[..len]);
+        rest = &rest[len..];
+    }
+    out
+}
+
 fn parse_mods_toml(
     text: &str,
     format: MetaFormat,
     manifest: Option<&str>,
     budget: &mut Budget,
 ) -> Vec<ModMeta> {
-    let Ok(doc) = toml::from_str::<toml::Table>(text) else {
+    let mut doc = toml::from_str::<toml::Table>(text);
+    if doc.is_err() && budget.line_breaks {
+        doc = toml::from_str(&without_line_breaks(text));
+    }
+    let Ok(doc) = doc else {
         return Vec::new();
     };
     let deps = doc.get("dependencies").and_then(|d| d.as_table());
@@ -1135,6 +1305,13 @@ fn platform_matches(dep: &Rule, have: &str, t: &Target) -> Option<bool> {
         // NeoForge 1.21.1 loads 1.21 mods.
         (LoaderKind::NeoForge, "1.21.1", "minecraft") => &["1.21"],
         (LoaderKind::NeoForge, "1.21.1", "neoforge") => &["21.0.166"],
+        (LoaderKind::NeoForge, "1.21.8", "minecraft") => &["1.21.7"],
+        (LoaderKind::NeoForge, "1.21.8", "neoforge") => &["21.7.26-beta"],
+        // The first versions for 1.16.4 only had the ones of 1.16.3.
+        (LoaderKind::Forge, "1.16.4", "minecraft") => &["1.16.3"],
+        (LoaderKind::Forge, "1.16.4", "forge") => &["34.1.42"],
+        (LoaderKind::Forge, "1.16.5", "minecraft") => &["1.16.3", "1.16.4"],
+        (LoaderKind::Forge, "1.16.5", "forge") => &["34.1.42", "35.1.37"],
         (LoaderKind::Forge, "1.19.2", "minecraft") => &["1.19.1"],
         (LoaderKind::Forge, "1.19.2", "forge") => &["42.0.9"],
         (LoaderKind::Forge, "1.20.1", "forge") => &["47.1.79"],
@@ -1253,14 +1430,32 @@ fn fix_for_file(identified: &[String], file: &str, id: &str) -> FixAction {
     }
 }
 
+/// Ids that Fabric and Quilt cannot leave out: what the mods in `mods/` ask for and, if it is nested,
+/// what that one asks for in turn.
+fn needed<'a>(loaded: &[&'a ModMeta]) -> BTreeSet<&'a str> {
+    let mut nested: BTreeMap<&str, Vec<&ModMeta>> = BTreeMap::new();
+    for n in loaded.iter().flat_map(|m| &m.nested) {
+        nested.entry(&n.id).or_default().push(n);
+    }
+    let mut needed = BTreeSet::new();
+    let mut asked: Vec<&Rule> = loaded.iter().flat_map(|m| &m.depends).collect();
+    while let Some(rule) = asked.pop() {
+        if needed.insert(rule.id.as_str()) {
+            let carried = nested.remove(rule.id.as_str()).unwrap_or_default();
+            asked.extend(carried.into_iter().flat_map(|n| &n.depends));
+        }
+    }
+    needed
+}
+
 /// The active mods that really count for the diagnosis.
 struct Counted<'a> {
     /// What the loader loads, without the duplicate copies that lose.
     loaded: Vec<&'a ModMeta>,
     /// Files in `loaded` made for another game or loader version.
-    off_platform: Vec<&'a str>,
+    off_platform: BTreeSet<&'a str>,
     /// Ids present (with those they provide) and who provides them: what satisfies a dependency. It
-    /// does not include the `off_platform` ones.
+    /// does not include the `off_platform` ones, unless all they need is a newer loader.
     present: BTreeMap<&'a str, Vec<(&'a str, &'a ModMeta)>>,
 }
 
@@ -1324,17 +1519,17 @@ fn count_mods<'a>(
             );
             continue;
         }
-        // A multi-loader jar: the loader's own format wins.
+        // A multi-loader jar: the loader's own format wins. NeoForge has its own since 1.20.5.
+        let own = match t.loader {
+            LoaderKind::Quilt => Some(MetaFormat::Quilt),
+            LoaderKind::NeoForge if is_before(t.mc, "1.20.5") => Some(MetaFormat::Forge),
+            LoaderKind::NeoForge => Some(MetaFormat::NeoForge),
+            _ => None,
+        };
         let preferred = ok
             .iter()
             .copied()
-            .filter(|m| {
-                matches!(
-                    (t.loader, m.format),
-                    (LoaderKind::Quilt, MetaFormat::Quilt)
-                        | (LoaderKind::NeoForge, MetaFormat::NeoForge)
-                )
-            })
+            .filter(|m| Some(m.format) == own)
             .collect::<Vec<_>>();
         loaded.extend(if preferred.is_empty() { ok } else { preferred });
     }
@@ -1410,19 +1605,26 @@ fn count_mods<'a>(
     loaded.retain(|m| !losers.contains(&m.file));
     // A mod for another game or loader version does not load: only that is warned about, without
     // drawing more conclusions from its depends or breaks.
-    let off_platform: Vec<&str> = loaded
-        .iter()
-        .filter(|m| {
-            m.depends.iter().any(|d| {
-                matches!(platform_version(&d.id, t), Some(Some(have)) if platform_matches(d, have, t) == Some(false))
-            })
-        })
-        .map(|m| m.file.as_str())
-        .collect();
+    let mut off_platform: BTreeSet<&str> = BTreeSet::new();
+    // Those that a newer loader would not load either. The rest count for the mods that need them.
+    let mut never_loads: BTreeSet<&str> = BTreeSet::new();
+    for m in &loaded {
+        for d in &m.depends {
+            let Some(Some(have)) = platform_version(&d.id, t) else {
+                continue;
+            };
+            if platform_matches(d, have, t) == Some(false) {
+                off_platform.insert(&m.file);
+                if !signatures::loader_is_old(&d.id, &d.expected(), have) {
+                    never_loads.insert(&m.file);
+                }
+            }
+        }
+    }
     let mut present: BTreeMap<&str, Vec<(&str, &ModMeta)>> = BTreeMap::new();
     for m in loaded
         .iter()
-        .filter(|m| !off_platform.contains(&m.file.as_str()))
+        .filter(|m| !never_loads.contains(&m.file.as_str()))
     {
         present
             .entry(m.id.as_str())
@@ -1489,8 +1691,48 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
         present,
     } = count_mods(jars, t, identified, &mut out);
 
+    let mut asked: BTreeMap<&str, Vec<&Rule>> = BTreeMap::new();
+    for rule in loaded.iter().flat_map(|m| &m.depends) {
+        asked.entry(&rule.id).or_default().push(rule);
+    }
+    // Is it that mod itself that covers `id`, and not one nested in it? What is nested in one of Forge is
+    // not known, so there only its own id counts.
+    let nested: BTreeSet<(&str, &str, &str)> = (loaded.iter())
+        .flat_map(|m| m.nested.iter().map(|n| (m.file.as_str(), n)))
+        .flat_map(|(file, n)| {
+            let provides = n.provides.iter().map(|(id, v)| (id.as_str(), v.as_str()));
+            (std::iter::once((n.id.as_str(), n.version.as_str())).chain(provides))
+                .map(move |(id, v)| (file, id, v))
+        })
+        .collect();
+    let itself = |id: &str, version: &str, m: &ModMeta| {
+        m.id == id && m.version == version
+            || matches!(m.format, MetaFormat::Fabric | MetaFormat::Quilt)
+                && !nested.contains(&(m.file.as_str(), id, version))
+    };
+    // Does that version go with all the mods in `mods/` that ask for `id`?
+    let accepted = |id: &str, version: &str| {
+        (asked.get(id).into_iter().flatten()).all(|r| r.matches(version) != Some(false))
+    };
+    let satisfied = |r: &Rule| match platform_version(&r.id, t) {
+        Some(have) => have.is_none_or(|v| platform_matches(r, v, t) != Some(false)),
+        None => (present.get(r.id.as_str()))
+            .is_some_and(|c| c.iter().any(|(v, _)| r.matches(v) != Some(false))),
+    };
+
     // 4. depends: plataforma, faltantes y versiones.
     for m in &loaded {
+        // Fabric takes any copy of a mod whose dependencies are there, also one inside another jar.
+        let takes = |(version, o): &(&str, &ModMeta)| {
+            let loads = |n: &ModMeta| {
+                n.id == m.id && n.version == *version && n.depends.iter().all(satisfied)
+            };
+            o.file != m.file
+                && accepted(&m.id, version)
+                && (itself(&m.id, version, o) || o.nested.iter().any(loads))
+        };
+        let another_copy = t.loader == LoaderKind::Fabric
+            && (present.get(m.id.as_str())).is_some_and(|c| c.iter().any(takes));
         for dep in &m.depends {
             if let Some(platform) = platform_version(&dep.id, t) {
                 let Some(have) = platform else { continue };
@@ -1534,7 +1776,7 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
                 }
                 continue;
             }
-            if off_platform.contains(&m.file.as_str()) {
+            if off_platform.contains(&m.file.as_str()) || another_copy {
                 continue;
             }
             let mut providers = present.get(dep.id.as_str());
@@ -1611,6 +1853,7 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
     }
 
     // 5. breaks and conflicts: the one that declares them is the one to change.
+    let needed = needed(&loaded);
     for m in loaded
         .iter()
         .filter(|m| !off_platform.contains(&m.file.as_str()))
@@ -1620,9 +1863,39 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
                 let Some(providers) = present.get(rule.id.as_str()) else {
                     continue;
                 };
-                let Some((have, other)) = providers
-                    .iter()
-                    .find(|(v, o)| o.file != m.file && rule.matches(v) == Some(true))
+                let clashes = |v: &str| rule.matches(v) == Some(true);
+                let itself = |(v, o): &(&str, &ModMeta)| itself(&rule.id, v, o);
+                let mut candidates: Vec<_> = providers.iter().collect();
+                if severe && matches!(t.loader, LoaderKind::Fabric | LoaderKind::Quilt) {
+                    // They leave out a nested mod that clashes, unless another one needs it.
+                    if !providers.iter().any(itself) && !needed.contains(rule.id.as_str()) {
+                        continue;
+                    }
+                    // And Fabric takes a copy that goes with this mod, if the others accept it. A mod
+                    // in `mods/` that provides that id is always there.
+                    let forced = |p: &(&str, &ModMeta)| {
+                        p.1.id != rule.id && p.1.file != m.file && itself(p) && clashes(p.0)
+                    };
+                    if t.loader == LoaderKind::Fabric && !providers.iter().any(forced) {
+                        if providers.iter().any(|(v, _)| accepted(&rule.id, v)) {
+                            candidates.retain(|(v, _)| accepted(&rule.id, v));
+                        }
+                        if !candidates.iter().all(|(v, _)| clashes(v)) {
+                            continue;
+                        }
+                    }
+                } else if providers.iter().any(itself) {
+                    // The one in `mods/` is taken, whatever is nested.
+                    candidates.retain(|p| itself(p));
+                } else if matches!(t.loader, LoaderKind::Forge | LoaderKind::NeoForge)
+                    && let Some(newest) =
+                        (candidates.iter().copied()).max_by(|a, b| maven_cmp(a.0, b.0))
+                {
+                    candidates = vec![newest];
+                }
+                let Some((have, other)) = candidates
+                    .into_iter()
+                    .find(|(v, o)| o.file != m.file && clashes(v))
                 else {
                     continue;
                 };

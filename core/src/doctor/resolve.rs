@@ -13,7 +13,7 @@ use serde::Serialize;
 
 use super::metadata::{
     JarMeta, ModMeta, Target, check, forge_ignores_toml, is_present, override_dependencies,
-    read_jar, read_jar_for_old_forge,
+    read_jar, reader_for,
 };
 use super::{FixAction, ModFile, Severity, list_mods};
 use crate::backup::BackupEntry;
@@ -165,13 +165,13 @@ pub(crate) async fn read_jars(dir: &Path, mods: Vec<ModFile>) -> Result<Vec<JarM
     blocking(move || Ok(read_jars_sync(&dir, &mods, read_jar))).await
 }
 
-/// Like [`read_jars`], but as the loader of `inst` sees them (see [`reader_for`]).
+/// Like [`read_jars`], but as the loader of `inst` sees them.
 pub(crate) async fn read_jars_for(
     inst: &Instance,
     dir: &Path,
     mods: Vec<ModFile>,
 ) -> Result<Vec<JarMeta>> {
-    let read = reader_for(inst);
+    let read = reader_for(&target(inst));
     let fabric = inst.game.loader == LoaderKind::Fabric;
     let dir = dir.to_path_buf();
     blocking(move || {
@@ -184,21 +184,14 @@ pub(crate) async fn read_jars_for(
     .await
 }
 
-type ReadJar = fn(&Path, &str, bool) -> JarMeta;
-
-/// How to read a jar to judge it in the instance `inst`.
-fn reader_for(inst: &Instance) -> ReadJar {
-    if forge_ignores_toml(&target(inst)) {
-        read_jar_for_old_forge
-    } else {
-        read_jar
-    }
-}
-
 /// Spreads the jars among a few threads (each thread takes the next one that is
 /// missing, because some jars weigh much more than others) and returns the result in
 /// the order of `mods`.
-fn read_jars_sync(dir: &Path, mods: &[ModFile], read_jar: ReadJar) -> Vec<JarMeta> {
+fn read_jars_sync(
+    dir: &Path,
+    mods: &[ModFile],
+    read_jar: impl Fn(&Path, &str, bool) -> JarMeta + Sync,
+) -> Vec<JarMeta> {
     let read = |m: &ModFile| read_jar(&dir.join(&m.file_name), &m.file_name, m.enabled);
     let threads = std::thread::available_parallelism()
         .map_or(1, std::num::NonZero::get)
@@ -291,7 +284,7 @@ impl Content {
             .await?;
         }
         let name = f.filename.clone();
-        let read = reader_for(ctx.inst);
+        let read = reader_for(&target(ctx.inst));
         let fabric = ctx.inst.game.loader == LoaderKind::Fabric;
         let game_dir = self.core.instance_game_dir(&ctx.inst.id)?;
         let meta = blocking(move || {
