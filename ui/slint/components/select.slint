@@ -17,7 +17,7 @@
 import { Palette, Theme, Type } from "../theme.slint";
 import { Txt, Icon } from "base.slint";
 import { FocusRing } from "focus.slint";
-import { Veil } from "modal.slint";
+import { CloseQuestion, Veil } from "modal.slint";
 
 export struct SelectOption {
     value: string,
@@ -166,12 +166,14 @@ export component SelectButton inherits Rectangle {
     init => { owner = SelectMenu.new-owner(); }
     // When the menu closes the focus returns to the button, or nobody would have it and the
     // dialog under it would lose Esc and Tab. With the ring only if it was opened with the
-    // keyboard.
+    // keyboard. Not when «Close Shard?» has closed the menu: that question has it.
     property <bool> expanded: SelectMenu.open && SelectMenu.owner == root.owner;
     property <bool> by-key;
     changed expanded => {
         if !expanded {
-            if by-key { fr.grab(); } else { fr.focus(); }
+            if !CloseQuestion.open {
+                if by-key { fr.grab(); } else { fr.focus(); }
+            }
             by-key = false;
         }
     }
@@ -302,6 +304,9 @@ export component SelectMenuLayer inherits Rectangle {
     property <length> row-h: 38px;
     property <length> pad: 6px;
     property <length> max-w: 480px;
+    // It would be on top of «Close Shard?».
+    property <bool> question: CloseQuestion.open;
+    changed question => { if self.question { SelectMenu.close(); } }
     if SelectMenu.open: Rectangle {
         Veil { clicked => { SelectMenu.close(); } }
         menu := Rectangle {

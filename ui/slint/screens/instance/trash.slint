@@ -9,7 +9,7 @@ import { Fmt } from "../../fmt.slint";
 import { Icons } from "../../icons.slint";
 import { Txt, Icon, Spinner, Wrapped } from "../../components/base.slint";
 import { OutlinedButton, TextButton } from "../../components/buttons.slint";
-import { FormDialog, ErrorNote, EmptyState, ConfirmDialog, DoubleClick } from "../../components/feedback.slint";
+import { FormDialog, ErrorNote, EmptyState, ConfirmDialog } from "../../components/feedback.slint";
 import { TipArea, Tips, MetaLine } from "../../components/common.slint";
 import { InstanceIcon, InstancesState } from "../instances.slint";
 
@@ -145,7 +145,7 @@ component TrashRow inherits ListCell {
                 ring-height: 36px;
                 activated => { root.purge(); }
             }
-            purge-ta := TipArea { tip: @tr("trashPurge"); enabled: root.enabled; mouse-cursor: pointer; clicked => { purge-ring.clicked(); DoubleClick.hold(self.absolute-position, self.width, self.height); root.purge(); } }
+            purge-ta := TipArea { tip: @tr("trashPurge"); enabled: root.enabled; mouse-cursor: pointer; clicked => { purge-ring.clicked(); root.purge(); } }
         }
         Rectangle { width: 4px; }
         Rectangle {
@@ -226,7 +226,7 @@ component TrashDialog inherits FormDialog {
                 tint: Palette.danger;
                 enabled: !TrashState.busy;
                 accessible-id: "trash-empty";
-                clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); TrashState.ask-empty(); }
+                clicked => { TrashState.ask-empty(); }
             }
         }
         Rectangle { horizontal-stretch: 1; }

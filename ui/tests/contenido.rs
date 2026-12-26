@@ -3062,6 +3062,145 @@ fn a_server_link_that_is_gone_can_be_taken_away() {
     assert!(chosen.ends_with(" None None"), "{chosen}");
 }
 
+/// The whole box of a field takes the click: also its magnifying glass and its padding.
+fn a_click_on_the_edge_of_a_field_puts_the_cursor_in_it() {
+    let a = app("es");
+    // `x` from the left of the field and `y` from its bottom.
+    let type_at = |id: &str, x: f32, y: f32| {
+        let b = comun::edges(&by_id(&a.ui, id)[0]);
+        comun::click_at(&a.ui, (b[0] + x, b[3] - y));
+        settle();
+        type_text(&a.ui, "z");
+        let field = by_id(&a.ui, id)[0].accessible_value().unwrap();
+        field.to_string()
+    };
+    let mut lost = Vec::new();
+    open_content(&a);
+    if type_at("search", 24.0, 24.0) != "z" {
+        lost.push("the magnifying glass of the search box");
+    }
+    open_servers(&a);
+    click(&by_id(&a.ui, "add")[0]);
+    if type_at("field-2", 6.0, 20.0) != "z" {
+        lost.push("the left edge of the name of a server");
+    }
+    assert!(lost.is_empty(), "typing after a click is lost on {lost:#?}");
+}
+
+/// The clipboard of Windows ends a copied cell or line with «\r\n». A one-line field keeps none of
+/// it: the «\r» draws a second line inside the box.
+fn a_pasted_line_break_does_not_split_a_one_line_field() {
+    use i_slint_core::platform::Clipboard;
+    use i_slint_core::window::WindowInner;
+
+    let a = app("es");
+    open_servers(&a);
+    click(&by_id(&a.ui, "add")[0]);
+    WindowInner::from_pub(a.ui.window())
+        .context()
+        .platform()
+        .set_clipboard_text("uno\r\ndos\r\n", Clipboard::DefaultClipboard);
+    let paste = || {
+        teclado::pulsar_texto(&a.ui, &[teclado::Mod::Ctrl], "v");
+        settle();
+    };
+    click(&by_id(&a.ui, "field-2")[0]);
+    paste();
+    let name = a.ui.global::<ServersState>().get_dialog_name();
+    a.ui.global::<ServersState>().invoke_dialog_close();
+    open_content(&a);
+    click(&by_id(&a.ui, "search")[0]);
+    paste();
+    let search = by_id(&a.ui, "search")[0].accessible_value().unwrap();
+    assert_eq!(
+        [name.trim_end(), search.trim_end()],
+        ["uno dos"; 2],
+        "the name of a server and the search box"
+    );
+
+    // The cursor stays after what has been pasted.
+    let set = |text: &str| {
+        WindowInner::from_pub(a.ui.window())
+            .context()
+            .platform()
+            .set_clipboard_text(text, Clipboard::DefaultClipboard)
+    };
+    set("1\r\n2");
+    teclado::pulsar_texto(&a.ui, &[teclado::Mod::Ctrl], "a");
+    type_text(&a.ui, "ab");
+    teclado::izquierda(&a.ui, &[]);
+    paste();
+    type_text(&a.ui, "z");
+    let search = by_id(&a.ui, "search")[0].accessible_value().unwrap();
+    assert_eq!(search, "a1 2zb");
+}
+
+/// Without a target, a click on «Instalar» or on a card of Explore opens the page of the project,
+/// where the instance is chosen. The second click of a double click neither installs there nor
+/// closes it.
+fn a_double_click_in_explore_leaves_the_page_open() {
+    let explore = || {
+        let a = app("es");
+        a.ui.window()
+            .set_size(slint::LogicalSize::new(1280.0, 720.0));
+        open_content(&a);
+        a
+    };
+    let versions = |a: &App| {
+        let list = fixtures::sample_versions("sodium", Some("1.21.4"), Some("fabric"));
+        a.content
+            .versions_loaded(a.content.versions_seq(), Ok(list));
+    };
+    let double = |a: &App, point: (f32, f32)| {
+        comun::click_at(&a.ui, point);
+        // The versions seen a moment ago come at once.
+        versions(a);
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(450);
+        comun::click_at(&a.ui, point);
+        settle();
+    };
+    let mut wrong = Vec::new();
+
+    let a = explore();
+    let plays: Vec<_> = by_id(&a.ui, "card-play").iter().map(comun::edges).collect();
+    let card = comun::edges(&by_id(&a.ui, "card")[0]);
+    a.content.open_sheet("sodium");
+    versions(&a);
+    settle();
+    let point = ["latest-play", "version-play"]
+        .iter()
+        .flat_map(|id| by_id(&a.ui, id))
+        .find_map(|b| {
+            let b = comun::edges(&b);
+            plays.iter().find_map(|p| comun::shared_point(*p, b))
+        })
+        .expect("an «Instalar» of the page over the one of a card");
+    a.ui.global::<ContentState>().invoke_sheet_close();
+    settle();
+    a.rec.take();
+    double(&a, point);
+    let asked = installs(&a.rec);
+    if !asked.is_empty() {
+        wrong.push(format!("the second click asked for this: {asked:?}"));
+    }
+
+    let a = explore();
+    double(&a, (card[0] + 30.0, card[3] - 20.0));
+    if !a.content.sheet_open() {
+        wrong.push("the second click closed the page".into());
+    }
+
+    let a = explore();
+    comun::click_at(&a.ui, (card[0] + 30.0, card[3] - 20.0));
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(150);
+    comun::click_at(&a.ui, (card[0] + 90.0, card[3] - 20.0));
+    settle();
+    if a.content.sheet_open() {
+        wrong.push("a quick click outside the page was lost".into());
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -3138,4 +3277,7 @@ fn contenido_y_servidores() {
     an_error_on_the_screen_follows_the_language();
     the_server_dialog_shows_what_applies_when_its_instance_or_account_is_gone();
     a_server_link_that_is_gone_can_be_taken_away();
+    a_click_on_the_edge_of_a_field_puts_the_cursor_in_it();
+    a_pasted_line_break_does_not_split_a_one_line_field();
+    a_double_click_in_explore_leaves_the_page_open();
 }

@@ -5,7 +5,7 @@ import { Txt, Para, Wrapped, Icon } from "base.slint";
 import { FilledButton, OutlinedButton, TextButton } from "buttons.slint";
 import { TipArea } from "common.slint";
 import { FocusRing, DoubleClick } from "focus.slint";
-import { ModalScope, Veil } from "modal.slint";
+import { CloseQuestion, ModalScope, Veil } from "modal.slint";
 export { DoubleClick }
 
 // Nothing to show: a quiet icon, a title, one line and, if there is one, the way out.
@@ -39,7 +39,7 @@ export component EmptyState inherits VerticalLayout {
             if root.action != "": HorizontalLayout {
                 alignment: center;
                 padding-top: 20px;
-                if !root.quiet: FilledButton { text: root.action; icon: root.action-icon; icon-size: root.action-icon-size; accessible-id: "empty-action"; clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); root.act(); } }
+                if !root.quiet: FilledButton { text: root.action; icon: root.action-icon; icon-size: root.action-icon-size; accessible-id: "empty-action"; clicked => { root.act(); } }
                 if root.quiet: OutlinedButton { text: root.action; icon: root.action-icon; accessible-id: "empty-action"; clicked => { root.act(); } }
             }
         }
@@ -130,15 +130,18 @@ export component FormDialog inherits Rectangle {
     in property <bool> enter-accepts;
     // Hay una confirmación encima (ModalScope.covered).
     in property <bool> covered;
+    // ModalScope.close-question.
+    in property <bool> close-question;
     callback dismissed;
     callback enter;
     // Al abrir, ya con el foco dentro: aquí se enfoca el primer campo.
     callback opened;
-    // For when the button with the focus goes away: without it Esc and Tab are lost.
-    public function take-focus() { scope.focus(); }
+    // For when the button with the focus goes away: without it Esc and Tab are lost. Under
+    // «Close Shard?» it waits: ModalScope takes it when that question closes.
+    public function take-focus() { if !CloseQuestion.open { scope.focus(); } }
     background: Palette.scrim;
     accessible-role: none;
-    Veil { clicked => { DoubleClick.end(); if root.dismissible { root.dismissed(); } } }
+    Veil { clicked => { if root.dismissible { root.dismissed(); } } }
     panel := Rectangle {
         width: min(root.panel-width, root.width - 48px);
         height: body.preferred-height;
@@ -157,6 +160,7 @@ export component FormDialog inherits Rectangle {
             dismissible: root.dismissible;
             enter-accepts: root.enter-accepts;
             covered: root.covered;
+            close-question: root.close-question;
             dismissed => { root.dismissed(); }
             enter => { root.enter(); }
             opened => { root.opened(); }

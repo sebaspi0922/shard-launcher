@@ -223,7 +223,7 @@ component Viewer inherits ModalScope {
                 icon: Icons.delete;
                 tooltip: @tr("delete");
                 accessible-id: "viewer-delete";
-                clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); ScreenshotsState.confirm-delete = true; }
+                clicked => { ScreenshotsState.confirm-delete = true; }
             }
             ViewerButton {
                 icon: Icons.close;

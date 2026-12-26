@@ -462,7 +462,7 @@ component EmptyHero inherits HeroFrame {
                 text: @tr("instancesNew");
                 icon: Icons.add;
                 accessible-id: "empty-action";
-                clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); HomeState.new-instance(); }
+                clicked => { HomeState.new-instance(); }
             }
         }
     }

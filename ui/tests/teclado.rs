@@ -2524,6 +2524,216 @@ fn typed_name_replaces_the_suggested_one() {
     assert_eq!(st.get_name(), "Bosque");
 }
 
+/// A double click opens what a click opens: the second one, that lands on the veil, does not close
+/// it.
+fn a_double_click_does_not_close_what_it_opens() {
+    type On<'a, T> = &'a dyn Fn(&App) -> T;
+    let mut closed: Vec<&str> = Vec::new();
+    // `core`: what `CoreActions` does with that click.
+    let mut check = |what, route, button: On<ElementHandle>, core: On<()>, is_open: On<bool>| {
+        let a = app(route);
+        a.ui.window()
+            .set_size(slint::LogicalSize::new(1280.0, 720.0));
+        settle();
+        let b = comun::edges(&button(&a));
+        let point = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
+        comun::click_at(&a.ui, point);
+        core(&a);
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(160);
+        assert!(is_open(&a), "{what}: a click opens it");
+        comun::click_at(&a.ui, point);
+        settle();
+        if !is_open(&a) {
+            closed.push(what);
+        }
+    };
+    let nothing = |_: &App| {};
+    let page = |a: &App| {
+        let id = "survival-amigos";
+        a.detail.open(id, Some(InstanceTab::Settings));
+        a.detail
+            .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+        settle();
+        by_id(&a.ui, "more").remove(0)
+    };
+    let entry = |text: &'static str| {
+        move |a: &App| {
+            click(&page(a));
+            // Not the second click of a double click on the button of the menu.
+            settle();
+            comun::by_label(&a.ui, text)
+        }
+    };
+
+    let list = Route::Instances;
+    let trash = |a: &App| by_id(&a.ui, "trash").remove(0);
+    check("the trash", list, &trash, &nothing, &|a| {
+        a.ui.global::<TrashState>().get_open()
+    });
+    check("the menu of an instance", list, &page, &nothing, &|a| {
+        a.ui.global::<InstanceState>().get_menu_open()
+    });
+    let version = entry("Cambiar versión");
+    check("Cambiar versión", list, &version, &nothing, &|a| {
+        a.ui.global::<ChangeVersionState>().get_open()
+    });
+    let diagnose = entry("Diagnosticar");
+    let doctor = |a: &App| a.doctor.open("survival-amigos");
+    check("Diagnosticar", list, &diagnose, &doctor, &|a| {
+        a.ui.global::<DoctorState>().get_open()
+    });
+
+    let avatar = |a: &App| comun::by_label(&a.ui, "NadiaK");
+    check("the accounts", Route::Home, &avatar, &nothing, &|a| {
+        a.ui.global::<AccountsState>().get_panel_open()
+    });
+    let offline = |a: &App| {
+        click(&avatar(a));
+        comun::by_label(&a.ui, "Añadir cuenta offline")
+    };
+    check(
+        "an offline account",
+        Route::Home,
+        &offline,
+        &nothing,
+        &|a| a.ui.global::<AccountsState>().get_offline_open(),
+    );
+
+    let add = |a: &App| comun::by_label(&a.ui, "Añadir servidor");
+    let dialog = |a: &App| a.servers.open_dialog(None);
+    let is_open = |a: &App| a.servers.dialog_open();
+    check("a server from Home", Route::Home, &add, &dialog, &is_open);
+    let add = |a: &App| {
+        a.ctl.set_servers(fixtures::sample_servers());
+        settle();
+        by_id(&a.ui, "add").remove(0)
+    };
+    let there = Route::Servers;
+    check("a server from Servidores", there, &add, &nothing, &is_open);
+    let join = |a: &App| by_id(&a.ui, "join-friend").remove(0);
+    check("Unirme a un amigo", there, &join, &nothing, &|a| {
+        a.ui.global::<JoinState>().get_open()
+    });
+    let close = |a: &App| comun::by_label(&a.ui, "Cerrar");
+    let ask = |a: &App| a.ui.set_close_dialog_open(true);
+    check("the question to close", there, &close, &ask, &|a| {
+        a.ui.get_close_dialog_open()
+    });
+    assert!(closed.is_empty(), "the second click closes {closed:#?}");
+}
+
+/// Only the second click of a double click is ignored: a click outside closes the menu at once, and
+/// then its button opens it again.
+fn quick_clicks_open_close_and_open_a_menu() {
+    let a = app(Route::Instances);
+    let id = "survival-amigos";
+    a.detail.open(id, Some(InstanceTab::Settings));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    settle();
+    let b = comun::edges(&by_id(&a.ui, "more")[0]);
+    let button = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
+    let is_open = || a.ui.global::<InstanceState>().get_menu_open();
+    for (point, open) in [
+        (button, true),
+        ((button.0 - 30.0, button.1), false),
+        (button, true),
+    ] {
+        comun::click_at(&a.ui, point);
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(120);
+        assert_eq!(is_open(), open, "after the click at {point:?}");
+    }
+}
+
+/// «Close Shard?» closes an open dropdown, which would be on top of it, and has the keyboard until it
+/// is cancelled. Then the dialog under it has it, with what was typed.
+fn the_close_question_closes_an_open_dropdown() {
+    let a = app(Route::Servers);
+    a.servers.open_dialog(None);
+    settle();
+    comun::type_text(&a.ui, "Casa");
+    click(&by_id(&a.ui, "select")[0]);
+    let menu = || a.ui.global::<SelectMenu>().get_open();
+    assert!(menu());
+    a.ui.set_close_dialog_open(true);
+    settle();
+    assert!(!menu(), "the dropdown is on top of the question");
+    teclado::esc(&a.ui);
+    assert!(!a.ui.get_close_dialog_open() && a.servers.dialog_open());
+    assert_eq!(a.ui.global::<ServersState>().get_dialog_address(), "Casa");
+    teclado::esc(&a.ui);
+    assert!(!a.servers.dialog_open(), "Esc no longer closes the dialog");
+}
+
+/// The plan of the Doctor gets the keyboard back from «Close Shard?», and does not take it when it
+/// arrives under the question.
+fn the_close_question_over_the_plan_of_the_doctor() {
+    use shard_ui::doctor::{Plan, PlanAction};
+    for arrives_under in [false, true] {
+        let a = app(Route::Instances);
+        a.doctor.open("survival-amigos");
+        a.doctor.report(1, Ok(fixtures::sample_report()));
+        settle();
+        click(&by_id(&a.ui, "auto-fix")[0]);
+        let ask = || {
+            a.ui.set_close_dialog_open(true);
+            settle();
+        };
+        if arrives_under {
+            ask();
+        }
+        let action = PlanAction {
+            title: "Falta fabric-api".into(),
+            description: "Instalar".into(),
+            error: None,
+            result: None,
+        };
+        let plan = Plan {
+            actions: vec![action],
+            ..Default::default()
+        };
+        a.doctor.planned(2, Ok(plan));
+        settle();
+        let st = a.ui.global::<DoctorState>();
+        assert_eq!(st.get_auto_stage(), 2);
+        if !arrives_under {
+            ask();
+        }
+        teclado::esc(&a.ui);
+        assert!(
+            !a.ui.get_close_dialog_open() && st.get_open(),
+            "Esc is of the question (the plan arrives under it: {arrives_under})"
+        );
+        teclado::esc(&a.ui);
+        assert!(
+            !st.get_open(),
+            "Esc no longer closes the plan (it arrives under the question: {arrives_under})"
+        );
+    }
+}
+
+/// The padding of the field of the JVM arguments takes the click, like in the other fields.
+fn a_click_on_the_edge_of_the_jvm_arguments_puts_the_cursor_in_them() {
+    let a = app(Route::Instances);
+    let settings =
+        shard_ui::inst_settings::InstSettings::new(&a.ui, &a.detail, Box::new(a.rec.clone()));
+    let id = "survival-amigos";
+    a.detail.open(id, Some(InstanceTab::Settings));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    settings.globals_loaded(fixtures::logs::sample_globals());
+    settle();
+    tab_hasta(&a.ui, 40, |f| f.id == "jvm-field").expect("it is on screen");
+    teclado::shift_tab(&a.ui);
+    let field = by_id(&a.ui, "jvm-field").remove(0);
+    let b = comun::edges(&field);
+    let before = field.accessible_value().unwrap();
+    comun::click_at(&a.ui, (b[0] + 6.0, (b[1] + b[3]) / 2.0));
+    settle();
+    comun::type_text(&a.ui, "z");
+    assert_ne!(before, field.accessible_value().unwrap(), "typing is lost");
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2582,4 +2792,9 @@ fn recorridos_con_tab() {
     menu_arrows_with_a_newer_loader();
     the_close_question_is_above_the_curseforge_key();
     propiedades::todas();
+    a_double_click_does_not_close_what_it_opens();
+    quick_clicks_open_close_and_open_a_menu();
+    the_close_question_closes_an_open_dropdown();
+    the_close_question_over_the_plan_of_the_doctor();
+    a_click_on_the_edge_of_the_jvm_arguments_puts_the_cursor_in_them();
 }

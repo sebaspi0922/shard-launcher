@@ -9,7 +9,7 @@ import { Fmt } from "../fmt.slint";
 import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
 import { OutlinedButton, TextButton } from "../components/buttons.slint";
 import { TextField } from "../components/inputs.slint";
-import { ErrorNote, ConfirmDialog, DoubleClick } from "../components/feedback.slint";
+import { ErrorNote, ConfirmDialog } from "../components/feedback.slint";
 import { TonalIconButton, TipArea } from "../components/common.slint";
 import { BrandMark, Atmosphere } from "../components/shell.slint";
 import { Switch, Slider, SegmentedButton, ValueBox, MemorySlider, SettingRow, Divider } from "../components/controls.slint";
@@ -960,7 +960,7 @@ component SettingsBody inherits Rectangle {
                         if CurseforgeKey.has-key: TextButton {
                             height: 48px;
                             text: @tr("remove");
-                            clicked => { DoubleClick.hold(self.absolute-position, self.width, self.height); root.remove-key(); }
+                            clicked => { root.remove-key(); }
                         }
                         OutlinedButton {
                             text: CurseforgeKey.has-key ? @tr("cfKeyChange") : @tr("cfKeyAdd");
