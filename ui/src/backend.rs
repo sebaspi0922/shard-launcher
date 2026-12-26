@@ -178,6 +178,17 @@ impl Backend {
         p
     }
 
+    /// With a damaged `settings.json` the app opens with the default settings: it says so.
+    pub fn warn_damaged_settings(&self) {
+        let core = self.core.clone();
+        self.rt.spawn(async move {
+            if let Some(e) = core.damaged_settings().await {
+                tracing::warn!(error = %e, "settings.json is not in use");
+                post(|c| c.toast(&crate::i18n::text(&c.lang(), "settingsDamaged"), true));
+            }
+        });
+    }
+
     /// Saves `ui.json`. It is done on the UI thread: it is a small file and this way the
     /// writes do not overlap or arrive out of order.
     pub fn save_ui_prefs(&self, p: &UiPrefs) {
