@@ -1301,6 +1301,94 @@ fn curseforge_solo_con_clave() {
     assert!(a.ui.get_toast_error());
 }
 
+/// The keyring may be locked: the key that was pasted is still there to try again.
+fn a_key_that_was_not_saved_stays_in_its_dialog() {
+    let a = app("es");
+    a.ui.global::<CurseforgeKey>().invoke_open_dialog();
+    settle();
+    type_text(&a.ui, "abc123");
+    let save = |a: &App| click(&by_id(&a.ui, "filled").last().unwrap().clone());
+    a.rec.take();
+    save(&a);
+    assert_eq!(a.rec.take(), ["set-key (6 caracteres)"]);
+    a.keys.saved(Err(fail()));
+    settle();
+    assert!(
+        a.ui.global::<CurseforgeKey>().get_dialog_open(),
+        "the dialog went away with the key"
+    );
+    // Without typing it again.
+    save(&a);
+    assert_eq!(a.rec.take(), ["set-key (6 caracteres)"]);
+    a.keys.saved(Ok(()));
+    settle();
+    assert!(!a.ui.global::<CurseforgeKey>().get_dialog_open());
+}
+
+/// «¿Cerrar Shard?» goes above the dialog of the key: when it is cancelled, the keyboard goes
+/// back to the key.
+fn the_key_dialog_waits_under_the_close_question() {
+    let a = app("es");
+    a.ui.global::<CurseforgeKey>().invoke_open_dialog();
+    settle();
+    type_text(&a.ui, "abc");
+    a.ui.set_close_dialog_open(true);
+    settle();
+    teclado::esc(&a.ui);
+    assert!(!a.ui.get_close_dialog_open());
+    assert!(a.ui.global::<CurseforgeKey>().get_dialog_open());
+    teclado::esc(&a.ui);
+    assert!(
+        !a.ui.global::<CurseforgeKey>().get_dialog_open(),
+        "the keyboard does not go back to the key"
+    );
+}
+
+/// The keyring may ask to unlock it while the key turns out to be the wrong one: its dialog is
+/// cancelled and another key goes in the next one.
+fn a_late_answer_does_not_close_the_next_key_dialog() {
+    let a = app("es");
+    let open = || a.ui.global::<CurseforgeKey>().get_dialog_open();
+    let press = |id: &str| click(&by_id(&a.ui, id).last().unwrap().clone());
+    let write = |key: &str| {
+        a.ui.global::<CurseforgeKey>().invoke_open_dialog();
+        settle();
+        type_text(&a.ui, key);
+    };
+    write("wrong1");
+    a.rec.take();
+    press("filled");
+    assert_eq!(a.rec.take(), ["set-key (6 caracteres)"]);
+    // What is written while it saves would be lost when it ends.
+    let field = by_id(&a.ui, "field").last().unwrap().clone();
+    let before = field.accessible_value();
+    type_text(&a.ui, "x");
+    assert_eq!(field.accessible_value(), before);
+    press("cancel");
+    assert!(!open());
+
+    // The answer arrives while the next one is being written.
+    write("right-key");
+    a.keys.saved(Ok(()));
+    settle();
+    assert!(open(), "the next dialog went away with its key");
+    press("filled");
+    assert_eq!(a.rec.take(), ["set-key (9 caracteres)"]);
+    press("cancel");
+
+    // Or after it was saved: it is sent then, so that the last key is the one that stays.
+    write("the-last-key");
+    press("filled");
+    assert!(a.rec.take().is_empty());
+    a.keys.saved(Err(fail()));
+    settle();
+    assert!(open());
+    assert_eq!(a.rec.take(), ["set-key (12 caracteres)"]);
+    a.keys.saved(Ok(()));
+    settle();
+    assert!(!open());
+}
+
 fn modpacks() {
     let a = app("es");
     open_content(&a);
@@ -2036,6 +2124,46 @@ fn modpack_avisos_en_el_idioma_de_la_interfaz() {
     }
 }
 
+/// An error that is on the screen changes with the language, like the rest of its page.
+fn an_error_on_the_screen_follows_the_language() {
+    use shard_ui::SettingsState;
+    let offline = lcore::Error::Offline { url: "x".into() };
+    let a = app("es");
+    a.ui.set_route(Route::Content);
+    a.content.shown();
+    let generation = a.content.search_state().generation();
+    a.content
+        .page(generation, Err(Failure::new("es", &offline)));
+    a.ctl
+        .update_check_failed(Failure::new("es", &offline), true);
+    a.servers.load_failed(&offline);
+    a.ctl
+        .set_failed_read(u64::MAX, Failure::new("es", &offline));
+    settle();
+    let written = |lang: &str| {
+        let t = |k| shard_ui::i18n::text(lang, k);
+        [
+            t("errOffline"),
+            format!("{}: {}", t("updateFailed"), t("errOffline")),
+            t("errOffline"),
+            t("errOffline"),
+        ]
+    };
+    let shown = || {
+        [
+            a.ui.global::<ContentState>().get_error_message(),
+            a.ui.global::<SettingsState>().get_update_description(),
+            a.ui.global::<ServersState>().get_error(),
+            a.ui.global::<shard_ui::HomeState>().get_error_message(),
+        ]
+        .map(|s| s.to_string())
+    };
+    assert_eq!(shown(), written("es"));
+    a.ctl.set_language("en");
+    settle();
+    assert_eq!(shown(), written("en"), "[Explore, Updates, Servers, Home]");
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2065,6 +2193,9 @@ fn contenido_y_servidores() {
     los_controles_dicen_lo_que_se_busca();
     explorar_en_960();
     curseforge_solo_con_clave();
+    a_key_that_was_not_saved_stays_in_its_dialog();
+    the_key_dialog_waits_under_the_close_question();
+    a_late_answer_does_not_close_the_next_key_dialog();
     modpacks();
     modpack_en_segundo_plano();
     modpack_que_falla_en_segundo_plano();
@@ -2079,4 +2210,5 @@ fn contenido_y_servidores() {
     servidores_estrecho_con_nombres_largos();
     servidores_dialogo();
     servidores_menu_importar_y_orden();
+    an_error_on_the_screen_follows_the_language();
 }

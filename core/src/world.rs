@@ -315,7 +315,7 @@ impl Core {
                 // capitalization (macOS, Windows) they are two and it cannot be enabled without
                 // overwriting.
                 (true, true, Some(_)) if has_entry(&packs, &name) => Ok(()),
-                (true, true, Some(_)) => Err(Error::InvalidInput(format!(
+                (true, true, Some(_)) => Err(Error::AlreadyExists(format!(
                     "a datapack named {name} already exists at the destination"
                 ))),
                 (true, false, Some(from)) => {
@@ -323,7 +323,7 @@ impl Core {
                 }
                 (false, false, Some(_)) => Ok(()),
                 (_, false, None) => Err(no_datapack(&name)),
-                (false, true, Some(_)) => Err(Error::InvalidInput(format!(
+                (false, true, Some(_)) => Err(Error::AlreadyExists(format!(
                     "a disabled copy of datapack {name} already exists"
                 ))),
                 (false, true, None) => {
@@ -395,7 +395,7 @@ impl Core {
                 )));
             }
             if exists(&packs.join(&name)) || datapack_off(&packs, name.as_ref()).is_some() {
-                return Err(Error::InvalidInput(format!(
+                return Err(Error::AlreadyExists(format!(
                     "a datapack named {name} already exists"
                 )));
             }

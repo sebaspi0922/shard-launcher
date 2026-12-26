@@ -581,6 +581,35 @@ impl Controller {
         );
     }
 
+    /// What was chosen is on screen, but the next start will not have it.
+    pub fn settings_not_saved(&self) {
+        self.toast(&i18n::text(&self.lang(), "settingsSaveFailed"), true);
+    }
+
+    /// Those of one pass, in a single notice: each one would take the place of the previous one.
+    pub fn automatic_backups_failed(&self, failed: &[(String, lcore::Error)]) {
+        let (mut names, mut errors) = (Vec::new(), Vec::new());
+        for (id, e) in failed {
+            let name = self.model.borrow().by_id(id).map(|r| r.name.clone());
+            names.push(name.unwrap_or_else(|| id.clone()));
+            let (error, _) = errors::describe(&self.lang(), e);
+            if !errors.contains(&error) {
+                errors.push(error);
+            }
+        }
+        let (key, arg) = match names.len() {
+            1 => ("backupAutoFailed", "name"),
+            _ => ("backupAutoFailedMany", "names"),
+        };
+        self.toast(
+            &fill(
+                i18n::text(&self.lang(), key),
+                &[(arg, &names.join(", ")), ("error", &errors.join(" "))],
+            ),
+            true,
+        );
+    }
+
     /// «Entrar» de un servidor (Inicio y Servidores).
     pub fn join(&self, server_id: &str) {
         let server = self
@@ -767,7 +796,12 @@ impl Controller {
     }
 
     pub fn set_failed(&self, message: String, detail: String) {
-        self.model.borrow_mut().load = Load::Failed { message, detail };
+        self.model.borrow_mut().load = Load::Failed(errors::Failure {
+            kind: "io".into(),
+            cause: None,
+            message,
+            detail,
+        });
         self.refresh();
     }
 
@@ -779,8 +813,8 @@ impl Controller {
     }
 
     /// Like `set_failed`, for the failure of read number `seq`.
-    pub fn set_failed_read(&self, seq: u64, message: String, detail: String) {
-        if self.model.borrow_mut().fail_read(seq, message, detail) {
+    pub fn set_failed_read(&self, seq: u64, error: errors::Failure) {
+        if self.model.borrow_mut().fail_read(seq, error) {
             self.refresh();
         }
     }
@@ -966,12 +1000,12 @@ impl Controller {
         consulta
     }
 
-    pub fn update_check_failed(&self, error: (String, String), manual: bool) {
+    pub fn update_check_failed(&self, error: errors::Failure, manual: bool) {
         self.update.borrow_mut().check_failed(error, manual);
         self.refresh_notices();
     }
 
-    pub fn update_installed(&self, result: Result<std::path::PathBuf, (String, String)>) {
+    pub fn update_installed(&self, result: Result<std::path::PathBuf, errors::Failure>) {
         {
             let mut u = self.update.borrow_mut();
             match result {
@@ -1240,7 +1274,9 @@ impl Controller {
             let status = match (&u.status, &u.error) {
                 (UpdateStatus::Installing, _) => t("updateInstalling"),
                 (UpdateStatus::Ready, _) => t("updateReady"),
-                (UpdateStatus::Failed, Some((msg, _))) => format!("{}: {msg}", t("updateFailed")),
+                (UpdateStatus::Failed, Some(f)) => {
+                    format!("{}: {}", t("updateFailed"), f.text(&lang))
+                }
                 _ if !info.can_install => t("updateManualHint"),
                 _ => info
                     .notes
@@ -1261,7 +1297,9 @@ impl Controller {
             match (&u.status, &u.error) {
                 (UpdateStatus::Checking, _) => t("settingsUpdatesChecking"),
                 (UpdateStatus::UpToDate, _) => t("settingsUpdatesUpToDate"),
-                (UpdateStatus::Failed, Some((msg, _))) => format!("{}: {msg}", t("updateFailed")),
+                (UpdateStatus::Failed, Some(f)) => {
+                    format!("{}: {}", t("updateFailed"), f.text(&lang))
+                }
                 _ => String::new(),
             }
             .into(),
@@ -1320,9 +1358,9 @@ impl Controller {
         let state = match &m.load {
             Load::Loading => LoadState::Loading,
             Load::Ready => LoadState::Ready,
-            Load::Failed { message, detail } => {
-                st.set_error_message(message.as_str().into());
-                st.set_error_detail(detail.as_str().into());
+            Load::Failed(f) => {
+                st.set_error_message(f.text(&lang).into());
+                st.set_error_detail(f.detail.as_str().into());
                 LoadState::Failed
             }
         };
@@ -1331,9 +1369,9 @@ impl Controller {
         // Inicio.
         let hs = ui.global::<HomeState>();
         hs.set_state(state);
-        if let Load::Failed { message, detail } = &m.load {
-            hs.set_error_message(message.as_str().into());
-            hs.set_error_detail(detail.as_str().into());
+        if let Load::Failed(f) = &m.load {
+            hs.set_error_message(f.text(&lang).into());
+            hs.set_error_detail(f.detail.as_str().into());
         }
         let selected = self.selected.borrow().clone();
         let hero = home::home_instance(&m.all, selected.as_deref());

@@ -1569,6 +1569,56 @@ fn importar_lo_que_quedo_sin_marcar() {
     );
 }
 
+/// The description of "Install Java" is written in Rust: it changes with the language like the
+/// rest of the page.
+fn the_java_description_follows_the_language() {
+    let a = app("es");
+    open_settings(&a);
+    let st = a.ui.global::<SettingsState>();
+    let text = |lang| shard_ui::i18n::text(lang, "javaInstallDesc");
+    assert_eq!(st.get_install_description(), text("es").as_str());
+    st.invoke_language_changed(2);
+    settle();
+    assert_eq!(a.ctl.lang(), "en");
+    assert_eq!(st.get_install_description(), text("en").as_str());
+}
+
+/// Import fails, Back, another language, forward again: the error is still on the page.
+fn the_import_error_follows_the_language() {
+    let a = app("es");
+    let st = a.ui.global::<FirstRunState>();
+    a.first_run.show(1);
+    a.first_run.sources(Ok(fixtures::sample_sources()));
+    let offline = lcore::Error::Offline { url: "x".into() };
+    a.first_run
+        .minecraft_plan(Err(Failure::new("es", &offline)));
+    settle();
+    click(&primary(&a.ui));
+    a.first_run.importing("roxy");
+    a.first_run.source_failed();
+    a.first_run.imported(0, Some(Failure::new("es", &offline)));
+    settle();
+    click(&by_label(&a.ui, "Volver"));
+    assert_eq!(st.get_step(), 0);
+    click(&by_label(&a.ui, "English"));
+    assert_eq!(a.ctl.lang(), "en");
+    click(&primary(&a.ui));
+    assert_eq!(st.get_step(), 1);
+    assert_eq!(st.get_import_phase(), 2);
+    let en = shard_ui::i18n::text("en", "errOffline");
+    assert_eq!(st.get_minecraft_plan_error(), en.as_str(), "plan");
+    assert_eq!(st.get_import_error(), en.as_str(), "import");
+    // Trying again and skipping while it copies: the notice is in one language.
+    click(&primary(&a.ui));
+    assert_eq!(st.get_import_error(), "");
+    a.first_run.importing("roxy");
+    click(&by_label(&a.ui, "Skip setup"));
+    a.first_run.source_failed();
+    a.first_run.imported(0, Some(Failure::new("es", &offline)));
+    let toast = shard_ui::i18n::text("en", "firstRunImportCut").replace("{reason}", &en);
+    assert_eq!(a.ui.get_toast_message(), toast.as_str());
+}
+
 #[test]
 fn fase5() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -1583,6 +1633,7 @@ fn fase5() {
     indice_de_ajustes(&app("es"));
     acento_guardado(&app("es"));
     acento_guardado_sin_usar(&app("es"));
+    the_java_description_follows_the_language();
     let a = app("es");
     ajustes(&a);
     doctor(&a);
@@ -1597,4 +1648,5 @@ fn fase5() {
     lo_que_no_se_puede_leer_se_puede_reintentar();
     saltar_mientras_importa();
     importar_lo_que_quedo_sin_marcar();
+    the_import_error_follows_the_language();
 }

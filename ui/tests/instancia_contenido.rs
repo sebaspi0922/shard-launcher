@@ -514,7 +514,7 @@ fn actualizar_uno_y_todos() {
     a.rec.take();
     a.content.updated_all(ID, 1, 1);
     settle();
-    assert_eq!(toast(&a), "1 actualizados, 1 con error");
+    assert_eq!(toast(&a), "1 actualizado, 1 con error");
     assert!(a.ui.get_toast_error());
 }
 
@@ -613,6 +613,20 @@ fn vacio_error_e_ingles() {
     assert_eq!(toast(&a), "1 file updated");
 }
 
+/// One updated and some failed: the count of the updated ones has its singular.
+fn one_updated_and_one_failed_is_singular() {
+    for (lang, ok, want) in [
+        ("es", 1, "1 actualizado, 1 con error"),
+        ("es", 2, "2 actualizados, 1 con error"),
+        ("en", 1, "1 updated, 1 failed"),
+    ] {
+        let a = loaded(lang);
+        a.content.updated_all(ID, ok, 1);
+        settle();
+        assert_eq!(toast(&a), want, "{lang}");
+    }
+}
+
 #[test]
 fn pestana_contenido() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -631,6 +645,7 @@ fn pestana_contenido() {
     activar_desactivar_con_vuelta_atras();
     quitar_con_confirmacion();
     actualizar_uno_y_todos();
+    one_updated_and_one_failed_is_singular();
     identificar_desconocidos();
     vacio_error_e_ingles();
 }

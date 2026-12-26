@@ -800,6 +800,135 @@ fn campo_con_etiqueta_se_desplaza_hasta_el_cursor() {
     settle();
 }
 
+/// Minecraft Services answered and did not accept the link: it is not a lost connection.
+fn a_rejected_skin_link_is_not_a_lost_connection() {
+    let a = app("en");
+    a.ui.set_route(Route::Skins);
+    settle();
+    let st = a.ui.global::<SkinsState>();
+    a.skins
+        .set_profile("a1", a.skins.profile_seq(), Ok(fixtures::sample_profile()));
+    settle();
+    click(&by_label(&a.ui, "URL")[0]);
+    click(&by_id(&a.ui, "url")[0]);
+    type_text(&a.ui, "https://x.y/page.html");
+    click(&by_id(&a.ui, "apply")[0]);
+    assert!(st.get_busy());
+    a.skins.changed(
+        "a1",
+        a.skins.apply_turn(),
+        false,
+        Err(Failure::new(
+            "en",
+            &lcore::Error::HttpStatus {
+                status: 400,
+                url: "https://api.minecraftservices.com/minecraft/profile/skins".into(),
+            },
+        )),
+    );
+    settle();
+    assert!(a.ui.get_toast_error() && !st.get_busy());
+    assert_ne!(toast(&a.ui), shard_ui::i18n::text("en", "errNetwork"));
+}
+
+/// «Vuelve a iniciar sesión», says Skins. Once it is done, it reads the profile again.
+fn signing_in_again_takes_the_expired_session_away() {
+    let a = app("es");
+    a.ui.set_route(Route::Skins);
+    a.skins.set_profile(
+        "a1",
+        a.skins.profile_seq(),
+        Err(Failure {
+            kind: "auth_session_expired".into(),
+            cause: None,
+            message: "La sesión ha caducado".into(),
+            detail: String::new(),
+        }),
+    );
+    settle();
+    assert!(!by_label(&a.ui, "La sesión ha caducado").is_empty());
+
+    a.ui.global::<AccountsState>().invoke_add_microsoft();
+    assert_eq!(a.rec.take(), ["login 1"]);
+    a.acc.login_done(1, "NadiaK");
+    // The same account comes back, active as it was.
+    a.acc.set_accounts(Ok(fixtures::sample_accounts()));
+    settle();
+    let asked = a.rec.take();
+    assert!(asked.contains(&"profile a1".to_owned()), "asked {asked:?}");
+    assert!(by_label(&a.ui, "La sesión ha caducado").is_empty());
+}
+
+/// Applying a skin takes a while: what is typed meanwhile for the next one stays.
+fn what_is_typed_while_a_skin_is_applied_stays() {
+    let a = app("es");
+    a.ui.set_route(Route::Skins);
+    a.skins
+        .set_profile("a1", a.skins.profile_seq(), Ok(fixtures::sample_profile()));
+    settle();
+    let st = a.ui.global::<SkinsState>();
+    click(&by_label(&a.ui, "URL")[0]);
+    click(&by_id(&a.ui, "url")[0]);
+    type_text(&a.ui, "https://x.y/a.png");
+    click(&by_id(&a.ui, "apply")[0]);
+    assert!(st.get_busy());
+    click(&by_id(&a.ui, "url")[0]);
+    type_text(&a.ui, "?b");
+    let typed = st.get_url();
+    let model = !st.get_slim();
+    st.invoke_slim_changed(model);
+    a.skins.changed(
+        "a1",
+        a.skins.apply_turn(),
+        false,
+        Ok(fixtures::sample_profile()),
+    );
+    settle();
+    assert_eq!((st.get_url(), st.get_slim()), (typed, model));
+    // What was applied is not left there to be applied again.
+    click(&by_id(&a.ui, "apply")[0]);
+    a.skins.changed(
+        "a1",
+        a.skins.apply_turn(),
+        false,
+        Ok(fixtures::sample_profile()),
+    );
+    settle();
+    assert_eq!(st.get_url(), "");
+}
+
+/// The tile that takes the cape off is written in the language of the page, also after changing it.
+fn the_cape_tiles_follow_the_language() {
+    let ui = MainWindow::new().unwrap();
+    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
+    let rec = Recorder::default();
+    let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec.clone()), Box::new(|| 0));
+    let skins = Skins::new(&ui, ctl.clone(), acc.clone(), Box::new(rec));
+    acc.set_accounts(Ok(fixtures::sample_accounts()));
+    let mut profile = fixtures::sample_profile();
+    profile.capes[0].alias = None;
+    skins.set_profile("a1", skins.profile_seq(), Ok(profile));
+    ui.set_route(Route::Skins);
+    ui.show().unwrap();
+    settle();
+    let written = |lang: &str| {
+        ["skinsNoCape", "skinsCape"]
+            .map(|k| !by_label(&ui, &shard_ui::i18n::text(lang, k)).is_empty())
+    };
+    assert_eq!((written("es"), written("en")), ([true; 2], [false; 2]));
+    ctl.set_language("en");
+    settle();
+    assert_eq!((written("en"), written("es")), ([true; 2], [false; 2]));
+    // The error of the page, too.
+    let offline = Failure::new("en", &lcore::Error::Offline { url: "x".into() });
+    skins.set_profile("a1", skins.profile_seq(), Err(offline));
+    ctl.set_language("es");
+    assert_eq!(
+        ui.global::<SkinsState>().get_error_message(),
+        shard_ui::i18n::text("es", "errOffline")
+    );
+}
+
 #[test]
 fn cuentas_y_skins() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -818,6 +947,10 @@ fn cuentas_y_skins() {
     login_de_microsoft_con_codigo_y_caducidad();
     skins_cambiar_modelo_capa_y_restablecer();
     skins_resultados_viejos_y_reintentos();
+    a_rejected_skin_link_is_not_a_lost_connection();
     skins_sin_cuenta_y_offline();
+    signing_in_again_takes_the_expired_session_away();
+    what_is_typed_while_a_skin_is_applied_stays();
+    the_cape_tiles_follow_the_language();
     el_escenario_es_neutro();
 }

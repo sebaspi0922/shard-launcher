@@ -564,6 +564,8 @@ fn las_causas_son_las_documentadas() {
     ] {
         en_codigo.insert(par("io", c.as_str()));
     }
+    let taken = Error::AlreadyExists("x".into());
+    en_codigo.insert(par(taken.kind(), taken.cause().unwrap()));
     assert_eq!(en_codigo, documentadas);
 }
 

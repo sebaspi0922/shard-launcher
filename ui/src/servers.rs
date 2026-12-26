@@ -18,12 +18,14 @@ use crate::errors::Failure;
 use crate::home::{self, Server, Status};
 use crate::{MainWindow, ServerCard, ServerMenu, ServersState, i18n};
 
-/// `host`, `host:puerto` or a name with dots and hyphens (`_addressRe`).
+/// `host`, `host:puerto` or a name with dots and hyphens (`_addressRe`), with a port and
+/// brackets that the core accepts.
 pub fn valid_address(a: &str) -> bool {
     let a = a.trim();
     !a.is_empty()
         && a.chars()
             .all(|c| c.is_ascii_alphanumeric() || ".-_[]:".contains(c))
+        && lcore::servers::split_address(a).is_ok()
 }
 
 /// What is saved from the dialog.
@@ -80,6 +82,8 @@ pub struct Servers {
     accounts: Rc<Accounts>,
     actions: Box<dyn ServerActions>,
     dialog: RefCell<Dialog>,
+    /// Why the list could not be read, until it is.
+    load_error: RefCell<Option<Failure>>,
     /// Querying the statuses («Actualizar» button with its spinner).
     pinging: Cell<bool>,
     /// Order while a drag is being saved (it already looks moved).
@@ -100,6 +104,7 @@ impl Servers {
             accounts,
             actions,
             dialog: RefCell::default(),
+            load_error: RefCell::default(),
             pinging: Cell::new(false),
             order: RefCell::default(),
             cards: Rc::new(VecModel::default()),
@@ -189,10 +194,8 @@ impl Servers {
         let f = Failure::new(&self.lang(), e);
         if self.shell.servers().is_some() {
             self.shell.toast(&f.message, true);
-        } else if let Some(ui) = self.ui.upgrade() {
-            let st = ui.global::<ServersState>();
-            st.set_error(f.message.into());
-            st.set_error_detail(f.detail.into());
+        } else {
+            *self.load_error.borrow_mut() = Some(f);
         }
         self.refresh();
     }
@@ -450,7 +453,11 @@ impl Servers {
         }
         st.set_loaded(loaded.is_some());
         if loaded.is_some() {
+            *self.load_error.borrow_mut() = None;
             st.set_error("".into());
+        } else if let Some(f) = &*self.load_error.borrow() {
+            st.set_error(f.text(&lang).into());
+            st.set_error_detail(f.detail.as_str().into());
         }
         st.set_subtitle(
             if list.is_empty() {
@@ -650,5 +657,21 @@ mod tests {
         assert!(!valid_address("mi servidor"));
         assert!(!valid_address("http://x.net/"));
         assert!(!valid_address("ñandú.net"));
+    }
+
+    /// What the core will not accept is said under the field, before saving.
+    #[test]
+    fn an_address_with_a_wrong_port_is_not_valid() {
+        for bad in [
+            "mc.example.net:99999",
+            "mc.example.net:abc",
+            "mc.example.net:0",
+            "mc.example.net:",
+            ":25565",
+            "[::1",
+        ] {
+            assert!(lcore::servers::split_address(bad).is_err(), "{bad}");
+            assert!(!valid_address(bad), "{bad}");
+        }
     }
 }

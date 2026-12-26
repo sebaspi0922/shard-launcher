@@ -1292,7 +1292,7 @@ fn error_json(e: &Error, out: &Out) -> serde_json::Value {
 fn exit_code(e: &Error) -> u8 {
     match e {
         Error::Io { .. } | Error::Json { .. } | Error::UpdateRejected(_) => 1,
-        Error::InvalidInput(_) | Error::InvalidPath(_) => 2,
+        Error::InvalidInput(_) | Error::AlreadyExists(_) | Error::InvalidPath(_) => 2,
         Error::InstanceNotFound(_)
         | Error::NoInstanceOfEdition(_)
         | Error::AccountNotFound(_)
@@ -5288,6 +5288,7 @@ mod tests {
             Error::CurseForgeKeyMissing,
             Error::UpdateRejected("r".into()),
             Error::InvalidInput("i".into()),
+            Error::AlreadyExists("i".into()),
             Error::SignatureInvalid { what: "w".into() },
             Error::HorizonIncompatible("h".into()),
             Error::HorizonPrepareFailed("h".into()),
@@ -5770,6 +5771,7 @@ mod codigos_de_salida {
             Error::CurseForgeKeyMissing,
             Error::UpdateRejected("x".into()),
             Error::InvalidInput("x".into()),
+            Error::AlreadyExists("x".into()),
             Error::SignatureInvalid { what: "x".into() },
             Error::HorizonIncompatible("x".into()),
             Error::HorizonPrepareFailed("x".into()),
@@ -5797,7 +5799,7 @@ mod codigos_de_salida {
     /// Number of `Error` variants. No wildcard: a new variant does not compile until it is
     /// added here, and then `VARIANTES` must be raised and the variant put in `errores()` (or
     /// in the `auth` test). Those of `Error::Invite` count one by one.
-    const VARIANTES: usize = 36;
+    const VARIANTES: usize = 37;
 
     fn numero(e: &Error) -> usize {
         match e {
@@ -5837,6 +5839,7 @@ mod codigos_de_salida {
             Error::Invite(InviteError::Unreachable(_)) => 33,
             Error::Invite(InviteError::UnknownVersion(_)) => 34,
             Error::JavaDownloadFailed { .. } => 35,
+            Error::AlreadyExists(_) => 36,
         }
     }
 

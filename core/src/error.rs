@@ -120,6 +120,11 @@ pub enum Error {
     #[error("{0}")]
     InvalidInput(String),
 
+    /// What was going to be added or renamed would take the name of another one. Same `kind` as
+    /// `InvalidInput`.
+    #[error("{0}")]
+    AlreadyExists(String),
+
     #[error("the signature of {what} is not valid: not installed")]
     SignatureInvalid { what: String },
 
@@ -186,7 +191,7 @@ impl Error {
             Error::AccountNotFound(_) => "account_not_found",
             Error::CurseForgeKeyMissing => "curseforge_key_missing",
             Error::UpdateRejected(_) => "update_rejected",
-            Error::InvalidInput(_) => "invalid_input",
+            Error::InvalidInput(_) | Error::AlreadyExists(_) => "invalid_input",
             Error::SignatureInvalid { .. } => "signature_invalid",
             Error::HorizonIncompatible(_) => "horizon_incompatible",
             Error::HorizonPrepareFailed(_) => "horizon_prepare_failed",
@@ -207,6 +212,7 @@ impl Error {
             Error::Network(e) => classify_net(e).map(NetCause::as_str),
             Error::HttpStatus { status, .. } => http_cause(*status),
             Error::Io { source, .. } => classify_io(source).map(IoCause::as_str),
+            Error::AlreadyExists(_) => Some("already_exists"),
             _ => None,
         }
     }

@@ -24,6 +24,7 @@ fn cause_key(kind: &str, cause: &str) -> Option<&'static str> {
         ("io", "permission_denied") => "errIoPermission",
         ("io", "read_only") => "errIoReadOnly",
         ("io", "not_found") => "errIoNotFound",
+        ("invalid_input", "already_exists") => "errAlreadyExists",
         ("auth_unexpected", "shard_account") => "errAuthShardUnexpected",
         _ => return None,
     })
@@ -111,7 +112,7 @@ pub fn tech(kind: &str, cause: Option<&str>, detail: &str) -> String {
 }
 
 /// Core error already translated, to cross from tokio to the UI thread.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
     /// `lcore::Error::kind` (decides what the UI does: expired, canceled...).
     pub kind: String,
@@ -129,6 +130,18 @@ impl Failure {
             cause: cause(e).map(str::to_owned),
             message,
             detail,
+        }
+    }
+
+    /// The message in `lang`: what stays on the screen follows a change of language. A message
+    /// that is not the one of its key (`bedrock_content::failure`) stays as it was written.
+    pub fn text(&self, lang: &str) -> String {
+        let key = key(&self.kind, self.cause.as_deref());
+        let translated = |l: &&str| crate::i18n::text(l, key) == self.message;
+        if crate::i18n::LANGS.iter().any(translated) {
+            crate::i18n::text(lang, key)
+        } else {
+            self.message.clone()
         }
     }
 
@@ -290,6 +303,7 @@ mod tests {
             Error::CurseForgeKeyMissing,
             Error::UpdateRejected("r".into()),
             Error::InvalidInput("i".into()),
+            Error::AlreadyExists("i".into()),
             Error::SignatureInvalid { what: "w".into() },
             Error::HorizonIncompatible("h".into()),
             Error::HorizonPrepareFailed("h".into()),
@@ -338,6 +352,7 @@ mod tests {
             Error::CurseForgeKeyMissing
             | Error::UpdateRejected(_)
             | Error::InvalidInput(_)
+            | Error::AlreadyExists(_)
             | Error::SignatureInvalid { .. } => {}
             Error::HorizonIncompatible(_) | Error::HorizonPrepareFailed(_) => {}
             Error::LanUnsupported { .. } | Error::Invite(_) => {}
@@ -396,7 +411,7 @@ mod tests {
     }
 
     /// (kind, cause) → specific key; the causes come from `Error::cause`.
-    const POR_CAUSA: [(&str, &str, &str); 17] = [
+    const POR_CAUSA: [(&str, &str, &str); 18] = [
         ("network", "no_ca_certs", "errNetCerts"),
         ("network", "tls_cert_time", "errNetTlsCert"),
         ("network", "tls_cert_untrusted", "errNetTlsCert"),
@@ -412,6 +427,7 @@ mod tests {
         ("io", "permission_denied", "errIoPermission"),
         ("io", "read_only", "errIoReadOnly"),
         ("io", "not_found", "errIoNotFound"),
+        ("invalid_input", "already_exists", "errAlreadyExists"),
         // Without its own key: the kind's.
         ("io", "file_too_large", "errIo"),
         ("http_status", "forbidden", "errNetwork"),
@@ -459,6 +475,13 @@ mod tests {
             "{}",
             f.detail
         );
+        // The same error in the other language; a message of its own is not changed.
+        assert_eq!(f.text("en"), crate::i18n::text("en", "errHttpServer"));
+        let own = super::Failure {
+            message: "Otro".into(),
+            ..f
+        };
+        assert_eq!(own.text("en"), "Otro");
         // Without a cause, the detail is «kind: …».
         let f = super::Failure::new("en", &lcore::Error::VersionNotFound("9.9".into()));
         assert_eq!(f.cause, None);

@@ -135,6 +135,8 @@ pub struct Model {
     /// Chosen model; `None` = that of the current skin.
     pub slim: Option<bool>,
     pub busy: bool,
+    /// File, link and model of the skin being applied: if it works, only they are cleared.
+    pub sent: (Option<String>, String, Option<bool>),
     /// Cape being applied (`""` = remove cape).
     pub cape_busy: Option<String>,
     /// Last turn handed to a write (skin or cape).
@@ -285,6 +287,11 @@ thread_local! {
 /// Runs `f` on the UI thread with the Skins controller.
 pub fn post(f: impl FnOnce(&Skins) + Send + 'static) {
     crate::slot::post_to(&SKINS, move |x| f(x));
+}
+
+/// `f` with the Skins controller, already on the UI thread.
+pub fn with(f: impl FnOnce(&Skins)) {
+    crate::slot::with_slot(&SKINS, |x| f(x));
 }
 
 /// Key of the last image painted by view.
@@ -459,6 +466,15 @@ impl Skins {
                 s.set_account(a.cloned(), chip);
             }
         });
+        // The error and the names of the capes are written here: they follow the language.
+        let (weak, painted) = (Rc::downgrade(&me), RefCell::new(me.lang()));
+        me.shell.on_refresh(move |_| {
+            if let Some(s) = weak.upgrade()
+                && painted.replace(s.lang()) != s.lang()
+            {
+                s.refresh();
+            }
+        });
         me
     }
 
@@ -514,6 +530,15 @@ impl Skins {
             };
             self.refresh();
             self.actions.load_profile(&a.id, seq);
+        }
+    }
+
+    /// A Microsoft sign-in has finished: it is what an expired session asks for, and the same
+    /// account may come back.
+    pub fn signed_in(&self) {
+        let failed = matches!(self.model.borrow().profile, ProfileLoad::Failed(_));
+        if failed {
+            self.load_profile();
         }
     }
 
@@ -600,7 +625,11 @@ impl Skins {
                 .shell
                 .toast(&i18n::text(&self.lang(), "skinsInvalidPng"), true),
             what => {
-                let turn = self.model.borrow_mut().start_apply();
+                let turn = {
+                    let mut m = self.model.borrow_mut();
+                    m.sent = (m.file.clone(), m.url.clone(), m.slim);
+                    m.start_apply()
+                };
                 self.refresh();
                 self.actions.apply(&id, &what, turn);
             }
@@ -639,10 +668,17 @@ impl Skins {
             Ok(p) => {
                 if !reset {
                     let mut m = self.model.borrow_mut();
-                    m.file = None;
-                    m.local = None;
-                    m.url.clear();
-                    m.slim = None;
+                    let (file, url, slim) = std::mem::take(&mut m.sent);
+                    if m.file == file {
+                        m.file = None;
+                        m.local = None;
+                    }
+                    if m.url == url {
+                        m.url.clear();
+                    }
+                    if m.slim == slim {
+                        m.slim = None;
+                    }
                 }
                 self.use_profile(p);
                 self.shell.toast(
@@ -660,7 +696,13 @@ impl Skins {
                 self.accounts.reload();
             }
             Err(f) => {
-                self.shell.toast(&f.message, true);
+                // The service answered and did not take the skin: it is not the connection.
+                if !reset && f.kind == "http_status" && f.cause.is_none() {
+                    self.shell
+                        .toast(&i18n::text(&self.lang(), "skinsInvalidPng"), true);
+                } else {
+                    self.shell.toast(&f.message, true);
+                }
                 self.refresh();
             }
         }
@@ -828,7 +870,7 @@ impl Skins {
             ProfileLoad::Loading => st.set_state(LoadState::Loading),
             ProfileLoad::Ready(_) => st.set_state(LoadState::Ready),
             ProfileLoad::Failed(f) => {
-                st.set_error_message(f.message.as_str().into());
+                st.set_error_message(f.text(&lang).into());
                 st.set_error_detail(f.detail.as_str().into());
                 st.set_state(LoadState::Failed);
             }

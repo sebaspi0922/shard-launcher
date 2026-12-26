@@ -591,6 +591,29 @@ fn mundo_ilegible_en_el_idioma_de_la_interfaz() {
     }
 }
 
+/// The panel of a world with a damaged `level.dat` names that file and does not blame the disk.
+fn a_damaged_level_dat_is_not_a_disk_error() {
+    for lang in ["es", "en"] {
+        let a = app_in(lang);
+        open(&a, InstanceTab::Worlds);
+        let mut w = fixtures::worlds::sample_worlds().remove(0);
+        let why = lcore::notice::level_dat_no_data();
+        w.error = Some(why.message.clone());
+        w.error_notice = Some(why);
+        a.worlds.listed(ID, Ok(vec![w]));
+        settle();
+        let shown = |key| {
+            let text = shard_ui::i18n::text(lang, key);
+            ElementHandle::find_by_accessible_label(&a.ui, &text).count()
+        };
+        assert_eq!(shown("errIo"), 0, "{lang}: it blames the disk");
+        assert!(
+            shown("worldUnreadable") >= 2,
+            "{lang}: the row and the panel"
+        );
+    }
+}
+
 #[test]
 fn mundos_y_capturas() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -607,6 +630,7 @@ fn mundos_y_capturas() {
     mundos_renombrar_y_borrar();
     mundos_datapacks();
     mundo_ilegible_en_el_idioma_de_la_interfaz();
+    a_damaged_level_dat_is_not_a_disk_error();
     mundos_con_el_juego_abierto_y_estados();
     capturas_rejilla_y_visor();
 }
