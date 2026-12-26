@@ -206,4 +206,52 @@ fn las_miniaturas_de_las_capturas_tienen_tope() {
         "las borradas desde fuera ya no ocupan tope"
     );
     assert_eq!(miniaturas_en_prefijo(&ui), (n3, true));
+
+    a_long_list_does_not_paint_a_landscape_per_screenshot(&ui, &ctl, &shots, &rec);
+}
+
+/// Painting a landscape takes the window's thread, so one for each screenshot of a long list
+/// froze the window for seconds. Only a few dozen cells fit on the screen.
+fn a_long_list_does_not_paint_a_landscape_per_screenshot(
+    ui: &MainWindow,
+    ctl: &Controller,
+    shots: &Screenshots,
+    rec: &Recorder,
+) {
+    // Their landscapes do not fit together in the cache of 64 MiB.
+    const MANY: usize = 480;
+    let list: Vec<_> = (0..MANY)
+        .map(|i| ScreenshotInfo {
+            file: format!("many-{i}.png"),
+            path: PathBuf::from(format!("/tmp/shard-test/screenshots/many-{i}.png")),
+            size: 2_000_000,
+            modified: Some(fixtures::NOW - i as i64 * 60),
+        })
+        .collect();
+    let painted = |step: &dyn Fn()| {
+        let before = ctl.landscapes_painted();
+        step();
+        ctl.landscapes_painted() - before
+    };
+
+    // One of the biggest cells of the grid (300 px wide), known before the list arrives.
+    shots.listed(ID, Ok(Vec::new()));
+    ui.global::<ScreenshotsState>()
+        .invoke_cell_size(298.0, 185.5);
+
+    let opened = painted(&|| shots.listed(ID, Ok(list.clone())));
+    // Going to another tab and back reads the same list again.
+    let again = painted(&|| shots.listed(ID, Ok(list.clone())));
+    // The thumbnails arrive out of order: that of the newest one, with the cap already full.
+    let thumb = |s: &ScreenshotInfo| {
+        shots.image_loaded(&s.path, THUMB_WIDTH, Some(Pixels::new(THUMB_WIDTH, 400)));
+    };
+    list[1..].iter().for_each(thumb);
+    let late = painted(&|| thumb(&list[0]));
+    rec.take();
+    assert!(
+        opened < 100 && again < 100 && late < 100,
+        "landscapes painted with {MANY} screenshots: {opened} when opening, {again} when coming \
+         back and {late} when a late thumbnail arrives"
+    );
 }
