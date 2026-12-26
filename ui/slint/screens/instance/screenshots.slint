@@ -63,7 +63,7 @@ component Thumb inherits ListCell {
         width: parent.width - 2px;
         height: parent.height - 2px;
         border-radius: root.border-radius - 1px;
-        clip: Theme.can-clip(self.absolute-position.y);
+        clip: true;
         Image { width: parent.width; height: parent.height; source: root.shot.image; image-fit: cover; }
         Rectangle {
             y: parent.height - self.height;

@@ -152,13 +152,6 @@ export global Theme {
     out property <length> shadow-dialog-blur: 32px;
     out property <length> shadow-dialog-y: 12px;
 
-    // For the `clip` of a rounded picture or card in a list, with its `absolute-position.y`: the
-    // software renderer closes the app with a rounded clip past 32,767 physical pixels, even out
-    // of view. No window is this tall, and at the largest scale it is still under the limit.
-    public pure function can-clip(y: length) -> bool {
-        return abs(y / 1px) < 6000;
-    }
-
     // `Color.alphaBlend(fg, bg)`.
     public pure function blend(fg: color, bg: color) -> color {
         let fa = fg.alpha / 255;
