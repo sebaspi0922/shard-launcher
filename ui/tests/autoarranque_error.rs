@@ -25,6 +25,8 @@ fn si_falla_el_disco_el_autoarranque_dice_io() {
     std::fs::write(&archivo, b"x").unwrap();
     // SAFETY: no other thread of the process reads the environment while the test runs.
     unsafe {
+        // The entry of an earlier Shard in `~/.config` is deleted: not the one of whoever runs this.
+        std::env::set_var("HOME", t.path());
         std::env::set_var("XDG_CONFIG_HOME", &archivo);
         std::env::set_var("HOST_XDG_CONFIG_HOME", &archivo);
     }

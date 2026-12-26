@@ -60,6 +60,17 @@ fn is_background_copy(name: &str) -> bool {
     })
 }
 
+fn check_size(src: &Path) -> lcore::Result<()> {
+    let meta = fs::metadata(src).map_err(io(src))?;
+    if !meta.is_file() || meta.len() > MAX_BACKGROUND_BYTES {
+        return Err(lcore::Error::InvalidInput(format!(
+            "invalid or too large image: {}",
+            src.display()
+        )));
+    }
+    Ok(())
+}
+
 /// Copies a chosen image to `<datos>/backgrounds/` (deletes its older copies there) and
 /// returns the path of the copy (`copy_background` of the bridge). Invalid format or size
 /// give `InvalidInput`; disk failures give `Io`.
@@ -72,13 +83,7 @@ pub fn copy_background(src: &Path, dir: &Path) -> lcore::Result<PathBuf> {
         .ok_or_else(|| {
             lcore::Error::InvalidInput(format!("unsupported image format: {}", src.display()))
         })?;
-    let meta = fs::metadata(src).map_err(io(src))?;
-    if !meta.is_file() || meta.len() > MAX_BACKGROUND_BYTES {
-        return Err(lcore::Error::InvalidInput(format!(
-            "invalid or too large image: {}",
-            src.display()
-        )));
-    }
+    check_size(src)?;
     fs::create_dir_all(dir).map_err(io(dir))?;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -120,6 +125,8 @@ pub fn copy_background(src: &Path, dir: &Path) -> lcore::Result<PathBuf> {
 /// take the place of the background and nothing would be seen.
 pub fn import_background(src: &Path, dir: &Path) -> lcore::Result<PathBuf> {
     use image::ImageError;
+    // Before decoding it, which reads the whole file.
+    check_size(src)?;
     match crate::backdrop::open_photo(src) {
         // The copy says it better if it is the disk that fails. A file that is cut is not that.
         Err(ImageError::IoError(e)) if e.kind() != std::io::ErrorKind::UnexpectedEof => {}
@@ -141,6 +148,17 @@ pub fn registry_exe(exe: &str) -> String {
         format!("\"{exe}\"")
     } else {
         exe.to_owned()
+    }
+}
+
+/// The same for an argument: a `\` at its end, as in `\\server\my share\`, goes twice, or it would
+/// make the quote part of the argument.
+pub fn registry_arg(arg: &str) -> String {
+    let end = arg.len() - arg.trim_end_matches('\\').len();
+    if arg.contains(' ') {
+        format!("\"{arg}{}\"", "\\".repeat(end))
+    } else {
+        arg.to_owned()
     }
 }
 
@@ -180,7 +198,7 @@ pub fn autostart_for(exe: &str, data_dir: Option<&str>) -> Result<auto_launch::A
     if let Some(dir) = data_dir {
         args.push("--data-dir".to_owned());
         args.push(if cfg!(windows) {
-            registry_exe(dir)
+            registry_arg(dir)
         } else {
             // `auto-launch` writes it into the XML of the LaunchAgent as is.
             dir.replace('&', "&amp;").replace('<', "&lt;")
@@ -533,6 +551,12 @@ mod tests {
             let copies = fs::read_dir(&out).map_or(0, |d| d.count());
             assert_eq!(copies, 0, "no copy is left");
         }
+        // Too big: it is said before reading it whole.
+        fs::write(&src, b"not a photo").unwrap();
+        let big = fs::File::options().write(true).open(&src).unwrap();
+        big.set_len(MAX_BACKGROUND_BYTES + 1).unwrap();
+        let said = import_background(&src, &out).unwrap_err().to_string();
+        assert!(said.contains("too large"), "{said}");
         fs::write(&src, &png).unwrap();
         let copy = import_background(&src, &out).unwrap();
         assert_eq!(fs::read(copy).unwrap(), png);

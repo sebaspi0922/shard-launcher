@@ -254,6 +254,25 @@ proptest! {
     }
 }
 
+/// The data folder can be the root of a shared one, which ends in `\`.
+#[test]
+fn a_folder_that_ends_in_a_backslash_is_one_argument() {
+    for dir in [
+        r"\\nas\my share\",
+        r"D:\",
+        r"D:\My library",
+        r"\\nas\share\",
+    ] {
+        let folder = shard_ui::settings_backend::registry_arg(dir);
+        let value = valor_de_run(r"C:\shard-ui.exe", &["--data-dir", &folder, "--background"]);
+        assert_eq!(
+            partir(&value),
+            [r"C:\shard-ui.exe", "--data-dir", dir, "--background"],
+            "{value}"
+        );
+    }
+}
+
 #[test]
 fn la_ruta_de_program_files_no_parte_en_dos() {
     let valor = valor_de_run(r"C:\Program Files\Shard\shard-ui.exe", &["--background"]);
