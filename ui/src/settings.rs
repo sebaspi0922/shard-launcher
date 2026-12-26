@@ -1048,13 +1048,10 @@ impl Settings {
 
 /// 360 px thumbnail of a photo (the only thing seen of it in Settings).
 fn decode_thumb(path: &Path) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
-    let img = image::ImageReader::open(path)
+    let small = crate::backdrop::open_photo(path)
         .ok()?
-        .with_guessed_format()
-        .ok()?
-        .decode()
-        .ok()?;
-    let small = img.thumbnail(360, 360).to_rgba8();
+        .thumbnail(360, 360)
+        .to_rgba8();
     Some(SharedPixelBuffer::clone_from_slice(
         small.as_raw(),
         small.width(),

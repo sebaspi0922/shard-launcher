@@ -252,6 +252,8 @@
   "consoleEmptyBody": "Launch the instance to see the game output here.",
   "consoleOutsideTitle": "No logs from this game",
   "consoleOutsideBody": "The game was opened outside this Shard session. What it writes is in the instance’s “logs” folder.",
+  "consoleHandoffTitle": "No logs here",
+  "consoleHandoffBody": "Minecraft opens in its own app, and Shard can’t see what it writes.",
   "consoleLinesSkipped": "Shard: some game lines may be missing here. They arrived faster than the console could show them.",
   "consoleCopied": "{n, plural, one{1 line copied} other{{n} lines copied}}",
   "consoleLines": "{n, plural, one{1 line} other{{n} lines}}",
