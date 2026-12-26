@@ -1118,6 +1118,82 @@ fn mods_duplicados() {
     );
 }
 
+/// Forge up to 1.12 says the id and the two files, and one can be in the folder where it leaves what
+/// it takes out of other jars: with no fix that is sure, at least they are named.
+#[test]
+fn the_duplicate_of_old_forge_has_its_mod_and_its_files() {
+    let line = |a: &str, b: &str| {
+        format!(
+            "[10:05:53] [Client thread/FATAL] [FML]: Found a duplicate mod craftAPI at [{a}, {b}]\n"
+        )
+    };
+    let of = |text: &str, mods: &[&str]| {
+        let mut input = crash(text);
+        input.loader = LoaderKind::Forge;
+        input.mods = mods.iter().map(|f| m(f)).collect();
+        let ds = analyze(&input);
+        ds.into_iter().find(|d| d.kind == "duplicate_mods").unwrap()
+    };
+    for (extracted, top) in [
+        (
+            "/g/mods/1.12.2/Craft-1.0.0.jar",
+            "/g/mods/CraftAPI-1.0.1.jar",
+        ),
+        (
+            "C:\\My mods\\g\\mods\\1.12.2\\Craft-1.0.0.jar",
+            "C:\\My mods\\g\\mods\\CraftAPI-1.0.1.jar",
+        ),
+    ] {
+        let d = of(&line(extracted, top), &["CraftAPI-1.0.1.jar"]);
+        assert_eq!(d.culprit.as_deref(), Some("craftapi"));
+        assert_eq!(d.params["mod_id"], "craftapi");
+        assert_eq!(
+            d.params["files"],
+            "1.12.2/Craft-1.0.0.jar, CraftAPI-1.0.1.jar"
+        );
+        assert!(d.fix.is_none());
+    }
+    // Both in `mods/`: one of them can go, as with the other loaders.
+    let mods = ["Craft-1.0.0.jar", "CraftAPI-1.0.1.jar"];
+    let d = of(
+        &line("/g/mods/Craft-1.0.0.jar", "/g/mods/CraftAPI-1.0.1.jar"),
+        &mods,
+    );
+    assert_eq!(d.params["mod_id"], "craftapi");
+    assert_eq!(d.params["files"], "Craft-1.0.0.jar, CraftAPI-1.0.1.jar");
+    assert_eq!(
+        d.fix,
+        Some(FixAction::DisableMod {
+            file_name: "Craft-1.0.0.jar".into()
+        })
+    );
+    // The copy that a browser downloads twice.
+    let mods = ["Craft-1.0 (1).jar", "Craft-1.0.jar"];
+    let d = of(
+        &line("/g/mods/Craft-1.0.jar", "/g/mods/Craft-1.0 (1).jar"),
+        &mods,
+    );
+    assert!(d.fix.is_some());
+    // The next lines are about other mods, with their own files.
+    let others = |folder: &str| {
+        let beta = line(&format!("/g/mods/{folder}beta-1.jar"), "/g/mods/beta-2.jar");
+        let first = line(&format!("/g/mods/{folder}craft-1.jar"), "/g/mods/craft-2.jar");
+        first + &beta.replace("craftAPI", "beta")
+    };
+    let mods = ["beta-1.jar", "beta-2.jar", "craft-1.jar", "craft-2.jar"];
+    let d = of(&others(""), &mods);
+    assert_eq!(d.params["files"], "craft-1.jar, craft-2.jar");
+    let d = of(&others("1.12.2/"), &["beta-2.jar", "craft-2.jar"]);
+    assert_eq!(d.params["files"], "1.12.2/craft-1.jar, craft-2.jar");
+    assert!(d.fix.is_none());
+    // Files that are not in `mods/` are not named.
+    let d = of(
+        &line("/g/coremods/a.jar", "/g/mods/CraftAPI-1.0.1.jar"),
+        &["CraftAPI-1.0.1.jar"],
+    );
+    assert!(!d.params.contains_key("files") && d.fix.is_none());
+}
+
 #[test]
 fn mods_duplicados_por_id_de_fabric() {
     let mut input = crash("Found duplicate mods:\n\tMod ID: 'lithium' ...\n");
