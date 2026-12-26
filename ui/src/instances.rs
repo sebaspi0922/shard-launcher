@@ -83,7 +83,7 @@ fn bedrock_meta(game: &lcore::instance::GameVersion) -> String {
 }
 
 /// `nightly-2026-12-13-7ec3f5b` is shown as `nightly 2026-12-13`; another tag, as is.
-fn horizon_build(tag: &str) -> String {
+pub(crate) fn horizon_build(tag: &str) -> String {
     let date = tag.strip_prefix("nightly-").and_then(|r| r.get(..10));
     match date {
         Some(d) if is_date(d) => format!("nightly {d}"),

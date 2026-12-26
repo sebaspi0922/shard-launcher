@@ -54,6 +54,8 @@ Horizon is a client for Minecraft: Java Edition written in Rust by [another proj
 
 In **New instance**, choose **Horizon**. Under **Build**, choose an installed build or **Latest**. In **Explore** you'll find the mods, shaders, resource packs and datapacks that work with it. Regular Java mods don't.
 
+The build decides the version of Minecraft. When there is a newer one, open the instance and choose **… → Update loader to …**. Shard makes a backup first.
+
 ## Import from Prism, PolyMC, MultiMC or ATLauncher
 
 ```sh

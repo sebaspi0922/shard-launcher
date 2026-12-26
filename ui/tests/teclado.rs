@@ -1157,6 +1157,23 @@ fn menu_con_flechas() {
     // (Each entry closes the menu when activated.)
     teclado::enter(&a.ui);
     assert!(!st.get_menu_open(), "Intro activa la entrada");
+
+    // Horizon with a newer build: its entry is the first one, also for the arrows.
+    let mut list = fixtures::sample_instances();
+    let r = list.iter_mut().find(|r| r.id == "survival-amigos").unwrap();
+    r.loader = "horizon".into();
+    a.ctl.set_instances(list);
+    let update = "Actualizar loader a nightly 2026-12-25";
+    a.detail
+        .loader_checked("survival-amigos", "nightly 2026-12-25");
+    st.set_menu_open(true);
+    settle();
+    teclado::tab(&a.ui);
+    assert_eq!(nombre_foco(&a.ui), update);
+    for entry in ["Diagnosticar", "Abrir carpeta", "Eliminar instancia"] {
+        teclado::abajo(&a.ui, &[]);
+        assert_eq!(nombre_foco(&a.ui), entry);
+    }
 }
 
 /// If the focused control disappears (Enter on «Cancelar» closes the dialog), a field that
