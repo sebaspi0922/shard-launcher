@@ -134,10 +134,10 @@ async fn download_one_with(http: &Http, task: &DownloadTask, verify: Verify) -> 
 
 /// Repeats `attempt` while it fails with an error from [`is_retryable`], up to `ATTEMPTS`
 /// times and waiting longer each time. Without network it does not try.
-async fn retrying<F, Fut>(http: &Http, url: &str, mut attempt: F) -> Result<()>
+pub(crate) async fn retrying<T, F, Fut>(http: &Http, url: &str, mut attempt: F) -> Result<T>
 where
     F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = Result<()>>,
+    Fut: std::future::Future<Output = Result<T>>,
 {
     if http.is_offline() {
         return Err(Error::Offline {
@@ -147,7 +147,7 @@ where
     let mut last_err = None;
     for n in 1..=ATTEMPTS {
         match attempt().await {
-            Ok(()) => return Ok(()),
+            Ok(done) => return Ok(done),
             Err(e) => {
                 let retry = is_retryable(&e);
                 tracing::debug!(url = %url, attempt = n, error = %e, "download failed");

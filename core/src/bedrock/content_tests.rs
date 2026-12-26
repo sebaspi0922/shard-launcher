@@ -347,6 +347,7 @@ fn un_manifiesto_roto_da_un_error_que_dice_cual() {
     let r = import(&e, &e.input("Mixto.mcaddon", &mixto), None).unwrap();
     assert_eq!(r.installed.len(), 1);
     assert_eq!(r.skipped.len(), 1);
+    assert!(!r.skipped[0].already, "it failed");
 }
 
 #[test]
@@ -372,6 +373,7 @@ fn reinstalar_la_misma_version_no_toca_nada_y_una_mayor_reemplaza() {
     let r = import(&e, &v1, None).unwrap();
     assert!(r.installed.is_empty());
     assert!(r.skipped[0].reason.contains("Already installed"));
+    assert!(r.skipped[0].already, "not a failure");
     assert!(dest.join("mio.txt").is_file(), "no se debía tocar");
 
     // A lower one does not either.
@@ -925,7 +927,7 @@ async fn la_cuenta_es_la_del_options_txt_mas_reciente() {
         .await
         .unwrap_err();
     assert_eq!(err.kind(), "invalid_input");
-    assert!(err.to_string().contains("account"), "{err}");
+    assert!(err.to_string().contains(NO_ACCOUNT), "{err}");
 
     // Two accounts: the one with the newest options.txt wins.
     touch_options(&root.join("Users/viejo"), 500);
@@ -1125,4 +1127,504 @@ async fn una_instancia_que_no_es_bedrock_da_invalid_input() {
     let inst = core.find_instance(&id).await.unwrap();
     let err = core.bedrock_list_content_with(&h, &inst).await.unwrap_err();
     assert_eq!(err.kind(), "invalid_input");
+}
+
+/// BedrockOnLinux keeps Preview in its own folder of the same prefix (`DATA_FOLDERS` in its
+/// `bol/saves.py`): a Preview instance neither shows nor changes the stable game's packs.
+#[tokio::test]
+async fn preview_on_bedrock_on_linux_uses_its_own_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = host(Os::Linux, tmp.path());
+    let core = core(&tmp.path().join("datos")).await;
+    let stable = instance(&core, EngineId::BedrockOnLinux, "latest").await;
+    let preview = instance(&core, EngineId::BedrockOnLinux, "preview").await;
+    let roaming = tmp.path().join(
+        "home/.local/share/bedrock-on-linux/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming",
+    );
+    touch_options(&roaming.join("Minecraft Bedrock/Users/777"), 1);
+    touch_options(&roaming.join("Minecraft Bedrock Preview/Users/777"), 1);
+    let bp = save(
+        tmp.path(),
+        "p.mcpack",
+        &mcpack(BP, "Stable", [1, 0, 0], "data"),
+    );
+    core.bedrock_import_content_with(&h, &stable, &bp, None)
+        .await
+        .unwrap();
+    let rp = save(
+        tmp.path(),
+        "r.mcpack",
+        &mcpack(RP, "New", [1, 0, 0], "resources"),
+    );
+    core.bedrock_import_content_with(&h, &preview, &rp, None)
+        .await
+        .unwrap();
+    let names = |l: Vec<BedrockContent>| l.into_iter().map(|i| i.name).collect::<Vec<_>>();
+    let in_preview = names(core.bedrock_list_content_with(&h, &preview).await.unwrap());
+    let in_stable = names(core.bedrock_list_content_with(&h, &stable).await.unwrap());
+    assert_eq!(
+        (in_stable, in_preview),
+        (vec!["Stable".to_owned()], vec!["New".to_owned()])
+    );
+    assert!(
+        roaming
+            .join("Minecraft Bedrock Preview/Users/Shared/games/com.mojang/resource_packs/New_22222222")
+            .is_dir()
+    );
+}
+
+/// Every BedrockOnLinux instance uses the same prefix, packs and worlds: with the game open from
+/// one, the others do not change them either.
+#[tokio::test]
+async fn bedrock_on_linux_open_from_another_instance_blocks_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = host(Os::Linux, tmp.path());
+    let core = core(&tmp.path().join("datos")).await;
+    let open = instance(&core, EngineId::BedrockOnLinux, "latest").await;
+    let other = instance(&core, EngineId::BedrockOnLinux, "1.26.70.3").await;
+    let account = tmp.path().join(
+        "home/.local/share/bedrock-on-linux/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock/Users/777",
+    );
+    touch_options(&account, 1);
+    let world = account.join("games/com.mojang/minecraftWorlds/w1");
+    std::fs::create_dir_all(world.join("db")).unwrap();
+    std::fs::write(world.join("level.dat"), "nbt").unwrap();
+    let pack = save(
+        tmp.path(),
+        "p.mcpack",
+        &mcpack(BP, "Pack", [1, 0, 0], "data"),
+    );
+    let playing = |instance: &Instance| crate::launch::GameInfo {
+        game_id: 1,
+        instance_id: instance.id.clone(),
+        pid: None,
+        started_at: 0,
+    };
+    let games = &core.inner.games;
+    // A game of another engine does not use these folders.
+    let android = instance(&core, EngineId::Mcpelauncher, "latest").await;
+    games.lock().await.insert(1, playing(&android));
+    core.bedrock_import_content_with(&h, &other, &pack, None)
+        .await
+        .unwrap();
+
+    games.lock().await.insert(1, playing(&open));
+    let id = "behavior_packs/Pack_11111111";
+    let results = [
+        core.bedrock_import_content_with(&h, &other, &pack, Some("w1"))
+            .await
+            .map(|_| ()),
+        core.bedrock_set_content_enabled_with(&h, &other, id, "w1", true)
+            .await
+            .map(|_| ()),
+        core.bedrock_remove_content_with(&h, &other, id)
+            .await
+            .map(|_| ()),
+    ];
+    let kinds = results.map(|r| r.map_err(|e| e.kind()));
+    assert_eq!(kinds, [Err("instance_running"); 3]);
+}
+
+/// Like an agent that enables several packs of a world with parallel MCP calls.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn enabling_several_packs_at_once_loses_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = host(Os::Linux, tmp.path());
+    let core = core(&tmp.path().join("datos")).await;
+    let inst = instance(&core, EngineId::BedrockOnLinux, "latest").await;
+    let root = tmp.path().join(
+        "home/.local/share/bedrock-on-linux/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock",
+    );
+    touch_options(&root.join("Users/777"), 1);
+    let world = root.join("Users/777/games/com.mojang/minecraftWorlds/one");
+    std::fs::create_dir_all(world.join("db")).unwrap();
+    std::fs::write(world.join("level.dat"), "nbt").unwrap();
+    let mut files = Vec::new();
+    for i in 0..4 {
+        let uuid = format!("{i}2222222-2222-4222-8222-222222222222");
+        let pack = save(
+            tmp.path(),
+            "p.mcpack",
+            &mcpack(&uuid, &format!("Pack{i}"), [1, 0, 0], "resources"),
+        );
+        let r = core
+            .bedrock_import_content_with(&h, &inst, &pack, None)
+            .await
+            .unwrap();
+        files.push(r.installed[0].file.clone());
+    }
+    let json = world.join("world_resource_packs.json");
+    for round in 0..5 {
+        let _ = std::fs::remove_file(&json);
+        let calls: Vec<_> = files
+            .iter()
+            .map(|f| {
+                let (core, h, inst, f) = (core.clone(), h.clone(), inst.clone(), f.clone());
+                tokio::spawn(async move {
+                    core.bedrock_set_content_enabled_with(&h, &inst, &f, "one", true)
+                        .await
+                })
+            })
+            .collect();
+        let mut ok = 0;
+        for c in calls {
+            ok += usize::from(c.await.unwrap().is_ok());
+        }
+        let active = json_of(&json).as_array().unwrap().len();
+        assert_eq!(
+            (ok, active),
+            (4, 4),
+            "round {round}: (successful calls, active packs)"
+        );
+    }
+}
+
+/// A file that cannot be deleted (on Windows, one that the game or an antivirus holds; here, one in
+/// a read-only folder) does not leave half a pack behind, which would count as Marketplace.
+#[cfg(unix)]
+#[test]
+fn a_pack_that_cannot_be_deleted_is_not_left_half_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = env();
+    let f = e.input(
+        "p.mcpack",
+        &zip_bytes(&[
+            (
+                "manifest.json",
+                &manifest(RP, "Pack", [1, 0, 0], "resources", &[]),
+            ),
+            ("textures/a.png", b"png"),
+        ]),
+    );
+    import(&e, &f, None).unwrap();
+    let packs = e.packs.join("resource_packs");
+    let textures = packs.join("Pack_22222222/textures");
+    std::fs::set_permissions(&textures, std::fs::Permissions::from_mode(0o555)).unwrap();
+    if std::fs::write(textures.join("x"), "").is_ok() {
+        return; // root: permissions do not stop it.
+    }
+    let removed = remove_sync(&e.dirs, "resource_packs/Pack_22222222");
+    // So that the temporary folder can be deleted.
+    for left in std::fs::read_dir(&packs).unwrap() {
+        let textures = left.unwrap().path().join("textures");
+        std::fs::set_permissions(textures, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    removed.unwrap();
+    assert!(list_sync(&e.dirs).unwrap().is_empty());
+    // And the same file installs again.
+    assert_eq!(import(&e, &f, None).unwrap().installed.len(), 1);
+}
+
+/// Other Bedrock software reads comments, a comma after the last item and line breaks inside a text
+/// in `manifest.json` because real packs have them.
+fn manifest_with_comments() -> String {
+    format!(
+        r#"{{
+    // My pack, see https://example.com/pack
+    "format_version": 2,
+    "header": {{"name": "Not // a \" /* comment */", "uuid": "{RP}", "version": [1, 0, 0],
+        "description": "Two
+lines, ]",
+    }},
+    /* textures
+       only */
+    "modules": [{{"type": "resources", "uuid": "{LIB}", "version": [1, 0, 0]}}, ], // last
+}} // end"#
+    )
+}
+
+#[test]
+fn a_manifest_with_comments_installs() {
+    let e = env();
+    let f = e.input(
+        "p.mcpack",
+        &zip_bytes(&[("manifest.json", manifest_with_comments().as_bytes())]),
+    );
+    let r = import(&e, &f, None).unwrap();
+    assert_eq!(
+        kinds(&r),
+        [(
+            ContentType::ResourcePack,
+            r#"Not // a " /* comment */"#.into()
+        )]
+    );
+}
+
+#[test]
+fn a_pack_with_comments_already_in_the_game_is_not_marketplace_and_can_be_removed() {
+    let e = env();
+    let dir = e.packs.join("resource_packs/FromTheGame");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("manifest.json"), manifest_with_comments()).unwrap();
+    let list = list_sync(&e.dirs).unwrap();
+    assert!(!list[0].marketplace, "{list:?}");
+    remove_sync(&e.dirs, "resource_packs/FromTheGame").unwrap();
+    assert!(!dir.exists());
+}
+
+/// Windows PowerShell 5.1 (`Compress-Archive`) writes the paths with `\`.
+#[test]
+fn a_mcworld_with_backslash_paths_is_a_world_even_with_packs_inside() {
+    let e = env();
+    let f = e.input(
+        "M.mcworld",
+        &zip_bytes(&[
+            ("W\\level.dat", b"nbt"),
+            ("W\\levelname.txt", b"My world"),
+            ("W\\db\\CURRENT", b"MANIFEST-000001"),
+            (
+                "W\\behavior_packs\\bp\\manifest.json",
+                &manifest(BP, "Its pack", [1, 0, 0], "data", &[]),
+            ),
+        ]),
+    );
+    let r = import(&e, &f, None).unwrap();
+    assert_eq!(kinds(&r), [(ContentType::World, "My world".into())]);
+    let world = e.worlds.join(&r.installed[0].file);
+    assert!(world.join("db/CURRENT").is_file());
+    assert!(world.join("behavior_packs/bp/manifest.json").is_file());
+}
+
+/// All the accounts share the packs folder, so the worlds of all of them must follow.
+#[test]
+fn updating_and_removing_a_pack_reaches_the_worlds_of_every_account() {
+    let e = env();
+    let users = e.tmp.path().join("appdata/Minecraft Bedrock/Users");
+    std::fs::write(users.join("notes.txt"), "not an account").unwrap();
+    touch_options(&users.join("5678"), 500);
+    let mine = add_world(&e, "mine", "Mine");
+    let theirs = users.join("5678/games/com.mojang/minecraftWorlds/theirs");
+    std::fs::create_dir_all(&theirs).unwrap();
+    let active = |v: [u32; 3]| json!([{"pack_id": RP, "version": v}]);
+    let lists = [&mine, &theirs].map(|w| w.join("world_resource_packs.json"));
+    for list in &lists {
+        std::fs::write(list, active([1, 0, 0]).to_string()).unwrap();
+    }
+    for v in [[1, 0, 0], [1, 1, 0]] {
+        let f = e.input("p.mcpack", &mcpack(RP, "Pack", v, "resources"));
+        import(&e, &f, None).unwrap();
+    }
+    assert_eq!(
+        lists.each_ref().map(|l| json_of(l)),
+        [active([1, 1, 0]), active([1, 1, 0])]
+    );
+    remove_sync(&e.dirs, "resource_packs/Pack_22222222").unwrap();
+    assert_eq!(lists.each_ref().map(|l| json_of(l)), [json!([]), json!([])]);
+}
+
+#[test]
+fn betas_go_before_their_final_version() {
+    let e = env();
+    // Whether importing that version replaces the installed one.
+    let replaces = |version: Value| {
+        let m = json!({
+            "format_version": 3,
+            "header": {"name": "Pack", "uuid": RP, "version": version},
+            "modules": [{"type": "resources", "uuid": LIB, "version": "1.0.0"}],
+        });
+        let zip = zip_bytes(&[("manifest.json", m.to_string().as_bytes())]);
+        let r = import(&e, &e.input("p.mcpack", &zip), None).unwrap();
+        !r.installed.is_empty()
+    };
+    assert!(replaces(json!("1.4.2-beta.2")));
+    assert!(replaces(json!("1.4.2-beta.10")));
+    assert!(!replaces(json!("1.4.2-beta.2")));
+    assert!(replaces(json!("1.4.2")));
+    assert!(!replaces(json!("1.4.2-beta.11")));
+    // The list form is the same version.
+    assert!(!replaces(json!([1, 4, 2])));
+    assert!(replaces(json!([1, 4, 3])));
+}
+
+#[test]
+fn files_next_to_the_world_folder_do_not_hide_the_world() {
+    let e = env();
+    let mut files = world_files("MyMap/", "My map");
+    files.push((
+        "MyMap/behavior_packs/bp/manifest.json".into(),
+        manifest(BP, "Embedded", [1, 0, 0], "data", &[]),
+    ));
+    files.push(("README.txt".into(), b"Thanks for playing".to_vec()));
+    let r = import(&e, &e.input("MyMap.zip", &zip_of(&files)), None).unwrap();
+    assert_eq!(kinds(&r), [(ContentType::World, "My map".into())]);
+    let world = e
+        .worlds
+        .join("minecraftWorlds")
+        .join(&r.installed[0].folder);
+    assert!(world.join("db/CURRENT").is_file());
+    // The packs of the world stay in it: they are not for the whole game.
+    assert!(world.join("behavior_packs/bp/manifest.json").is_file());
+    assert!(!e.packs.join("behavior_packs").exists());
+    assert!(!world.join("README.txt").exists());
+
+    // A pack next to the folder is installed as well.
+    let textures = mcpack(RP, "Textures", [1, 0, 0], "resources");
+    files.push(("Textures.mcpack".into(), textures));
+    let r = import(&e, &e.input("MyMap.zip", &zip_of(&files)), None).unwrap();
+    assert_eq!(
+        kinds(&r),
+        [
+            (ContentType::ResourcePack, "Textures".into()),
+            (ContentType::World, "My map".into())
+        ]
+    );
+    assert!(!e.packs.join("behavior_packs").exists());
+}
+
+#[test]
+fn a_folder_next_to_the_world_folder_does_not_hide_the_world() {
+    let e = env();
+    let mut files = world_files("MyMap/", "My map");
+    files.push(("Screenshots/1.png".into(), b"png".to_vec()));
+    let r = import(&e, &e.input("Plain.zip", &zip_of(&files)), None).unwrap();
+    assert_eq!(kinds(&r), [(ContentType::World, "My map".into())]);
+
+    // The pack in the other folder is for the whole game; the one of the world stays in it.
+    for (path, uuid, name, module) in [
+        ("MyMap/behavior_packs/bp", BP, "Embedded", "data"),
+        ("Textures", RP, "Textures", "resources"),
+    ] {
+        files.push((
+            format!("{path}/manifest.json"),
+            manifest(uuid, name, [1, 0, 0], module, &[]),
+        ));
+    }
+    let r = import(&e, &e.input("MyMap.zip", &zip_of(&files)), None).unwrap();
+    assert_eq!(
+        kinds(&r),
+        [
+            (ContentType::ResourcePack, "Textures".into()),
+            (ContentType::World, "My map".into())
+        ]
+    );
+    let world = e.worlds.join(&r.installed[1].file);
+    assert!(world.join("behavior_packs/bp/manifest.json").is_file());
+    assert!(!e.packs.join("behavior_packs").exists());
+}
+
+/// A map zipped again with its folder, or several versions of it: each folder with a world installs
+/// as one, and its packs stay in it.
+#[test]
+fn worlds_at_any_depth_are_installed_with_their_packs() {
+    for (file, folders) in [
+        ("Again.zip", &["Map/Map/"][..]),
+        ("Again.mcworld", &["Map/Map/"]),
+        ("Two.zip", &["Easy/", "Hard/"]),
+    ] {
+        let e = env();
+        let mut files = Vec::new();
+        for folder in folders {
+            files.extend(world_files(folder, folder));
+            files.push((
+                format!("{folder}behavior_packs/bp/manifest.json"),
+                manifest(BP, "Embedded", [1, 0, 0], "data", &[]),
+            ));
+        }
+        let r = import(&e, &e.input(file, &zip_of(&files)), None).unwrap();
+        let expected: Vec<_> = folders
+            .iter()
+            .map(|f| (ContentType::World, f.to_string()))
+            .collect();
+        assert_eq!(kinds(&r), expected, "{file}");
+        for world in &r.installed {
+            let world = e.worlds.join(&world.file);
+            assert!(world.join("behavior_packs/bp/manifest.json").is_file());
+        }
+        assert!(!e.packs.join("behavior_packs").exists(), "{file}");
+    }
+}
+
+/// A world that cannot be installed does not hide the ones of the same file that were: with only an
+/// error, trying again would install those twice.
+#[test]
+fn a_world_that_fails_is_told_with_the_ones_that_were_installed() {
+    let e = env();
+    let mut files = world_files("A/", "Without manifest");
+    files.extend(world_files("B/", "Template"));
+    files.push((
+        "B/manifest.json".into(),
+        manifest(BP, "Template", [1, 0, 0], "world_template", &[]),
+    ));
+    let r = import(&e, &e.input("two.mctemplate", &zip_of(&files)), None).unwrap();
+    assert_eq!(kinds(&r), [(ContentType::WorldTemplate, "Template".into())]);
+    let failed: Vec<_> = r.skipped.iter().map(|s| (&s.name[..], s.already)).collect();
+    assert_eq!(failed, [("Without manifest", false)]);
+}
+
+/// A removal that fails, because the pack cannot be moved or because the list of a world cannot be
+/// written, leaves the pack installed and on in its worlds.
+#[cfg(unix)]
+#[test]
+fn a_failed_removal_leaves_the_pack_on_in_its_worlds() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = env();
+    // One world before and another after the one that cannot be written.
+    let worlds = ["a", "b", "c"].map(|w| add_world(&e, w, w));
+    let f = e.input("p.mcpack", &mcpack(RP, "Pack", [1, 0, 0], "resources"));
+    for w in ["a", "b", "c"] {
+        import(&e, &f, Some(w)).unwrap();
+    }
+    let before = list_sync(&e.dirs).unwrap();
+    for locked in [vec![e.packs.join("resource_packs")], worlds.to_vec()].concat() {
+        let mode = |m| std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(m));
+        mode(0o555).unwrap();
+        if std::fs::write(locked.join("x"), "").is_ok() {
+            return; // root: permissions do not stop it.
+        }
+        let removed = remove_sync(&e.dirs, "resource_packs/Pack_22222222");
+        // So that the temporary folder can be deleted.
+        mode(0o755).unwrap();
+        assert!(removed.is_err(), "{}", locked.display());
+        assert_eq!(list_sync(&e.dirs).unwrap(), before, "{}", locked.display());
+    }
+}
+
+/// The game that another Shard opened (the window, while the CLI or the MCP server changes content)
+/// counts too, although the arguments of `play` do not say which instance it is.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_bedrock_on_linux_opened_by_another_shard_blocks_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = host(Os::Linux, tmp.path());
+    let core = core(&tmp.path().join("datos")).await;
+    let open = instance(&core, EngineId::BedrockOnLinux, "latest").await;
+    let other = instance(&core, EngineId::BedrockOnLinux, "1.26.70.3").await;
+    std::fs::create_dir_all(tmp.path().join(
+        "home/.local/share/bedrock-on-linux/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock",
+    ))
+    .unwrap();
+    let pack = save(
+        tmp.path(),
+        "p.mcpack",
+        &mcpack(BP, "Pack", [1, 0, 0], "data"),
+    );
+    let mut play = crate::sessions::tests::Hijo(
+        std::process::Command::new("sh")
+            .args(["-c", "read x", "play"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let record = crate::sessions::LaunchRecord {
+        started_at: crate::fsutil::now_secs(),
+        pid: Some(play.0.id()),
+        running: true,
+        ended_at: None,
+        stop_requested: false,
+        ending: None,
+    };
+    core.write_launch_record(&open.id, &record).await.unwrap();
+
+    // Opening Shard or running the CLI does not take the game for a closed one.
+    assert_eq!(core.reconcile_sessions().await.unwrap(), 0);
+    for i in [&open, &other] {
+        let r = core.bedrock_import_content_with(&h, i, &pack, None).await;
+        assert_eq!(r.map_err(|e| e.kind()), Err("instance_running"));
+    }
+
+    play.0.kill().unwrap();
+    play.0.wait().unwrap();
+    core.bedrock_import_content_with(&h, &other, &pack, None)
+        .await
+        .unwrap();
 }

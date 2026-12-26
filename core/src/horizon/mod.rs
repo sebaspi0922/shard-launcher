@@ -24,11 +24,11 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 
 use crate::auth::{AccountKind, AuthError};
-use crate::backup::{BackupEntry, BackupRequest};
+use crate::backup::BackupEntry;
 use crate::download::{DownloadTask, Sha256File, Verify};
 use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::file_lock::take_turn;
-use crate::fsutil::{BorraAlSoltar, blocking, now_secs, read_json, write_json};
+use crate::fsutil::{BorraAlSoltar, blocking, now_secs, read_json, sync_tree, write_json};
 use crate::install::next_task_id;
 use crate::instance::{
     GameVersion, Instance, LoaderKind, NewInstance, one_line_name, rename_waiting,
@@ -166,22 +166,42 @@ impl Core {
         Ok(out)
     }
 
-    /// An installed build; `version_not_found` if it is not there.
+    /// An installed build; `version_not_found` if it is not there or a power cut left one of its
+    /// programs empty.
     pub async fn horizon_build(&self, tag: &str) -> Result<InstalledBuild> {
         let dir = self.horizon_build_dir(tag)?;
         let mut build: InstalledBuild = read_json(&self.horizon_build_meta(tag)?)
             .await?
             .ok_or_else(|| Error::VersionNotFound(format!("Horizon {tag} (not installed)")))?;
-        if !tokio::fs::try_exists(dir.join(exe("horizon-client")))
-            .await
-            .unwrap_or(false)
-        {
-            return Err(Error::VersionNotFound(format!(
-                "Horizon {tag} (the build folder is missing)"
-            )));
+        for program in ["horizon-client", "horizon-prepare"] {
+            let whole = tokio::fs::metadata(dir.join(exe(program)))
+                .await
+                .is_ok_and(|m| m.is_file() && m.len() > 0);
+            if !whole {
+                return Err(Error::VersionNotFound(format!(
+                    "Horizon {tag} ({program} is missing or empty: install the build again)"
+                )));
+            }
         }
         build.dir = dir;
         Ok(build)
+    }
+
+    /// The build `tag`, if it is installed and its programs run on this computer. The data folder
+    /// can come from another system, or through a disk that keeps no execute permission.
+    async fn horizon_build_that_runs(&self, tag: &str) -> Option<InstalledBuild> {
+        let build = self.horizon_build(tag).await.ok()?;
+        for program in ["horizon-client", "horizon-prepare"] {
+            let out = launch_api_output(&build.dir.join(exe(program)))
+                .await
+                .ok()?;
+            // On macOS, a program of another system starts (`sh` tries to read it) and fails. One
+            // that takes too long does run: a busy computer is no reason to replace it.
+            if out.is_some_and(|o| !o.status.success()) {
+                return None;
+            }
+        }
+        Some(build)
     }
 
     /// Asks the build which Launch API it speaks, which Minecraft and which Java it needs.
@@ -238,7 +258,7 @@ impl Core {
         keys: &[&str],
     ) -> Result<BuildInstall> {
         if wanted != "latest"
-            && let Ok(build) = self.horizon_build(wanted).await
+            && let Some(build) = self.horizon_build_that_runs(wanted).await
         {
             return Ok(BuildInstall {
                 tag: build.tag.clone(),
@@ -273,7 +293,7 @@ impl Core {
         } else {
             self.horizon_build_turn(&tag).await
         };
-        if let Ok(build) = self.horizon_build(&tag).await {
+        if let Some(build) = self.horizon_build_that_runs(&tag).await {
             return Ok(BuildInstall {
                 tag,
                 dry_run,
@@ -399,14 +419,17 @@ impl Core {
         } else {
             self.horizon_build_turn(&tag).await
         };
-        if self.horizon_build(&tag).await.is_ok() {
+        if self.horizon_build_that_runs(&tag).await.is_some() {
             return Err(Error::InvalidInput(format!(
                 "Horizon build {tag} already exists; pick another tag with --tag"
             )));
         }
         if dry_run {
             let info = if meta.is_dir() {
-                Some(self.probe_horizon(path).await?)
+                // As the real import finds it: with a root folder or not, and by its full path
+                // (its programs run in another folder).
+                let full = std::path::absolute(path).map_err(|e| Error::io(path, e))?;
+                Some(self.probe_horizon(&build_root(&full).await?).await?)
             } else {
                 None
             };
@@ -481,12 +504,31 @@ impl Core {
         let result = async {
             // Official archives have a root folder (`horizon-linux-x86_64/`).
             let root = build_root(staging).await?;
+            // Its JSON is flushed and says that the build is installed: the files go before it.
+            let files = root.clone();
+            blocking(move || sync_tree(&files)).await?;
             let info = self.probe_horizon(&root).await?;
             let dest = self.horizon_build_dir(tag)?;
-            let _ = tokio::fs::remove_dir_all(&dest).await;
+            // The one there leaves whole and last: with a game open from it, Windows does not move
+            // it, and deleting it first would leave half a build.
+            let old = staging.with_file_name(format!(".{tag}.{:08x}.tmp", fastrand::u32(..)));
+            let there = tokio::fs::symlink_metadata(&dest).await.is_ok();
+            if there {
+                tokio::fs::rename(&dest, &old)
+                    .await
+                    .map_err(|e| Error::io(&dest, e))?;
+            }
             // On Windows, an antivirus can have one of the programs just run open.
             let to = dest.clone();
-            blocking(move || rename_waiting(&root, &to).map_err(|e| Error::io(&to, e))).await?;
+            if let Err(e) =
+                blocking(move || rename_waiting(&root, &to).map_err(|e| Error::io(&to, e))).await
+            {
+                if there {
+                    let _ = tokio::fs::rename(&old, &dest).await;
+                }
+                return Err(e);
+            }
+            let _ = tokio::fs::remove_dir_all(&old).await;
             let build = InstalledBuild {
                 tag: tag.to_owned(),
                 source,
@@ -539,8 +581,8 @@ impl Core {
     }
 
     /// Switches the instance to the newest build. The previous one stays on disk until it is
-    /// deleted by hand (in case the new one does not start). It can be of another Minecraft: like
-    /// every version change, it makes a backup first.
+    /// deleted by hand (in case the new one does not start). Like a version change, it makes a
+    /// backup first: a build for a newer Minecraft converts the worlds when it opens them.
     pub async fn update_horizon_instance(
         &self,
         instance_id: &str,
@@ -562,21 +604,18 @@ impl Core {
                 .build
                 .as_ref()
                 .expect("without dry_run there is a build");
-            let (tag, mc) = (b.tag.clone(), b.info.minecraft.clone());
+            let game = GameVersion {
+                mc: b.info.minecraft.clone(),
+                loader_version: Some(b.tag.clone()),
+                ..instance.game.clone()
+            };
             let label = format!(
                 "antes de actualizar Horizon desde {}",
                 from.as_deref().unwrap_or("?")
             );
-            let request = BackupRequest {
-                label: Some(label),
-                ..BackupRequest::default()
-            };
-            backup = Some(self.create_backup(&instance.id, request).await?);
-            self.update_instance(&instance.id, |i| {
-                i.game.loader_version = Some(tag);
-                i.game.mc = mc;
-            })
-            .await?;
+            (_, backup) = self
+                .change_instance_version(&instance.id, game, Some(label))
+                .await?;
         }
         Ok(HorizonUpdate {
             instance_id: instance.id,
@@ -640,7 +679,8 @@ impl Core {
             });
         }
         let mc = &build.info.minecraft;
-        let installed = self.install_version(mc, Verify::Size).await?;
+        // By hash, not by size: `horizon-prepare` checks the SHA-1 of each file.
+        let installed = self.install_version(mc, Verify::Full).await?;
         let java = self.java_for(build.info.java_major, None).await?;
         let server = installed
             .version
@@ -876,6 +916,24 @@ impl Core {
 
 /// `<exe> --launch-api` with a time limit; returns stdout.
 async fn run_launch_api(exe_path: &Path) -> Result<String> {
+    let out = launch_api_output(exe_path).await?.ok_or_else(|| {
+        Error::HorizonIncompatible(format!(
+            "{} --launch-api did not answer (build without Launch API?)",
+            exe_path.display()
+        ))
+    })?;
+    if !out.status.success() {
+        return Err(Error::HorizonIncompatible(format!(
+            "{} --launch-api exited with {}",
+            exe_path.display(),
+            out.status
+        )));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Runs `<exe> --launch-api`; `None` if it does not end in time.
+async fn launch_api_output(exe_path: &Path) -> Result<Option<std::process::Output>> {
     // It runs in its own folder, where a relative path would no longer be found.
     let exe_path = &std::path::absolute(exe_path).map_err(|e| Error::io(exe_path, e))?;
     let dir = exe_path.parent().unwrap_or(Path::new("."));
@@ -902,23 +960,10 @@ async fn run_launch_api(exe_path: &Path) -> Result<String> {
             r => break r.map_err(|e| Error::io(exe_path, e))?,
         }
     };
-    let out = tokio::time::timeout(PROBE_TIMEOUT, child.wait_with_output())
-        .await
-        .map_err(|_| {
-            Error::HorizonIncompatible(format!(
-                "{} --launch-api did not answer (build without Launch API?)",
-                exe_path.display()
-            ))
-        })?
-        .map_err(|e| Error::io(exe_path, e))?;
-    if !out.status.success() {
-        return Err(Error::HorizonIncompatible(format!(
-            "{} --launch-api exited with {}",
-            exe_path.display(),
-            out.status
-        )));
+    match tokio::time::timeout(PROBE_TIMEOUT, child.wait_with_output()).await {
+        Ok(out) => out.map(Some).map_err(|e| Error::io(exe_path, e)),
+        Err(_) => Ok(None),
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// Default label when importing: the name of the folder or the file.

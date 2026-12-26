@@ -720,11 +720,16 @@ impl CoreActions {
                 core.launch(&id, opts).await
             }
             .await;
+            let failed = result.is_err();
             let result = result.map_err(|e| {
                 tracing::warn!(id, error = %e, "no se pudo lanzar");
                 Failure::from_error(&e)
             });
             post(move |c| c.launch_answered(&id, holder, result));
+            if failed {
+                // BedrockOnLinux may have needed the account to download the game.
+                crate::instance::post(|d| d.recheck_xbox());
+            }
         });
     }
 }
