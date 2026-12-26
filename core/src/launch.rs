@@ -626,6 +626,11 @@ impl Core {
         instance_id: &str,
         opts: LaunchOptions,
     ) -> Result<GameInfo> {
+        let deletions = || {
+            let all = self.inner.deletions.lock().unwrap();
+            all.get(instance_id).copied()
+        };
+        let deleted_before = deletions();
         self.check_instance_free(instance_id).await?;
         let (instance, cmd, account_id) =
             match self.prepare_launch_with_account(instance_id, &opts).await? {
@@ -643,11 +648,17 @@ impl Core {
         // here at the same time, the second one sees the game of the first. If another Shard hangs
         // with the turn, the game opens all the same.
         let turn = self.sessions_turn().await;
-        let now = self.get_instance(&instance.id).await?.game;
+        let now = self.get_instance(&instance.id).await?;
         self.ensure_instance_stopped(&instance.id).await?;
+        // A deleted id is free: this one may be another instance, in which nobody pressed Play. Or
+        // the same one, recovered from the trash: deleting it ended this launch. The date also
+        // tells the deletions of another process.
+        if deletions() != deleted_before || now.created_at != instance.created_at {
+            return Err(Error::InstanceNotFound(instance.id));
+        }
         // Nor with another version: restoring a backup may have just brought back both the worlds
         // and the older Minecraft they are from, and this one would convert them for good.
-        if (&now.mc, now.loader) != (&instance.game.mc, instance.game.loader) {
+        if (&now.game.mc, now.game.loader) != (&instance.game.mc, instance.game.loader) {
             return Err(Error::InvalidInput(
                 "the instance changed version or loader while it was being prepared: open it again"
                     .into(),

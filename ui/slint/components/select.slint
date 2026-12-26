@@ -147,6 +147,8 @@ export component SelectButton inherits Rectangle {
     // Also shows the second line of the chosen option.
     in property <bool> detail;
     in property <bool> enabled: true;
+    // Also reports choosing the option already shown, when it stands for a value that is gone.
+    in property <bool> report-same;
     // Minimum width of the menu rows (Flutter: button width − 60, or 100).
     in property <length> menu-min-width: 100px;
     callback changed(string);
@@ -156,7 +158,7 @@ export component SelectButton inherits Rectangle {
     // would be given its maximum width.)
     property <int> serial: SelectMenu.serial;
     changed serial => {
-        if SelectMenu.picked-owner == root.owner && SelectMenu.picked != root.value {
+        if SelectMenu.picked-owner == root.owner && (root.report-same || SelectMenu.picked != root.value) {
             root.value = SelectMenu.picked;
             root.changed(SelectMenu.picked);
         }

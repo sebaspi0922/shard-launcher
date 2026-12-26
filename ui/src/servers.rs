@@ -545,8 +545,15 @@ impl Servers {
                     ..instance_option(&lang, r)
                 }),
         );
+        // An instance or an account that is gone is not in its list: what applies then is the first
+        // option. The server keeps it, since an instance can come back from the trash.
+        let chosen = |options: &[crate::SelectOption], id: &Option<String>| {
+            let id = id.as_deref().unwrap_or_default();
+            let there = options.iter().any(|o| o.value == id);
+            slint::SharedString::from(if there { id } else { "" })
+        };
+        st.set_dialog_instance(chosen(&iopts, &d.instance));
         st.set_dialog_instance_options(ModelRc::from(Rc::new(VecModel::from(iopts))));
-        st.set_dialog_instance(d.instance.clone().unwrap_or_default().into());
         let accounts = self.accounts.accounts();
         // This option stores no account in the server: the name is the one active now, and the
         // subtitle says that it follows it.
@@ -571,8 +578,8 @@ impl Servers {
                 lead_image: self.accounts.face(a),
             }
         }));
+        st.set_dialog_account(chosen(&aopts, &d.account));
         st.set_dialog_account_options(ModelRc::from(Rc::new(VecModel::from(aopts))));
-        st.set_dialog_account(d.account.clone().unwrap_or_default().into());
         st.set_dialog_has_error(d.error.is_some());
         if let Some(e) = &d.error {
             st.set_dialog_error_message(e.message.as_str().into());

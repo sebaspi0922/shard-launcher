@@ -589,6 +589,7 @@ component ServerDialog inherits Rectangle {
             options: ServersState.dialog-instance-options;
             value: ServersState.dialog-instance;
             value-name: SelectMenu.label-of(self.options, self.value);
+            report-same: true;
             enabled: !ServersState.dialog-busy;
             menu-min-width: 432px;
             accessible-label: @tr("serverInstance");
@@ -602,6 +603,7 @@ component ServerDialog inherits Rectangle {
             options: ServersState.dialog-account-options;
             value: ServersState.dialog-account;
             value-name: SelectMenu.label-of(self.options, self.value);
+            report-same: true;
             enabled: !ServersState.dialog-busy;
             menu-min-width: 432px;
             accessible-label: @tr("serverAccount");

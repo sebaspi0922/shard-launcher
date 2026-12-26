@@ -110,6 +110,8 @@ pub struct Controller {
     toast_timer: slint::Timer,
     /// Groups of ids that differ only in case that were already reported (see `case_conflicts`).
     case_conflicts: RefCell<Vec<Vec<String>>>,
+    /// `created_at` of each instance in the lists read, to know when an id has passed to another.
+    created: RefCell<HashMap<String, i64>>,
     listeners: RefCell<Vec<Listener>>,
     opener: RefCell<Option<Opener>>,
     new_instance_hook: RefCell<Option<Hook>>,
@@ -238,6 +240,7 @@ impl Controller {
             actions,
             toast_timer: slint::Timer::default(),
             case_conflicts: RefCell::default(),
+            created: RefCell::default(),
             listeners: RefCell::default(),
             opener: RefCell::default(),
             new_instance_hook: RefCell::default(),
@@ -519,10 +522,11 @@ impl Controller {
         }
     }
 
-    /// Another instance may take the id of a deleted one: neither its error nor its unexpected-exit
-    /// notice are for it.
+    /// Another instance may take the id of a deleted one: neither its launch, its error nor its
+    /// unexpected-exit notice are for it.
     pub fn instance_deleted(&self, id: &str) {
-        self.model.borrow_mut().launches.dismiss(id);
+        self.created.borrow_mut().remove(id);
+        self.model.borrow_mut().launches.forget(id);
         let mut crashes = self.crashes.borrow_mut();
         if crashes.notice.as_ref().is_some_and(|n| n.instance_id == id) {
             crashes.dismiss();
@@ -537,9 +541,11 @@ impl Controller {
         self.dismiss_launches(&["account_not_found"]);
     }
 
-    /// The account that plays has just signed in: the launches that asked for it no longer do.
+    /// The account that plays has just signed in, or is another one: the launches that asked to
+    /// sign in no longer do.
     pub fn account_signed_in(&self) {
-        self.dismiss_launches(&["auth_session_expired", "auth_refresh_token_missing"]);
+        self.model.borrow_mut().launches.session_changed();
+        self.dismiss_launches(&launch::SESSION_KINDS);
     }
 
     fn dismiss_launches(&self, kinds: &[&str]) {
@@ -707,27 +713,51 @@ impl Controller {
         begun
     }
 
+    /// Answer of the `Core::launch` that `holder` (`Launches::holder`) asked for: if that instance
+    /// was deleted meanwhile, it is for nobody.
+    pub fn launch_answered(
+        &self,
+        id: &str,
+        holder: u64,
+        result: Result<lcore::launch::GameInfo, Failure>,
+    ) {
+        if self.model.borrow().launches.holder(id) != holder {
+            return;
+        }
+        match result {
+            Ok(game) => self.launched(id, &game),
+            Err(f) => self.launch_done(id, Err(f)),
+        }
+    }
+
     /// Resultado de `Core::launch`.
     pub fn launch_done(&self, id: &str, result: Result<u64, Failure>) {
         let failed = result.is_err();
+        let mut outdated = false;
         let timers = match result {
             Ok(game) => self.model.borrow_mut().launches.launched(id, game),
             Err(f) => {
-                self.model.borrow_mut().launches.failed(id, f);
+                let launches = &mut self.model.borrow_mut().launches;
+                outdated = launches.outdated(id, &f);
+                launches.failed(id, f);
                 vec![]
             }
         };
         self.timers(timers);
-        self.refresh();
         if failed {
             self.show_if_from_tray(id);
         }
-        if failed && !self.shows_failure(id) {
+        if failed && (outdated || !self.shows_failure(id)) {
             let name = self.name_of(id);
             let why = self.launch_failure(id).detail;
             let msg = i18n::text(&self.lang(), "launchFailedWhy");
             self.toast(&fill(msg, &[("reason", &why), ("name", &name)]), true);
         }
+        // It does not stay as a note next to an account that can play.
+        if outdated {
+            self.model.borrow_mut().launches.dismiss(id);
+        }
+        self.refresh();
     }
 
     /// The page in view says why `id` did not open: the big card of Home and the page of the
@@ -889,10 +919,27 @@ impl Controller {
     }
 
     fn listed(&self, n: usize) {
+        self.forget_replaced();
         self.refresh();
         crate::timing::ready(n);
         // The name of the notice's instance may have arrived now.
         self.refresh_notices();
+    }
+
+    /// Deleted from outside (CLI, MCP) and created again with the same id: nobody else says it.
+    /// One that is only missing may come back from the trash, and its launch goes on.
+    fn forget_replaced(&self) {
+        let mut replaced = vec![];
+        for r in &self.model.borrow().all {
+            let before = self.created.borrow_mut().insert(r.id.clone(), r.created_at);
+            if before.is_some_and(|b| b != r.created_at) {
+                replaced.push((r.id.clone(), r.created_at));
+            }
+        }
+        for (id, created_at) in replaced {
+            self.instance_deleted(&id);
+            self.created.borrow_mut().insert(id, created_at);
+        }
     }
 
     pub fn set_failed(&self, message: String, detail: String) {

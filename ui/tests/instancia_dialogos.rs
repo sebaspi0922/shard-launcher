@@ -959,6 +959,94 @@ fn loader_error_leaves_the_backup_of_change_version() {
     loader_error_ends_above(&a.ui, "backup");
 }
 
+/// Another instance takes the id of a deleted one, also when that one was still being prepared to
+/// play: it was never opened, so it is idle and the answer of the old launch is not for it.
+fn an_instance_created_again_does_not_inherit_a_launch() {
+    use lcore::events::Event;
+    use shard_ui::instances::Phase;
+    let a = app("en");
+    let id = "survival-amigos";
+    a.detail.open(id, Some(InstanceTab::Settings));
+    a.ctl.play(id);
+    let holder = || a.ctl.model.borrow().launches.holder(id);
+    let old = holder();
+    let progress = Event::Progress {
+        task_id: 7,
+        owner: Some(id.into()),
+        stage: "assets".into(),
+        done: 1,
+        total: 2,
+        unit: lcore::events::ProgressUnit::Files,
+    };
+    a.ctl.on_event(&progress);
+    assert!(matches!(
+        a.ctl.model.borrow().phase(id),
+        Phase::Downloading { .. }
+    ));
+
+    a.detail.deleted(id, "Survival", Ok(()));
+    // Created again with the same name: it has the same id.
+    a.ctl.set_instances(fixtures::sample_instances());
+    settle();
+    let fresh = a.ctl.model.borrow().phase(id);
+
+    // The old launch ends.
+    let gone = lcore::Error::InstanceNotFound(id.into());
+    let gone = || Err(shard_ui::launch::Failure::from_error(&gone));
+    a.ctl.launch_answered(id, old, gone());
+    settle();
+    let late = a.ctl.model.borrow().phase(id);
+    assert_eq!(
+        (fresh, late, a.ctl.launch_failure(id).present),
+        (Phase::Idle, Phase::Idle, false),
+        "(once created again, after the old launch ends, its failure) of an instance never opened"
+    );
+    assert!(!a.ui.get_toast_error(), "«{}»", toast(&a.ui));
+
+    // Play in the new one before the old launch ends: each answer is for its own.
+    a.ctl.play(id);
+    a.ctl.on_event(&progress);
+    a.ctl.launch_answered(id, old, gone());
+    assert_eq!(a.ctl.model.borrow().phase(id), Phase::Preparing);
+    a.ctl.launch_answered(id, holder(), gone());
+    assert_eq!(a.ctl.model.borrow().phase(id), Phase::Error);
+}
+
+/// The same when the CLI or an agent deletes it: the app only reads the list again. One that
+/// comes back from the trash is the same one, and its launch goes on.
+fn an_instance_replaced_from_outside_does_not_inherit_a_launch() {
+    use shard_ui::instances::Phase;
+    let a = app("en");
+    let id = "survival-amigos";
+    let holder = || a.ctl.model.borrow().launches.holder(id);
+    let phase = || a.ctl.model.borrow().phase(id);
+    a.ctl.play(id);
+    let old = holder();
+    let mut list = fixtures::sample_instances();
+    list.retain(|r| r.id != id);
+    a.ctl.set_instances(list);
+    a.ctl.set_instances(fixtures::sample_instances());
+    assert_eq!((phase(), holder()), (Phase::Preparing, old), "recovered");
+
+    let mut list = fixtures::sample_instances();
+    list.iter_mut().find(|r| r.id == id).unwrap().created_at += 60;
+    a.ctl.set_instances(list.clone());
+    let fresh = phase();
+    let gone = lcore::Error::InstanceNotFound(id.into());
+    let gone = shard_ui::launch::Failure::from_error(&gone);
+    a.ctl.launch_answered(id, old, Err(gone));
+    assert_eq!(
+        (fresh, phase()),
+        (Phase::Idle, Phase::Idle),
+        "created again"
+    );
+
+    // Its own launch is not touched by reading the same list again.
+    a.ctl.play(id);
+    a.ctl.set_instances(list);
+    assert_eq!(phase(), Phase::Preparing);
+}
+
 #[test]
 fn dialogos_de_instancias() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -984,4 +1072,6 @@ fn dialogos_de_instancias() {
     the_tooltip_goes_away_with_its_dialog();
     the_tooltip_of_a_row_goes_away_with_the_trash();
     a_double_click_does_not_purge_an_instance();
+    an_instance_created_again_does_not_inherit_a_launch();
+    an_instance_replaced_from_outside_does_not_inherit_a_launch();
 }

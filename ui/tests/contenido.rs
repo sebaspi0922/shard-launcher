@@ -2986,6 +2986,82 @@ fn an_error_on_the_screen_follows_the_language() {
     assert_eq!(shown(), written("en"), "[Explore, Updates, Servers, Home]");
 }
 
+/// The dialog of a server shows what applies when its instance or its account is gone: the chosen
+/// value is always one of the options, or the field would be blank.
+fn the_server_dialog_shows_what_applies_when_its_instance_or_account_is_gone() {
+    let a = app("en");
+    let mut list = fixtures::sample_servers();
+    list.truncate(1);
+    list[0].instance_id = Some("deleted".into());
+    list[0].account_id = Some("removed".into());
+    open_servers(&a);
+    a.ctl.set_servers(list);
+    settle();
+    let st = a.ui.global::<ServersState>();
+    let card = st.get_items().row_data(0).unwrap();
+    assert_eq!(card.join_tooltip, "No instance assigned");
+    st.invoke_edit(card.id);
+    settle();
+    let shown = |options: slint::ModelRc<shard_ui::SelectOption>, value: slint::SharedString| {
+        options
+            .iter()
+            .find(|o| o.value == value)
+            .map(|o| o.label.to_string())
+    };
+    let instance = shown(st.get_dialog_instance_options(), st.get_dialog_instance());
+    let account = shown(st.get_dialog_account_options(), st.get_dialog_account());
+    let default = |options: slint::ModelRc<shard_ui::SelectOption>| {
+        Some(options.row_data(0).unwrap().label.to_string())
+    };
+    assert_eq!(
+        (instance, account),
+        (
+            default(st.get_dialog_instance_options()),
+            default(st.get_dialog_account_options())
+        ),
+        "(instance, account) written in the dialog"
+    );
+}
+
+/// A link to an instance or an account that is gone stays while nobody touches it, and choosing
+/// the option shown in its place takes it away.
+fn a_server_link_that_is_gone_can_be_taken_away() {
+    let a = app("en");
+    let mut list = fixtures::sample_servers();
+    list.truncate(1);
+    list[0].instance_id = Some("deleted".into());
+    list[0].account_id = Some("removed".into());
+    open_servers(&a);
+    a.ctl.set_servers(list);
+    settle();
+    let st = a.ui.global::<ServersState>();
+    let id = st.get_items().row_data(0).unwrap().id;
+    let save = || {
+        a.rec.take();
+        click(by_id(&a.ui, "filled").last().unwrap());
+        a.rec.take().concat()
+    };
+    st.invoke_edit(id.clone());
+    settle();
+    let untouched = save();
+    assert!(
+        untouched.ends_with(r#" Some("deleted") Some("removed")"#),
+        "{untouched}"
+    );
+    st.invoke_dialog_close();
+    st.invoke_edit(id);
+    settle();
+    for (select, first) in [(0, "None"), (1, "Active account")] {
+        click(&by_id(&a.ui, "select")[select]);
+        let option = &by_id(&a.ui, "select-option")[0];
+        let label = option.accessible_label().unwrap();
+        assert!(label.starts_with(first), "{label}");
+        click(option);
+    }
+    let chosen = save();
+    assert!(chosen.ends_with(" None None"), "{chosen}");
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -3060,4 +3136,6 @@ fn contenido_y_servidores() {
     more_results_leave_the_focus_on_its_card();
     the_wheel_does_not_move_what_is_behind_a_menu_a_dialog_or_a_page();
     an_error_on_the_screen_follows_the_language();
+    the_server_dialog_shows_what_applies_when_its_instance_or_account_is_gone();
+    a_server_link_that_is_gone_can_be_taken_away();
 }
