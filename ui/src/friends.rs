@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use lcore::events::Event;
 use lcore::instance::LoaderKind;
-use lcore::lan::{LanLogLine, LanSetupOptions};
+use lcore::lan::LanSetupOptions;
 use slint::ComponentHandle;
 
 use crate::backend::Backend;
@@ -139,7 +139,7 @@ pub struct Friends {
     /// How many `LanLink`/`LanLinkEnded` arrived per instance: a log read requested before one
     /// of them is no longer valid.
     epochs: RefCell<HashMap<String, u64>>,
-    /// Checks the log again while waiting for the link.
+    /// Checks the log again (see [`LINK_POLL`]).
     poll: slint::Timer,
 }
 
@@ -301,14 +301,16 @@ impl Friends {
         self.watch_log(&id, follow && self.shown(&id));
     }
 
-    /// With the tab in view, waiting for the link or with the one of another process: the log is
-    /// read now (once per game) and every [`LINK_POLL`]; otherwise, nothing.
+    /// With the tab in view and a link that can change in the log: it is read now (once per
+    /// game, or when coming back to a link that may be old) and every [`LINK_POLL`]; otherwise,
+    /// nothing.
     fn watch_log(&self, id: &str, follow: bool) {
         if !follow {
             self.poll.stop();
             return;
         }
-        if self.asked.borrow_mut().insert(id.to_owned()) {
+        let back = !self.poll.running() && self.links.borrow().contains_key(id);
+        if self.asked.borrow_mut().insert(id.to_owned()) || back {
             self.actions.read_link(id, self.epoch(id));
         }
         if !self.poll.running() {
@@ -348,6 +350,13 @@ impl Friends {
 
     fn turn_off(&self) {
         let Some(id) = self.id() else { return };
+        // An open game has loaded e4mc: its world would stay open to whoever has the link.
+        let phase = self.phase(&id);
+        if running(phase) || launching(phase) {
+            let msg = i18n::text(&self.lang(), "closeGameFirst");
+            self.detail.controller().toast(&msg, true);
+            return;
+        }
         if !self.busy.borrow_mut().insert(id.clone()) {
             return;
         }
@@ -594,12 +603,7 @@ impl FriendsActions for CoreFriends {
     fn read_link(&self, instance: &str, epoch: u64) {
         let (core, id) = (self.0.core.clone(), instance.to_owned());
         self.0.rt.spawn(async move {
-            let r = match core.lan_log(&id).await {
-                Ok(Some(LanLogLine::Link(domain))) => Ok(Some(domain)),
-                Ok(Some(LanLogLine::Ended)) => Ok(None),
-                Ok(None) => return,
-                Err(e) => Err(e),
-            };
+            let r = core.lan_domain(&id).await;
             post(move |f| f.link_read(&id, epoch, r.map_err(|e| fail(f, &e))));
         });
     }
@@ -772,6 +776,85 @@ mod tests {
                 view(Some(&check), false, Phase::Idle, false),
                 FriendsView::Unsupported
             );
+        });
+    }
+
+    /// From 1.21.4 to 1.21.11 with e4mc active: the same e4mc build lists both, but the installed
+    /// Fabric API is only for 1.21.4 and `lan_setup` would replace it. The tab offers «Preparar
+    /// para amigos», it does not say «Listo».
+    #[test]
+    fn an_old_fabric_api_can_be_replaced_from_the_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let core = lcore::Core::open(lcore::Options {
+                data_dir: Some(dir.path().to_path_buf()),
+                offline: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+            let id = core
+                .create_instance(lcore::instance::NewInstance {
+                    name: "Humo".into(),
+                    game: lcore::instance::GameVersion {
+                        mc: "1.21.11".into(),
+                        loader: LoaderKind::Fabric,
+                        loader_version: None,
+                        extra: Default::default(),
+                    },
+                })
+                .await
+                .unwrap()
+                .id;
+            let write = |path: String, body: String| {
+                let path = dir.path().join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, body).unwrap();
+            };
+            for jar in ["e4mc.jar", "fabric-api.jar"] {
+                write(format!("instances/{id}/game/mods/{jar}"), "jar".into());
+            }
+            let index = serde_json::json!({"schema": 1, "files": [
+                {"type": "mod", "file": "e4mc.jar", "enabled": true, "source": "modrinth",
+                 "project_id": "qANg5Jrr", "version_id": "8wsUJ306"},
+                {"type": "mod", "file": "fabric-api.jar", "enabled": true, "source": "modrinth",
+                 "project_id": "P7dR8mSH", "version_id": "fapi-1214"},
+            ]});
+            write(format!("instances/{id}/content.json"), index.to_string());
+            // Modrinth's answers in the HTTP cache (named after the SHA-256 of their URL): the
+            // builds of e4mc and of Fabric API for Fabric 1.21.11.
+            let e4mc = serde_json::json!([{
+                "id": "8wsUJ306", "project_id": "qANg5Jrr",
+                "game_versions": ["1.21.4", "1.21.11"], "loaders": ["fabric", "quilt"],
+                "dependencies": [{"project_id": "P7dR8mSH", "dependency_type": "required"}],
+            }]);
+            let fabric_api = serde_json::json!([{
+                "id": "fapi-12111", "project_id": "P7dR8mSH",
+                "game_versions": ["1.21.11"], "loaders": ["fabric"],
+            }]);
+            for (hash, body) in [
+                ("720209c36d3ad4072cfdf6bb48c8546c", e4mc),
+                ("01f953464f3a415067a9153342c2a2b4", fabric_api),
+            ] {
+                let entry = serde_json::json!({
+                    "url": "", "etag": null, "last_modified": null, "fetched_at": 0,
+                    "body": body.to_string(),
+                });
+                write(format!("cache/http/{hash}.json"), entry.to_string());
+            }
+            let opts = LanSetupOptions {
+                dry_run: true,
+                ..Default::default()
+            };
+            let plan = core.lan_setup(&id, opts).await.unwrap();
+            assert_eq!(plan.removed, ["fabric-api.jar"]);
+
+            let check = check_in_core(&core, &id).await.unwrap();
+            assert_eq!(check, Check::Missing);
         });
     }
 }
