@@ -32,7 +32,7 @@ use crate::inst_content::plural;
 use crate::instances::Record;
 use crate::{
     ContentState, InstanceItem, InstanceTab, LaunchState, MainWindow, ModpackNotice, ModpackPhase,
-    Notices, PillItem, ProjectItem, Route, SelectOption, SheetVersion, art, i18n,
+    Notices, PillItem, ProjectItem, Route, SelectMenu, SelectOption, SheetVersion, art, i18n,
 };
 
 // --- Pure logic ---------------------------------------------------------
@@ -93,8 +93,13 @@ fn for_instance(f: &mut Filters, r: &Record) {
 }
 
 /// Whether it loads mods: in Java, only with one of the loaders that have them.
-fn loads_mods(r: &Record) -> bool {
+pub(crate) fn loads_mods(r: &Record) -> bool {
     record_edition(r) != Edition::Java || FILTER_LOADERS.contains(&r.loader.as_str())
+}
+
+/// Whether content of `kind` can go into this instance (of the edition of the content).
+fn takes(r: &Record, kind: &str) -> bool {
+    kind != "mod" || loads_mods(r)
 }
 
 /// Version line of an instance: «1.21.4 · Fabric» in Java; in Bedrock and Horizon, the
@@ -799,6 +804,15 @@ pub fn with(f: impl FnOnce(&Content)) {
 
 // --- Controlador (hilo de la UI) -----------------------------------------
 
+/// What is said when an install ends.
+#[derive(Default)]
+struct InstallNotice {
+    /// (instance, project).
+    install: (String, String),
+    text: String,
+    error: bool,
+}
+
 /// Target of the installation when entering from an instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
@@ -934,7 +948,7 @@ pub struct Content {
     icons_tick: Cell<u64>,
     /// Times the whole state has been copied to the UI (only for measuring).
     refreshes: Cell<u64>,
-    /// (instance, project) being installed from its card.
+    /// (instance, project) being installed.
     busy: RefCell<HashSet<(String, String)>>,
     sheet: RefCell<Option<Sheet>>,
     sheet_seq: Cell<u64>,
@@ -942,6 +956,11 @@ pub struct Content {
     /// Progreso de la etapa `modpack` (hecho, total).
     modpack_progress: Cell<Option<(u64, u64)>>,
     debounce: slint::Timer,
+    /// The last install notice shown, the time it needs to be read, and those that wait.
+    install_notice: RefCell<InstallNotice>,
+    reading_timer: slint::Timer,
+    waiting_notices: RefCell<Vec<InstallNotice>>,
+    notices_timer: slint::Timer,
     items: Rc<VecModel<ProjectItem>>,
     edition_items: Rc<VecModel<PillItem>>,
     versions: Rc<VecModel<SheetVersion>>,
@@ -980,6 +999,39 @@ pub fn plain_option(value: &str, label: &str) -> SelectOption {
         value: value.into(),
         label: label.into(),
         ..Default::default()
+    }
+}
+
+/// What each world (folder, name) is called where one is chosen: its name, and also its folder if
+/// another one is called the same (Minecraft lets names repeat).
+pub fn world_labels(worlds: &[(String, String)]) -> Vec<String> {
+    let mut labels: Vec<String> = worlds.iter().map(|(_, name)| name.clone()).collect();
+    let mut with_folder = vec![false; worlds.len()];
+    // Again until none repeats: the folder of one can be the name of another.
+    loop {
+        let repeated: Vec<usize> = (0..worlds.len())
+            .filter(|&i| !with_folder[i] && labels.iter().filter(|l| **l == labels[i]).count() > 1)
+            .collect();
+        if repeated.is_empty() {
+            return labels;
+        }
+        for i in repeated {
+            with_folder[i] = true;
+            labels[i] = name_and_folder(&worlds[i]);
+        }
+    }
+}
+
+fn name_and_folder((folder, name): &(String, String)) -> String {
+    // Bedrock's ids carry the folder of all the worlds.
+    let folder = folder.strip_prefix("minecraftWorlds/").unwrap_or(folder);
+    // «New World (1)» already says the name: twice, the number would be cut. Minecraft writes the
+    // signs that a folder can't have, and the dots, as «_».
+    let plain = |s: &str| s.replace(|c: char| !c.is_alphanumeric(), "_");
+    if plain(folder).starts_with(&plain(name)) {
+        folder.to_owned()
+    } else {
+        format!("{name} · {folder}")
     }
 }
 
@@ -1116,6 +1168,10 @@ impl Content {
             modpack: RefCell::default(),
             modpack_progress: Cell::new(None),
             debounce: slint::Timer::default(),
+            install_notice: RefCell::default(),
+            reading_timer: slint::Timer::default(),
+            waiting_notices: RefCell::default(),
+            notices_timer: slint::Timer::default(),
             items: Rc::new(VecModel::default()),
             edition_items: Rc::new(VecModel::default()),
             versions: Rc::new(VecModel::default()),
@@ -1345,6 +1401,7 @@ impl Content {
             result.as_ref().map_or(0, |p| p.items.len())
         );
         if self.search.borrow_mut().page(generation, result) {
+            self.forget_missing_icons();
             self.request_icons();
             // All the icons were already in memory: there is nothing to wait for.
             if crate::timing::enabled() && self.icons_pending() == 0 {
@@ -1567,9 +1624,7 @@ impl Content {
         let edition = self.search.borrow().filters.edition;
         match t {
             Some(t) if kind != "modpack" && !(kind == "datapack" && t.world.is_none()) => {
-                self.busy
-                    .borrow_mut()
-                    .insert((t.instance_id.clone(), p.id.clone()));
+                self.install_started((t.instance_id.clone(), p.id.clone()));
                 self.actions.install(&InstallRequest {
                     edition,
                     instance_id: t.instance_id,
@@ -1584,6 +1639,14 @@ impl Content {
             }
             _ => self.open_sheet(id),
         }
+    }
+
+    /// `install` waits for its result, and what its last try said no longer counts.
+    fn install_started(&self, install: (String, String)) {
+        self.waiting_notices
+            .borrow_mut()
+            .retain(|n| n.install != install);
+        self.busy.borrow_mut().insert(install);
     }
 
     /// Resultado de [`ContentActions::install`].
@@ -1607,14 +1670,13 @@ impl Content {
                 ("instance", name.as_str()),
                 ("reason", f.message.as_str()),
             ];
-            self.shell
-                .toast(&message(&lang, "installFailed", &args), true);
+            self.toast_install(req, message(&lang, "installFailed", &args), true);
         };
         match result {
             Ok(out) => {
                 self.actions.load_installed(&req.instance_id);
                 let (text, error) = install_toast(&lang, &req.project_title, &name, &out);
-                self.shell.toast(&text, error);
+                self.toast_install(req, text, error);
             }
             // The author does not allow downloading it from other apps: the project page says how
             // and opens its page. Only this project's page is touched, and without overwriting
@@ -1662,6 +1724,76 @@ impl Content {
         self.refresh();
     }
 
+    /// Notice of an install that ended. What went wrong is said nowhere else: it is shown at
+    /// once, and a good one waits while it is on screen.
+    fn toast_install(&self, req: &InstallRequest, text: String, error: bool) {
+        let install = (req.instance_id.clone(), req.project.clone());
+        // Of the good ones only the last is said, and a new try replaces what the last one said.
+        self.waiting_notices
+            .borrow_mut()
+            .retain(|n| (n.error || error) && n.install != install);
+        let another_failed = {
+            let shown = self.install_notice.borrow();
+            shown.error && shown.install != install
+        };
+        let notice = InstallNotice {
+            install,
+            text,
+            error,
+        };
+        if another_failed && !error && self.install_notice_on_screen() {
+            self.waiting_notices.borrow_mut().push(notice);
+            return self.wait_for_notices();
+        }
+        let unread = another_failed && self.reading_timer.running();
+        let before = self.show_install_notice(notice);
+        // A failure covered before it could be read comes back, unless it is being tried again.
+        if unread && !self.busy.borrow().contains(&before.install) {
+            let mut waiting = self.waiting_notices.borrow_mut();
+            let at = waiting.iter().take_while(|n| n.error).count();
+            waiting.insert(at, before);
+            drop(waiting);
+            self.wait_for_notices();
+        }
+    }
+
+    fn install_notice_on_screen(&self) -> bool {
+        self.ui().is_some_and(|ui| {
+            ui.get_toast_shown()
+                && ui.get_toast_message() == self.install_notice.borrow().text.as_str()
+        })
+    }
+
+    /// Shows it and returns the one before.
+    fn show_install_notice(&self, notice: InstallNotice) -> InstallNotice {
+        self.shell.toast(&notice.text, notice.error);
+        self.reading_timer
+            .start(slint::TimerMode::SingleShot, Duration::from_secs(2), || {});
+        self.install_notice.replace(notice)
+    }
+
+    fn wait_for_notices(&self) {
+        self.notices_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(250),
+            || with(|c| c.next_install_notice()),
+        );
+    }
+
+    /// The first notice that waits, once there is no other on screen (from any part of the app).
+    fn next_install_notice(&self) {
+        if self.ui().is_some_and(|ui| ui.get_toast_shown()) {
+            return;
+        }
+        let mut waiting = self.waiting_notices.borrow_mut();
+        if waiting.is_empty() {
+            return self.notices_timer.stop();
+        }
+        let next = waiting.remove(0);
+        drop(waiting);
+        self.show_install_notice(next);
+    }
+
     // --- Ficha ---
 
     pub fn open_sheet(&self, id: &str) {
@@ -1675,7 +1807,7 @@ impl Content {
                     .model
                     .borrow()
                     .by_id(id)
-                    .is_some_and(|r| record_edition(r) == edition)
+                    .is_some_and(|r| record_edition(r) == edition && takes(r, p.kind()))
             })
         });
         *self.sheet.borrow_mut() = Some(Sheet {
@@ -1691,6 +1823,7 @@ impl Content {
         });
         // A response from the previous project page does not belong to this one.
         self.sheet_seq.set(self.sheet_seq.get() + 1);
+        self.forget_missing_icons();
         self.sheet_changed();
     }
 
@@ -1700,7 +1833,8 @@ impl Content {
         let record = s
             .instance
             .as_deref()
-            .and_then(|id| self.shell.model.borrow().by_id(id).cloned());
+            .and_then(|id| self.shell.model.borrow().by_id(id).cloned())
+            .filter(|r| takes(r, kind));
         let ask =
             |mc: Option<String>, loader: Option<String>, instance: Option<String>| VersionsQuery {
                 edition: s.edition,
@@ -1793,6 +1927,12 @@ impl Content {
 
     fn sheet_instance(&self, id: &str) {
         if let Some(s) = self.sheet.borrow_mut().as_mut() {
+            // The install that was started goes on, but the page no longer waits for it: `busy`
+            // says it if its instance is chosen again.
+            if s.instance.as_deref() != Some(id) {
+                s.installing = None;
+                s.installing_in = None;
+            }
             s.instance = Some(id.into());
             s.world = None;
         }
@@ -1802,7 +1942,13 @@ impl Content {
     /// World of the project page ("" = none, where it is optional).
     fn sheet_world(&self, world: &str) {
         if let Some(s) = self.sheet.borrow_mut().as_mut() {
-            s.world = Some(world.to_owned()).filter(|w| !w.is_empty());
+            let world = Some(world.to_owned()).filter(|w| !w.is_empty());
+            // As with another instance: the page no longer waits for the install it started.
+            if s.world != world {
+                s.installing = None;
+                s.installing_in = None;
+            }
+            s.world = world;
         }
         self.refresh();
     }
@@ -1813,6 +1959,16 @@ impl Content {
         let list = installed.get(s.instance.as_deref()?)?;
         installed_project(list, &s.project.id, s.project.kind(), s.world.as_deref())
             .map(|(x, here)| (x.clone(), here))
+    }
+
+    /// Something of this project page is being installed: from it, or in its instance from the
+    /// card or before the page was closed.
+    fn sheet_busy(&self, s: &Sheet) -> bool {
+        s.installing.is_some()
+            || s.instance.as_ref().is_some_and(|i| {
+                let key = (i.clone(), s.project.id.clone());
+                self.busy.borrow().contains(&key)
+            })
     }
 
     /// «Instalar» ("Install") of a version (`""` = the latest) or, for a modpack, the modpack
@@ -1838,7 +1994,7 @@ impl Content {
         let Some(instance) = s.instance.clone() else {
             return;
         };
-        if s.installing.is_some() || (needs_world(s.edition, &kind) && s.world.is_none()) {
+        if self.sheet_busy(&s) || (needs_world(s.edition, &kind) && s.world.is_none()) {
             return;
         }
         // Over something installed, the main button installs the version it names: without one,
@@ -1859,6 +2015,7 @@ impl Content {
             x.installing_in = Some(instance.clone());
             x.blocked = false;
         }
+        self.install_started((instance.clone(), s.project.id.clone()));
         self.actions.install(&InstallRequest {
             edition: s.edition,
             instance_id: instance,
@@ -2144,6 +2301,14 @@ impl Content {
         }
         urls.retain(|u| !u.is_empty());
         urls
+    }
+
+    /// An icon that could not be read is asked for again with the next page of results or project
+    /// page, not on every refresh.
+    fn forget_missing_icons(&self) {
+        self.icons
+            .borrow_mut()
+            .retain(|_, i| i.loading || i.scaled.is_some());
     }
 
     /// Requests the icons that are shown and are missing, or were made at another scale
@@ -2491,7 +2656,7 @@ impl Content {
                 m.all
                     .iter()
                     .filter(|x| record_edition(x) == record_edition(r))
-                    .filter(|x| f.kind != "mod" || loads_mods(x))
+                    .filter(|x| takes(x, &f.kind))
                     .map(option),
             );
             drop(m);
@@ -2521,6 +2686,10 @@ impl Content {
     fn refresh_sheet(&self, ui: &MainWindow, lang: &str) {
         let st = ui.global::<ContentState>();
         let sheet = self.sheet.borrow();
+        // The page can close by itself with one of its menus open.
+        if st.get_sheet_open() && sheet.is_none() {
+            ui.global::<SelectMenu>().invoke_close();
+        }
         st.set_sheet_open(sheet.is_some());
         let Some(s) = sheet.as_ref() else {
             sync(&self.versions, vec![]);
@@ -2547,28 +2716,27 @@ impl Content {
         st.set_sheet_pack(pack);
         let m = self.shell.model.borrow();
         // One that is not in the list is not chosen: the dropdown would be blank.
-        let instance = s.instance.clone().filter(|id| m.by_id(id).is_some());
+        let chosen = s.instance.as_deref().and_then(|id| m.by_id(id));
+        let chosen = chosen.filter(|r| takes(r, kind));
+        let instance = chosen.map(|r| r.id.clone());
         let mut opts = vec![];
         if instance.is_none() {
             opts.push(plain_option("", &t("chooseInstance")));
         }
-        // Only the instances of the project's edition.
+        // Only the instances of the project's edition that take it.
         opts.extend(
             m.all
                 .iter()
-                .filter(|r| record_edition(r) == s.edition)
+                .filter(|r| record_edition(r) == s.edition && takes(r, kind))
                 .map(|r| SelectOption {
                     lead_image: self.shell.instance_icon(&r.id, 20.0),
                     ..instance_option(lang, r)
                 }),
         );
+        let none_fits = opts.iter().all(|o| o.value.is_empty());
         st.set_sheet_instance_options(ModelRc::from(Rc::new(VecModel::from(opts))));
         st.set_sheet_instance(instance.unwrap_or_default().into());
-        let used = s
-            .instance
-            .as_deref()
-            .and_then(|id| m.by_id(id))
-            .map(|r| (r.mc.clone(), r.loader.clone()));
+        let used = chosen.map(|r| (r.mc.clone(), r.loader.clone()));
         let has_instance = used.is_some();
         drop(m);
         let worlds = s
@@ -2597,7 +2765,8 @@ impl Content {
         wopts.extend(
             worlds
                 .iter()
-                .map(|(folder, name)| plain_option(folder, name)),
+                .zip(world_labels(&worlds))
+                .map(|((folder, _), label)| plain_option(folder, &label)),
         );
         st.set_sheet_world_options(ModelRc::from(Rc::new(VecModel::from(wopts))));
         st.set_sheet_world(s.world.clone().unwrap_or_default().into());
@@ -2650,9 +2819,8 @@ impl Content {
                 .into(),
         );
         let world_ok = !needs_world(s.edition, kind) || s.world.is_some();
-        let can = |installing: &Option<String>| {
-            installing.is_none() && (pack || (has_instance && world_ok && !elsewhere))
-        };
+        let busy = self.sheet_busy(s);
+        let can = !busy && (pack || (has_instance && world_ok && !elsewhere));
         st.set_sheet_state(state);
         st.set_sheet_count(if matches!(s.versions, Load::Ready(_)) {
             versions.len() as i32
@@ -2662,6 +2830,7 @@ impl Content {
         st.set_sheet_empty_text(
             match s.edition {
                 Edition::Bedrock => t("versionsNoneBedrock"),
+                _ if !has_instance && !pack && none_fits => t("noInstanceFits"),
                 _ if !has_instance && !pack => t("chooseInstanceFirst"),
                 Edition::Horizon => t("versionsNoneHorizon"),
                 Edition::Java => t("versionsNoneCompatible"),
@@ -2672,12 +2841,7 @@ impl Content {
         // appears if an installation was denied or if none is left that can be downloaded.
         let all_blocked = !versions.is_empty() && versions.iter().all(Version::blocked);
         st.set_sheet_can_latest(
-            !pack
-                && s.installing.is_none()
-                && has_instance
-                && world_ok
-                && !versions.is_empty()
-                && !all_blocked,
+            !pack && !busy && has_instance && world_ok && !versions.is_empty() && !all_blocked,
         );
         let blocked = s.edition == Edition::Bedrock && (s.blocked || all_blocked);
         st.set_sheet_blocked(
@@ -2689,7 +2853,8 @@ impl Content {
             .into(),
         );
         st.set_sheet_has_page(p.page_url.is_some());
-        st.set_sheet_latest_busy(s.installing.as_deref() == Some(""));
+        // An install that did not start in this page: which version it is is not known here.
+        st.set_sheet_latest_busy(busy && s.installing.as_deref().unwrap_or_default().is_empty());
         let shown = meta_shown(
             versions,
             used.as_ref()
@@ -2704,7 +2869,7 @@ impl Content {
                 release: v.release.as_str().into(),
                 meta: version_meta(lang, v, shown).into(),
                 busy: s.installing.as_deref() == Some(v.id.as_str()),
-                enabled: can(&s.installing),
+                enabled: can,
                 blocked: s.edition == Edition::Bedrock && v.blocked(),
                 installed: current.is_some_and(|c| c.id == v.id),
             })

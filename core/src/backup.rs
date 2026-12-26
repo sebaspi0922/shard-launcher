@@ -1764,6 +1764,16 @@ impl RestoreJob {
             let _ = fs::remove_dir_all(&staging);
         })?;
 
+        // The updates under way stop here: they would change the files that are going in.
+        {
+            let mut restores = self.core.inner.restores.lock().unwrap();
+            let count = restores.count.entry(self.instance_id.clone()).or_default();
+            match self.mode {
+                RestoreMode::WorldsOnly => count.worlds += 1,
+                RestoreMode::Full | RestoreMode::ModsAndSettings => count.files += 1,
+            }
+        }
+
         // Swap: the current one is set aside, the restored one goes in and only then is the old one
         // deleted. In "mods and settings" only the settings entries are swapped.
         // If going back fails too, what was extracted stays: with it, the next start tries again.

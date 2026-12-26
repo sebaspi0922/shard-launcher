@@ -24,6 +24,7 @@ use crate::download::{DownloadTask, Verify, download_all, download_one, part_pat
 use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::install::next_task_id;
 use crate::instance::Instance;
+use crate::launcher::RestoreCount;
 use crate::paths::single_segment;
 use crate::{Error, Result};
 
@@ -457,6 +458,52 @@ fn outcome(instance_id: String, dry_run: bool, plan: Plan) -> InstallOutcome {
         skipped: plan.skipped,
         warnings: plan.warnings,
     }
+}
+
+/// Resource pack `old` is now called `new`: if it is chosen in `options.txt`, it stays chosen, in
+/// its place. Minecraft drops the ones whose file is gone.
+async fn follow_resource_pack(game_dir: &Path, old: &str, new: &str) -> Result<()> {
+    let path = game_dir.join("options.txt");
+    // It is not there until the game opens once. In another encoding (an old Minecraft on
+    // Windows) it is left as it is.
+    let Ok(text) = tokio::fs::read_to_string(&path).await else {
+        return Ok(());
+    };
+    let with_new: String = text
+        .split_inclusive('\n')
+        .map(|line| renamed_pack(line, old, new).unwrap_or_else(|| line.to_owned()))
+        .collect();
+    if with_new == text {
+        return Ok(());
+    }
+    // If it is a link (settings shared by several instances), the file it leads to is written.
+    let path = tokio::fs::canonicalize(&path).await.unwrap_or(path);
+    crate::fsutil::write_atomic(&path, with_new.as_bytes()).await
+}
+
+/// `line` of `options.txt` with the pack `new` instead of `old`; `None` if it does not name it.
+fn renamed_pack(line: &str, old: &str, new: &str) -> Option<String> {
+    let body = line.trim_end();
+    let (key, list) = body.split_once(':')?;
+    if !matches!(key, "resourcePacks" | "incompatibleResourcePacks") {
+        return None;
+    }
+    let mut packs: Vec<String> = serde_json::from_str(list).ok()?;
+    let mut found = false;
+    for pack in &mut packs {
+        // Up to Minecraft 1.12 the names go without `file/`.
+        let prefix = if pack.starts_with("file/") {
+            "file/"
+        } else {
+            ""
+        };
+        if pack[prefix.len()..] == *old {
+            *pack = format!("{prefix}{new}");
+            found = true;
+        }
+    }
+    let list = serde_json::to_string(&packs).ok().filter(|_| found)?;
+    Some(format!("{key}:{list}{}", &line[body.len()..]))
 }
 
 impl Content {
@@ -1028,7 +1075,7 @@ impl Content {
         // Before the backup: an update that cannot be applied must not leave a zip of the whole
         // instance.
         check_update(self, &self.core.instance_game_dir(&inst.id)?, u).await?;
-        self.backup_once(&inst.id, "antes de actualizar contenido", backup)
+        self.backup_once_for(&inst.id, u.kind, "antes de actualizar contenido", backup)
             .await?;
         Ok(Some(self.apply_update(&inst.id, u).await?))
     }
@@ -1082,8 +1129,14 @@ impl Content {
                 update.kind.as_str()
             )));
         }
-        self.backup_once(&inst.id, "antes de actualizar contenido", &mut None)
-            .await?;
+        self.backup_once_for(
+            &inst.id,
+            update.kind,
+            "antes de actualizar contenido",
+            &mut None,
+        )
+        .await?;
+        let restores = self.restores(&inst.id);
         // The dependencies go first: if they cannot be downloaded, the file stays as it was.
         let deps: VecDeque<Work> = update
             .latest
@@ -1102,6 +1155,7 @@ impl Content {
                 .install_queue(inst.clone(), source, deps, world, false)
                 .await?
                 .installed;
+            self.ensure_not_restored(&inst.id, update.kind, restores)?;
         }
         Ok((self.apply_update(&inst.id, &update).await?, added))
     }
@@ -1127,18 +1181,69 @@ impl Content {
 
     /// Leaves in `backup` the one from before touching the instance: it makes it if there is
     /// none and, if it is already made (it is reused), it only checks that the game is still
-    /// closed, because `create_backup` is what checks that. It fails without anything touched.
+    /// closed, because `create_backup` is what checks that, and that no backup was restored
+    /// since. It fails without anything touched.
+    async fn backup_once_for(
+        &self,
+        instance_id: &str,
+        kind: ContentKind,
+        label: &str,
+        backup: &mut Option<BackupEntry>,
+    ) -> Result<()> {
+        if let Some(made) = backup {
+            self.core.ensure_instance_stopped(instance_id).await?;
+            let key = (instance_id.to_owned(), made.id.clone());
+            let before = {
+                let restores = self.core.inner.restores.lock().unwrap();
+                restores.at_backup.get(&key).copied()
+            };
+            return match before {
+                Some(before) => self.ensure_not_restored(instance_id, kind, before),
+                None => Ok(()),
+            };
+        }
+        let made = self.backup_before(instance_id, label).await?;
+        // After it, because it waits for a restore under way: that one comes before the update.
+        let before = self.restores(instance_id);
+        let key = (instance_id.to_owned(), made.id.clone());
+        let mut restores = self.core.inner.restores.lock().unwrap();
+        restores.at_backup.insert(key, before);
+        *backup = Some(made);
+        Ok(())
+    }
+
+    /// Like `backup_once_for`, for whoever changes mods.
     pub(crate) async fn backup_once(
         &self,
         instance_id: &str,
         label: &str,
         backup: &mut Option<BackupEntry>,
     ) -> Result<()> {
-        if backup.is_some() {
-            return self.core.ensure_instance_stopped(instance_id).await;
+        self.backup_once_for(instance_id, ContentKind::Mod, label, backup)
+            .await
+    }
+
+    fn restores(&self, instance_id: &str) -> RestoreCount {
+        let restores = self.core.inner.restores.lock().unwrap();
+        restores.count.get(instance_id).copied().unwrap_or_default()
+    }
+
+    /// Going back to a backup is the last thing the person asked for: what was being updated
+    /// does not change it.
+    fn ensure_not_restored(
+        &self,
+        instance_id: &str,
+        kind: ContentKind,
+        before: RestoreCount,
+    ) -> Result<()> {
+        let now = self.restores(instance_id);
+        let worlds = kind == ContentKind::Datapack && now.worlds != before.worlds;
+        if now.files == before.files && !worlds {
+            return Ok(());
         }
-        *backup = Some(self.backup_before(instance_id, label).await?);
-        Ok(())
+        Err(Error::InvalidInput(
+            "a backup was being restored during the update: the rest was not updated".into(),
+        ))
     }
 
     /// Applies all the instance's updates with a backup first (fails without touching anything
@@ -1169,14 +1274,14 @@ impl Content {
         for u in &report.updates {
             check_update(self, &game_dir, u).await?;
         }
-        let made = backup.insert(
-            self.backup_before(&inst.id, "antes de actualizar contenido")
-                .await?,
-        );
-        report.backup = Some(made.clone());
+        *backup = None;
         for u in &report.updates {
+            // Each time: the one before can take minutes to download, and the game may have opened.
+            self.backup_once_for(&inst.id, u.kind, "antes de actualizar contenido", backup)
+                .await?;
             report.applied.push(self.apply_update(&inst.id, u).await?);
         }
+        report.backup = backup.clone();
         Ok(report)
     }
 
@@ -1189,6 +1294,7 @@ impl Content {
         update: &UpdateAvailable,
     ) -> Result<UpdatedContent> {
         let inst = self.core.find_instance(instance).await?;
+        let restores = self.restores(&inst.id);
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let UpdatePlan {
             new_file,
@@ -1213,7 +1319,19 @@ impl Content {
             };
             download_one(self.core.http(), &task).await
         };
-        if let Err(e) = downloaded {
+        // The download can take minutes: if the person removed the file, turned it on or off or
+        // restored a backup meanwhile, that is not undone.
+        let ready = match downloaded {
+            Err(e) => Err(e),
+            Ok(_) if tokio::fs::symlink_metadata(&old_disk).await.is_err() => {
+                Err(Error::InvalidInput(format!(
+                    "cannot update {}: it was removed or turned on or off during the download",
+                    update.file
+                )))
+            }
+            Ok(_) => self.ensure_not_restored(&inst.id, update.kind, restores),
+        };
+        if let Err(e) = ready {
             let _ = tokio::fs::remove_file(&tmp).await;
             self.core.forget_recreated(&inst.id).await;
             return Err(e);
@@ -1258,11 +1376,18 @@ impl Content {
             self.core.forget_recreated(&inst.id).await;
             return Err(e);
         }
-        // Horizon chooses its shader by file name: if the chosen one changes name, the choice
-        // follows it.
+        // Horizon chooses its shader by file name, and Minecraft its packs: if a chosen one
+        // changes name, the choice follows it.
         if update.file != new_entry_file {
             self.follow_horizon_shader(&inst, update.kind, &update.file, Some(&new_entry_file))
                 .await?;
+            if update.kind == ContentKind::ResourcePack {
+                // The update is already done: without this only the choice is lost.
+                let followed = follow_resource_pack(&game_dir, &update.file, &new_entry_file).await;
+                if let Err(e) = followed {
+                    tracing::warn!(error = %e, "could not keep the resource pack chosen");
+                }
+            }
         }
         Ok(UpdatedContent {
             kind: update.kind,

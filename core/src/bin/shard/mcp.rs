@@ -12,6 +12,7 @@ use lcore::content::{ContentKind, ContentQuery, SortOrder, Source};
 use lcore::instance::{Edition, GameVersion, LoaderKind, NewInstance};
 use lcore::launch::LaunchOptions;
 use lcore::logs::LogSource;
+use lcore::paths::single_segment;
 use lcore::{Core, Error};
 use std::sync::Arc;
 
@@ -396,8 +397,9 @@ pub struct InstallArgs {
     #[serde(default)]
     #[schemars(extend("default" = false))]
     pub dry_run: bool,
-    /// Bedrock only: world (folder id or exact name) where the installed packs are turned on.
-    /// Default: none, the packs are installed but not turned on. Example: "Survival".
+    /// Java and Horizon: folder in saves/ of the world that a datapack goes into; required for
+    /// datapacks. Bedrock: world (folder id or exact name) where the installed packs are turned
+    /// on; without it they are installed but not turned on. Example: "Survival".
     #[serde(default)]
     pub world: Option<String>,
     #[doc = confirm_doc_dry_run!()]
@@ -1226,7 +1228,7 @@ impl Shard {
         title = "Install catalog content",
         description = "Installs catalog content into an existing instance. Java: Modrinth \
                        projects (mods, resource packs, shaders, datapacks) with their \
-                       dependencies. Horizon: projects from the official Horizon mod \
+                       dependencies; a datapack goes into the world that `world` names. Horizon: projects from the official Horizon mod \
                        registry, each file checked against the registry's SHA-256 and the \
                        author's signature; mods are turned on in horizon-mods.txt. Both are \
                        all or nothing. Bedrock: CurseForge projects (ids from search_content \
@@ -1270,17 +1272,21 @@ impl Shard {
             }));
         }
         let r = async {
-            if a.world.is_some() {
-                return Err(Failed::from(Error::InvalidInput(
-                    "`world` only works with a Bedrock instance.".into(),
-                )));
-            }
             let inst = self.core.find_instance(&a.instance).await?;
+            let world = a.world.as_deref();
+            if let Some(w) = world {
+                let saves = self.core.instance_game_dir(&inst.id)?.join("saves");
+                if !saves.join(single_segment(w)?).is_dir() {
+                    return Err(Failed::from(Error::InvalidInput(format!(
+                        "there is no world {w:?} in the instance"
+                    ))));
+                }
+            }
             let (id, source) = (inst.id, Source::default_for(inst.game.loader));
             let projects: Vec<&str> = a.projects.iter().map(String::as_str).collect();
             let content = self.core.content();
             let plan = content
-                .install_many(&id, source, &projects, None, None, true)
+                .install_many(&id, source, &projects, None, world, true)
                 .await?;
             if a.dry_run {
                 return Ok(WithBackup {
@@ -1292,7 +1298,7 @@ impl Shard {
             // backup.
             if plan.installed.iter().all(|i| i.already_present) {
                 let result = content
-                    .install_many(&id, source, &projects, None, None, false)
+                    .install_many(&id, source, &projects, None, world, false)
                     .await?;
                 return Ok(WithBackup {
                     backup: None,
@@ -1301,7 +1307,7 @@ impl Shard {
             }
             let backup = self.backup(&id, "before installing content").await?;
             let result = content
-                .install_many(&id, source, &projects, None, None, false)
+                .install_many(&id, source, &projects, None, world, false)
                 .await
                 .map_err(Failed::after(&backup))?;
             Ok(WithBackup {
