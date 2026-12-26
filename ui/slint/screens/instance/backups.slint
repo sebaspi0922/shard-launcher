@@ -9,7 +9,7 @@
 import { Palette, Theme, Type, TextStyle } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
 import { Fmt } from "../../fmt.slint";
-import { FocusRing } from "../../components/focus.slint";
+import { FocusRing, FocusRings, DoubleClick } from "../../components/focus.slint";
 import { GroupItem } from "../../components/group.slint";
 import { ListCell } from "../../components/list.slint";
 import { Txt, Icon, Spinner, InterMetrics } from "../../components/base.slint";
@@ -159,13 +159,16 @@ component RowIconButton inherits Rectangle {
     // `false`: the icon only shows with the pointer or the keyboard focus on it. The button keeps
     // its place and its Tab stop.
     in property <bool> shown: true;
+    // As in `FocusRing`.
+    in property <bool> layer-open;
+    in property <int> list-row: -1;
     callback clicked;
     width: 48px;
     height: 48px;
     accessible-role: button;
     accessible-label: tooltip;
     accessible-action-default => { clicked(); }
-    fr := FocusRing { activated => { root.clicked(); } }
+    fr := FocusRing { layer-open: root.layer-open; list-row: root.list-row; activated => { root.clicked(); } }
     Rectangle {
         width: 40px;
         height: 40px;
@@ -279,6 +282,9 @@ component BackupRow inherits ListCell {
                 icon: Icons.more-vert;
                 tooltip: @tr("instanceMore");
                 accessible-id: "dots";
+                // Its menu or what an entry of the menu opens.
+                layer-open: BackupsState.menu-open || BackupsState.rename-open || BackupsState.delete-open;
+                list-row: root.index;
                 clicked => {
                     // MenuAnchor con alignmentOffset (-140, 4).
                     BackupsState.menu-item = root.item;
@@ -378,6 +384,13 @@ component AutoSettings inherits Panel {
 
 export component BackupsTab inherits Rectangle {
     property <int> destination: -1;
+    // The last row has gone with the focus.
+    property <int> rows: BackupsState.items.length;
+    changed rows => {
+        if FocusRings.focused && FocusRings.returned-row >= root.rows {
+            if root.rows > 0 { root.destination = root.rows - 1; } else { create.grab(); }
+        }
+    }
     in property <string> instance-id;
     property <bool> empty: BackupsState.items.length == 0;
     HorizontalLayout {
@@ -761,6 +774,9 @@ component RenameBackupDialog inherits FormDialog {
 
 // Menú ⋮ y diálogos de la pestaña, por encima de toda la ventana.
 export component BackupsLayer inherits Rectangle {
+    // Under their buttons there are those of the rows.
+    property <bool> shown: BackupsState.create-open || BackupsState.restore-open || BackupsState.rename-open || BackupsState.delete-open;
+    changed shown => { if !self.shown { DoubleClick.hold(); } }
     if BackupsState.menu-open: ModalScope {
         dismissed => { BackupsState.menu-open = false; }
         Veil { clicked => { BackupsState.menu-open = false; } }
@@ -786,7 +802,8 @@ export component BackupsLayer inherits Rectangle {
     if BackupsState.rename-open: RenameBackupDialog { }
     if BackupsState.delete-open: ConfirmDialog {
         title: @tr("backupDeleteTitle");
-        body: @tr("backupDeleteBody", BackupsState.menu-item.title);
+        // The title can be the same in several: the ones without a label, or those Shard makes.
+        body: @tr("backupDeleteBody", BackupsState.menu-item.title + " · " + BackupsState.menu-item.date);
         action: @tr("delete");
         cancel-label: @tr("cancel");
         danger: true;

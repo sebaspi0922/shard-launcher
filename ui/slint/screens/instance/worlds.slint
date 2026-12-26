@@ -252,6 +252,8 @@ component DangerButton inherits Rectangle {
     in property <string> text;
     in property <string> icon;
     in property <bool> enabled: true;
+    // As in `FocusRing`.
+    in property <bool> layer-open;
     callback clicked;
     height: 48px;
     width: lay.preferred-width;
@@ -259,7 +261,7 @@ component DangerButton inherits Rectangle {
     accessible-label: text;
     accessible-enabled: enabled;
     accessible-action-default => { if enabled { clicked(); } }
-    fr := FocusRing { enabled: root.enabled; activated => { root.clicked(); } }
+    fr := FocusRing { enabled: root.enabled; layer-open: root.layer-open; activated => { root.clicked(); } }
     property <color> fg: enabled ? Palette.danger : Palette.text-disabled;
     Rectangle {
         y: 2px;
@@ -525,6 +527,7 @@ component WorldDetail inherits Rectangle {
                         text: @tr("delete");
                         enabled: !WorldsState.running;
                         accessible-id: "delete-world";
+                        layer-open: WorldsState.delete-open;
                         y: (parent.height - self.height) / 2;
                         clicked => { WorldsState.delete-open = true; }
                     }

@@ -30,6 +30,7 @@ use shard_ui::doctor::Doctor;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
+use shard_ui::instances::Phase;
 use shard_ui::join::JoinFriend;
 use shard_ui::notices::CrashNotice;
 use shard_ui::prefs::{AccentMode, UiPrefs};
@@ -2665,6 +2666,202 @@ fn the_close_question_closes_an_open_dropdown() {
     assert!(!a.servers.dialog_open(), "Esc no longer closes the dialog");
 }
 
+/// Tab does not leave an open dropdown for what is behind it: the menu keeps the keyboard or closes.
+fn tab_does_not_go_behind_an_open_dropdown() {
+    let mut wrong = Vec::new();
+    for (way, press) in [
+        ("Tab", teclado::tab::<MainWindow> as fn(&MainWindow)),
+        ("Shift+Tab", teclado::shift_tab::<MainWindow>),
+    ] {
+        for in_dialog in [true, false] {
+            let a = app(if in_dialog {
+                Route::Servers
+            } else {
+                Route::Content
+            });
+            if in_dialog {
+                a.servers.open_dialog(None);
+                settle();
+                tab_hasta(&a.ui, 10, |f| f.id == "select").expect("the instance of the server");
+            } else {
+                a.ctl.refresh();
+                settle();
+                tab_hasta(&a.ui, 40, |f| f.etiqueta == "Loader").expect("a filter of Explore");
+            }
+            teclado::enter(&a.ui);
+            let is_open = || a.ui.global::<SelectMenu>().get_open();
+            assert!(is_open());
+            assert_eq!(teclado::focused(&a.ui).unwrap().id, "select-menu");
+            press(&a.ui);
+            let focus = teclado::focused(&a.ui);
+            if is_open() && focus.as_ref().is_none_or(|f| f.id != "select-menu") {
+                let at = focus.map(|f| f.to_string());
+                wrong.push(format!(
+                    "{way} (dialog: {in_dialog}): the menu is open and the keyboard is at {at:?}"
+                ));
+            }
+            teclado::esc(&a.ui);
+            if is_open() {
+                wrong.push(format!(
+                    "{way} (dialog: {in_dialog}): Esc no longer closes the menu"
+                ));
+            } else if in_dialog && a.servers.dialog_open() {
+                teclado::esc(&a.ui);
+                assert!(!a.servers.dialog_open(), "{way}: Esc closes the dialog");
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The list of «Cambiar instancia» does not stay on top of «Close Shard?», nor takes the first click
+/// on its buttons.
+fn the_close_question_closes_the_list_of_instances_of_home() {
+    let a = app(Route::Home);
+    click(&by_id(&a.ui, "hero-picker-btn")[0]);
+    let listed = || by_id(&a.ui, "picker-item").len();
+    assert_eq!(listed(), 5);
+    a.ui.set_close_dialog_open(true);
+    settle();
+    let left = listed();
+    let cancel = comun::edges(&comun::boton_del_dialogo(&a.ui, "Cancelar"));
+    let point = ((cancel[0] + cancel[2]) / 2.0, (cancel[1] + cancel[3]) / 2.0);
+    comun::click_at(&a.ui, point);
+    settle();
+    let open = a.ui.get_close_dialog_open();
+    assert!(
+        left == 0 && !open,
+        "{left} instances listed on top of the question; still open after «Cancelar»: {open}"
+    );
+}
+
+/// The second click of a double click does not press what a page or a dialog leaves under the
+/// pointer when it changes or closes.
+fn a_double_click_does_not_press_what_the_next_page_has_there() {
+    use shard_ui::fixtures::inst_content;
+    use shard_ui::inst_content::InstContent;
+
+    const ID: &str = "survival-amigos";
+    let small = |route| {
+        let a = app(route);
+        a.ui.window()
+            .set_size(slint::LogicalSize::new(1280.0, 720.0));
+        settle();
+        a
+    };
+    let double = |a: &App, point: (f32, f32), core: &dyn Fn()| {
+        comun::click_at(&a.ui, point);
+        core();
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(160);
+        comun::click_at(&a.ui, point);
+        settle();
+    };
+    let mut wrong: Vec<String> = Vec::new();
+
+    // «Añadir» of the contents of an instance, over «Instalar» of a result. The results come at
+    // once: Explore has just shown them.
+    let a = small(Route::Instances);
+    let inst = InstContent::new(&a.ui, &a.detail, Box::new(a.rec.clone()));
+    let explore = || {
+        inst.go_browse(ID, "mod");
+        let s = a.content.search_state();
+        let page = fixtures::search_page(&s.filters, 0, shard_ui::content::PAGE);
+        a.content.page(s.generation(), Ok(page));
+    };
+    let contents = || {
+        a.detail.open(ID, Some(InstanceTab::Content));
+        a.detail
+            .loaded(ID, Ok(fixtures::detail::sample_detail(ID).unwrap()));
+        inst_content::deliver(&inst, ID);
+    };
+    explore();
+    settle();
+    let results: Vec<_> = by_id(&a.ui, "card-play").iter().map(comun::edges).collect();
+    let back = comun::edges(&by_id(&a.ui, "back-to-instance")[0]);
+    contents();
+    settle();
+    let back = comun::shared_point(back, comun::edges(&by_id(&a.ui, "back")[0]))
+        .expect("the arrow of Explore over the one of the instance");
+    let add = comun::edges(&by_id(&a.ui, "content-add-play")[0]);
+    let point = results
+        .iter()
+        .find_map(|r| comun::shared_point(add, *r))
+        .expect("«Añadir» over «Instalar» of a result");
+    a.rec.take();
+    double(&a, point, &explore);
+    assert_eq!(a.ui.get_route(), Route::Content);
+    let asked = a.rec.take();
+    if let Some(install) = asked.iter().find(|r| r.starts_with("install ")) {
+        wrong.push(format!("«Añadir»: {install}"));
+    }
+
+    // The arrow of Explore, over the one of the instance.
+    double(&a, back, &contents);
+    if a.detail.id().as_deref() != Some(ID) {
+        wrong.push("the arrow of Explore: goes back twice".into());
+    }
+
+    // «Cerrar» of the trash, over the card of an instance.
+    let a = small(Route::Instances);
+    let one = fixtures::sample_instances().remove(0);
+    a.ctl.set_instances(
+        (0..12)
+            .map(|i| {
+                let mut r = one.clone();
+                r.id = format!("i{i}");
+                r
+            })
+            .collect(),
+    );
+    settle();
+    let cards: Vec<_> = by_id(&a.ui, "card").iter().map(comun::edges).collect();
+    a.trash.open();
+    a.trash
+        .listed(Ok(fixtures::trash::sample_trash()[..1].to_vec()));
+    settle();
+    let close = comun::edges(&comun::boton_del_dialogo(&a.ui, "Cerrar"));
+    let point = cards
+        .iter()
+        .find_map(|c| comun::shared_point(close, *c))
+        .expect("«Cerrar» over a card");
+    double(&a, point, &|| {});
+    assert!(!a.trash.is_open());
+    if let Some(id) = a.detail.id() {
+        wrong.push(format!("«Cerrar» of the trash: opens {id}"));
+    }
+
+    // «Ver todos» of the servers of Inicio, over the «⋮» of a server.
+    let five = |a: &App| {
+        let one = fixtures::sample_servers().remove(0);
+        let list = (0..5).map(|i| {
+            let mut s = one.clone();
+            s.id = format!("s{i}");
+            s
+        });
+        a.ctl.set_servers(list.collect());
+        settle();
+    };
+    let a = small(Route::Servers);
+    five(&a);
+    let dots: Vec<_> = by_id(&a.ui, "server-more")
+        .iter()
+        .map(comun::edges)
+        .collect();
+    let a = small(Route::Home);
+    five(&a);
+    let all = comun::all_by_label(&a.ui, "Ver todos")
+        .iter()
+        .map(comun::edges)
+        .find_map(|b| dots.iter().find_map(|d| comun::shared_point(b, *d)))
+        .expect("«Ver todos» over the «⋮» of a server");
+    double(&a, all, &|| {});
+    assert_eq!(a.ui.get_route(), Route::Servers);
+    if !a.ui.global::<ServersState>().get_menu().is_empty() {
+        wrong.push("«Ver todos» of the servers: opens the menu of one".into());
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// The plan of the Doctor gets the keyboard back from «Close Shard?», and does not take it when it
 /// arrives under the question.
 fn the_close_question_over_the_plan_of_the_doctor() {
@@ -2734,6 +2931,414 @@ fn a_click_on_the_edge_of_the_jvm_arguments_puts_the_cursor_in_them() {
     assert_ne!(before, field.accessible_value().unwrap(), "typing is lost");
 }
 
+/// The instance that has just been played goes first in the list. The focus goes with it: another
+/// Enter on Play opens the same game, not the one that is now in that place.
+fn the_focus_follows_the_instance_that_was_played() {
+    let mut wrong = vec![];
+    // `away`: the window of the game has the keyboard meanwhile.
+    for (route, cell, away) in [
+        (Route::Instances, "card", false),
+        (Route::Instances, "card", true),
+        (Route::Instances, "row", true),
+        (Route::Home, "recent", false),
+        (Route::Home, "recent", true),
+    ] {
+        let a = app(route);
+        let ui = &a.ui;
+        if cell == "row" {
+            tab_hasta(ui, 80, |f| f.id == "view-toggle").unwrap();
+            teclado::derecha(ui, &[]);
+        }
+        tab_hasta(ui, 80, |f| f.id == cell).unwrap_or_else(|| panic!("Tab reaches {cell}"));
+        teclado::pulsar(ui, &[], slint::platform::Key::End);
+        teclado::pulsar(ui, &[], slint::platform::Key::Home);
+        teclado::abajo(ui, &[]);
+        if cell == "card" {
+            teclado::arriba(ui, &[]);
+            teclado::derecha(ui, &[]);
+        }
+        teclado::tab(ui);
+        assert_eq!(nombre_foco(ui), "Jugar", "{cell}");
+        a.rec.take();
+        teclado::enter(ui);
+        let played = a.rec.take();
+        assert_eq!(played.len(), 1, "{cell}: {played:?}");
+        let id = played[0].strip_prefix("play ").unwrap().to_owned();
+
+        // The game opens and closes, and the list is read again.
+        let active = |v| {
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(v));
+            settle();
+        };
+        if away {
+            active(false);
+        }
+        a.ctl.set_phase(&id, Phase::Running);
+        settle();
+        a.ctl.set_phase(&id, Phase::Idle);
+        let mut list = fixtures::sample_instances();
+        let game = list.iter_mut().find(|r| r.id == id).unwrap();
+        game.last_played = Some(fixtures::NOW);
+        a.ctl.set_instances(list.clone());
+        settle();
+        if away {
+            active(true);
+        }
+        assert_eq!(anillos(ui), 1, "{cell}: the ring is seen");
+
+        teclado::enter(ui);
+        let again = a.rec.take();
+        if again != played {
+            wrong.push(format!("{cell}: {played:?}, and then {again:?}"));
+        }
+
+        // Without that instance, Enter does not act on the one that takes its place.
+        list.retain(|r| r.id != id);
+        a.ctl.set_instances(list);
+        settle();
+        teclado::enter(ui);
+        let gone = a.rec.take();
+        if !gone.is_empty() {
+            wrong.push(format!("{cell}: {id} is gone, and Enter does {gone:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "Enter opens another game: {wrong:#?}");
+}
+
+/// Closing a dialog gives the focus back to the button that opened it, like the dropdowns: the
+/// next Tab goes on from there and not from the rail.
+fn closing_a_dialog_of_a_row_gives_the_focus_back() {
+    use shard_ui::{BackupsState, InstContentState, WorldsState};
+    let id = "survival-amigos";
+    let a = app(Route::Instances);
+    a.ctl.set_servers(fixtures::sample_servers());
+    a.ctl.set_statuses(fixtures::sample_statuses_all());
+    let ui = &a.ui;
+    let mods = shard_ui::inst_content::InstContent::new(ui, &a.detail, Box::new(a.rec.clone()));
+    let worlds = shard_ui::worlds::Worlds::new(
+        ui,
+        &a.detail,
+        Box::new(a.rec.clone()),
+        Box::new(|| fixtures::NOW),
+    );
+    let backups = shard_ui::backups::Backups::new(ui, a.detail.clone(), Box::new(a.rec.clone()));
+    let focus = || {
+        WindowInner::from_pub(ui.window())
+            .focus_item
+            .borrow()
+            .upgrade()
+            .filter(|_| teclado::focused(ui).is_some())
+    };
+    let mut lost = vec![];
+    // The second button with that name, or the first if there is only one.
+    let mut check = |button: &str, times: usize, open: &dyn Fn() -> bool| {
+        teclado::quitar_foco(ui);
+        for _ in 0..times {
+            tab_hasta(ui, 160, |f| f.id == button)
+                .unwrap_or_else(|| panic!("Tab reaches {button}"));
+        }
+        let before = focus();
+        assert!(before.is_some());
+        teclado::enter(ui);
+        assert!(open(), "Enter opens the dialog of {button}");
+        teclado::esc(ui);
+        assert!(!open(), "Esc closes the dialog of {button}");
+        if focus() != before {
+            teclado::tab(ui);
+            lost.push(format!(
+                "{button}: the next Tab goes to «{}»",
+                nombre_foco(ui)
+            ));
+        }
+    };
+
+    a.detail.open(id, Some(InstanceTab::Content));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    fixtures::inst_content::deliver(&mods, id);
+    settle();
+    check("content-remove", 2, &|| {
+        !ui.global::<InstContentState>().get_remove_key().is_empty()
+    });
+    a.detail.select_tab(InstanceTab::Worlds);
+    worlds.listed(id, Ok(fixtures::worlds::sample_worlds()));
+    settle();
+    check("delete-world", 1, &|| {
+        ui.global::<WorldsState>().get_delete_open()
+    });
+    a.detail.select_tab(InstanceTab::Backups);
+    backups.listed(id, Ok(fixtures::backups::sample_backups()));
+    settle();
+    check("dots", 2, &|| ui.global::<BackupsState>().get_menu_open());
+    a.detail.close();
+    ui.set_route(Route::Servers);
+    ui.invoke_route_changed(Route::Servers);
+    settle();
+    check("server-more", 2, &|| {
+        !ui.global::<ServersState>().get_menu().is_empty()
+    });
+    assert!(lost.is_empty(), "the place is lost: {lost:#?}");
+}
+
+/// The button that opened a layer does not take the keyboard while another one has it.
+fn a_button_waits_for_the_last_layer_to_take_the_focus_back() {
+    use shard_ui::{InstContentState, WorldsState};
+    let id = "survival-amigos";
+    let a = app(Route::Servers);
+    a.ctl.set_servers(fixtures::sample_servers());
+    let ui = &a.ui;
+    let here = || teclado::focused(ui).map(|f| f.id).unwrap_or_default();
+
+    // Menu › Edit: the button waits for the dialog. The card opens the same menu.
+    tab_hasta(ui, 60, |f| f.id == "server-more").unwrap();
+    teclado::enter(ui);
+    tab_hasta(ui, 5, |f| f.id == "menu-edit").unwrap();
+    teclado::enter(ui);
+    assert!(a.servers.dialog_open());
+    assert_ne!(here(), "server-more", "behind the dialog");
+    teclado::esc(ui);
+    assert!(!a.servers.dialog_open());
+    assert_eq!(here(), "server-more");
+    tab_hasta(ui, 60, |f| f.id == "server").unwrap();
+    teclado::enter(ui);
+    teclado::esc(ui);
+    assert_eq!(here(), "server");
+    // With the mouse there was no focus to give back.
+    teclado::quitar_foco(ui);
+    click(&by_id(ui, "server-more")[0]);
+    teclado::esc(ui);
+    assert_eq!(anillos(ui), 0);
+
+    // A file that arrives moves the rows behind the question.
+    ui.set_route(Route::Instances);
+    ui.invoke_route_changed(Route::Instances);
+    let mods = shard_ui::inst_content::InstContent::new(ui, &a.detail, Box::new(a.rec.clone()));
+    a.detail.open(id, Some(InstanceTab::Content));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    fixtures::inst_content::deliver(&mods, id);
+    settle();
+    let asked = || !ui.global::<InstContentState>().get_remove_key().is_empty();
+    tab_hasta(ui, 160, |f| f.id == "content-remove").unwrap();
+    teclado::enter(ui);
+    assert!(asked());
+    let mut list = fixtures::inst_content::sample_content();
+    list.remove(0);
+    mods.listed(id, Ok(list));
+    settle();
+    assert_ne!(here(), "content-remove", "behind the question");
+    teclado::esc(ui);
+    assert!(!asked());
+
+    // The world goes away with «Close Shard?» on top: the keyboard is of that question.
+    let worlds = shard_ui::worlds::Worlds::new(
+        ui,
+        &a.detail,
+        Box::new(a.rec.clone()),
+        Box::new(|| fixtures::NOW),
+    );
+    a.detail.select_tab(InstanceTab::Worlds);
+    let mut list = fixtures::worlds::sample_worlds();
+    worlds.listed(id, Ok(list.clone()));
+    settle();
+    tab_hasta(ui, 160, |f| f.id == "delete-world").unwrap();
+    teclado::enter(ui);
+    let asked = || ui.global::<WorldsState>().get_delete_open();
+    assert!(asked());
+    ui.set_close_dialog_open(true);
+    settle();
+    list.remove(0);
+    worlds.listed(id, Ok(list));
+    settle();
+    assert!(!asked() && ui.get_close_dialog_open());
+    teclado::esc(ui);
+    assert!(!ui.get_close_dialog_open(), "Esc no longer closes it");
+}
+
+/// Also when what is removed is the last of its list, or the only one: its button goes away.
+fn removing_the_last_row_does_not_send_the_keyboard_to_the_rail() {
+    use shard_ui::BackupsState;
+    let id = "survival-amigos";
+    let mut lost = vec![];
+    // Tab reaches the last button with that name and `keys` removes its row.
+    let remove = |a: &App, button: &str, times: usize, keys: &[&str]| {
+        teclado::quitar_foco(&a.ui);
+        for _ in 0..times {
+            tab_hasta(&a.ui, 160, |f| f.id == button).unwrap();
+        }
+        teclado::enter(&a.ui);
+        a.rec.take();
+        for key in keys {
+            tab_hasta(&a.ui, 5, |f| f.etiqueta == *key && f.id != button).unwrap();
+            teclado::enter(&a.ui);
+        }
+        a.rec.take().join(" ")
+    };
+    let mut check = |a: &App, what: &str, left: usize| {
+        settle();
+        let here = teclado::focused(&a.ui).is_some();
+        teclado::tab(&a.ui);
+        let next = nombre_foco(&a.ui);
+        if !here || ["Instancias", "Servidores"].contains(&next.as_str()) {
+            lost.push(format!(
+                "{what}, {left} left: the next Tab goes to «{next}»"
+            ));
+        }
+    };
+
+    let a = app(Route::Instances);
+    let mods = shard_ui::inst_content::InstContent::new(&a.ui, &a.detail, Box::new(a.rec.clone()));
+    let backups = shard_ui::backups::Backups::new(&a.ui, a.detail.clone(), Box::new(a.rec.clone()));
+    a.detail.open(id, Some(InstanceTab::Content));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    let mut list = fixtures::inst_content::sample_content();
+    list.truncate(2);
+    for left in [1, 0] {
+        mods.listed(id, Ok(list.clone()));
+        settle();
+        let asked = remove(&a, "content-remove", left + 1, &["Quitar"]);
+        // The page sorts them by name.
+        let gone = list.iter().position(|c| asked.contains(&c.file)).unwrap();
+        let name = list.remove(gone).name().to_string();
+        mods.removed(id, &name, Ok(()));
+        mods.listed(id, Ok(list.clone()));
+        check(&a, "mod", left);
+    }
+
+    a.detail.select_tab(InstanceTab::Backups);
+    let mut list = fixtures::backups::sample_backups();
+    list.truncate(2);
+    for left in [1, 0] {
+        backups.listed(id, Ok(list.clone()));
+        settle();
+        let asked = remove(&a, "dots", left + 1, &["Eliminar", "Eliminar"]);
+        let gone = list.pop().unwrap();
+        assert_eq!(asked, format!("backup-delete {id} {}", gone.id));
+        assert!(!a.ui.global::<BackupsState>().get_delete_open());
+        backups.deleted(id, Ok(()));
+        backups.listed(id, Ok(list.clone()));
+        check(&a, "backup", left);
+    }
+
+    let a = app(Route::Servers);
+    let mut list = fixtures::sample_servers();
+    list.truncate(2);
+    for left in [1, 0] {
+        a.ctl.set_servers(list.clone());
+        settle();
+        let asked = remove(&a, "server-more", left + 1, &["Quitar", "Quitar"]);
+        let gone = list.pop().unwrap();
+        assert!(asked.contains(&format!("remove-server {}", gone.id)));
+        a.ctl.set_servers(list.clone());
+        check(&a, "server", left);
+    }
+    assert!(lost.is_empty(), "the place is lost: {lost:#?}");
+}
+
+/// The second click of a double click on a button that closes a dialog does not press what was under
+/// it: another instance opened, or a backup was pinned or not without knowing it.
+fn a_double_click_on_a_dialog_does_not_press_what_is_under_it() {
+    use shard_ui::BackupsState;
+    let id = "survival-amigos";
+    let mut wrong = vec![];
+    let mut check = |a: &App, dialog: &str, across: f32| {
+        let button = comun::boton_del_dialogo(&a.ui, "Cancelar");
+        let b = comun::edges(&button);
+        let point = (b[0] + (b[2] - b[0]) * across, (b[1] + b[3]) / 2.0);
+        comun::click_at(&a.ui, point);
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(160);
+        assert!(
+            by_id(&a.ui, "dialog").is_empty(),
+            "{dialog}: one click closes it"
+        );
+        a.rec.take();
+        comun::click_at(&a.ui, point);
+        settle();
+        let second = a.rec.take();
+        let menu = a.ui.global::<BackupsState>().get_menu_open();
+        if !second.is_empty() || menu {
+            wrong.push(format!("{dialog}: {second:?}, menu {menu}"));
+        }
+    };
+    let small = || {
+        let a = app(Route::Instances);
+        a.ui.window()
+            .set_size(slint::LogicalSize::new(960.0, 600.0));
+        // Enough to fill the grid.
+        let mut list = fixtures::sample_instances();
+        for i in 0..9 {
+            let mut more = list[0].clone();
+            more.id = format!("more-{i}");
+            list.push(more);
+        }
+        a.ctl.set_instances(list);
+        settle();
+        a
+    };
+
+    let a = small();
+    click(&comun::by_label(&a.ui, "Nueva instancia"));
+    check(&a, "New instance", 0.5);
+    let a = small();
+    a.ui.set_close_dialog_open(true);
+    settle();
+    check(&a, "Close Shard?", 0.5);
+
+    for (dialog, across) in [
+        ("create-play", 0.5),
+        ("restore", 0.5),
+        ("Eliminar", 0.5),
+        ("Cambiar etiqueta", 0.12),
+    ] {
+        let a = small();
+        let backups =
+            shard_ui::backups::Backups::new(&a.ui, a.detail.clone(), Box::new(a.rec.clone()));
+        a.detail.open(id, Some(InstanceTab::Backups));
+        a.detail
+            .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+        backups.listed(id, Ok(fixtures::backups::sample_backups()));
+        settle();
+        match by_id(&a.ui, dialog).first() {
+            Some(opens) => click(opens),
+            None => {
+                click(&by_id(&a.ui, "dots")[1]);
+                click(&comun::all_by_label(&a.ui, dialog).pop().unwrap());
+            }
+        }
+        check(&a, dialog, across);
+    }
+    assert!(wrong.is_empty(), "the second click: {wrong:#?}");
+}
+
+/// Two lists that fail for different reasons: neither error is kept quiet.
+fn change_version_shows_two_different_errors() {
+    let id = "survival-amigos";
+    let a = app(Route::Instances);
+    a.detail.open(id, Some(InstanceTab::Settings));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    a.change
+        .open(Current::from_detail(&a.detail.detail().unwrap()));
+    let failure = |key: &str| Failure {
+        kind: "network".into(),
+        cause: None,
+        message: shard_ui::i18n::text("es", key),
+        detail: key.into(),
+    };
+    let (versions, loader) = (failure("errNetConnect"), failure("errNetTlsCert"));
+    a.change.versions_loaded(false, Err(versions.clone()));
+    a.change
+        .loader_versions_loaded("fabric", "1.21.4", Err(loader.clone()));
+    settle();
+    assert!(!comun::all_by_label(&a.ui, &versions.message).is_empty());
+    assert!(
+        !comun::all_by_label(&a.ui, &loader.message).is_empty(),
+        "nothing says why there are no Fabric versions"
+    );
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2795,6 +3400,15 @@ fn recorridos_con_tab() {
     a_double_click_does_not_close_what_it_opens();
     quick_clicks_open_close_and_open_a_menu();
     the_close_question_closes_an_open_dropdown();
+    tab_does_not_go_behind_an_open_dropdown();
+    the_close_question_closes_the_list_of_instances_of_home();
+    a_double_click_does_not_press_what_the_next_page_has_there();
     the_close_question_over_the_plan_of_the_doctor();
     a_click_on_the_edge_of_the_jvm_arguments_puts_the_cursor_in_them();
+    the_focus_follows_the_instance_that_was_played();
+    closing_a_dialog_of_a_row_gives_the_focus_back();
+    a_button_waits_for_the_last_layer_to_take_the_focus_back();
+    removing_the_last_row_does_not_send_the_keyboard_to_the_rail();
+    a_double_click_on_a_dialog_does_not_press_what_is_under_it();
+    change_version_shows_two_different_errors();
 }

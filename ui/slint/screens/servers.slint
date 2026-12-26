@@ -3,7 +3,7 @@
 // import from an instance and the add/edit dialog. Rust
 // (`servers.rs`) is the source of truth: only the view is here.
 
-import { FocusRing } from "../components/focus.slint";
+import { FocusRing, FocusRings } from "../components/focus.slint";
 import { ListCell } from "../components/list.slint";
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
@@ -109,6 +109,9 @@ component IconAction inherits Rectangle {
     in property <string> tooltip;
     in property <bool> enabled: true;
     in property <bool> busy;
+    // As in `FocusRing`.
+    in property <bool> layer-open;
+    in property <int> list-row: -1;
     callback clicked;
     width: 48px;
     height: 48px;
@@ -116,7 +119,7 @@ component IconAction inherits Rectangle {
     accessible-label: tooltip;
     accessible-enabled: enabled && !busy;
     accessible-action-default => { if enabled && !busy { clicked(); } }
-    fr := FocusRing { enabled: root.enabled && !root.busy; activated => { root.clicked(); } }
+    fr := FocusRing { enabled: root.enabled && !root.busy; layer-open: root.layer-open; list-row: root.list-row; activated => { root.clicked(); } }
     Rectangle {
         width: 40px;
         height: 40px;
@@ -206,6 +209,8 @@ component Favicon inherits Rectangle {
 component ServerCardView inherits ListCell {
     activate => { root.more(more-btn.absolute-position.x, more-btn.absolute-position.y + more-btn.height); }
     in property <ServerCard> item;
+    // The menu of a card, which also opens from the card, or what an entry of the menu opens.
+    layer-open: ServersState.menu != "" || ServersState.confirm-id != "" || ServersState.dialog-open;
     // Offset while dragging.
     // Offset while dragging (in window coordinates: the
     // card moves with the pointer).
@@ -355,6 +360,8 @@ component ServerCardView inherits ListCell {
                     icon-size: 19px;
                     tooltip: @tr("instanceMore");
                     accessible-id: "server-more";
+                    layer-open: root.layer-open;
+                    list-row: root.index;
                     clicked => { root.more(self.absolute-position.x, self.absolute-position.y + self.height); }
                 }
             }
@@ -364,6 +371,13 @@ component ServerCardView inherits ListCell {
 
 export component ServersPage inherits Rectangle {
     property <int> destination: -1;
+    // The last row has gone with the focus.
+    property <int> rows: ServersState.items.length;
+    changed rows => {
+        if FocusRings.focused && FocusRings.returned-row >= root.rows {
+            if root.rows > 0 { root.destination = root.rows - 1; } else { join.grab(); }
+        }
+    }
     property <length> pad: 32px;
     property <length> top: 4px;
     property <length> avail: root.width - 2 * pad;
@@ -399,7 +413,7 @@ export component ServersPage inherits Rectangle {
             clicked => { ServersState.refresh(); }
         }
         Rectangle { width: 8px; }
-        OutlinedButton {
+        join := OutlinedButton {
             text: @tr("joinTitle");
             icon: Icons.group;
             visible-height: 42px;

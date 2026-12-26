@@ -12,7 +12,7 @@ use comun::*;
 
 use std::rc::Rc;
 
-use i_slint_backend_testing::ElementHandle;
+use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use shard_ui::change_version::ChangeVersion;
 use shard_ui::controller::Controller;
 use shard_ui::create_instance::CreateInstance;
@@ -1097,6 +1097,74 @@ fn a_dialog_gets_the_keyboard_back_from_the_close_question() {
     assert!(lost.is_empty(), "Esc no longer closes: {lost:?}");
 }
 
+/// Without a connection both lists of «Cambiar versión» fail. In the smallest window the
+/// dialog, with its title and its buttons, stays inside, also with the details open.
+fn change_version_fits_when_both_lists_fail() {
+    let mut out = Vec::new();
+    let connect = "tcp connect error: Connection refused (os error 111)";
+    let certificate = "invalid peer certificate: UnknownIssuer";
+    for (lang, message, cause) in [
+        ("es", "errNetConnect", connect),
+        ("en", "errNetConnect", connect),
+        ("es", "errNetTlsCert", certificate),
+        ("en", "errNetTlsCert", certificate),
+    ] {
+        let a = app(lang);
+        a.ui.window().set_size(slint::PhysicalSize::new(960, 600));
+        a.ctl.appearance.resized(960.0, 600.0);
+        let id = "survival-amigos";
+        a.detail.open(id, Some(InstanceTab::Settings));
+        a.detail
+            .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+        a.change
+            .open(shard_ui::change_version::Current::from_detail(
+                &a.detail.detail().unwrap(),
+            ));
+        let no_connection = |url: &str| Failure {
+            kind: "network".into(),
+            cause: Some("connect".into()),
+            message: shard_ui::i18n::text(lang, message),
+            detail: format!(
+                "network/connect: error sending request for url ({url}): client error (Connect): \
+                 {cause}"
+            ),
+        };
+        let versions = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+        a.change
+            .versions_loaded(false, Err(no_connection(versions)));
+        let builds = "https://meta.fabricmc.net/v2/versions/loader/1.21.4";
+        a.change
+            .loader_versions_loaded("fabric", "1.21.4", Err(no_connection(builds)));
+        settle();
+        let height = a.ui.window().size().height as f32 / a.ui.window().scale_factor();
+        let mut look = |state: &str| {
+            let [_, top, _, bottom] = edges(&by_id(&a.ui, "dialog")[0]);
+            if top < 0.0 || bottom > height {
+                out.push(format!(
+                    "{lang}, {message}, {state}: from {top} to {bottom} in a window of {height}"
+                ));
+            }
+        };
+        look("closed");
+        let label = shard_ui::i18n::text(lang, "details");
+        let details = || {
+            let mut found = all_by_label(&a.ui, &label);
+            found.retain(|e| e.accessible_role() == Some(AccessibleRole::Button));
+            found
+        };
+        let notes = details().len();
+        assert!(notes > 0, "no error is shown");
+        for i in 0..notes {
+            // What is out of the window cannot be pressed.
+            if let Some(toggle) = details().get(i) {
+                click(toggle);
+            }
+        }
+        look("with the details open");
+    }
+    assert!(out.is_empty(), "out of the window: {out:#?}");
+}
+
 #[test]
 fn dialogos_de_instancias() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -1125,4 +1193,5 @@ fn dialogos_de_instancias() {
     an_instance_created_again_does_not_inherit_a_launch();
     an_instance_replaced_from_outside_does_not_inherit_a_launch();
     a_dialog_gets_the_keyboard_back_from_the_close_question();
+    change_version_fits_when_both_lists_fail();
 }

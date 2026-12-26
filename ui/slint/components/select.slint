@@ -333,7 +333,8 @@ export component SelectMenuLayer inherits Rectangle {
                 init => { self.focus(); }
                 // Esc cierra; ↑/↓/Inicio/Fin resaltan; Intro o Espacio eligen.
                 key-pressed(e) => {
-                    if e.text == Key.Escape {
+                    // Tab too: it would go to the page behind.
+                    if e.text == Key.Escape || e.text == Key.Tab || e.text == Key.Backtab {
                         SelectMenu.close();
                         return accept;
                     }

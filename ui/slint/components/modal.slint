@@ -1,16 +1,13 @@
 import { Tips } from "common.slint";
-import { DoubleClick } from "focus.slint";
+import { CloseQuestion, DoubleClick } from "focus.slint";
+
+export { CloseQuestion }
 
 // Under a modal layer: what is behind gets neither the clicks nor the wheel. A list inside the layer
 // takes the wheel first. It paints nothing.
 export component Veil inherits TouchArea {
     scroll-event => { accept }
     pointer-event(e) => { if e.kind == PointerEventKind.down { DoubleClick.end(); } }
-}
-
-// «Close Shard?» goes above any other layer: `MainWindow` says here when it is open.
-export global CloseQuestion {
-    in-out property <bool> open;
 }
 
 // Keyboard scope of a modal layer (dialog, panel, sheet or menu): it takes

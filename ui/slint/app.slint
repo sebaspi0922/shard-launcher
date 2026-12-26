@@ -92,7 +92,11 @@ component PageFade inherits Rectangle {
     property <bool> shown;
     opacity: shown ? 1 : 0;
     animate opacity { duration: Theme.motion ? Theme.page : 0ms; easing: cubic-bezier(0.215, 0.61, 0.355, 1); }
-    init => { shown = true; }
+    init => {
+        shown = true;
+        // It has changed under the pointer.
+        DoubleClick.hold();
+    }
     @children
 }
 
@@ -135,6 +139,8 @@ export component MainWindow inherits Window {
     in-out property <bool> first-run;
     // "¿Cerrar Shard?" dialog (close_behavior = ask).
     in-out property <bool> close-dialog-open <=> CloseQuestion.open;
+    // Under its buttons there is the page.
+    changed close-dialog-open => { if !self.close-dialog-open { DoubleClick.hold(); } }
     // Aviso breve.
     in property <string> toast-message;
     in property <bool> toast-error;

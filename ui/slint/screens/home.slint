@@ -1,7 +1,7 @@
 // Inicio: the instance to keep playing across the whole width and, under it, the recent ones and
 // the first servers as flat lists.
 
-import { FocusRing } from "../components/focus.slint";
+import { CloseQuestion, FocusRing } from "../components/focus.slint";
 import { ListCell } from "../components/list.slint";
 import { AccountsState } from "accounts.slint";
 import { Palette, Theme, Type } from "../theme.slint";
@@ -82,6 +82,7 @@ component SectionHeader inherits HorizontalLayout {
 // A recent instance: its data and what it is doing, and a small button to play it or stop it.
 component RecentRow inherits ListCell {
     activate => { root.open(); }
+    subject: item.id;
     in property <InstanceItem> item;
     callback open;
     callback play;
@@ -133,6 +134,7 @@ component RecentRow inherits ListCell {
                 // Under it is the button of the next row.
                 tip-side: TipSide.left;
                 enabled: !root.busy && !root.item.launch.stopping;
+                subject: "play " + root.item.id;
                 busy: root.busy || root.item.launch.stopping;
                 running: root.running;
                 stop: root.running;
@@ -337,6 +339,7 @@ component HeroCard inherits HeroFrame {
                 large: true;
                 state: root.item.launch;
                 label: Fmt.launch-label(root.item.launch);
+                subject: "play " + root.item.id;
                 accessible-id: "hero-play-btn";
                 clicked => { HomeState.play(root.item.id); }
                 stop => { StopState.ask(root.item.id); }
@@ -363,6 +366,9 @@ component HeroCard inherits HeroFrame {
                     activated => { menu.show(); root.picker-target = 0; }
                 }
                 pta := TouchArea { mouse-cursor: pointer; clicked => { picker-ring.clicked(); menu.show(); } }
+                // It would be on top of «Close Shard?».
+                property <bool> question: CloseQuestion.open;
+                changed question => { if self.question { menu.close(); } }
                 menu := PopupWindow {
                     x: 0;
                     y: parent.height + 6px;
