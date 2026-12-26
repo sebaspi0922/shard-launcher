@@ -127,12 +127,14 @@ fn an_event_that_a_later_build_added() {
 fn an_event_that_no_newer_build_gives() {
     let removed = "net.minecraftforge.event.entity.living.LivingSpawnEvent$CheckSpawn";
     let of_the_client = "net.minecraftforge.client.event.RenderGuiOverlayEvent";
+    let of_1_20 = "net.minecraftforge.event.entity.living.MobSpawnEvent$PositionCheck";
     for (class, mc, version) in [
         (FINALIZE_SPAWN, "1.19.4", "45.0.23"),
         (FINALIZE_SPAWN, "1.18.2", "40.0.1"),
         (removed, "1.19.4", "45.4.0"),
         (removed, "1.19.4", "45.0.1"),
         (of_the_client, "1.19.4", "45.0.1"),
+        (of_1_20, "1.19.4", "45.0.1"),
     ] {
         let d = analyze(&two_mods_lack(class, mc, version));
         assert!(
