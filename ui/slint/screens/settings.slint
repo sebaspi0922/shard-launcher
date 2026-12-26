@@ -9,7 +9,7 @@ import { Fmt } from "../fmt.slint";
 import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
 import { OutlinedButton, TextButton } from "../components/buttons.slint";
 import { TextField } from "../components/inputs.slint";
-import { ErrorNote, ConfirmDialog } from "../components/feedback.slint";
+import { ErrorNote } from "../components/feedback.slint";
 import { TonalIconButton, TipArea } from "../components/common.slint";
 import { BrandMark, Atmosphere } from "../components/shell.slint";
 import { Switch, Slider, SegmentedButton, ValueBox, MemorySlider, SettingRow, Divider } from "../components/controls.slint";
@@ -1076,7 +1076,6 @@ component SettingsBody inherits Rectangle {
 }
 
 export component SettingsPage inherits Rectangle {
-    property <bool> confirm-cf;
     // Narrower than this the groups would lose room to the index.
     property <bool> indexed: root.width >= 960px;
     if root.indexed || SettingsState.state != LoadState.ready: Txt {
@@ -1097,18 +1096,6 @@ export component SettingsPage inherits Rectangle {
     }
     if SettingsState.state == LoadState.ready: SettingsBody {
         indexed: root.indexed;
-        remove-key => { root.confirm-cf = true; }
-    }
-    if root.confirm-cf: ConfirmDialog {
-        title: @tr("cfKeyRemoveTitle");
-        body: @tr("cfKeyRemoveBody");
-        action: @tr("remove");
-        cancel-label: @tr("cancel");
-        danger: true;
-        dismissed => { root.confirm-cf = false; }
-        accepted => {
-            root.confirm-cf = false;
-            CurseforgeKey.clear();
-        }
+        remove-key => { CurseforgeKey.confirm-remove = true; }
     }
 }
