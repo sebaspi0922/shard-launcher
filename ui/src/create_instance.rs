@@ -103,7 +103,12 @@ impl From<lcore::bedrock::EngineStatus> for Engine {
             id: e.id.as_str().into(),
             name: e.name.into(),
             available: e.available,
-            installed: e.detected.is_some(),
+            // The dialog creates instances of the normal Minecraft: with only Preview from the
+            // Store, that one is still to be installed.
+            installed: e
+                .detected
+                .as_ref()
+                .is_some_and(|d| d.version.is_some() || d.preview_version.is_none()),
             version: e.detected.and_then(|d| d.version),
             install: match e.install {
                 InstallHint::Verified { .. } => EngineInstall::Verified,
@@ -1232,7 +1237,7 @@ impl CreateActions for CoreCreate {
                         .map(Engine::from)
                         .collect();
                     post(move |c| {
-                        c.engine_installed(r.map_err(|e| Failure::new(&c.lang(), &e)));
+                        c.engine_installed(r.map_err(|e| install_failure(&c.lang(), &e)));
                         c.engines_loaded(Ok(list));
                     });
                 });
@@ -1291,6 +1296,20 @@ impl CreateActions for crate::fixtures::Recorder {
     fn engine_action(&self, engine: &Engine) {
         self.push(format!("engine-action {}", engine.id));
     }
+}
+
+/// The error of installing an engine; a macOS too old for Blockintosh gets its own text instead
+/// of the generic one of `invalid_input`.
+fn install_failure(lang: &str, e: &lcore::Error) -> Failure {
+    let mut f = Failure::new(lang, e);
+    if let Some((_, rest)) = f
+        .detail
+        .split_once(lcore::bedrock::blockintosh::NEEDS_MACOS)
+    {
+        let version = rest.split(' ').next().unwrap_or_default();
+        f.message = fill(&i18n::text(lang, "bedrockNeedsMacos"), version);
+    }
+    f
 }
 
 #[cfg(test)]
@@ -1497,6 +1516,43 @@ mod tests {
         assert_eq!(suggested_name("es", BEDROCK, "1.21.5"), "Bedrock");
     }
 
+    /// With only Minecraft Preview from the Store, the instance of the dialog (`latest`) would ask
+    /// for the normal Minecraft and never open: the normal one is offered instead.
+    #[test]
+    fn bedrock_with_only_preview_offers_to_install_the_normal_minecraft() {
+        use lcore::bedrock::{
+            Detected, EngineId, EngineStatus, InstallHint, LaunchKind, Via, windows_store,
+        };
+        let status = EngineStatus {
+            id: EngineId::WindowsStore,
+            name: EngineId::WindowsStore.name(),
+            available: true,
+            detected: Some(Detected {
+                path: windows_store::PREVIEW_FAMILY.into(),
+                version: None,
+                via: Via::Store,
+                preview_version: Some("1.27.2.0".into()),
+            }),
+            install: InstallHint::Store {
+                uri: windows_store::store_uri(false),
+            },
+            chooses_version: EngineId::WindowsStore.chooses_version(),
+            launch: LaunchKind::Handoff,
+            warning: None,
+            version_warning: None,
+            version_warning_notice: None,
+            sign_in_needed: None,
+        };
+        let mut p = Picker::new(None, BEDROCK, None);
+        p.set_engines(Ok(vec![status.into()]));
+        assert!(p.new_instance("Bedrock").is_none());
+        let row = p.view("en").engines.row_data(0).unwrap();
+        assert_eq!(
+            (row.status.as_str(), row.action.as_str(), row.selectable),
+            ("Not installed", "Install", false)
+        );
+    }
+
     /// An engine with its way of being installed.
     fn motor_con(
         id: &str,
@@ -1611,6 +1667,21 @@ mod tests {
         // If the chosen one disappears, the default one returns.
         p.set_engines(Ok(linux(Some("3.0.2"), None)));
         assert_eq!(p.engine.as_deref(), Some("bedrock_on_linux"));
+    }
+
+    #[test]
+    fn an_old_macos_says_which_one_blockintosh_needs() {
+        let needs = lcore::bedrock::blockintosh::NEEDS_MACOS;
+        let e = lcore::Error::InvalidInput(format!("{needs}15.0 or later: update macOS"));
+        assert_eq!(
+            install_failure("en", &e).message,
+            "Blockintosh needs macOS 15.0 or later. Update macOS and try again."
+        );
+        let other = lcore::Error::InvalidInput("Blockintosh.app already exists".into());
+        assert_eq!(
+            install_failure("en", &other).message,
+            i18n::text("en", "errInvalidInput")
+        );
     }
 
     #[test]

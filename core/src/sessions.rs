@@ -247,8 +247,8 @@ impl Core {
     /// not save the last seconds of an open world, and is never killed. The
     /// game is marked as closed by Shard, so its watcher does not report it as a failure.
     ///
-    /// It only closes a process that is the game of that instance (it carries its
-    /// `game_dir`; the pid may have been reused). Without a game to see (or Bedrock opened
+    /// It only closes a process that is the game of that instance (it carries its `game_dir` or,
+    /// with BedrockOnLinux, started when the game did; the pid may have been reused). Without a game to see (or Bedrock opened
     /// by the Store, which leaves no pid) it returns `stopped: false`. If the game is still
     /// open at the end it fails with `instance_running`, and with `invalid_input` during a
     /// bisection: closing its test game would read as "this mod breaks the game".
@@ -803,9 +803,10 @@ enum Proceso {
     NoExiste,
     /// It exists and its arguments are read; `juego`: they carry the `game_dir` of the instance.
     ConArgumentos { juego: bool },
-    /// It exists but the system does not give its arguments. Only on macOS: it denies
+    /// It exists but its arguments do not say which game it is. On macOS the system denies
     /// them (EIO from `KERN_PROCARGS2`) while the process starts or forks, up to 58 ms
-    /// after opening it (#184). `inicio`: when it started, in Unix seconds.
+    /// after opening it (#184), and those of BedrockOnLinux are only `play`. `inicio`: when it
+    /// started, in Unix seconds.
     SinArgumentos { inicio: i64 },
 }
 
@@ -894,14 +895,14 @@ fn sondear(pid: u32, game_dir: &Path) -> Proceso {
     }
     // On Linux and Windows an empty line is that of a zombie, a kernel thread, a process of
     // another user or one that is ending (`sigue_acabando`): never an open game.
-    if cfg!(target_os = "macos") && process.cmd().is_empty() {
+    let juego = has_game_dir(process.cmd(), game_dir);
+    let bol = process.cmd().last().is_some_and(|arg| arg == "play");
+    if cfg!(target_os = "macos") && process.cmd().is_empty() || bol && !juego {
         return Proceso::SinArgumentos {
             inicio: process.start_time() as i64,
         };
     }
-    Proceso::ConArgumentos {
-        juego: has_game_dir(process.cmd(), game_dir),
-    }
+    Proceso::ConArgumentos { juego }
 }
 
 /// `true` if an argument is `game_dir`, also when the Shard that opened the game reaches the data

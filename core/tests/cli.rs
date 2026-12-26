@@ -851,9 +851,11 @@ fn instalar_build_falsa(data: &Path, tag: &str) {
     let builds = data.join("horizon/builds");
     let dir = builds.join(tag);
     std::fs::create_dir_all(&dir).unwrap();
-    let exe = dir.join("horizon-client");
-    std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for program in ["horizon-client", "horizon-prepare"] {
+        let exe = dir.join(program);
+        std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let meta = json!({
         "tag": tag, "source": "import", "sha256": null, "installed_at": 1,
         "info": {

@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::host::Host;
+use super::host::{Host, is_executable};
 use super::{Detected, Handoff, Launch, Via, blockintosh, bol};
 
 /// The Linux UI, which downloads the versions and launches the client.
@@ -57,7 +57,8 @@ async fn detect_linux(host: &Host) -> Option<Detected> {
         })
 }
 
-/// `Mcpelauncher-…x86_64.AppImage` y parecidos.
+/// The official one is `Minecraft_Bedrock_Launcher-…x86_64-v….AppImage`; also any other with
+/// "mcpelauncher" in the name. One that cannot be run, as a browser leaves it, does not count.
 fn appimage_in(dir: &Path) -> Option<PathBuf> {
     let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()?
@@ -68,7 +69,9 @@ fn appimage_in(dir: &Path) -> Option<PathBuf> {
                 .file_name()
                 .map(|n| n.to_string_lossy().to_lowercase())
                 .unwrap_or_default();
-            name.contains("mcpelauncher") && name.ends_with(".appimage") && p.is_file()
+            (name.starts_with("minecraft_bedrock_launcher") || name.contains("mcpelauncher"))
+                && name.ends_with(".appimage")
+                && is_executable(p)
         })
         .collect();
     found.sort();

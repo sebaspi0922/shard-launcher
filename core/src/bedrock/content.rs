@@ -2,8 +2,8 @@
 //! (docs/bedrock.md, «Contenido»). Shard downloads nothing here: it installs what is already
 //! on disk (a user's file or one just downloaded) into the engine's `com.mojang` folders.
 //!
-//! - A file (`.mcpack`, `.mcaddon`, `.mcworld`, `.mctemplate`, `.zip`) is a zip. With
-//!   `level.dat` and `db/` it is a world (or a template); otherwise each `manifest.json` is
+//! - A file (`.mcpack`, `.mcaddon`, `.mcworld`, `.mctemplate`, `.zip`) is a zip. A folder with
+//!   `level.dat` and `db/` is a world (or a template); outside of them, each `manifest.json` is
 //!   a pack.
 //! - It is extracted to a temporary folder next to the destination, with caps, and renamed
 //!   at the end: if something fails, nothing is left half done.
@@ -12,14 +12,18 @@
 //!   `world_resource_packs.json`.
 //! - Deleting worlds is not here: it is destructive and the game already has its button.
 
+use std::collections::HashSet;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::host::{self, Host};
-use super::{EngineId, engine_of};
+use super::{EngineId, OTHER_SYSTEM, engine_of};
 use crate::backup::remove_any;
+use crate::doctor::version::Version as SemVer;
+use crate::file_lock::take_turn;
 use crate::fsutil::{blocking, mtime_secs, now_secs, write_json_std};
 use crate::install::{ZipBudget, extract_zip_capped};
 use crate::instance::{IMPORT_STAGING_LOCK, Instance, is_stale_staging};
@@ -123,7 +127,7 @@ pub struct Skipped {
     pub reason: String,
     /// It was already installed: it is not a failure.
     #[serde(skip)]
-    already: bool,
+    pub already: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
@@ -139,6 +143,9 @@ pub struct ImportReport {
 // --------------------------------------------------------------------------------
 // Engine folders
 // --------------------------------------------------------------------------------
+
+/// Why there is nowhere to put a world yet; the UI says it in the user's language.
+pub const NO_ACCOUNT: &str = "has never been opened with an account";
 
 /// The two `com.mojang` folders of an engine (see `host::content_dirs`).
 #[derive(Debug, Clone)]
@@ -177,6 +184,20 @@ impl ContentDirs {
             Layout::Gdk(root) => root.join("Users/Shared/games/com.mojang"),
             Layout::Flat(dir) => dir.clone(),
         }
+    }
+
+    /// The `com.mojang` of every account: they all share the packs.
+    fn accounts(&self) -> Result<Vec<PathBuf>> {
+        let root = match &self.layout {
+            Layout::Flat(dir) => return Ok(vec![dir.clone()]),
+            Layout::Gdk(root) => root,
+        };
+        Ok(read_dir_sorted(&root.join("Users"))?
+            .into_iter()
+            .filter(|e| !e.file_name().eq_ignore_ascii_case("shared"))
+            .map(|e| e.path().join("games/com.mojang"))
+            .filter(|dir| dir.is_dir())
+            .collect())
     }
 
     /// The account's `com.mojang` with the newest `options.txt`, if the game was already opened
@@ -219,7 +240,7 @@ impl ContentDirs {
     fn worlds(&self) -> Result<PathBuf> {
         self.account()?.ok_or_else(|| {
             Error::InvalidInput(format!(
-                "{} has never been opened with an account. Open it once, sign in and try again.",
+                "{} {NO_ACCOUNT}. Open it once, sign in and try again.",
                 self.engine
             ))
         })
@@ -242,6 +263,8 @@ struct Manifest {
     /// `None` if the manifest carries a language key (`pack.name`) instead of a name.
     name: Option<String>,
     version: Version,
+    /// The same version with its pre-release, to know which one is higher.
+    order: SemVer,
     kind: ContentType,
     /// uuids de `dependencies[]`.
     deps: Vec<String>,
@@ -289,9 +312,52 @@ fn parse_version(v: Option<&Value>) -> Option<Version> {
     Some(out)
 }
 
+/// Strict JSON from what some real manifests have: `//` and `/* */` comments, a comma after the last
+/// item and line breaks inside a text.
+fn strict_json(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    let mut in_string = false;
+    while let Some(c) = chars.next() {
+        match (c, chars.peek()) {
+            ('\\', _) if in_string => {
+                out.push(c);
+                out.extend(chars.next());
+            }
+            ('/', Some('/')) if !in_string => {
+                chars.by_ref().find(|c| *c == '\n');
+                out.push('\n');
+            }
+            ('/', Some('*')) if !in_string => {
+                chars.next();
+                let mut last = ' ';
+                chars
+                    .by_ref()
+                    .find(|c| std::mem::replace(&mut last, *c) == '*' && *c == '/');
+                out.push(' ');
+            }
+            ('}' | ']', _) if !in_string => {
+                let end = out.trim_end().len();
+                if out[..end].ends_with(',') {
+                    out.truncate(end - 1);
+                }
+                out.push(c);
+            }
+            _ if in_string && c.is_ascii_control() => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            _ => {
+                in_string ^= c == '"';
+                out.push(c);
+            }
+        }
+    }
+    out
+}
+
 fn parse_manifest(bytes: &[u8]) -> std::result::Result<Manifest, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "not UTF-8".to_owned())?;
-    let v: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
+    let v: Value = serde_json::from_str(&strict_json(text.trim_start_matches('\u{feff}')))
         .map_err(|e| format!("not JSON ({e})"))?;
     let header = v.get("header").ok_or("missing header")?;
     let uuid = header
@@ -300,6 +366,12 @@ fn parse_manifest(bytes: &[u8]) -> std::result::Result<Manifest, String> {
         .filter(|u| is_uuid(u))
         .ok_or("missing header.uuid, or it is not a uuid")?;
     let version = parse_version(header.get("version")).ok_or("missing header.version")?;
+    let order = header
+        .get("version")
+        .and_then(Value::as_str)
+        .and_then(SemVer::parse)
+        .or_else(|| SemVer::parse(&fmt_version(version)))
+        .ok_or("missing header.version")?;
     let name = header
         .get("name")
         .and_then(Value::as_str)
@@ -339,6 +411,7 @@ fn parse_manifest(bytes: &[u8]) -> std::result::Result<Manifest, String> {
         uuid: uuid.to_owned(),
         name,
         version,
+        order,
         kind,
         deps,
     })
@@ -782,37 +855,28 @@ fn has_ext(path: &Path, ext: &str) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case(ext))
 }
 
+/// Names of the entries, with `/` also where the zip has `\` (Windows PowerShell writes it), which
+/// is how they are extracted.
 fn zip_names(path: &Path) -> Result<Vec<String>> {
     let file = std::fs::File::open(path).map_err(|e| Error::io(path, e))?;
     let zip = zip::ZipArchive::new(file)
         .map_err(|e| Error::InvalidInput(format!("{} is not a valid zip: {e}", path.display())))?;
     zip.file_names()
-        .map(|n| n.map(|n| n.into_owned()))
+        .map(|n| n.map(|n| n.replace('\\', "/")))
         .collect::<std::result::Result<_, _>>()
         .map_err(|e| Error::InvalidInput(format!("{} is not a valid zip: {e}", path.display())))
 }
 
-/// If the zip is a world: `Some("")` with `level.dat` and `db/` at the root, or
-/// `Some("<carpeta>/")` if they are inside a single container folder.
-fn world_prefix(names: &[String]) -> Option<String> {
-    let names: Vec<&str> = names
+/// The zip has a world: a folder, at any depth, with `level.dat` and `db/`.
+fn has_world(names: &[String]) -> bool {
+    let with_db: HashSet<&str> = names
         .iter()
-        .map(String::as_str)
-        .filter(|n| !n.starts_with("__MACOSX/") && !n.ends_with(".DS_Store"))
+        .flat_map(|n| n.match_indices("db/").map(|(i, _)| &n[..i]))
         .collect();
-    let is_world = |prefix: &str| {
-        names.contains(&format!("{prefix}level.dat").as_str())
-            && names.iter().any(|n| n.starts_with(&format!("{prefix}db/")))
-    };
-    if is_world("") {
-        return Some(String::new());
-    }
-    let mut tops = names
+    names
         .iter()
-        .filter_map(|n| n.split_once('/').map(|(d, _)| d));
-    let first = tops.next()?;
-    let prefix = format!("{first}/");
-    (names.iter().all(|n| n.starts_with(&prefix)) && is_world(&prefix)).then_some(prefix)
+        .filter_map(|n| n.strip_suffix("level.dat"))
+        .any(|folder| with_db.contains(folder))
 }
 
 fn file_stem(path: &Path) -> String {
@@ -822,12 +886,41 @@ fn file_stem(path: &Path) -> String {
 }
 
 fn import_archive(ctx: &mut Ctx, path: &Path, depth: usize) -> Result<()> {
-    let names = zip_names(path)?;
+    let root = if has_world(&zip_names(path)?) {
+        ctx.dirs.worlds()?
+    } else {
+        ctx.dirs.packs()
+    };
     let stem = file_stem(path);
-    match world_prefix(&names) {
-        Some(prefix) => import_world(ctx, path, &prefix, &stem),
-        None => import_packs(ctx, path, &stem, depth),
+    std::fs::create_dir_all(&root).map_err(|e| Error::io(&root, e))?;
+    let staging = Staging::new(&root)?;
+    extract_zip_capped(path, &staging.0, &mut ctx.budget)?;
+    // The packs inside a world stay in it; the others are for the whole game.
+    let mut worlds = Vec::new();
+    find_worlds(&staging.0, 0, &mut worlds)?;
+    for (i, world) in worlds.iter_mut().enumerate() {
+        let apart = staging.0.with_file_name(format!("world{i}"));
+        std::fs::rename(&*world, &apart).map_err(|e| Error::io(&*world, e))?;
+        *world = apart;
     }
+    import_extracted(ctx, &staging.0, &stem, depth)?;
+    for world in worlds {
+        let name = level_name(&world).unwrap_or_else(|| stem.clone());
+        let installed = install_world(ctx, path, &world, &stem);
+        skip_failed(ctx, &name, installed)?;
+    }
+    Ok(())
+}
+
+/// What cannot be installed is told with the rest of the file, which goes on: with only an error,
+/// the person imports the file again and has twice the worlds that were installed.
+fn skip_failed(ctx: &mut Ctx, name: &str, result: Result<()>) -> Result<()> {
+    match result {
+        Err(Error::InvalidInput(why)) => ctx.skip(name, why, false),
+        Err(e) if !ctx.report.installed.is_empty() => ctx.skip(name, e.to_string(), false),
+        other => return other,
+    }
+    Ok(())
 }
 
 /// A new world id, like the game's: 12 characters `[A-Za-z0-9]`.
@@ -840,16 +933,9 @@ fn new_world_id(dir: &Path) -> String {
     }
 }
 
-fn import_world(ctx: &mut Ctx, path: &Path, prefix: &str, stem: &str) -> Result<()> {
+/// Installs the world, or the template, of the extracted folder `world`.
+fn install_world(ctx: &mut Ctx, path: &Path, world: &Path, stem: &str) -> Result<()> {
     let root = ctx.dirs.worlds()?;
-    std::fs::create_dir_all(&root).map_err(|e| Error::io(&root, e))?;
-    let staging = Staging::new(&root)?;
-    extract_zip_capped(path, &staging.0, &mut ctx.budget)?;
-    let world = if prefix.is_empty() {
-        staging.0.clone()
-    } else {
-        staging.0.join(prefix.trim_end_matches('/'))
-    };
     let manifest = std::fs::read(world.join("manifest.json"))
         .ok()
         .and_then(|b| parse_manifest(&b).ok());
@@ -857,7 +943,7 @@ fn import_world(ctx: &mut Ctx, path: &Path, prefix: &str, stem: &str) -> Result<
         || manifest
             .as_ref()
             .is_some_and(|m| m.kind == ContentType::WorldTemplate);
-    let level = level_name(&world);
+    let level = level_name(world);
     if template {
         let name = manifest
             .as_ref()
@@ -870,12 +956,12 @@ fn import_world(ctx: &mut Ctx, path: &Path, prefix: &str, stem: &str) -> Result<
             ));
         };
         let sub = root.join(TEMPLATES);
-        return place(ctx, &sub, ContentType::WorldTemplate, &m, &name, &world);
+        return place(ctx, &sub, ContentType::WorldTemplate, &m, &name, world);
     }
     let sub = root.join(WORLDS);
     std::fs::create_dir_all(&sub).map_err(|e| Error::io(&sub, e))?;
     let id = new_world_id(&sub);
-    std::fs::rename(&world, sub.join(&id)).map_err(|e| Error::io(&world, e))?;
+    std::fs::rename(world, sub.join(&id)).map_err(|e| Error::io(world, e))?;
     ctx.report.installed.push(Installed {
         kind: ContentType::World,
         uuid: None,
@@ -884,6 +970,24 @@ fn import_world(ctx: &mut Ctx, path: &Path, prefix: &str, stem: &str) -> Result<
         file: format!("{WORLDS}/{id}"),
         folder: id,
     });
+    Ok(())
+}
+
+/// Folders with a world.
+fn find_worlds(dir: &Path, depth: usize, worlds: &mut Vec<PathBuf>) -> Result<()> {
+    if dir.join("level.dat").is_file() && dir.join("db").is_dir() {
+        worlds.push(dir.to_owned());
+        return Ok(());
+    }
+    if depth >= MAX_WALK_DEPTH {
+        return Ok(());
+    }
+    for entry in read_dir_sorted(dir)? {
+        let kind = entry.file_type().map_err(|e| Error::io(entry.path(), e))?;
+        if kind.is_dir() && entry.file_name() != "__MACOSX" {
+            find_worlds(&entry.path(), depth + 1, worlds)?;
+        }
+    }
     Ok(())
 }
 
@@ -914,23 +1018,25 @@ fn find_candidates(
     Ok(())
 }
 
-fn import_packs(ctx: &mut Ctx, path: &Path, stem: &str, depth: usize) -> Result<()> {
-    let root = ctx.dirs.packs();
-    std::fs::create_dir_all(&root).map_err(|e| Error::io(&root, e))?;
-    let staging = Staging::new(&root)?;
-    extract_zip_capped(path, &staging.0, &mut ctx.budget)?;
+/// Installs the packs in the extracted folder `root`, also those in nested files.
+fn import_extracted(ctx: &mut Ctx, root: &Path, stem: &str, depth: usize) -> Result<()> {
     let (mut packs, mut archives) = (Vec::new(), Vec::new());
-    find_candidates(&staging.0, 0, &mut packs, &mut archives)?;
+    find_candidates(root, 0, &mut packs, &mut archives)?;
     for dir in packs {
-        let fallback = if dir == staging.0 {
+        let fallback = if dir == root {
             stem.to_owned()
         } else {
             dir.file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| stem.to_owned())
         };
-        install_pack(ctx, &dir, &fallback)?;
+        let installed = install_pack(ctx, &dir, &fallback);
+        skip_failed(ctx, &fallback, installed)?;
     }
+    import_nested(ctx, archives, depth)
+}
+
+fn import_nested(ctx: &mut Ctx, archives: Vec<PathBuf>, depth: usize) -> Result<()> {
     for archive in archives {
         let name = archive
             .file_name()
@@ -940,11 +1046,8 @@ fn import_packs(ctx: &mut Ctx, path: &Path, stem: &str, depth: usize) -> Result<
             ctx.skip(&name, "It is nested inside too many archives.", false);
             continue;
         }
-        match import_archive(ctx, &archive, depth + 1) {
-            Ok(()) => {}
-            Err(Error::InvalidInput(why)) => ctx.skip(&name, why, false),
-            Err(e) => return Err(e),
-        }
+        let imported = import_archive(ctx, &archive, depth + 1);
+        skip_failed(ctx, &name, imported)?;
     }
     Ok(())
 }
@@ -1006,7 +1109,7 @@ fn place(
         return Ok(());
     }
     if let Some(old) = existing.as_ref().and_then(|e| e.manifest.as_ref())
-        && m.version <= old.version
+        && m.order <= old.order
     {
         let reason = format!("Already installed (version {}).", fmt_version(old.version));
         ctx.skip(name, reason, true);
@@ -1039,19 +1142,14 @@ fn place(
     Ok(())
 }
 
-/// After replacing a pack, the worlds where it was already active move to the new version
-/// (the previous one is no longer on disk). What cannot be read or written is left as it is.
+/// After replacing a pack, the worlds where it was already active, of any account, move to the new
+/// version (the previous one is no longer on disk). What cannot be read or written is left as it is.
 fn bump_in_worlds(dirs: &ContentDirs, kind: ContentType, m: &Manifest) {
     if !kind.activable() {
         return;
     }
-    let Ok(Some(account)) = dirs.account() else {
-        return;
-    };
-    let Ok(worlds) = scan_worlds(&account) else {
-        return;
-    };
-    for w in worlds {
+    let accounts = dirs.accounts().unwrap_or_default();
+    for w in accounts.iter().flat_map(|a| scan_worlds(a)).flatten() {
         let listed = read_world_json(&world_json_path(&w.path, kind)).is_ok_and(|list| {
             list.iter()
                 .any(|e| pack_id_of(e).is_some_and(|p| p.eq_ignore_ascii_case(&m.uuid)))
@@ -1062,11 +1160,18 @@ fn bump_in_worlds(dirs: &ContentDirs, kind: ContentType, m: &Manifest) {
     }
 }
 
+/// Moves a pack's folder out of the way with a hidden name next to it, where it is not listed: all
+/// of it or nothing (Windows does not move a folder with an open file inside).
+fn park(dir: &Path) -> Result<PathBuf> {
+    let parked = dir.with_file_name(format!(".shard-old-{:08x}", fastrand::u32(..)));
+    std::fs::rename(dir, &parked).map_err(|e| Error::io(dir, e))?;
+    Ok(parked)
+}
+
 /// Swaps `old` for `staged` (which ends up in `dest`); if it cannot be done, `old` stays as
 /// it was.
 fn replace_dir(staged: &Path, dest: &Path, old: &Path) -> Result<()> {
-    let parked = old.with_file_name(format!(".shard-old-{:08x}", fastrand::u32(..)));
-    std::fs::rename(old, &parked).map_err(|e| Error::io(old, e))?;
+    let parked = park(old)?;
     let moved = if dest.exists() {
         Err(Error::InvalidInput(format!(
             "A folder {} already exists.",
@@ -1183,30 +1288,56 @@ fn remove_sync(dirs: &ContentDirs, file: &str) -> Result<BedrockContent> {
             item.name
         )));
     }
-    // First the worlds are cleaned (what cannot be read is left as it is) and the folder last:
-    // if something fails before, the pack stays installed.
-    if let (Some(uuid), Some(account)) = (&item.uuid, dirs.account()?)
+    // Deleted in place, a failure halfway would leave a pack without its manifest, which counts as
+    // Marketplace and can be neither removed nor installed again. If it cannot be moved, or the
+    // list of a world cannot be written, the pack stays.
+    let parked = park(&path)?;
+    if let Some(uuid) = &item.uuid
         && item.kind.activable()
+        && let Err(e) = turn_off_everywhere(dirs, uuid)
     {
-        for w in scan_worlds(&account)? {
-            for kind in [ContentType::BehaviorPack, ContentType::ResourcePack] {
-                let json = world_json_path(&w.path, kind);
-                if let Ok(list) = read_world_json(&json)
-                    && list
-                        .iter()
-                        .any(|e| pack_id_of(e).is_some_and(|p| p.eq_ignore_ascii_case(uuid)))
-                {
-                    let keep: Vec<Value> = list
-                        .into_iter()
-                        .filter(|e| !pack_id_of(e).is_some_and(|p| p.eq_ignore_ascii_case(uuid)))
-                        .collect();
-                    write_json_std(&json, &keep)?;
+        let _ = std::fs::rename(&parked, &path);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::remove_dir_all(&parked) {
+        tracing::warn!(error = %e, path = %parked.display(), "could not delete all of a removed pack");
+    }
+    Ok(item)
+}
+
+/// Removes the pack from the worlds of every account, or from none if one cannot be written. What
+/// cannot be read is left as it is.
+fn turn_off_everywhere(dirs: &ContentDirs, uuid: &str) -> Result<()> {
+    let mut worlds = Vec::new();
+    for account in dirs.accounts()? {
+        worlds.extend(scan_worlds(&account)?);
+    }
+    let mut before: Vec<(PathBuf, Vec<Value>)> = Vec::new();
+    for w in worlds {
+        for kind in [ContentType::BehaviorPack, ContentType::ResourcePack] {
+            let json = world_json_path(&w.path, kind);
+            if let Ok(list) = read_world_json(&json)
+                && list
+                    .iter()
+                    .any(|e| pack_id_of(e).is_some_and(|p| p.eq_ignore_ascii_case(uuid)))
+            {
+                let keep: Vec<&Value> = list
+                    .iter()
+                    .filter(|e| !pack_id_of(e).is_some_and(|p| p.eq_ignore_ascii_case(uuid)))
+                    .collect();
+                if let Err(e) = write_json_std(&json, &keep) {
+                    for (json, list) in &before {
+                        if let Err(e) = write_json_std(json, list) {
+                            tracing::warn!(error = %e, path = %json.display(), "could not turn a pack on again");
+                        }
+                    }
+                    return Err(e);
                 }
+                before.push((json, list));
             }
         }
     }
-    std::fs::remove_dir_all(&path).map_err(|e| Error::io(&path, e))?;
-    Ok(item)
+    Ok(())
 }
 
 fn set_active_sync(
@@ -1254,12 +1385,40 @@ impl Core {
     ) -> Result<ContentDirs> {
         let engine = engine_of(&instance.game)?;
         if !engine.available_on(host.os) {
-            return Err(Error::InvalidInput(format!(
-                "{engine} does not work on this system"
-            )));
+            return Err(Error::InvalidInput(format!("{engine} {OTHER_SYSTEM}")));
         }
         let detected = host::detect(engine, host).await;
-        host::content_dirs(engine, host, detected.as_ref(), instance)
+        host::content_dirs(engine, host, detected.as_ref(), instance).await
+    }
+
+    /// Fails with `instance_running` if a game that a Shard opened is on the instance's packs and
+    /// worlds: its own or, in BedrockOnLinux, one of any of its instances. They all share a prefix,
+    /// and one with `latest` may have opened either channel (the build the engine had selected).
+    pub(super) async fn ensure_bedrock_stopped(&self, instance: &Instance) -> Result<()> {
+        self.ensure_instance_stopped(&instance.id).await?;
+        let on_linux =
+            |i: &Instance| engine_of(&i.game).is_ok_and(|e| e == EngineId::BedrockOnLinux);
+        if !on_linux(instance) {
+            return Ok(());
+        }
+        let mut open = self.ids_vigilados().await;
+        open.extend(self.external_running_instances().await?);
+        for id in open {
+            let other = self.get_instance(&id).await;
+            if other.is_ok_and(|i| on_linux(&i)) {
+                return Err(Error::InstanceRunning(id));
+            }
+        }
+        Ok(())
+    }
+
+    /// The turn to change the engines' packs and worlds, in this process and between processes: the
+    /// lists of a world are read, changed and written whole. It waits for as long as the other
+    /// change takes: a big world has no known limit.
+    async fn bedrock_content_turn(&self) -> Option<File> {
+        take_turn(self.paths().root(), "bedrock-content", None)
+            .await
+            .unwrap_or(None)
     }
 
     /// Is the engine's data folder missing? In a new instance it is not there until the game is
@@ -1281,7 +1440,8 @@ impl Core {
             return Ok(false);
         }
         let detected = host::detect(engine, host).await;
-        Ok(host::data_folder(engine, host, detected.as_ref(), instance).is_none())
+        let folder = host::data_folder(engine, host, detected.as_ref(), instance).await;
+        Ok(folder.is_none())
     }
 
     /// Installs a `.mcpack`, `.mcaddon`, `.mcworld`, `.mctemplate` or `.zip` (also one just
@@ -1305,9 +1465,14 @@ impl Core {
         world: Option<&str>,
     ) -> Result<ImportReport> {
         let dirs = self.bedrock_content_dirs(host, instance).await?;
-        self.ensure_instance_stopped(&instance.id).await?;
+        let turn = self.bedrock_content_turn().await;
+        self.ensure_bedrock_stopped(instance).await?;
         let (path, world) = (path.to_owned(), world.map(str::to_owned));
-        blocking(move || import_sync(&dirs, &path, world.as_deref())).await
+        blocking(move || {
+            let _turn = turn;
+            import_sync(&dirs, &path, world.as_deref())
+        })
+        .await
     }
 
     /// Packs, worlds and templates of the instance's engine.
@@ -1343,9 +1508,14 @@ impl Core {
         file: &str,
     ) -> Result<BedrockContent> {
         let dirs = self.bedrock_content_dirs(host, instance).await?;
-        self.ensure_instance_stopped(&instance.id).await?;
+        let turn = self.bedrock_content_turn().await;
+        self.ensure_bedrock_stopped(instance).await?;
         let file = file.to_owned();
-        blocking(move || remove_sync(&dirs, &file)).await
+        blocking(move || {
+            let _turn = turn;
+            remove_sync(&dirs, &file)
+        })
+        .await
     }
 
     /// Activates or deactivates a pack in a world (its folder or its name). On activating, it
@@ -1370,9 +1540,14 @@ impl Core {
         enabled: bool,
     ) -> Result<BedrockContent> {
         let dirs = self.bedrock_content_dirs(host, instance).await?;
-        self.ensure_instance_stopped(&instance.id).await?;
+        let turn = self.bedrock_content_turn().await;
+        self.ensure_bedrock_stopped(instance).await?;
         let (file, world) = (file.to_owned(), world.to_owned());
-        blocking(move || set_active_sync(&dirs, &file, &world, enabled)).await
+        blocking(move || {
+            let _turn = turn;
+            set_active_sync(&dirs, &file, &world, enabled)
+        })
+        .await
     }
 }
 

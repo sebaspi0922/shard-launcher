@@ -436,7 +436,10 @@ loader-version`. Like `instance create`, it checks that the version exists
 (`version_not_found`). A relative path in `instance set java-path` is taken from
 the current folder. `instance set
 loader horizon` is rejected (the build fixes the version): use `horizon
-create`.
+create`. On a Horizon instance, `instance set loader-version <tag>` puts it on
+another installed build and on the Minecraft of that build; if that Minecraft is
+another one, it makes a backup first, and with the game open it fails with
+`instance_running` (7).
 
 `game.loader_version` as `null` means "the latest" only until the first
 launch: Fabric, Quilt, Forge and NeoForge store there the version that launch
@@ -767,7 +770,9 @@ language.
 
 `sign_in_needed` is only on `bedrock_on_linux`, and only when it is
 detected: `true` if the last launch that Shard followed (the app, or `shard
-launch` without `--detach`) said Xbox Live is signed out, `false` otherwise.
+launch` without `--detach`) said Xbox Live is signed out, or if the last launch
+could not download the game because no account is signed in (that `launch` fails
+with `invalid_input`); `false` otherwise.
 `false` does not prove a session: launches with `--detach` or from `shard
 mcp` are not followed. In text mode the engine gets the line
 `` Xbox Live signed out: run `shard bedrock login` ``. `bedrock login`, or a
@@ -779,6 +784,8 @@ Signs BedrockOnLinux in to Xbox Live (Realms, servers, friends,
 Marketplace): it runs `bedrock-on-linux login` (or the Flatpak or the
 AppImage, the one `bedrock engines` detects), which opens its own Microsoft
 window, and waits until the user finishes or closes it. There is no timeout.
+If that account was already linked and the last launch had no account to
+download the game, it runs `bedrock-on-linux store-login` too.
 Shard never sees the account or its tokens: they stay with BedrockOnLinux.
 
 ```json
@@ -805,16 +812,20 @@ Not on the MCP server: signing in to an account is the user's
 
 `[{"id": "1.21.130.4", "channel": "release", "installed": true}]`. Empty if
 the engine does not let you choose (Store, Blockintosh, mcpelauncher). Unknown
-engine: `invalid_input`.
+engine: `invalid_input`. If BedrockOnLinux had no connection: `network`, cause
+`interrupted` (5).
 
 ### `instance create <name> --edition bedrock [--engine <engine>] [--build B]`
 
 (`--bedrock <engine>` still works.) Without `--mc` or `--loader`. It saves
 `game.loader: "bedrock"`, `game.loader_version` = the engine and `game.mc` =
-`latest` (whatever the engine has), `preview` or the build. Only an engine
+`latest` (whatever the engine has; if BedrockOnLinux has no game yet, `launch`
+downloads the newest release), `preview` or the build. Only an engine
 that lets you choose accepts a build (`invalid_input` otherwise). It does not
 check that the engine is installed: `launch` does that, and it gives
-`invalid_input` with how to install it. With a handoff engine, `launch` emits
+`invalid_input` with how to install it. If BedrockOnLinux loses the
+connection while it downloads the game, `launch` gives `network`, cause
+`interrupted` (5). With a handoff engine, `launch` emits
 `GameStarted` and `GameExited` (code 0, 0 s) one after the other and `launch
 --print` gives `invalid_input` (there is no command).
 
@@ -872,7 +883,11 @@ gives `invalid_input`.
 Instances of the [Horizon](https://github.com/horizon-rust/horizon) client
 (Rust, Minecraft 26.3) through its Launch API. Details in
 [horizon.md](horizon.md). `version_not_found` (3) if the build is not installed
-or no release fits.
+or no release fits. A build with an empty `horizon-client` or `horizon-prepare` (a
+power cut) counts as not installed. One whose programs do not run on this
+computer (the data folder came from another system, or lost the execute
+permission on the way) is still listed, but `install`, `import` and `create`
+put it in place again.
 
 ### `horizon install [latest|<tag>] [--dry-run]`
 
@@ -935,10 +950,15 @@ Microsoft account (`microsoft_required`, 6) unless it is already up to date.
 ### `horizon update <inst> [--dry-run]`
 
 Moves the instance to the latest release; the previous build stays on disk.
+Like `instance update-loader`, it makes a backup before changing the instance
+(`backup`, only if something changes), because a build for a newer Minecraft
+converts the worlds; with the game open it fails with `instance_running` (7) and
+the instance stays as it was.
 
 ```json
-{"instance_id": "rust-ms", "dry_run": true, "from": "nightly-2026-11-13-9f42064",
- "to": "nightly-2026-12-13-7ec3f5b", "updated": true}
+{"instance_id": "rust-ms", "dry_run": false, "from": "nightly-2026-11-13-9f42064",
+ "to": "nightly-2026-12-13-7ec3f5b", "updated": true,
+ "backup": {"id": "…", "label": "antes de actualizar Horizon desde nightly-2026-11-13-9f42064", "...": "..."}}
 ```
 
 ### Horizon mod registry

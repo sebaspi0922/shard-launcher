@@ -763,7 +763,7 @@ enum HorizonCmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Move the instance to the newest build; the previous one is kept.
+    /// Move the instance to the newest build (with a backup first); the previous one is kept.
     Update {
         instance: String,
         #[arg(long)]
@@ -1301,6 +1301,7 @@ fn exit_code(e: &Error) -> u8 {
         Error::AmbiguousInstance { .. } => 4,
         Error::HorizonPrepareFailed(_) => 1,
         Error::Network(_)
+        | Error::ProgramNetwork(_)
         | Error::HttpStatus { .. }
         | Error::Offline { .. }
         | Error::HashMismatch { .. }
@@ -2603,7 +2604,27 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
             if other_mc && i.game.loader.edition() == Edition::Java {
                 check_mc_version(core, out, mc).await?;
             }
-            let i = core.update_instance(&i.id, apply).await?;
+            let i = if matches!(key, InstanceKey::LoaderVersion)
+                && i.game.loader == LoaderKind::Horizon
+            {
+                // The build brings its Minecraft, as in `horizon update`. If it is another one, a
+                // backup goes first.
+                let mut changed = i.clone();
+                apply(&mut changed);
+                let mut game = changed.game;
+                if let Some(tag) = &game.loader_version {
+                    game.mc = core.horizon_build(tag).await?.info.minecraft;
+                }
+                let label = (game.mc != i.game.mc).then(|| {
+                    format!(
+                        "antes de cambiar Horizon desde {}",
+                        i.game.loader_version.as_deref().unwrap_or("?")
+                    )
+                });
+                core.change_instance_version(&i.id, game, label).await?.0
+            } else {
+                core.update_instance(&i.id, apply).await?
+            };
             out.value(&i, || println!("Saved."));
         }
         InstanceCmd::UpdateLoader { instance, dry_run } => {
@@ -5259,6 +5280,7 @@ mod tests {
                 source: serde_json::from_str::<u8>("x").unwrap_err(),
             },
             Error::Network(net),
+            Error::ProgramNetwork("n".into()),
             Error::HttpStatus {
                 status: 500,
                 url: "u".into(),
@@ -5739,6 +5761,7 @@ mod codigos_de_salida {
                 source: serde_json::from_str::<u8>("x").unwrap_err(),
             },
             Error::Network(un_error_de_red()),
+            Error::ProgramNetwork("x".into()),
             Error::HttpStatus {
                 status: 500,
                 url: "x".into(),
@@ -5797,7 +5820,7 @@ mod codigos_de_salida {
     /// Number of `Error` variants. No wildcard: a new variant does not compile until it is
     /// added here, and then `VARIANTES` must be raised and the variant put in `errores()` (or
     /// in the `auth` test). Those of `Error::Invite` count one by one.
-    const VARIANTES: usize = 36;
+    const VARIANTES: usize = 37;
 
     fn numero(e: &Error) -> usize {
         match e {
@@ -5837,6 +5860,7 @@ mod codigos_de_salida {
             Error::Invite(InviteError::Unreachable(_)) => 33,
             Error::Invite(InviteError::UnknownVersion(_)) => 34,
             Error::JavaDownloadFailed { .. } => 35,
+            Error::ProgramNetwork(_) => 36,
         }
     }
 

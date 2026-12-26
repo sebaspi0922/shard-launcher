@@ -16,6 +16,7 @@ pub(super) fn host(os: Os, dir: &std::path::Path) -> Host {
         path: Some(dir.join("bin").into_os_string()),
         home: Some(dir.join("home")),
         xdg_data_home: None,
+        xdg_config_home: None,
         appdata: Some(dir.join("appdata")),
         applications: vec![dir.join("Applications")],
         data: dir.join("bedrock"),
@@ -366,6 +367,8 @@ async fn store_cada_instancia_pide_su_canal() {
         panic!("Minecraft no está instalado");
     };
     assert!(msg.contains("productid=9NBLGGH2JHXJ"), "{msg}");
+    // What the app looks for to say it on the card.
+    assert!(msg.contains(NOT_INSTALLED), "{msg}");
 
     // Neither: each instance with its listing. A preview with a broken package, the same.
     powershell(
@@ -743,6 +746,20 @@ async fn bol_en_el_path_con_versiones_y_lanzamiento() {
         args(&l).1.as_deref(),
         Some("setup --mc release --version 1.26.70.3")
     );
+    // The worlds folder follows the same channel: Preview keeps its own.
+    let roaming = dir.path().join(
+        "home/.local/share/bedrock-on-linux/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming",
+    );
+    for (mc, folder) in [
+        (LATEST, "Minecraft Bedrock"),
+        ("1.26.70.3", "Minecraft Bedrock"),
+        (PREVIEW, "Minecraft Bedrock Preview"),
+        ("1.27.0.20", "Minecraft Bedrock Preview"),
+    ] {
+        let w = roaming.join(folder);
+        std::fs::create_dir_all(&w).unwrap();
+        assert_eq!(bol::worlds_dir(&h, Some(&d), &i(mc)).await, Some(w), "{mc}");
+    }
     // Never anything about injection or mods.
     let log = std::fs::read_to_string(dir.path().join("args.log")).unwrap();
     assert!(
@@ -783,9 +800,57 @@ async fn bol_como_flatpak() {
         "home/.var/app/{}/data/bedrock-on-linux/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock",
         bol::FLATPAK_ID
     ));
-    assert_eq!(bol::worlds_dir(&h, Some(&d)), None, "solo si existe");
+    let i = instancia(EngineId::BedrockOnLinux, LATEST);
+    assert_eq!(
+        bol::worlds_dir(&h, Some(&d), &i).await,
+        None,
+        "solo si existe"
+    );
     std::fs::create_dir_all(&w).unwrap();
-    assert_eq!(bol::worlds_dir(&h, Some(&d)), Some(w));
+    assert_eq!(bol::worlds_dir(&h, Some(&d), &i).await, Some(w));
+}
+
+/// BoL moves its data (worlds too) in Settings > Advanced > Storage and writes where it went in
+/// `install_location`, in its settings folder.
+#[cfg(unix)]
+#[tokio::test]
+async fn bol_with_its_data_moved_to_another_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let default = host(Os::Linux, dir.path());
+    let own_config = Host {
+        xdg_config_home: Some(dir.path().join("config")),
+        ..default.clone()
+    };
+    let flatpak = format!("home/.var/app/{}/config", bol::FLATPAK_ID);
+    for (name, via, h, config) in [
+        ("path", Via::Path, &default, "home/.config"),
+        ("xdg", Via::Path, &own_config, "config"),
+        ("flatpak", Via::Flatpak, &own_config, flatpak.as_str()),
+    ] {
+        let moved = dir.path().join("other-disk").join(name);
+        let worlds =
+            moved.join("compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock");
+        std::fs::create_dir_all(&worlds).unwrap();
+        let config = dir.path().join(config).join("bedrock-on-linux");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(
+            config.join("install_location"),
+            format!("{}\n", moved.display()),
+        )
+        .unwrap();
+        let d = Detected {
+            path: bol::EXE.into(),
+            version: Some("3.0.3".into()),
+            via,
+            preview_version: None,
+        };
+        let i = instancia(EngineId::BedrockOnLinux, LATEST);
+        assert_eq!(
+            bol::worlds_dir(h, Some(&d), &i).await,
+            Some(worlds),
+            "{name}"
+        );
+    }
 }
 
 /// A fake `bedrock-on-linux` of version `version` whose `login` does `login` (shell builtins
@@ -1160,6 +1225,29 @@ async fn bol_se_instala_comprobado_y_se_lanza() {
     assert_eq!(orden, ["setup --mc release --version 1.26.70.3", "play"]);
 }
 
+/// An install that was cut could leave the AppImage empty, or without its permission to run. It
+/// cannot be opened, so it is not installed: the dialog only offers «Instalar» for one that is not.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_appimage_left_by_a_cut_install_is_not_installed() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(Os::Linux, dir.path());
+    let appimage = h.data.join(bol::APPIMAGE);
+    let set_mode =
+        |mode| std::fs::set_permissions(&appimage, std::fs::Permissions::from_mode(mode)).unwrap();
+    // One that runs but does not answer (no FUSE, a slow disk) is still there.
+    appimage_falsa(&appimage, "#!/bin/sh\nexit 1\n");
+    assert!(bol::detect(&h).await.is_some());
+
+    set_mode(0o644);
+    assert_eq!(bol::detect(&h).await, None);
+
+    set_mode(0o755);
+    std::fs::write(&appimage, b"").unwrap();
+    assert_eq!(bol::detect(&h).await, None);
+}
+
 /// Writes Shard's AppImage as a fake script and waits until it can be run (see [`fake`]).
 #[cfg(target_os = "linux")]
 fn appimage_falsa(path: &std::path::Path, script: &str) {
@@ -1311,9 +1399,48 @@ async fn bol_login_sin_red_no_corre() {
 
 const APPCAST: &str = include_str!("fixtures/blockintosh-appcast.xml");
 
+/// The feed says that Blockintosh needs macOS 15: on an older one it cannot open, so its zip
+/// (186 to 900 MB) is not even asked for.
+#[cfg(unix)]
+#[tokio::test]
+async fn blockintosh_is_not_downloaded_on_a_macos_that_cannot_open_it() {
+    use wiremock::matchers::{method, path, path_regex};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    let feed = APPCAST.replace("https://github.com", &server.uri());
+    Mock::given(method("GET"))
+        .and(path("/appcast.xml"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(feed))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"\.zip$"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"not the real zip".to_vec()))
+        .mount(&server)
+        .await;
+    let url = format!("{}/appcast.xml", server.uri());
+    // The last one: `sw_vers` does not answer, and Shard does not get in the way.
+    for (sw_vers, zips) in [("echo 14.6", 0), ("echo 15.1", 1), ("exit 1", 1)] {
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core_un_intento(dir.path(), false).await;
+        let mac = host(Os::Mac, dir.path());
+        fake(dir.path(), "sw_vers", sw_vers);
+        let before = server.received_requests().await.unwrap().len();
+        let err = core.install_blockintosh(&mac, &url).await.unwrap_err();
+        let all = server.received_requests().await.unwrap();
+        let asked = all[before..]
+            .iter()
+            .filter(|r| r.url.path().ends_with(".zip"))
+            .count();
+        assert_eq!(asked, zips, "{sw_vers}: {err}");
+        let too_old = err.to_string().contains("needs macOS 15.0 or later");
+        assert_eq!(too_old, zips == 0, "{sw_vers}: {err}");
+    }
+}
+
 #[test]
 fn blockintosh_lee_el_appcast() {
-    let item = blockintosh::newest(APPCAST).unwrap();
+    let item = blockintosh::newest(APPCAST, None).unwrap();
     assert_eq!((item.version.as_str(), item.build), ("0.7.1", 85));
     assert_eq!(
         item.url,
@@ -1322,7 +1449,19 @@ fn blockintosh_lee_el_appcast() {
     );
     assert_eq!(item.length, 914_248_642);
     assert!(item.signature.starts_with("Fk5WvIjw"));
-    assert_eq!(blockintosh::newest("<rss></rss>"), None);
+    assert_eq!(blockintosh::newest("<rss></rss>", None), None);
+
+    // Build 84 for an older macOS: that one gets it, and the others the newest.
+    let (new, old) = APPCAST.split_once("</item>").unwrap();
+    let feed = format!("{new}</item>{}", old.replace(">15.0<", ">14.0<"));
+    let build = |macos| {
+        let macos = crate::doctor::version::Version::parse(macos);
+        blockintosh::newest(&feed, macos.as_ref()).map(|i| i.build)
+    };
+    assert_eq!(build("13.7.8"), None);
+    assert_eq!(build("14.6"), Some(84));
+    assert_eq!(build("15"), Some(85));
+    assert_eq!(build("26.1"), Some(85));
 }
 
 #[test]
@@ -1419,6 +1558,31 @@ async fn blockintosh_detecta_la_app_y_su_version() {
 
 // --- mcpelauncher ------------------------------------------------------------------------
 
+/// The names of the official AppImages (the releases of minecraft-linux/appimage-builder).
+#[cfg(unix)]
+#[tokio::test]
+async fn mcpelauncher_official_appimage_is_detected() {
+    for name in [
+        "Minecraft_Bedrock_Launcher-x86_64-v1.1.1.802.AppImage",
+        "Minecraft_Bedrock_Launcher-bookworm-x86_64-v1.1.1.802.AppImage",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let h = host(Os::Linux, dir.path());
+        let apps = dir.path().join("home/Applications");
+        std::fs::create_dir_all(&apps).unwrap();
+        std::fs::write(apps.join(name), "").unwrap();
+        // As a browser leaves it, Play cannot open it.
+        assert_eq!(mcpelauncher::detect(&h).await, None, "{name}");
+        bol::make_executable(&apps.join(name)).unwrap();
+        let d = mcpelauncher::detect(&h).await;
+        assert_eq!(
+            d.map(|d| (d.path, d.via)),
+            Some((apps.join(name), Via::AppImage)),
+            "{name}"
+        );
+    }
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn mcpelauncher_flatpak_path_o_appimage() {
@@ -1432,6 +1596,7 @@ async fn mcpelauncher_flatpak_path_o_appimage() {
     let appimage = apps.join("Mcpelauncher-v1.8.8-x86_64.AppImage");
     std::fs::write(&appimage, "").unwrap();
     std::fs::write(apps.join("otra-cosa.AppImage"), "").unwrap();
+    bol::make_executable(&appimage).unwrap();
     let d = mcpelauncher::detect(&h).await.unwrap();
     assert_eq!(
         (d.path.clone(), d.via, d.version.clone()),
@@ -1507,6 +1672,47 @@ async fn mcpelauncher_se_abre_sin_esperar() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     assert_eq!(std::fs::read_to_string(&marca).unwrap().trim(), "run x");
+}
+
+/// Ctrl+C in the terminal where Shard was opened goes to Shard's whole process group: like any
+/// other game (`launch::detach`), mcpelauncher must not be in it.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn mcpelauncher_is_not_in_the_process_group_of_shard() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("group");
+    // Field 5 of /proc/<pid>/stat: the process group.
+    fake(
+        dir.path(),
+        mcpelauncher::EXE,
+        &format!(
+            "read -r _ _ _ _ g _ < /proc/$$/stat; echo \"$g\" > '{0}.tmp' && /bin/mv '{0}.tmp' '{0}'",
+            file.display()
+        ),
+    );
+    let h = host(Os::Linux, dir.path());
+    let d = mcpelauncher::detect(&h).await.unwrap();
+    let Launch::Handoff(handoff) = mcpelauncher::launch(&h, &d) else {
+        panic!("mcpelauncher is a handoff");
+    };
+    host::open(&handoff).await.unwrap();
+    for _ in 0..250 {
+        if file.is_file() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let game: i32 = std::fs::read_to_string(&file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    // SAFETY: getpgrp only reads and cannot fail.
+    let shard = unsafe { libc::getpgrp() };
+    assert_ne!(
+        game, shard,
+        "mcpelauncher is in Shard's process group: Ctrl+C would close the game"
+    );
 }
 
 #[cfg(unix)]
@@ -1592,5 +1798,439 @@ fn store_roto_avisa_con_tipo() {
         windows_store::parse(&bien(windows_store::PACKAGE))
             .warning()
             .is_none()
+    );
+}
+
+/// An install that fails halfway (a full disk; here, a zip cut in its second file) leaves no
+/// broken `Blockintosh.app`: it would count as installed and the next try would be refused.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_blockintosh_that_fails_halfway_leaves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = host(Os::Mac, dir.path());
+    h.path = std::env::var_os("PATH");
+    // Two folders, like `/Applications` and `~/Applications`.
+    let apps = [
+        dir.path().join("Applications"),
+        dir.path().join("home/Applications"),
+    ];
+    h.applications = apps.to_vec();
+    // Data that does not compress, so that the cut falls inside it.
+    let mut x: u32 = 1;
+    let binary: Vec<u8> = (0..400_000)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as u8
+        })
+        .collect();
+    let whole = crate::testutil::zip_bytes(&[
+        ("Blockintosh.app/Contents/Info.plist", b"<plist/>"),
+        ("Blockintosh.app/Contents/MacOS/Blockintosh", &binary),
+    ]);
+    let zip = dir.path().join("Blockintosh.zip");
+    std::fs::write(&zip, &whole[..whole.len() / 2]).unwrap();
+    let err = blockintosh::unpack(&h, &zip).await.unwrap_err();
+    assert!(err.to_string().contains("could not open"), "{err}");
+    for d in &apps {
+        let left = std::fs::read_dir(d).unwrap().count();
+        assert_eq!(left, 0, "something stays in {}", d.display());
+    }
+
+    std::fs::write(&zip, &whole).unwrap();
+    blockintosh::unpack(&h, &zip).await.unwrap();
+    let app = blockintosh::detect(&h).await.unwrap().path;
+    assert_eq!(app, apps[0].join(blockintosh::APP));
+    assert!(app.join("Contents/MacOS/Blockintosh").is_file());
+    assert_eq!(std::fs::read_dir(&apps[0]).unwrap().count(), 1);
+}
+
+/// The first launch with a chosen build or Preview, before ever signing in: `setup` cannot
+/// download the game (3.0.2 to 3.0.4) and `play` never runs. The instance offers the sign-in
+/// all the same: the first `login` links the download account too. If BoL later loses only that one
+/// (the second round), `login` has nothing to do and `store-login` links it. Any other failure of
+/// `setup` offers nothing.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_bol_setup_without_an_account_offers_the_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    // A real BedrockOnLinux (PATH or Flatpak) would be found before the fake one.
+    if bol::detect(&host::Host::current(dir.path().join("sin-datos")))
+        .await
+        .is_some()
+    {
+        return;
+    }
+    let core = crate::testutil::core_un_intento(dir.path(), false).await;
+    let appimage = core.bedrock_dir().join(bol::APPIMAGE);
+    let linked = dir.path().join("linked");
+    let xbox = dir.path().join("xbox");
+    let script = format!(
+        r#"#!/bin/sh
+[ -n "$SHARD_FAKE_PROBE" ] && exit 0
+case "$1" in
+  --version) echo 'BedrockOnLinux 3.0.3';;
+  versions)
+    echo 'Minecraft for Windows  (--mc release)'
+    echo '    1.26.70.3     ';;
+  setup)
+    [ -f '{linked}' ] && echo 'error  Not enough free space.' && exit 1
+    echo 'error  Minecraft is downloaded from Microsoft with your own account, so you have to sign in before it can be installed.'
+    echo 'info   Sign in with:  bedrock-on-linux store-login'
+    exit 1;;
+  login)
+    [ -f '{xbox}' ] && echo 'ok     A Microsoft account is already linked.' && exit 0
+    : > '{xbox}'; : > '{linked}'; echo 'ok     Microsoft account linked (Xbox Live)';;
+  store-login) : > '{linked}';;
+  *) exit 2;;
+esac
+"#,
+        linked = linked.display(),
+        xbox = xbox.display()
+    );
+    appimage_falsa(&appimage, &script);
+    for build in ["1.26.70.3", PREVIEW] {
+        let _ = std::fs::remove_file(&linked);
+        let i = core
+            .create_bedrock_instance(build, EngineId::BedrockOnLinux, Some(build))
+            .await
+            .unwrap();
+        let err = core.launch(&i.id, Default::default()).await.unwrap_err();
+        assert!(
+            core.bedrock_sign_in_needed(&i).await,
+            "{build}: no sign-in offered, only {}: {err}",
+            err.kind()
+        );
+        assert!(err.to_string().contains("shard bedrock login"), "{err}");
+
+        core.bedrock_login(|_| {}).await.unwrap();
+        let err = core.launch(&i.id, Default::default()).await.unwrap_err();
+        assert!(!core.bedrock_sign_in_needed(&i).await, "{build}: {err}");
+    }
+}
+
+/// The errors of a `setup` that fails (BedrockOnLinux 3.0.4). Only a lost connection is told as one.
+#[test]
+fn only_a_lost_connection_of_bol_is_taken_as_one() {
+    for (out, expected) in [
+        (
+            "error  Could not read the list of Minecraft builds (<urlopen error [Errno -3] Temporary failure in name resolution>).",
+            true,
+        ),
+        // The text of the system, in its language.
+        (
+            "error  Could not read the list of Minecraft builds (<urlopen error [Errno 104] Förbindelse borttagen av partnern>).",
+            true,
+        ),
+        // It hangs or is cut before the answer, or halfway through it: Python gives no number.
+        (
+            "error  Could not read the list of Minecraft builds (<urlopen error _ssl.c:1018: The handshake operation timed out>).",
+            true,
+        ),
+        (
+            "error  Could not read the list of Minecraft builds (<urlopen error [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1035)>).",
+            true,
+        ),
+        (
+            "error  Could not read the list of Minecraft builds (IncompleteRead(1 bytes read, 99 more expected)).",
+            true,
+        ),
+        (
+            "error  Could not read the list of Minecraft builds (Remote end closed connection without response).",
+            true,
+        ),
+        (
+            "error  Could not reach Microsoft's servers to verify the download session. Your saved sign-in is still intact — check your network or proxy settings and try again.",
+            true,
+        ),
+        // In two lines.
+        (
+            "error  Download failed after 5 attempts: https://github.com/x/engine.tar.xz\n\
+             <urlopen error timed out>",
+            true,
+        ),
+        // The download of the game.
+        (
+            "warn   The Minecraft for Windows download failed: the connection to assets1.xboxlive.com was cut. Retrying from another Microsoft mirror …\n\
+             error  The Minecraft for Windows download failed: the connection to assets1.xboxlive.com and assets2.xboxlive.com was cut. Each of Microsoft's download servers was tried again after a pause, and the connection failed every time: it was too unsteady at that moment, or a firewall, VPN or proxy on the way cuts it.",
+            true,
+        ),
+        // It went on with another server, and the disk filled up later.
+        (
+            "warn   The Minecraft for Windows download failed: the connection to assets1.xboxlive.com was cut. Retrying from another Microsoft mirror …\n\
+             error  Not enough free space.",
+            false,
+        ),
+        (
+            "error  Could not read the list of Minecraft builds (HTTP Error 404: Not Found).",
+            false,
+        ),
+        (
+            "error  The prefix could not be prepared: wineboot timed out after 300 seconds.",
+            false,
+        ),
+        ("", false),
+    ] {
+        assert_eq!(bol::lost_connection(out), expected, "{out}");
+    }
+}
+
+/// Without a connection, the list of builds fails because of it. Any other failure stays as it was.
+#[cfg(unix)]
+#[tokio::test]
+async fn bol_versions_without_a_connection_say_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(Os::Linux, dir.path());
+    for (why, kind) in [
+        (
+            "This computer has no network connection, so raw.githubusercontent.com could not be reached.",
+            "network",
+        ),
+        (
+            "The list of Minecraft builds has no 'release' section.",
+            "invalid_input",
+        ),
+    ] {
+        fake(
+            dir.path(),
+            bol::EXE,
+            &format!(
+                "[ \"$1\" = --version ] && echo 'BedrockOnLinux 3.0.4' && exit 0\n\
+                 echo 'Minecraft for Windows  (--mc release)'\n\
+                 echo \"warn   Minecraft for Windows: the builds could not be listed. {why}\"\n\
+                 echo 'info   Builds are downloaded from Microsoft.'\nexit 1"
+            ),
+        );
+        let d = bol::detect(&h).await.unwrap();
+        let err = bol::versions(&h, &d).await.unwrap_err();
+        assert_eq!(err.kind(), kind, "{err}");
+    }
+}
+
+/// With a connection that hangs, BedrockOnLinux takes longer to give up than Shard waits.
+#[cfg(unix)]
+#[tokio::test]
+async fn bol_versions_that_never_answer_are_a_lost_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(Os::Linux, dir.path());
+    fake(
+        dir.path(),
+        bol::EXE,
+        "[ \"$1\" = --version ] && echo 'BedrockOnLinux 3.0.4' && exit 0\nexec sleep 60",
+    );
+    let d = bol::detect(&h).await.unwrap();
+    // The time limit passes at once.
+    tokio::time::pause();
+    let err = bol::versions(&h, &d).await.unwrap_err();
+    assert_eq!(err.kind(), "network", "{err}");
+}
+
+/// A BedrockOnLinux that Shard has just installed has no Minecraft: `play` never downloads the
+/// first one (3.0.2 to 3.0.4 say `No game — choose a Minecraft version first.` and end with 1);
+/// `setup` does. The dialog's default (`latest`) opens too, and downloads only once.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_bol_without_a_game_downloads_it_before_playing() {
+    let dir = tempfile::tempdir().unwrap();
+    // A real BedrockOnLinux (PATH or Flatpak) would be found before the fake one.
+    if bol::detect(&host::Host::current(dir.path().join("sin-datos")))
+        .await
+        .is_some()
+    {
+        return;
+    }
+    let core = crate::testutil::core_un_intento(dir.path(), false).await;
+    let appimage = core.bedrock_dir().join(bol::APPIMAGE);
+    let script = format!(
+        r#"#!/bin/sh
+[ -n "$SHARD_FAKE_PROBE" ] && exit 0
+echo "$*" >> '{log}'
+case "$1" in
+  --version) echo 'BedrockOnLinux 3.0.3';;
+  versions)
+    if [ -f '{game}' ]; then
+      echo '  1.26.71.1        2.1 GiB  Minecraft for Windows  (in use)'
+      echo '      /home/ana/.local/share/bedrock-on-linux/games/release/1.26.71.1'
+    else
+      echo 'info   No Minecraft build is installed.'
+    fi;;
+  setup) : > '{game}'; echo 'ok     Done. Run:  bedrock-on-linux play';;
+  play)
+    if [ -f '{game}' ]; then
+      echo 'info   Starting Minecraft … your account is already linked; join your server from the Servers tab.'
+    else
+      echo 'error  No game — choose a Minecraft version first.'
+      exit 1
+    fi;;
+  *) exit 2;;
+esac
+"#,
+        log = dir.path().join("args.log").display(),
+        game = dir.path().join("game").display()
+    );
+    appimage_falsa(&appimage, &script);
+    let i = core
+        .create_bedrock_instance("Roca", EngineId::BedrockOnLinux, None)
+        .await
+        .unwrap();
+    let mut events = core.subscribe();
+    for _ in 0..2 {
+        let info = core.launch(&i.id, Default::default()).await.unwrap();
+        let code = loop {
+            if let crate::events::Event::GameExited { game_id, code, .. } =
+                events.recv().await.unwrap()
+                && game_id == info.game_id
+            {
+                break code;
+            }
+        };
+        assert_eq!(code, Some(0), "Minecraft did not open");
+    }
+    let log = std::fs::read_to_string(dir.path().join("args.log")).unwrap();
+    let ran: Vec<&str> = log
+        .lines()
+        .filter(|l| l.starts_with("setup") || l.starts_with("play"))
+        .collect();
+    assert_eq!(ran, ["setup --mc release", "play", "play"], "{log}");
+}
+
+/// What `versions --installed` prints (3.0.2 to 3.0.4) when `play` would find no game, and when
+/// it would.
+#[test]
+fn bol_without_a_game_in_use() {
+    let path = "      /home/ana/.local/share/bedrock-on-linux/games/release/1.26.71.1";
+    let total = "info   1 build(s), 2.1 GiB in total. Worlds, settings, screenshots and packs \
+                 are kept with your profile, not in these folders, so removing a build removes \
+                 only the download.";
+    let build = |notes| {
+        format!("  1.26.71.1        2.1 GiB  Minecraft for Windows{notes}\n{path}\n{total}\n")
+    };
+    assert!(bol::no_game("info   No Minecraft build is installed.\n"));
+    // The first download was cut: BoL has not chosen it yet.
+    assert!(bol::no_game(&build("  (incomplete)")));
+    // `play` finishes this one by itself.
+    assert!(!bol::no_game(&build("  (in use, incomplete)")));
+    assert!(!bol::no_game(&build("  (in use)")));
+    let own = build("  (in use, your own folder)");
+    assert!(!bol::no_game(&format!("{}{own}", build(""))));
+    // A folder of the person whose version BoL cannot read.
+    let unknown = own.replacen("1.26.71.1", "unknown  ", 1);
+    assert!(!bol::no_game(&format!("{}{unknown}", build(""))));
+    // Something else: `play` decides.
+    assert!(!bol::no_game(""));
+    assert!(!bol::no_game(BOL_VERSIONS));
+}
+
+/// Every instance shares BedrockOnLinux's default profile, and the `setup` of one leaves its build
+/// chosen for the `play` of the others: the worlds and packs of `latest` are those of that build.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_worlds_of_a_default_bol_instance_are_those_of_the_game_that_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(Os::Linux, dir.path());
+    let installed = dir.path().join("installed.txt");
+    fake(
+        dir.path(),
+        bol::EXE,
+        &format!(
+            "case \"$*\" in\n  --version) echo 'BedrockOnLinux 3.0.3';;\n  'versions --installed') cat '{}';;\n  *) exit 2;;\nesac",
+            installed.display()
+        ),
+    );
+    let roaming = dir.path().join(
+        "home/.local/share/bedrock-on-linux/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming",
+    );
+    for folder in ["Minecraft Bedrock", "Minecraft Bedrock Preview"] {
+        std::fs::create_dir_all(roaming.join(folder)).unwrap();
+    }
+    let d = bol::detect(&h).await.unwrap();
+    let i = instancia(EngineId::BedrockOnLinux, LATEST);
+    let games = "/home/ana/.local/share/bedrock-on-linux/games";
+    for (preview, release, own, folder) in [
+        ("", "  (in use)", "", "Minecraft Bedrock"),
+        ("  (in use)", "", "", "Minecraft Bedrock Preview"),
+        ("", "", "  (in use, your own folder)", "Minecraft Bedrock"),
+    ] {
+        std::fs::write(
+            &installed,
+            format!(
+                "  1.27.0.22        2.1 GiB  Minecraft Preview for Windows{preview}\n      {games}/preview/1.27.0.22\n\
+                 \x20 1.26.71.1        2.1 GiB  Minecraft for Windows{release}\n      {games}/release/1.26.71.1\n\
+                 \x20 1.26.60.1        2.1 GiB  Minecraft{own}\n      /home/ana/game\n"
+            ),
+        )
+        .unwrap();
+        // Play opens the build in use as it is.
+        let launch = bol::launch(&h, &d, &i).await;
+        assert!(matches!(launch, Launch::Process { setup: None, .. }));
+        let worlds = bol::worlds_dir(&h, Some(&d), &i).await;
+        assert_eq!(worlds, Some(roaming.join(folder)));
+        // Those of a build of its own are known without a network (`versions --beta` fails here).
+        for (build, folder) in [
+            ("1.27.0.22", "Minecraft Bedrock Preview"),
+            ("1.26.71.1", "Minecraft Bedrock"),
+        ] {
+            let i = instancia(EngineId::BedrockOnLinux, build);
+            let worlds = bol::worlds_dir(&h, Some(&d), &i).await;
+            assert_eq!(worlds, Some(roaming.join(folder)), "{build}");
+        }
+    }
+}
+
+/// The zip of Blockintosh is asked for again when the connection drops in the middle of it, like
+/// any other file.
+#[tokio::test]
+async fn a_blockintosh_download_that_is_cut_is_tried_again() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    const ZIP: usize = 256 * 1024;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let appcast = format!(
+        "<rss><channel><item><sparkle:version>85</sparkle:version>\
+         <sparkle:shortVersionString>0.7.1</sparkle:shortVersionString>\
+         <enclosure url=\"{base}/zip\" length=\"{ZIP}\" sparkle:edSignature=\"AAAA\"/>\
+         </item></channel></rss>"
+    );
+    let zips = Arc::new(AtomicUsize::new(0));
+    let asked = zips.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await.unwrap());
+            }
+            let zip = vec![7u8; ZIP];
+            let (length, body) = if !request.starts_with(b"GET /zip ") {
+                (appcast.len(), appcast.as_bytes())
+            } else if asked.fetch_add(1, Ordering::SeqCst) == 0 {
+                // The connection drops halfway.
+                (ZIP, &zip[..ZIP / 2])
+            } else {
+                (ZIP, &zip[..])
+            };
+            let head =
+                format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n");
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(body).await.unwrap();
+            socket.shutdown().await.unwrap();
+        }
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let core = crate::testutil::core_un_intento(dir.path(), false).await;
+    let err = core
+        .install_blockintosh(&host(Os::Mac, dir.path()), &format!("{base}/appcast.xml"))
+        .await
+        .unwrap_err();
+    // The whole zip arrived: what stops it is only that Blockintosh did not sign it.
+    assert_eq!(
+        (err.kind(), zips.load(Ordering::SeqCst)),
+        ("signature_invalid", 2),
+        "{err}"
     );
 }

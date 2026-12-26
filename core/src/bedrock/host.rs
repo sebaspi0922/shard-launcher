@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use super::content::ContentDirs;
 use super::{
-    Channel, Detected, EngineId, GameBuild, Handoff, InstallHint, LATEST, Launch, PREVIEW,
-    blockintosh, bol, mcpelauncher, windows_store,
+    Detected, EngineId, GameBuild, Handoff, InstallHint, Launch, blockintosh, bol, mcpelauncher,
+    windows_store,
 };
 use crate::instance::Instance;
 use crate::{Error, Result};
@@ -49,6 +49,8 @@ pub struct Host {
     pub home: Option<PathBuf>,
     /// `$XDG_DATA_HOME` (Linux); `None` = `~/.local/share`.
     pub xdg_data_home: Option<PathBuf>,
+    /// `$XDG_CONFIG_HOME` (Linux); `None` = `~/.config`.
+    pub xdg_config_home: Option<PathBuf>,
     /// Folders where macOS apps are looked up (`/Applications`, `~/Applications`).
     pub applications: Vec<PathBuf>,
     /// `%APPDATA%` (Windows).
@@ -67,6 +69,9 @@ impl Host {
             path: std::env::var_os("PATH"),
             home: home.clone(),
             xdg_data_home: std::env::var_os("XDG_DATA_HOME")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from),
+            xdg_config_home: std::env::var_os("XDG_CONFIG_HOME")
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
             appdata: std::env::var_os("APPDATA").map(PathBuf::from),
@@ -98,21 +103,39 @@ impl Host {
     /// exist, fails or takes too long: for detection, an engine that does not answer is not
     /// there.
     pub async fn output(&self, program: &Path, args: &[&str]) -> Option<String> {
-        let mut cmd = tokio::process::Command::new(program);
-        cmd.args(args)
-            .stdin(std::process::Stdio::null())
-            .kill_on_drop(true);
-        let out = tokio::time::timeout(PROBE_TIMEOUT, cmd.output())
-            .await
-            .ok()?
-            .ok()?;
+        let out = self.run(program, args).await.ok()?;
         out.status
             .success()
             .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
     }
+
+    /// Like [`Self::output`], also with what a program that fails printed. `TimedOut` if it takes
+    /// too long.
+    pub(super) async fn run(
+        &self,
+        program: &Path,
+        args: &[&str],
+    ) -> std::io::Result<std::process::Output> {
+        let mut cmd = tokio::process::Command::from(engine_command(program));
+        cmd.args(args)
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true);
+        tokio::time::timeout(PROBE_TIMEOUT, cmd.output()).await?
+    }
 }
 
-fn is_executable(p: &Path) -> bool {
+/// Command that runs an engine or a game, without the variables that the AppImage of Shard has in
+/// its environment: BedrockOnLinux would take `APPIMAGE` for its own file and point its shortcuts
+/// at Shard.
+pub(crate) fn engine_command(program: &Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    for var in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
+        cmd.env_remove(var);
+    }
+    cmd
+}
+
+pub(super) fn is_executable(p: &Path) -> bool {
     let Ok(meta) = std::fs::metadata(p) else {
         return false;
     };
@@ -170,28 +193,14 @@ pub(crate) async fn launch(
 ) -> Result<Launch> {
     match engine {
         EngineId::WindowsStore => Ok(windows_store::launch(instance)),
-        EngineId::BedrockOnLinux => {
-            // A specific build: its channel comes from the engine's list (release if it is not
-            // there).
-            let mc = instance.game.mc.as_str();
-            let channel = if mc == LATEST || mc == PREVIEW {
-                Channel::Release
-            } else {
-                bol::versions(host, detected)
-                    .await
-                    .ok()
-                    .and_then(|l| l.into_iter().find(|b| b.id == mc).map(|b| b.channel))
-                    .unwrap_or(Channel::Release)
-            };
-            Ok(bol::launch(host, detected, instance, channel))
-        }
+        EngineId::BedrockOnLinux => Ok(bol::launch(host, detected, instance).await),
         EngineId::Blockintosh => Ok(blockintosh::launch()),
         EngineId::Mcpelauncher => Ok(mcpelauncher::launch(host, detected)),
     }
 }
 
 /// Worlds folder, if known.
-pub(crate) fn worlds_dir(
+pub(crate) async fn worlds_dir(
     engine: EngineId,
     host: &Host,
     detected: Option<&Detected>,
@@ -199,7 +208,7 @@ pub(crate) fn worlds_dir(
 ) -> Option<PathBuf> {
     match engine {
         EngineId::WindowsStore => windows_store::worlds_dir(host, instance),
-        EngineId::BedrockOnLinux => bol::worlds_dir(host, detected),
+        EngineId::BedrockOnLinux => bol::worlds_dir(host, detected, instance).await,
         EngineId::Mcpelauncher => mcpelauncher::worlds_dir(host, detected),
         EngineId::Blockintosh => None,
     }
@@ -207,7 +216,7 @@ pub(crate) fn worlds_dir(
 
 /// Where the engine stores content (`behavior_packs/`, `minecraftWorlds/`…), or why Shard
 /// cannot write there.
-pub(crate) fn content_dirs(
+pub(crate) async fn content_dirs(
     engine: EngineId,
     host: &Host,
     detected: Option<&Detected>,
@@ -229,12 +238,14 @@ pub(crate) fn content_dirs(
             _ => format!("Import it from the {engine} app."),
         }));
     }
-    data_folder(engine, host, detected, instance).ok_or_else(no_root)
+    data_folder(engine, host, detected, instance)
+        .await
+        .ok_or_else(no_root)
 }
 
 /// The content folders if the engine's data folder already exists (it is not there until the
 /// game is opened once). Blockintosh has none that Shard knows of.
-pub(crate) fn data_folder(
+pub(crate) async fn data_folder(
     engine: EngineId,
     host: &Host,
     detected: Option<&Detected>,
@@ -245,7 +256,8 @@ pub(crate) fn data_folder(
             windows_store::worlds_dir(host, instance).map(|root| ContentDirs::gdk(engine, root))
         }
         EngineId::BedrockOnLinux => {
-            bol::worlds_dir(host, detected).map(|root| ContentDirs::gdk(engine, root))
+            let root = bol::worlds_dir(host, detected, instance).await;
+            root.map(|root| ContentDirs::gdk(engine, root))
         }
         EngineId::Mcpelauncher => mcpelauncher::data_dir(host, detected)
             .filter(|d| d.is_dir())
@@ -318,11 +330,14 @@ pub(crate) async fn open(handoff: &Handoff) -> Result<()> {
     }
 }
 
-/// A program that keeps going on its own (Linux): Shard does not wait for it.
+/// A program that keeps going on its own (Linux): Shard does not wait for it, and closing Shard with
+/// Ctrl+C does not close it (see `launch::detach`).
 #[cfg(not(windows))]
 fn spawn_detached(p: &Path, args: &[String]) -> Result<()> {
-    std::process::Command::new(p)
+    use std::os::unix::process::CommandExt;
+    engine_command(p)
         .args(args)
+        .process_group(0)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

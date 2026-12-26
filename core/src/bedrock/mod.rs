@@ -259,7 +259,8 @@ pub struct EngineStatus {
     /// The same warning with its stable type (so that the UI translates it).
     pub version_warning_notice: Option<Notice>,
     /// BedrockOnLinux, when detected: whether the last `play` Shard followed said Xbox Live is
-    /// signed out (`shard bedrock login` fixes it). Omitted for the other engines.
+    /// signed out, or its `setup` had no account (`shard bedrock login` fixes it). Omitted for
+    /// the other engines.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sign_in_needed: Option<bool>,
 }
@@ -463,9 +464,7 @@ impl Core {
     ) -> Result<Detected> {
         let host = self.bedrock_host();
         if !engine.available_on(host.os) {
-            return Err(Error::InvalidInput(format!(
-                "{engine} does not work on this system"
-            )));
+            return Err(Error::InvalidInput(format!("{engine} {OTHER_SYSTEM}")));
         }
         match engine {
             EngineId::BedrockOnLinux => {
@@ -502,41 +501,53 @@ impl Core {
             let resp = self.http().send(|c| c.get(appcast_url)).await?;
             crate::net::leer_texto(crate::net::check_status(resp)?).await?
         };
-        let item = blockintosh::newest(&appcast).ok_or_else(|| {
-            Error::VersionNotFound("Blockintosh: the appcast has no versions".into())
-        })?;
+        let macos = blockintosh::macos_version(host).await;
+        let Some(item) = blockintosh::newest(&appcast, macos.as_ref()) else {
+            let newest = blockintosh::newest(&appcast, None);
+            return Err(match newest.and_then(|i| i.minimum_macos) {
+                Some(minimum) => Error::InvalidInput(format!(
+                    "{}{minimum} or later: update macOS and try again",
+                    blockintosh::NEEDS_MACOS
+                )),
+                None => Error::VersionNotFound("Blockintosh: the appcast has no versions".into()),
+            });
+        };
         let task_id = crate::install::next_task_id();
         let tarea = TaskGuard::new(&self.inner.events, task_id);
         let result = async {
-            let mut resp = crate::net::check_status(self.http().send(|c| c.get(&item.url)).await?)?;
-            let mut data = Vec::with_capacity(item.length.min(2 << 30) as usize);
-            while let Some(chunk) = resp.chunk().await? {
-                data.extend_from_slice(&chunk);
-                self.inner.events.emit(Event::Progress {
-                    task_id,
-                    owner: None,
-                    stage: "bedrock_engine_download".into(),
-                    done: data.len() as u64,
-                    total: item.length,
-                    unit: ProgressUnit::Bytes,
-                });
-            }
+            let data = crate::download::retrying(self.http(), &item.url, || async {
+                let resp = self.http().send(|c| c.get(&item.url)).await?;
+                let mut resp = crate::net::check_status(resp)?;
+                let mut data = Vec::with_capacity(item.length.min(2 << 30) as usize);
+                while let Some(chunk) = resp.chunk().await? {
+                    data.extend_from_slice(&chunk);
+                    self.inner.events.emit(Event::Progress {
+                        task_id,
+                        owner: None,
+                        stage: "bedrock_engine_download".into(),
+                        done: data.len() as u64,
+                        total: item.length,
+                        unit: ProgressUnit::Bytes,
+                    });
+                }
+                Ok(data)
+            })
+            .await?;
             blockintosh::verify(&data, &item.signature, blockintosh::PUBLIC_KEY)?;
             let dir = host.data.join("downloads");
             tokio::fs::create_dir_all(&dir)
                 .await
                 .map_err(|e| Error::io(&dir, e))?;
-            let zip = dir.join(format!(
+            // Deleted also if the disk fills while it is written.
+            let zip = crate::fsutil::BorraAlSoltar(dir.join(format!(
                 "Blockintosh-{}-build{}.zip",
                 item.version, item.build
-            ));
-            tokio::fs::write(&zip, &data)
+            )));
+            tokio::fs::write(&zip.0, &data)
                 .await
-                .map_err(|e| Error::io(&zip, e))?;
+                .map_err(|e| Error::io(&zip.0, e))?;
             drop(data);
-            let r = blockintosh::unpack(host, &zip).await;
-            let _ = tokio::fs::remove_file(&zip).await;
-            r
+            blockintosh::unpack(host, &zip.0).await
         }
         .await;
         tarea.finish(&result);
@@ -571,6 +582,9 @@ impl Core {
         let tarea = TaskGuard::new(&self.inner.events, task_id);
         let events = self.inner.events.clone();
         let result = async {
+            // It only gets its name once it is on the disk and can be run: what has that name
+            // counts as installed.
+            let part = crate::fsutil::BorraAlSoltar(crate::download::part_path(&dest));
             crate::download::download_sha256(
                 self.http(),
                 &crate::download::Sha256File {
@@ -578,7 +592,7 @@ impl Core {
                     sha256: &sha256,
                     size: (appimage.size > 0).then_some(appimage.size),
                 },
-                &dest,
+                &part.0,
                 |done, total| {
                     events.emit(Event::Progress {
                         task_id,
@@ -591,7 +605,14 @@ impl Core {
                 },
             )
             .await?;
-            bol::make_executable(&dest)
+            bol::make_executable(&part.0)?;
+            let file = tokio::fs::File::open(&part.0)
+                .await
+                .map_err(|e| Error::io(&part.0, e))?;
+            file.sync_all().await.map_err(|e| Error::io(&part.0, e))?;
+            tokio::fs::rename(&part.0, &dest)
+                .await
+                .map_err(|e| Error::io(&dest, e))
         }
         .await;
         tarea.finish(&result);
@@ -599,8 +620,9 @@ impl Core {
     }
 
     /// The Xbox notice of an instance: BedrockOnLinux only, when its last `play` said Xbox Live
-    /// is signed out. Only the marker is read (no engine probe): if the engine went away, the
-    /// button says so (`invalid_input`) and [`Core::bedrock_login`] removes the marker.
+    /// is signed out or its `setup` had no account to download the game. Only the marker is read
+    /// (no engine probe): if the engine went away, the button says so (`invalid_input`)
+    /// and [`Core::bedrock_login`] removes the marker.
     pub async fn bedrock_sign_in_needed(&self, instance: &Instance) -> bool {
         engine_of(&instance.game).ok() == Some(EngineId::BedrockOnLinux)
             && bol::sign_in_needed(&self.bedrock_dir())
@@ -608,10 +630,11 @@ impl Core {
 
     /// Signs BedrockOnLinux in to Xbox Live: `bedrock-on-linux login`, which opens its own
     /// Microsoft window and waits for the person ([`bol::login`]; `on_line` gets what it
-    /// prints). On success the notice goes away, and also if the engine is not there any more
+    /// prints). If that account was already linked and the last launch still needed one, also the
+    /// account that downloads the game ([`bol::store_login`]). On success the notice goes away, and also if the engine is not there any more
     /// (`invalid_input`): nothing could clear it then, and a later `play` sets it again. The
     /// UI starts one at a time; Shard does not coordinate processes (the app and the CLI).
-    pub async fn bedrock_login(&self, on_line: impl FnMut(&str) + Send) -> Result<BolLogin> {
+    pub async fn bedrock_login(&self, mut on_line: impl FnMut(&str) + Send) -> Result<BolLogin> {
         let engine = EngineId::BedrockOnLinux;
         // `offline` first, then the engine: `--offline` gives `offline` on every system, which
         // the CLI tests rely on (cli_un_documento.rs).
@@ -633,7 +656,10 @@ impl Core {
                 return Err(e);
             }
         };
-        let already_linked = bol::login(&host, &detected, on_line).await?;
+        let mut already_linked = bol::login(&host, &detected, &mut on_line).await?;
+        if already_linked && bol::sign_in_needed(&self.bedrock_dir()) {
+            already_linked = bol::store_login(&host, &detected, &mut on_line).await?;
+        }
         clear().await;
         Ok(BolLogin {
             engine,
@@ -649,7 +675,7 @@ impl Core {
             return Ok(None);
         }
         let detected = host::detect(engine, &host).await;
-        Ok(host::worlds_dir(engine, &host, detected.as_ref(), instance))
+        Ok(host::worlds_dir(engine, &host, detected.as_ref(), instance).await)
     }
 }
 
@@ -697,16 +723,22 @@ async fn status(engine: EngineId, host: &Host) -> EngineStatus {
     }
 }
 
+/// Part of the error of an engine, or a Minecraft of the Store, that is not there: the app tells it
+/// apart from other `invalid_input`.
+pub const NOT_INSTALLED: &str = "is not installed";
+
+/// Part of the error of an engine of another system (an instance whose data folder was moved): the
+/// app tells it apart too.
+pub const OTHER_SYSTEM: &str = "does not work on this system";
+
 /// The detected engine, or the error that explains why it cannot be used.
 pub(crate) async fn installed(engine: EngineId, host: &Host) -> Result<Detected> {
     if !engine.available_on(host.os) {
-        return Err(Error::InvalidInput(format!(
-            "{engine} does not work on this system"
-        )));
+        return Err(Error::InvalidInput(format!("{engine} {OTHER_SYSTEM}")));
     }
     host::detect(engine, host).await.ok_or_else(|| {
         Error::InvalidInput(format!(
-            "{engine} is not installed ({})",
+            "{engine} {NOT_INSTALLED} ({})",
             match host::install_hint(engine, host) {
                 InstallHint::Verified { .. } => format!(
                     "install it with `shard bedrock install {}`",

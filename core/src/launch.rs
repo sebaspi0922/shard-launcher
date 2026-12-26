@@ -10,6 +10,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
 use crate::auth::Session;
+use crate::bedrock::bol;
+use crate::bedrock::host::engine_command;
 use crate::download::Verify;
 use crate::events::{Event, LogStream};
 use crate::install::{Installed, next_task_id};
@@ -85,10 +87,11 @@ impl std::fmt::Debug for LaunchCommand {
 }
 
 /// Previous step of a Bedrock engine (leaving the build chosen). It may take a while: it
-/// downloads the game.
-async fn run_setup(program: &Path, args: &[String], cwd: &Path) -> Result<()> {
+/// downloads the game. If BedrockOnLinux cannot because no account is signed in, the notice of
+/// the instance (`data` = `bedrock/`) offers the sign-in: `play` does not get to say it.
+async fn run_setup(program: &Path, args: &[String], cwd: &Path, data: &Path) -> Result<()> {
     tracing::info!(program = %program.display(), ?args, "preparing Bedrock");
-    let out = Command::new(program)
+    let out = Command::from(engine_command(program))
         .args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -111,11 +114,22 @@ async fn run_setup(program: &Path, args: &[String], cwd: &Path) -> Result<()> {
         .rev()
         .take(3)
         .collect();
-    Err(Error::InvalidInput(format!(
-        "the engine could not prepare the version ({}): {}",
-        out.status,
-        tail.into_iter().rev().collect::<Vec<_>>().join(" · ")
-    )))
+    let mut reason = tail.into_iter().rev().collect::<Vec<_>>().join(" · ");
+    if text.lines().any(bol::asks_download_account) {
+        if let Err(e) = bol::set_sign_in_needed(data, true).await {
+            tracing::warn!(error = %e, "could not save the Xbox sign-in state");
+        }
+        reason.push_str(" · From Shard: shard bedrock login");
+    }
+    let message = format!(
+        "the engine could not prepare the version ({}): {reason}",
+        out.status
+    );
+    Err(if bol::lost_connection(&text) {
+        Error::ProgramNetwork(message)
+    } else {
+        Error::InvalidInput(message)
+    })
 }
 
 /// What comes out of preparing a launch.
@@ -634,7 +648,7 @@ impl Core {
         if let Some(setup) = &cmd.setup {
             // It may download the game: outside the turn, but never under an open game.
             self.ensure_instance_stopped(&instance.id).await?;
-            run_setup(&cmd.program, setup, &cmd.cwd).await?;
+            run_setup(&cmd.program, setup, &cmd.cwd, &self.bedrock_dir()).await?;
         }
         // Preparing can take minutes (session, downloads, Java): another process or this same one
         // could have opened the instance in the meantime, or deleted it. It is checked again with
@@ -668,7 +682,7 @@ impl Core {
         let logs_dir = self.instance_dir(&instance.id)?.join("logs");
         let mut log_file = open_new_log(&logs_dir).await?;
 
-        let mut command = Command::new(&cmd.program);
+        let mut command = Command::from(engine_command(&cmd.program));
         command
             .args(&cmd.args)
             .current_dir(&cmd.cwd)

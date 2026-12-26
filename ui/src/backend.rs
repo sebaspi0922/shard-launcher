@@ -621,8 +621,12 @@ impl CoreActions {
         let core = self.0.core.clone();
         self.0.rt.spawn(async move {
             let result = async {
-                let account = launch_account(&core, opts.account.as_deref()).await?;
-                opts.account = Some(account.id.clone());
+                // Bedrock uses no account of Shard: its engine signs in.
+                let loader = core.get_instance(&id).await?.game.loader;
+                if loader != lcore::instance::LoaderKind::Bedrock {
+                    let account = launch_account(&core, opts.account.as_deref()).await?;
+                    opts.account = Some(account.id.clone());
+                }
                 core.launch(&id, opts).await
             }
             .await;
@@ -632,6 +636,8 @@ impl CoreActions {
                     tracing::warn!(id, error = %e, "no se pudo lanzar");
                     let failure = Failure::from_error(&e);
                     post(move |c| c.launch_done(&id, Err(failure)));
+                    // BedrockOnLinux may have needed the account to download the game.
+                    crate::instance::post(|d| d.recheck_xbox());
                 }
             }
         });

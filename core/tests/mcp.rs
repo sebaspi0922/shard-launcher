@@ -1765,6 +1765,7 @@ fn contenido_por_mcp_en_java_y_en_bedrock() {
         &[
             ("HOME", &home),
             ("XDG_DATA_HOME", &home.join(".local/share")),
+            ("XDG_CONFIG_HOME", &home.join(".config")),
             ("PATH", &sin_programas),
         ],
     );

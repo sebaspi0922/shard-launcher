@@ -113,8 +113,8 @@ fn kinds() -> Vec<String> {
 }
 
 /// All the causes `errors::cause` gives: the core's (network, HTTP and disk) and
-/// `shard_account`, which the UI adds.
-const CAUSAS: [&str; 18] = [
+/// `shard_account`, `bedrock_not_installed` and `bedrock_other_system`, which the UI adds.
+const CAUSAS: [&str; 20] = [
     "no_ca_certs",
     "tls_cert_time",
     "tls_cert_untrusted",
@@ -133,10 +133,12 @@ const CAUSAS: [&str; 18] = [
     "read_only",
     "file_too_large",
     "shard_account",
+    "bedrock_not_installed",
+    "bedrock_other_system",
 ];
 
 /// (kind, cause) → its own key; the rest of the pairs, the kind's.
-const PROPIAS: [(&str, &str, &str); 16] = [
+const PROPIAS: [(&str, &str, &str); 18] = [
     ("network", "no_ca_certs", "errNetCerts"),
     ("network", "tls_cert_time", "errNetTlsCert"),
     ("network", "tls_cert_untrusted", "errNetTlsCert"),
@@ -153,6 +155,16 @@ const PROPIAS: [(&str, &str, &str); 16] = [
     ("io", "read_only", "errIoReadOnly"),
     ("io", "not_found", "errIoNotFound"),
     ("auth_unexpected", "shard_account", "errAuthShardUnexpected"),
+    (
+        "invalid_input",
+        "bedrock_not_installed",
+        "errBedrockNotInstalled",
+    ),
+    (
+        "invalid_input",
+        "bedrock_other_system",
+        "errBedrockOtherSystem",
+    ),
 ];
 
 #[test]

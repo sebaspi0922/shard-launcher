@@ -124,6 +124,8 @@
   "errHashMismatch": "Un archivo descargado llegó dañado. Vuelve a intentarlo.",
   "errIo": "No se pudo leer o escribir en el disco.",
   "errInvalidInput": "Hay un dato que no es válido.",
+  "errBedrockNotInstalled": "Minecraft o su motor de Bedrock no está instalado, o le faltan archivos. Instálalo y vuelve a intentarlo.",
+  "errBedrockOtherSystem": "Este motor de Bedrock no funciona en este sistema. Para jugar aquí, crea otra instancia de Bedrock.",
   "errInstanceIdCase": "Ya hay una carpeta en instances con el mismo nombre salvo por las mayúsculas: en Windows y macOS serían la misma carpeta. Usa otro nombre o cambia el nombre de esa carpeta.",
   "errImportRunning": "Ya hay otra importación en marcha. Espera a que termine y vuelve a intentarlo.",
   "instancesCaseConflict": "Hay instancias cuyo id solo se diferencia en las mayúsculas ({ids}): en Windows y macOS serían la misma carpeta. Cambia el nombre de una de sus carpetas en instances.",
@@ -1862,7 +1864,8 @@
   "bedrockAndroidWarning": "Va atrasada respecto a la versión actual: puede que no entres a Realms ni a servidores actualizados.",
   "bedrockWorldsAt": "Los mundos están en {path}",
   "bedrockInstalling": "Instalando y comprobando…",
-  "bedrockXboxSignedOut": "Minecraft se abre sin sesión de Xbox: tus mundos funcionan, pero no hay Realms, servidores, amigos ni Marketplace. Inicia sesión una vez con tu cuenta de Microsoft.",
+  "bedrockNeedsMacos": "Blockintosh necesita macOS {version} o posterior. Actualiza macOS y vuelve a intentarlo.",
+  "bedrockXboxSignedOut": "Inicia sesión una vez con tu cuenta de Microsoft. Sin ella, BedrockOnLinux no puede descargar Minecraft, o lo abre con tus mundos pero sin Realms, servidores, amigos ni Marketplace.",
   "bedrockXboxSignIn": "Iniciar sesión en Xbox",
   "bedrockXboxSigningIn": "BedrockOnLinux está abriendo la ventana de Microsoft. Termina de iniciar sesión ahí; si la cierras, se cancela.",
   "bedrockXboxSignedIn": "Iniciaste sesión en Xbox. Minecraft se conecta en línea la próxima vez que lo abras.",
@@ -2221,6 +2224,14 @@
       }
     }
   },
+  "bedrockImportPartial": "{count, plural, =1{No se instaló todo: falló 1 elemento del archivo} other{No se instaló todo: fallaron {count} elementos del archivo}}",
+  "@bedrockImportPartial": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "bedrockFromEngineTitle": "Se importa desde {engine}",
   "@bedrockFromEngineTitle": {
     "placeholders": {
@@ -2237,6 +2248,7 @@
   "bedrockNoDataFolderTitle": "Abre el juego una vez",
   "bedrockNoDataFolderBody": "El juego crea su carpeta de datos la primera vez que lo abres. Ábrelo, ciérralo y vuelve aquí para ver e importar packs y mundos.",
   "bedrockNoDataFolder": "Abre el juego una vez para que cree su carpeta de datos y vuelve a intentarlo.",
+  "bedrockNoAccount": "Los mundos se guardan en tu cuenta. Abre el juego, inicia sesión y vuelve a intentarlo.",
   "versionsFiles": "Archivos",
   "friendsCopyAddress": "Copiar solo la dirección",
   "friendsCopiedAddress": "Dirección copiada",

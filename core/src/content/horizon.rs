@@ -32,6 +32,7 @@ use super::types::{
     VersionFile,
 };
 use super::{Content, ContentFile, load_index, update_index};
+use crate::doctor::version::maven_cmp;
 use crate::download::{Sha256File, download_sha256, part_path};
 use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::fsutil::{blocking, write_atomic};
@@ -690,6 +691,14 @@ async fn sha256_of(path: &Path) -> Result<String> {
     .await
 }
 
+/// Is it a file with that SHA-256?
+pub(super) async fn has_sha256(path: &Path, expected: &str) -> bool {
+    path.is_file()
+        && sha256_of(path)
+            .await
+            .is_ok_and(|h| h.eq_ignore_ascii_case(expected))
+}
+
 /// A file that is going to be installed.
 struct Planned {
     kind: ContentKind,
@@ -867,6 +876,18 @@ impl Content {
         self.fetch_verified(p, v, tmp, |_, _| {}).await
     }
 
+    /// Downloads a file and puts it in its place.
+    async fn fetch_planned(&self, p: &Planned) -> Result<()> {
+        let tmp = part_path(&p.dest);
+        self.fetch_verified(&p.project, &p.version, &tmp, |_, _| {})
+            .await?;
+        if let Err(e) = tokio::fs::rename(&tmp, &p.dest).await {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(Error::io(&p.dest, e));
+        }
+        Ok(())
+    }
+
     async fn fetch_verified(
         &self,
         p: &Project,
@@ -969,16 +990,14 @@ impl Content {
                 None => name.clone(),
             };
             let dest = content_path(&game_dir, kind, &entry_file)?;
+            if planned.iter().any(|x| x.dest == dest) {
+                return Err(Error::InvalidInput(format!(
+                    "two projects would install the same file: {entry_file}"
+                )));
+            }
             let present = match existing(kind, &dest).await {
                 None => false,
-                Some(path)
-                    if path.is_file()
-                        && sha256_of(&path)
-                            .await
-                            .is_ok_and(|h| h.eq_ignore_ascii_case(&v.file.sha256)) =>
-                {
-                    true
-                }
+                Some(path) if has_sha256(&path, &v.file.sha256).await => true,
                 Some(path) => {
                     return Err(Error::InvalidInput(format!(
                         "{} already exists and is a different file; remove it first (`shard content remove`)",
@@ -1029,7 +1048,7 @@ impl Content {
         let task = TaskGuard::new(&self.core.inner.events, task_id);
         let events = self.core.inner.events.clone();
         let total = planned.iter().filter(|p| !p.present).count() as u64;
-        let mut fresh: Vec<PathBuf> = Vec::new();
+        let mut fresh: Vec<&Planned> = Vec::new();
         // What was in `horizon-mods.txt` before turning on the new mods.
         let mut mods_before: Option<Option<String>> = None;
         let outcome: Result<()> = async {
@@ -1042,14 +1061,16 @@ impl Content {
                     total,
                     unit: ProgressUnit::Files,
                 });
-                let tmp = part_path(&p.dest);
-                self.fetch_verified(&p.project, &p.version, &tmp, |_, _| {})
-                    .await?;
-                if let Err(e) = tokio::fs::rename(&tmp, &p.dest).await {
-                    let _ = tokio::fs::remove_file(&tmp).await;
-                    return Err(Error::io(&p.dest, e));
+                self.fetch_planned(p).await?;
+                fresh.push(p);
+            }
+            // As in `install_queue`: another install that failed in the meantime deleted what this
+            // one had not recorded yet.
+            for p in &planned {
+                if existing(p.kind, &p.dest).await.is_none() {
+                    self.fetch_planned(p).await?;
+                    fresh.push(p);
                 }
-                fresh.push(p.dest.clone());
             }
             if planned.iter().any(|p| p.kind == ContentKind::Mod) {
                 mods_before = Some(mod_list_snapshot(&game_dir).await?);
@@ -1089,8 +1110,14 @@ impl Content {
         }
         .await;
         if outcome.is_err() {
-            for path in &fresh {
-                let _ = tokio::fs::remove_file(path).await;
+            // As in `install_queue`: what another install recorded in the meantime is its file now.
+            // An entry from before is not: its file was missing.
+            let recorded = load_index(&index_path).await.unwrap_or_default();
+            for p in &fresh {
+                let entry = recorded.find(p.kind.as_str(), &p.entry_file);
+                if entry.is_none() || entry == installed.find(p.kind.as_str(), &p.entry_file) {
+                    let _ = tokio::fs::remove_file(&p.dest).await;
+                }
             }
             if let Some(before) = mods_before {
                 restore_mod_list(&self.core, &game_dir, before).await;
@@ -1131,14 +1158,15 @@ impl Content {
                 continue;
             };
             let pos = |want: &str| p.versions.iter().position(|v| v.version == want);
-            let current = item.version_number.as_deref();
-            if current == Some(newest.version.as_str()) {
-                continue;
-            }
-            // Newest first: the installed one cannot go before the offered one.
-            if let (Some(old), Some(new)) = (current.and_then(pos), pos(&newest.version))
-                && old <= new
-            {
+            // Newest first: the installed one has to go after the offered one. If the registry no
+            // longer lists it, their numbers decide.
+            let newer = item.version_number.as_deref().is_none_or(|current| {
+                match (pos(current), pos(&newest.version)) {
+                    (Some(old), Some(new)) => old > new,
+                    _ => maven_cmp(&newest.version, current).is_gt(),
+                }
+            });
+            if !newer {
                 continue;
             }
             out.push(UpdateAvailable {

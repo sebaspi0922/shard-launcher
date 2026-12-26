@@ -22,7 +22,7 @@ It is one more `LoaderKind` (`loader: "bedrock"`):
 | Field | Value |
 | --- | --- |
 | `game.loader_version` | the engine: `windows_store`, `bedrock_on_linux`, `blockintosh` or `mcpelauncher` |
-| `game.mc` | `latest` (whichever the engine has), `preview` or a build if the engine lets you choose |
+| `game.mc` | `latest` (whichever the engine has; the newest release if BedrockOnLinux has none), `preview` or a build if the engine lets you choose |
 
 It has no Java, `game/` or mods: worlds live where the engine stores them. In the
 UI there are no Worlds, Screenshots, Backups or Doctor, and no memory, JVM or window
@@ -70,13 +70,17 @@ Content tab is the Bedrock one (see [Content](#content)).
 If the detected version of an engine is from a different major series than the tested one, Shard
 warns (`version_warning`) and lets you try anyway.
 
+An instance of an engine that does not work on this system (the data folder came from another one)
+stays in the list, but opening it fails with `invalid_input`; the app says to create a new one.
+
 ## Windows: Microsoft Store
 
 - **Detect**: a single PowerShell call, `Get-AppxPackage -Name
   Microsoft.MinecraftUWP,Microsoft.MinecraftWindowsBeta`, which gives the name, the version
   and the `InstallLocation` of each package. Minecraft and Preview are two packages and two
   Store listings, and an instance uses its own: `preview` opens Preview and the others open
-  Minecraft. If its channel is missing, opening fails with `invalid_input` and the listing of that channel:
+  Minecraft. If its channel is missing, opening fails with `invalid_input` and the listing of that channel
+  (the app says that it is not installed, as when any other engine is missing):
 
   | Channel | Package | Listing |
   |---|---|---|
@@ -91,7 +95,8 @@ warns (`version_warning`) and lets you try anyway.
 - **Version**: the package's, exactly as Windows gives it, without interpreting it (the GDK
   format is not verified). In `detected`, `version` is Minecraft's and
   `preview_version` (only if Preview is installed) is Preview's; if only
-  Preview is installed, `version` is `null`.
+  Preview is installed, `version` is `null` and the window, which only creates
+  instances of the normal Minecraft, offers to install that one.
 - **Open** (handoff): `ShellExecuteW("minecraft:")` (`minecraft-preview:` in a
   `preview` instance). If Windows does not accept it, it tries
   `shell:AppsFolder\Microsoft.MinecraftUWP_8wekyb3d8bbwe!Game`.
@@ -111,7 +116,8 @@ signing in or opening the game).
 - **Detect**, in order: `bedrock-on-linux` in the `PATH`, the Flatpak
   `io.github.wyze3306.BedrockOnLinux` (`flatpak info`) and the AppImage that Shard
   installs in `bedrock/engines/bol/BedrockOnLinux.AppImage`. The version comes from
-  `--version` (`BedrockOnLinux 3.0.2`).
+  `--version` (`BedrockOnLinux 3.0.2`). An AppImage that is empty or cannot be run, as a
+  cut install could leave it, counts as not installed.
 - **Install** (`shard bedrock install bedrock_on_linux` or «Instalar» (Install)): it downloads the
   AppImage of the latest stable GitHub release and checks it against
   `BedrockOnLinux-<v>-SHA256SUMS`. That file is not signed: the trust is that of
@@ -123,7 +129,10 @@ signing in or opening the game).
 - **Launch** (own process): `bedrock-on-linux play`, with stdout and stderr to Shard's
   log. With `preview` or a build, `setup --mc <release|preview>
   [--version <build>]` first, which leaves it selected (it may download it: it needs the account linked
-  in BoL). In a Flatpak, `flatpak run io.github.wyze3306.BedrockOnLinux …`.
+  in BoL). With `latest`, `setup --mc release` first only if `versions --installed` has no
+  build `in use`, as in a BoL just installed: `play` never downloads the first one. In a Flatpak, `flatpak run io.github.wyze3306.BedrockOnLinux …`.
+  Shard starts every engine without `APPIMAGE`, `APPDIR`, `ARGV0` and `OWD`: BoL would take
+  the `APPIMAGE` of Shard for its own and point its shortcuts at it.
 - **Profile**: BoL's Default, with its account and its worlds. One profile per
   instance (`--profile`) requires creating it and signing in again: left for later.
 - **Xbox Live**: BoL 3.0.2 signs everyone out once ("Signed out by this update…"), and
@@ -135,10 +144,13 @@ signing in or opening the game).
   is saved as the file `bedrock/bol-xbox-signed-out` (it exists = signed out); the UI and
   `shard launch` get `Event::BedrockSignIn`. Only launches that Shard follows count (the
   app and `shard launch` without `--detach`; not `--detach` or the MCP's
-  `launch_instance`).
+  `launch_instance`). A `setup` that fails because no account is signed in (`Sign in with: …
+  store-login`) saves the same file, in every launch: `play` does not run then, and the
+  first `login` also links the account that downloads the game. BoL can lose only that one.
 - **Sign in** («Iniciar sesión en Xbox» (Sign in to Xbox) on the instance, or `shard bedrock
   login`): it runs `bedrock-on-linux login`, which opens BoL's own Microsoft window, and
-  waits until it ends. Exit 0 removes the file. Shard never sees the account or its tokens.
+  waits until it ends. If it answers that an account was already linked and the file is there, it
+  runs `store-login` too, which links the account of the download. Exit 0 removes the file. Shard never sees the account or its tokens.
   BoL before 3.0 signs in with a device code that Shard cannot show: it is refused with
   `invalid_input`. If BoL is no longer detected, the file is removed too (`invalid_input`;
   a later `play` sets it again). Any other exit is `auth_unexpected` with BoL's last
@@ -147,6 +159,12 @@ signing in or opening the game).
   comes out signed out gets a toast that points to the instance's page.
 - **Worlds**: `<datos>/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock`
   (`~/.local/share/bedrock-on-linux`, or `~/.var/app/<id>/data/bedrock-on-linux` in Flatpak).
+  If the person moved it in BoL's Settings > Advanced > Storage, `<datos>` is the folder written
+  in `~/.config/bedrock-on-linux/install_location` (Flatpak:
+  `~/.var/app/<id>/config/bedrock-on-linux/install_location`).
+  Preview, or a build of its channel according to `versions`, uses `Minecraft Bedrock Preview`
+  next to it. With `latest` it is the folder of the build `in use` according to `versions
+  --installed`, the one `play` opens: after playing a Preview instance, that of Preview.
 - **Never** calls `inject`, `betterrtx` or LeviLamina.
 - If Shard runs as a Flatpak it does not see the system's BoL (it would need `flatpak-spawn --host`).
 
@@ -157,10 +175,13 @@ signing in or opening the game).
   `CFBundleShortVersionString` of the `Info.plist` (with `plutil`).
 - **Install** (`shard bedrock install blockintosh` or «Instalar»): it reads the Sparkle
   feed (`updates/appcast.xml`; `appcast-intel.xml` on Intel), downloads the zip of the
-  newest version and checks its Ed25519 signature (`sparkle:edSignature`) with the key
-  in `sparkle-public-key.txt`, which ships inside Shard. The signature covers the whole
-  file, so the zip (~900 MB) is held in memory while it is checked. Then
-  it opens it with `ditto` in `/Applications` (or `~/Applications`) and Sparkle updates it.
+  newest version that this macOS can open (`sparkle:minimumSystemVersion`; if there is none, it
+  says which macOS is needed and downloads nothing) and checks its Ed25519 signature
+  (`sparkle:edSignature`) with the key in `sparkle-public-key.txt`, which ships inside Shard.
+  The signature covers the whole file, so the zip (~900 MB) is held in memory while it is
+  checked. Then it opens it with `ditto` in `/Applications` (or `~/Applications`) and Sparkle updates it.
+  It extracts to `.Blockintosh.app.part` there and renames the app at the end: a failed
+  install leaves nothing.
 - **Launch** (handoff): `open -b dev.bedrockonmacos.launcher`. Blockintosh chooses the
   version and the account; it has no CLI or URL scheme, and its `launcher_service.py` is
   internal, so it is not used.
@@ -174,8 +195,9 @@ and does not call `mcpelauncher-client` directly. It always shows the notice tha
 behind the game (Realms and new servers may not accept it).
 
 - **Detect on Linux**: the Flatpak `io.mrarm.mcpelauncher` (with its version, through
-  `flatpak info`), `mcpelauncher-ui-qt` in the `PATH` or an AppImage with
-  "mcpelauncher" in the name in `~/Applications` or `~/.local/bin`. The UI has no
+  `flatpak info`), `mcpelauncher-ui-qt` in the `PATH` or an AppImage with permission to run in `~/Applications` or
+  `~/.local/bin`: the official one (`Minecraft_Bedrock_Launcher-….AppImage`) or another with
+  "mcpelauncher" in the name. The UI has no
   `--version`, so outside the Flatpak it is seen without a version.
 - **Detect on macOS**: `Minecraft Bedrock Launcher.app` (mcpelauncher-swift) in
   `/Applications` or `~/Applications`. It numbers separately (0.x), so it is not compared
@@ -193,8 +215,8 @@ behind the game (Realms and new servers may not accept it).
 Shard installs into the instance what is already on disk (`.mcpack`, `.mcaddon`,
 `.mcworld`, `.mctemplate`, or a `.zip` that contains one of those) or what it downloads from
 CurseForge (see below), with the same installation. With the game open it fails: Shard knows
-this in BedrockOnLinux (own process); with the handoff engines it cannot know, so
-**close the game first**.
+this in BedrockOnLinux (own process; a game opened from any of its instances counts, because
+they share the prefix, also if another Shard opened it, like the window or `shard launch`); with the handoff engines it cannot know, so **close the game first**.
 
 ### From CurseForge
 
@@ -227,12 +249,14 @@ this in BedrockOnLinux (own process); with the handoff engines it cannot know, s
   (`bedrock_list_content`), with their type and the worlds where each pack is active. A menu
   per row enables or disables the pack in each world; «Quitar» (Remove) asks for confirmation and warns
   that no copy remains (worlds are deleted from the game, and Marketplace content is not touched);
-  «Importar archivo» (Import file) installs a local file and «Añadir» (Add) opens Browse in Bedrock.
+  «Importar archivo» (Import file) installs a local file (the notice says if part of it failed)
+  and «Añadir» (Add) opens Browse in Bedrock.
 - With Blockintosh, and with mcpelauncher on macOS (`EngineId::installs_content`), the tab
   explains that content is imported from the engine's app.
 - If the engine has no data folder yet (an instance that was never opened;
   `Core::bedrock_data_folder_missing`), the tab asks to open the game once, and
-  importing or installing say so in their notice instead of the generic error.
+  importing or installing say so in their notice instead of the generic error. The notice also asks
+  to sign in to the game if a world has no account to go to.
 
 Each engine stores content in two `com.mojang` folders:
 
@@ -250,14 +274,17 @@ Each engine stores content in two `com.mojang` folders:
   does not know which one the instance uses (`scripts/launcher_profiles.py` of
   `multision/BedrockOnMacOS`). On macOS it does not write to mcpelauncher either. In both cases
   the command gives `invalid_input` and says to import from the engine's app.
-- A file with `level.dat` and `db/` (at the root or inside a single folder) is a
-  world, and a template if it is `.mctemplate` or its manifest is `world_template`. If
-  not, each `manifest.json` is a pack: `resources` goes to `resource_packs`;
+- Each folder with `level.dat` and `db/` (at the root or inside other folders; a file can have
+  several) is a world, and a template if the file is `.mctemplate` or its manifest is
+  `world_template`. The packs inside it stay in it. Next to it there can be other files and
+  folders, like a readme or screenshots. Outside of the worlds, each `manifest.json`, in a folder
+  or in a `.mcpack`, is a pack: `resources` goes to `resource_packs`;
   `data`, `script` and `client_data` to `behavior_packs`; `skin_pack` to `skin_packs`. A
-  `.mcaddon` can contain `.mcpack` files (up to two levels).
+  `.mcaddon` can contain `.mcpack` files (up to two levels). Comments (`//`, `/* */`), a
+  comma after the last item and line breaks inside a text are accepted in `manifest.json`.
 - A pack is installed in `<nombre>_<8 primeros del uuid>`. If there is already one with the same
-  uuid, a higher version replaces it and the same or lower one touches nothing («ya
-  instalado», already installed). A world gets a new 12-character id.
+  uuid, a higher version replaces it (`1.4.2` is higher than `1.4.2-beta.1`) and the same or
+  lower one touches nothing («ya instalado», already installed). A world gets a new 12-character id.
 - The zip is extracted to a temporary folder next to the destination and renamed at the end.
   Paths with `..`, symbolic links and files of more than
   50 000 entries or 4 GiB uncompressed are rejected (counting nested ones).
@@ -266,15 +293,15 @@ Each engine stores content in two `com.mojang` folders:
   JSON, like the one in Mojang packs, does not count. A template without `manifest.json`
   is rejected.
 - When a pack is replaced by a higher version, the worlds where it was already active move to
-  the new version.
+  the new version, whichever account they belong to: the accounts share the packs.
 - `--world <mundo>` (folder or exact name from `levelname.txt`) leaves the packs
   active in that world, with their dependencies installed: it adds or updates its
   entry in `world_behavior_packs.json` or `world_resource_packs.json` and keeps the
   others. If that file exists and is not a list, it gives an error and does not touch it.
   Shard does not touch the experiments in `level.dat`: if the pack asks for one, it is activated from the
   game.
-- Removing deletes the pack (or the template) and its entry in the worlds. Worlds are not
-  deleted from Shard: the game already has its button.
+- Removing deletes the pack (or the template) and its entry in the worlds of every account.
+  Worlds are not deleted from Shard: the game already has its button.
 
 ## CLI and MCP
 
@@ -313,7 +340,8 @@ that engine lets you choose), `install_engine`, `create_instance`
 (with `world`) also work for Java and Horizon. The rest of the Bedrock CLI (`bedrock
 versions`, `content list`…) goes through `find_command` and `run_command`.
 `bedrock login` is not on the MCP (signing in to an account is the user's): `engines_status`
-only says, with `sign_in_needed`, that BedrockOnLinux played signed out of Xbox Live.
+only says, with `sign_in_needed`, that BedrockOnLinux played signed out of Xbox Live or had no
+account to download the game.
 `content search` and `versions` with `--instance` of a Bedrock instance use Bedrock without
 `--edition`; `content install` with a Bedrock instance uses CurseForge. In the MCP,
 `search_content` accepts `edition` (with a Bedrock `instance` it infers it) and
