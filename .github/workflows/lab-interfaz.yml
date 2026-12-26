@@ -1,0 +1,34 @@
+# Only for this lab branch: the six fix branches together, on macOS and Windows. Never to main.
+name: Lab interfaz
+on:
+  push:
+    branches: [lab/bugs-interfaz]
+permissions:
+  contents: read
+concurrency:
+  group: lab-interfaz
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+  CONTRASTE_ESCENAS: ninguna
+jobs:
+  todo:
+    name: ${{ matrix.os }} (all tests)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: slint
+          save-if: false
+      - name: lcore
+        if: always()
+        run: cargo test -p lcore --locked --no-fail-fast
+      - name: shard-ui
+        if: always()
+        run: cargo test -p shard-ui --locked --no-fail-fast
