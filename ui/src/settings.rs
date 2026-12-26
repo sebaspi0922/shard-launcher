@@ -1006,7 +1006,7 @@ impl Settings {
         self.set_state(|st| {
             st.set_java_state(state);
             if let Some(f) = err {
-                st.set_java_error(f.message.into());
+                st.set_java_error(f.text(&lang).into());
                 st.set_java_error_detail(f.detail.into());
             }
             st.set_java_installing(installing.is_some());

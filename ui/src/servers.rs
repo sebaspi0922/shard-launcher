@@ -97,6 +97,8 @@ pub struct Servers {
     accounts: Rc<Accounts>,
     actions: Box<dyn ServerActions>,
     dialog: RefCell<Dialog>,
+    /// Why the list could not be read, until it is.
+    load_error: RefCell<Option<Failure>>,
     /// Querying the statuses («Actualizar» button with its spinner).
     pinging: Cell<bool>,
     /// Order while a drag is being saved (it already looks moved).
@@ -117,6 +119,7 @@ impl Servers {
             accounts,
             actions,
             dialog: RefCell::default(),
+            load_error: RefCell::default(),
             pinging: Cell::new(false),
             order: RefCell::default(),
             cards: Rc::new(VecModel::default()),
@@ -208,10 +211,8 @@ impl Servers {
         let f = Failure::new(&self.lang(), e);
         if self.shell.servers().is_some() {
             self.shell.toast(&f.message, true);
-        } else if let Some(ui) = self.ui.upgrade() {
-            let st = ui.global::<ServersState>();
-            st.set_error(f.message.into());
-            st.set_error_detail(f.detail.into());
+        } else {
+            *self.load_error.borrow_mut() = Some(f);
         }
         self.refresh();
     }
@@ -474,7 +475,11 @@ impl Servers {
         }
         st.set_loaded(loaded.is_some());
         if loaded.is_some() {
+            *self.load_error.borrow_mut() = None;
             st.set_error("".into());
+        } else if let Some(f) = &*self.load_error.borrow() {
+            st.set_error(f.text(&lang).into());
+            st.set_error_detail(f.detail.as_str().into());
         }
         st.set_subtitle(
             if list.is_empty() {

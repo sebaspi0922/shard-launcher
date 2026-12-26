@@ -2595,7 +2595,7 @@ impl Content {
         st.set_loading(s.loading);
         st.set_has_error(s.error.is_some());
         if let Some(e) = &s.error {
-            st.set_error_message(e.message.as_str().into());
+            st.set_error_message(e.text(&lang).into());
             st.set_error_detail(e.detail.as_str().into());
         }
         st.set_total(s.total.min(i32::MAX as u32) as i32);
@@ -2740,7 +2740,7 @@ impl Content {
         let (state, versions) = match &s.versions {
             Load::Loading => (crate::LoadState::Loading, &[][..]),
             Load::Failed(f) => {
-                st.set_sheet_error_message(f.message.as_str().into());
+                st.set_sheet_error_message(f.text(lang).into());
                 st.set_sheet_error_detail(f.detail.as_str().into());
                 (crate::LoadState::Failed, &[][..])
             }
@@ -2905,7 +2905,7 @@ impl Content {
         st.set_modpack_hint(i18n::text(lang, hint).into());
         st.set_modpack_has_error(m.error.is_some());
         if let Some(e) = &m.error {
-            st.set_modpack_error_message(e.message.as_str().into());
+            st.set_modpack_error_message(e.text(lang).into());
             st.set_modpack_error_detail(e.detail.as_str().into());
         }
         if let Some(d) = &m.done {
@@ -2942,7 +2942,7 @@ impl Content {
             (ModpackNotice::Ready, title, line)
         } else if let Some(e) = &m.error {
             let title = message(lang, "modpackFailed", &[("name", &m.label)]);
-            (ModpackNotice::Failed, title, e.message.clone())
+            (ModpackNotice::Failed, title, e.text(lang))
         } else {
             (ModpackNotice::None, String::new(), String::new())
         };

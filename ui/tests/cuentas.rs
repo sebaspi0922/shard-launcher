@@ -973,6 +973,38 @@ fn signing_in_again_takes_the_expired_note_away() {
     }
 }
 
+/// The tile that takes the cape off is written in the language of the page, also after changing it.
+fn the_cape_tiles_follow_the_language() {
+    let ui = MainWindow::new().unwrap();
+    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
+    let rec = Recorder::default();
+    let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec.clone()), Box::new(|| 0));
+    let skins = Skins::new(&ui, ctl.clone(), acc.clone(), Box::new(rec));
+    acc.set_accounts(Ok(fixtures::sample_accounts()));
+    let mut profile = fixtures::sample_profile();
+    profile.capes[0].alias = None;
+    skins.set_profile("a1", skins.profile_seq(), Ok(profile));
+    ui.set_route(Route::Skins);
+    ui.show().unwrap();
+    settle();
+    let written = |lang: &str| {
+        ["skinsNoCape", "skinsCape"]
+            .map(|k| !by_label(&ui, &shard_ui::i18n::text(lang, k)).is_empty())
+    };
+    assert_eq!((written("es"), written("en")), ([true; 2], [false; 2]));
+    ctl.set_language("en");
+    settle();
+    assert_eq!((written("en"), written("es")), ([true; 2], [false; 2]));
+    // The error of the page, too.
+    let offline = Failure::new("en", &lcore::Error::Offline { url: "x".into() });
+    skins.set_profile("a1", skins.profile_seq(), Err(offline));
+    ctl.set_language("es");
+    assert_eq!(
+        ui.global::<SkinsState>().get_error_message(),
+        shard_ui::i18n::text("es", "errOffline")
+    );
+}
+
 #[test]
 fn cuentas_y_skins() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -997,5 +1029,6 @@ fn cuentas_y_skins() {
     what_is_typed_while_a_skin_is_applied_stays();
     an_account_takes_the_no_account_note_away();
     signing_in_again_takes_the_expired_note_away();
+    the_cape_tiles_follow_the_language();
     el_escenario_es_neutro();
 }
