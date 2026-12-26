@@ -3201,6 +3201,24 @@ fn a_double_click_in_explore_leaves_the_page_open() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// A command had deleted the instance of that name; the pack installed again in the background
+/// takes its id, and the list that comes after the install does not take its notice away.
+fn the_notice_of_a_pack_that_takes_the_id_of_a_deleted_one() {
+    let a = installing_over_a_sheet();
+    click(&by_id(&a.ui, "modpack-background")[0]);
+    let mut done = installed(1).unwrap();
+    done.instance.created_at += 1000;
+    let mut list = fixtures::sample_instances();
+    assert_eq!(list[0].id, done.instance.id);
+    list[0].created_at = done.instance.created_at;
+    a.content.modpack_done(1, Ok(done));
+    settle();
+    assert_eq!(modpack_notice(&a).0, ModpackNotice::Ready);
+    a.ctl.set_instances(list);
+    settle();
+    assert_eq!(modpack_notice(&a).0, ModpackNotice::Ready, "after the list");
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -3211,6 +3229,7 @@ fn contenido_y_servidores() {
         },
     )))
     .unwrap();
+    the_notice_of_a_pack_that_takes_the_id_of_a_deleted_one();
     busqueda_filtros_y_texto();
     sin_resultados_ofrece_salida();
     mas_resultados_al_bajar();
