@@ -2,24 +2,29 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use serde::Serialize;
 
 use super::dependencia_puesta::copia_puesta;
 use super::manage::{
-    InstalledContent, content_path, disabled_paths, disk_path, existing_off, resolve_one,
+    InstalledContent, content_path, disabled_paths, disk_path, existing_off, follow_pack_choice,
+    follow_shader_options, resolve_one,
 };
 use super::types::{
     ContentKind, ContentVersion, NON_MOD_LOADERS, ProjectHit, ReleaseType, Source, VersionFile,
-    loader_names,
+    is_for_neoforge, loader_names,
 };
 use super::{
     Content, ContentFile, SOURCE_UNKNOWN, elegir_actualizacion, is_compatible, load_index,
-    pick_best, update_index,
+    modrinth, pick_best, update_index,
 };
 use crate::backup::{BackupEntry, BackupRequest};
-use crate::doctor::metadata::{JarMeta, ModMeta};
-use crate::doctor::{ModFile, list_mods, read_jars};
+use crate::doctor::metadata::{
+    JarMeta, ModMeta, Target, check, does_not_serve, is_present, only_loaded, own_provides,
+};
+use crate::doctor::{Diagnosis, ModFile, Severity, list_mods, read_jars, read_jars_for};
 use crate::download::{DownloadTask, Verify, download_all, download_one, part_path, sha1_file};
 use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::install::next_task_id;
@@ -52,7 +57,7 @@ pub struct SkippedItem {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct InstallOutcome {
     pub instance_id: String,
     /// It was only planned: nothing was downloaded or recorded.
@@ -60,6 +65,10 @@ pub struct InstallOutcome {
     pub installed: Vec<InstalledItem>,
     pub skipped: Vec<SkippedItem>,
     pub warnings: Vec<String>,
+    /// Required dependencies that could not be installed, are disabled or do not fit, and mods that
+    /// do not go with another one; `warnings` says why.
+    #[serde(skip)]
+    pub missing_dependencies: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -80,6 +89,10 @@ pub struct UpdatedContent {
     pub file: String,
     pub from_version: Option<String>,
     pub to_version: String,
+    /// Required dependencies of the new version that could not be installed, are disabled or do not
+    /// fit. The first one of a run also counts the mods that others no longer accept.
+    #[serde(skip)]
+    pub missing_dependencies: usize,
 }
 
 /// Resultado de `Content::apply_updates`.
@@ -92,6 +105,11 @@ pub struct UpdatesReport {
     pub backup: Option<BackupEntry>,
     pub updates: Vec<UpdateAvailable>,
     pub applied: Vec<UpdatedContent>,
+    /// The required dependencies of the new versions that were missing.
+    pub dependencies: Vec<InstalledItem>,
+    /// Of installing them: which could not be, are disabled or do not fit, and why. Also which mods
+    /// no longer accept what was updated, and the options of a shader that could not follow it.
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -113,6 +131,8 @@ pub struct IdentifyReport {
 struct Work {
     project: Option<String>,
     version: Option<String>,
+    /// Of a project that is both a mod and a datapack, the datapack: it is for a world.
+    datapack: bool,
     depth: u32,
 }
 
@@ -141,6 +161,41 @@ struct Plan {
     seen: HashSet<String>,
     skipped: Vec<SkippedItem>,
     warnings: Vec<String>,
+    missing_dependencies: usize,
+    /// A dependency could not be installed or is disabled.
+    lacks: bool,
+    /// Said by other updates of the run: `missing` does not repeat it.
+    said: HashSet<String>,
+    /// Dependencies that were already there, active: (name, file in `mods/`).
+    kept: Vec<(String, String)>,
+    /// The file that the update takes away.
+    replacing: String,
+}
+
+/// The updates that are made in a row.
+#[derive(Default)]
+struct Run<'a> {
+    /// Their files (`mod/a.jar`): an old library may be among them.
+    files: &'a [String],
+    /// It is a single loader: the first one that asks for a newer build says it for all.
+    old_loader_said: AtomicBool,
+    /// Warnings of the updates already done: the next ones may need the same dependency.
+    said: Mutex<HashSet<String>>,
+    /// Dependencies said not to fit: (mod that asks for it, its file).
+    unfit_said: Mutex<Vec<(ModMeta, String)>>,
+    /// Mods whose update said that a dependency could not be installed or is disabled.
+    lack_said: Mutex<Vec<ModMeta>>,
+    /// Some mod was installed.
+    installed: AtomicBool,
+}
+
+/// The update that `install_queue` brings dependencies for.
+struct Updating<'a> {
+    /// Mods of the new version, which is not in `mods/` yet.
+    mods: Vec<ModMeta>,
+    /// The file that it replaces.
+    file: &'a str,
+    run: &'a Run<'a>,
 }
 
 impl Plan {
@@ -149,10 +204,65 @@ impl Plan {
         if root {
             Err(Error::InvalidInput(msg))
         } else {
-            self.warnings.push(msg);
+            self.lacks = true;
+            self.missing(msg);
             Ok(())
         }
     }
+
+    fn missing(&mut self, msg: String) {
+        if !self.said.contains(&msg) {
+            self.warnings.push(msg);
+            self.missing_dependencies += 1;
+        }
+    }
+
+    /// The game does not load a disabled dependency. It stays off, as the person left it, but
+    /// they are told.
+    fn disabled_dependency(&mut self, title: &str) -> Result<()> {
+        self.soft(
+            false,
+            format!("'{title}' is required and is disabled: enable it (`shard content enable`)"),
+        )
+    }
+}
+
+/// `planned` in groups to download one after the other: what others need goes before them. If Shard
+/// is closed halfway, no mod is left in `mods/` without its dependencies: the game would not open.
+fn download_order(planned: &[Planned]) -> Vec<Vec<&Planned>> {
+    let needs = |a: &Planned, b: &Planned| {
+        a.version.required_dependencies().any(|d| {
+            d.project_id.as_ref() == Some(&b.project.id)
+                || d.version_id.as_ref() == Some(&b.version.id)
+        })
+    };
+    // What each one needs, also through others.
+    let all_needs = |p| {
+        let (mut all, mut next) = (vec![p], 0);
+        while let Some(&a) = all.get(next) {
+            let more = |b: &usize| !all.contains(b) && needs(&planned[a], &planned[*b]);
+            let more: Vec<usize> = (0..planned.len()).filter(more).collect();
+            all.extend(more);
+            next += 1;
+        }
+        all
+    };
+    let all_needs: Vec<Vec<usize>> = (0..planned.len()).map(all_needs).collect();
+    let mut left: Vec<usize> = (0..planned.len()).collect();
+    let mut groups = Vec::new();
+    // From the last group to the first: each time, what nothing of the rest needs, except those
+    // that it needs back: mods that need each other go together.
+    while !left.is_empty() {
+        let is_last = |p: &usize| {
+            let mut left = left.iter();
+            left.all(|o| !all_needs[*o].contains(p) || all_needs[*p].contains(o))
+        };
+        let (group, rest): (Vec<_>, Vec<_>) = left.iter().copied().partition(is_last);
+        groups.push(group.into_iter().map(|p| &planned[p]).collect());
+        left = rest;
+    }
+    groups.reverse();
+    groups
 }
 
 /// The mods of each jar read (a broken jar gives none).
@@ -165,11 +275,61 @@ fn mods_de(jars: Vec<JarMeta>) -> Vec<Vec<ModMeta>> {
         .collect()
 }
 
+fn target(inst: &Instance) -> Target<'_> {
+    Target {
+        mc: &inst.game.mc,
+        loader: inst.game.loader,
+        loader_version: inst.game.loader_version.as_deref(),
+    }
+}
+
+/// The active jars of `mods/`, or `None` if the folder cannot be read.
+async fn active_jars(inst: &Instance, game_dir: &Path) -> Option<Vec<JarMeta>> {
+    let dir = game_dir.join("mods");
+    let mut listed = list_mods(&dir).await.ok()?;
+    listed.retain(|m| m.enabled);
+    read_jars_for(inst, &dir, listed).await.ok()
+}
+
+/// Does the game have the mod of one of the disabled `files` of `mods/` anyway, from another jar (a
+/// copy put by hand)? The one that the update `replacing` takes away does not count.
+async fn given_by_another(
+    inst: &Instance,
+    game_dir: &Path,
+    replacing: &str,
+    files: Vec<String>,
+) -> bool {
+    let dir = game_dir.join("mods");
+    let off = files
+        .into_iter()
+        .map(|f| ModFile {
+            file_name: format!("{f}.disabled"),
+            enabled: false,
+        })
+        .collect();
+    let (Ok(off), Ok(mut on)) = (read_jars(&dir, off).await, list_mods(&dir).await) else {
+        return false;
+    };
+    let ids = mods_de(off).concat();
+    if ids.is_empty() {
+        return false;
+    }
+    on.retain(|m| m.enabled && m.file_name != replacing);
+    let jars = read_jars_for(inst, &dir, on).await.unwrap_or_default();
+    ids.iter().any(|m| is_present(&jars, &target(inst), &m.id))
+}
+
 /// With the dependencies already downloaded: removes (from the plan and from disk) those
 /// that the user had put by hand in `mods/` with another file name. The mod is recognized by
-/// the id its jar declares. If `mods/` cannot be read or the file cannot be deleted, the
-/// dependency stays as it was.
-async fn quitar_puestas_a_mano(game_dir: &Path, plan: &mut Plan) {
+/// the id its jar declares, and a jar for another loader or Minecraft does not count. If `mods/`
+/// cannot be read or the file cannot be deleted, the dependency stays as it was. A copy has to be
+/// good for the mods of `updating` too, and not be in the file that it replaces.
+async fn quitar_puestas_a_mano(
+    inst: &Instance,
+    game_dir: &Path,
+    updating: &Updating<'_>,
+    plan: &mut Plan,
+) {
     let nuevas: Vec<(usize, String)> = plan
         .planned
         .iter()
@@ -186,7 +346,8 @@ async fn quitar_puestas_a_mano(game_dir: &Path, plan: &mut Plan) {
     };
     let presentes: Vec<ModFile> = listado
         .into_iter()
-        .filter(|m| m.enabled && !nuevas.iter().any(|(_, n)| *n == m.file_name))
+        .filter(|m| m.enabled && m.file_name != updating.file)
+        .filter(|m| !nuevas.iter().any(|(_, n)| *n == m.file_name))
         .collect();
     let bajadas: Vec<ModFile> = nuevas
         .iter()
@@ -196,14 +357,35 @@ async fn quitar_puestas_a_mano(game_dir: &Path, plan: &mut Plan) {
         })
         .collect();
     let (Ok(presentes), Ok(bajadas)) = (
-        read_jars(&dir, presentes).await,
+        read_jars_for(inst, &dir, presentes).await,
         read_jars(&dir, bajadas).await,
     ) else {
         return;
     };
-    let presentes: Vec<ModMeta> = mods_de(presentes).into_iter().flatten().collect();
+    let mut presentes = only_loaded(mods_de(presentes).concat(), &target(inst));
     let bajadas = mods_de(bajadas);
-    let todos: Vec<ModMeta> = bajadas.iter().flatten().cloned().collect();
+    // A jar that stands for the dependency (Quilted Fabric API gives `fabric-api`) is a copy of it.
+    let wanted = |id: &String| bajadas.iter().flatten().any(|m| m.id == *id);
+    let mut stand_ins = Vec::new();
+    for m in presentes
+        .iter()
+        .filter(|m| m.provides.iter().any(|(id, _)| wanted(id)))
+    {
+        for (id, version) in own_provides(&dir.join(&m.file), m.format) {
+            stand_ins.push(ModMeta {
+                id,
+                version,
+                ..m.clone()
+            });
+        }
+    }
+    presentes.extend(stand_ins);
+    let todos: Vec<ModMeta> = bajadas
+        .iter()
+        .flatten()
+        .chain(&updating.mods)
+        .cloned()
+        .collect();
 
     let mut quitar = Vec::new();
     for ((i, _), mods) in nuevas.iter().zip(&bajadas) {
@@ -226,6 +408,179 @@ async fn quitar_puestas_a_mano(game_dir: &Path, plan: &mut Plan) {
             reason: format!("already in mods/ as {copia}"),
         });
     }
+}
+
+/// Says which of the dependencies that were already there are no good: for another loader or another
+/// Minecraft, or not the version that a mod of the plan or of `updating` asks for. They stay as
+/// they are, and so does the loader, if one of those mods asks for a newer build of it.
+async fn warn_unfit(
+    inst: &Instance,
+    index: &super::ContentIndex,
+    game_dir: &Path,
+    updating: &Updating<'_>,
+    plan: &mut Plan,
+) {
+    let mut kept = std::mem::take(&mut plan.kept);
+    kept.retain(|(_, file)| {
+        file != updating.file && !updating.run.files.contains(&format!("mod/{file}"))
+    });
+    let dir = game_dir.join("mods");
+    let target = target(inst);
+    let new = (plan.planned.iter())
+        .filter(|p| p.kind == ContentKind::Mod)
+        .filter(|p| !matches!(p.state, DestState::Identical { disabled: true }))
+        .map(|p| ModFile {
+            file_name: p.entry_file.clone(),
+            enabled: true,
+        })
+        .collect();
+    let Ok(mut asking) = read_jars_for(inst, &dir, new).await else {
+        return;
+    };
+    asking.push(JarMeta::Mods {
+        mods: updating.mods.clone(),
+        packages: Vec::new(),
+    });
+    let old_loader = check(&asking, &target, &[])
+        .into_iter()
+        .find(|d| d.kind == "loader_too_old");
+    if let Some(d) = old_loader
+        && !updating.run.old_loader_said.swap(true, Relaxed)
+    {
+        plan.missing(d.explanation);
+    }
+    if kept.is_empty() {
+        return;
+    }
+    let Some(jars) = active_jars(inst, game_dir).await else {
+        return;
+    };
+    let asking = only_loaded(mods_de(asking).concat(), &target);
+    for (title, file) in kept {
+        if does_not_serve(&jars, &target, &file, &asking) {
+            // Only the files of Modrinth are checked for updates.
+            let entry = index.find(ContentKind::Mod.as_str(), &file);
+            let how = if entry.is_some_and(|e| e.source == Source::Modrinth.as_str()) {
+                "change its version (`shard content updates`)"
+            } else {
+                "remove it (`shard content remove`) and install the project again"
+            };
+            plan.missing(format!(
+                "'{title}' is required and the installed {file} does not fit: {how}"
+            ));
+            let mut said = updating.run.unfit_said.lock().unwrap();
+            said.extend(asking.iter().map(|m| (m.clone(), file.clone())));
+        }
+    }
+}
+
+/// `refused` once the updates of `run` are `done`. It is counted in the first one: only the sum is
+/// shown.
+async fn warn_refused<'a>(
+    inst: &Instance,
+    game_dir: &Path,
+    before: Option<Vec<JarMeta>>,
+    run: &Run<'_>,
+    mut done: impl Iterator<Item = &'a mut UpdatedContent>,
+) -> Vec<String> {
+    let Some(first) = done.find(|u| u.kind == ContentKind::Mod) else {
+        return Vec::new();
+    };
+    let (warnings, missing) = refused(inst, game_dir, before, run).await;
+    first.missing_dependencies += missing;
+    warnings
+}
+
+/// After what `run` updated or installed: says which mods do not accept another one, by the rules of
+/// the Doctor, and how many are not accepted. What was already wrong with the jars `before` is not
+/// said.
+async fn refused(
+    inst: &Instance,
+    game_dir: &Path,
+    before: Option<Vec<JarMeta>>,
+    run: &Run<'_>,
+) -> (Vec<String>, usize) {
+    let (mut warnings, mut missing) = (Vec::new(), 0);
+    let (Some(before), Some(after)) = (before, active_jars(inst, game_dir).await) else {
+        return (warnings, missing);
+    };
+    let target = target(inst);
+    // The mod that complains and the one that it complains about.
+    let pair = |d: &Diagnosis| {
+        let param = |k: &str| d.params.get(k).cloned();
+        match d.kind.as_str() {
+            "missing_dependency" | "dependency_version_mismatch" => {
+                Some((param("required_by")?, param("dependency")?))
+            }
+            "incompatible_mods" if d.severity == Severity::Critical => {
+                Some((d.culprit.clone()?, param("other")?))
+            }
+            _ => None,
+        }
+    };
+    let old: Vec<_> = (check(&before, &target, &[]).iter())
+        .filter_map(pair)
+        .collect();
+    let found = check(&after, &target, &[]);
+    let mods = mods_de(after).concat();
+    let gives = |file: &str, id: &str| {
+        let mut own = mods.iter().filter(|m| m.file == file);
+        own.any(|m| m.id == id || m.provides.iter().any(|(p, _)| p == id))
+    };
+    // What an update said and then failed does not count: its old mod is still there.
+    let is_there =
+        |by: &ModMeta| (mods.iter()).any(|m| (&m.id, &m.version) == (&by.id, &by.version));
+    let unfit = run.unfit_said.lock().unwrap();
+    let unfit: Vec<_> = (unfit.iter()).filter(|(by, _)| is_there(by)).collect();
+    let lack = run.lack_said.lock().unwrap();
+    let lack: Vec<_> = lack.iter().filter(|by| is_there(by)).collect();
+    let mut said = HashSet::new();
+    // It is one dependency, however many mods refuse it.
+    let mut counted: HashSet<&str> = unfit.iter().map(|(_, file)| file.as_str()).collect();
+    for d in &found {
+        let Some((by, id)) = pair(d) else { continue };
+        // Of a dependency that is missing there is no file.
+        let file = ["other_file", "mod_file", "dependency"].map(|k| d.params.get(k));
+        let Some(file) = file.into_iter().flatten().next() else {
+            continue;
+        };
+        // Of a dependency that was not there, whoever installs those of the new version says it.
+        let unknown = d.kind == "missing_dependency" && !is_present(&before, &target, &id);
+        let already = (unfit.iter()).any(|(m, file)| m.id == by && gives(file, &id))
+            || d.kind == "missing_dependency" && lack.iter().any(|m| m.id == by);
+        if unknown || already || old.contains(&(by.clone(), id)) || !said.insert((by, file)) {
+            continue;
+        }
+        warnings.push(d.explanation.clone());
+        missing += usize::from(counted.insert(file));
+    }
+    (warnings, missing)
+}
+
+/// Removes (from the plan and from disk) what another install recorded in `index` while this one
+/// was downloading, with another file name: two versions of a mod do not start.
+fn drop_installed_meanwhile(
+    game_dir: &Path,
+    index: &super::ContentIndex,
+    source: Source,
+    world: Option<&str>,
+    plan: &mut Plan,
+) {
+    let (planned, skipped) = (&mut plan.planned, &mut plan.skipped);
+    planned.retain(|p| {
+        let other = installed_files(index, source.as_str(), &p.project.id, Some(p.kind), world)
+            .any(|e| e.file != p.entry_file && entry_on_disk(game_dir, e));
+        let dropped =
+            other && matches!(p.state, DestState::Free) && std::fs::remove_file(&p.dest).is_ok();
+        if dropped {
+            skipped.push(SkippedItem {
+                project_id: p.project.id.clone(),
+                project_name: Some(p.project.title.clone()),
+                reason: "already installed".into(),
+            });
+        }
+        !dropped
+    });
 }
 
 /// File name suitable to write into a content folder.
@@ -263,9 +618,17 @@ async fn check_update(
 ) -> Result<UpdatePlan> {
     let mut new_file = update
         .latest
-        .primary_file()
+        .file_for(update.kind)
         .cloned()
-        .ok_or_else(|| Error::InvalidInput("the new version has no files".into()))?;
+        .ok_or_else(|| {
+            Error::InvalidInput(match update.kind {
+                ContentKind::Datapack => format!(
+                    "cannot update {}: the new version has no datapack (.zip)",
+                    update.file
+                ),
+                _ => "the new version has no files".into(),
+            })
+        })?;
     if update.latest.source == Source::Horizon {
         // The Horizon registry gives SHA-256 (and signature); the on-disk name of a mod is
         // `<id>.hmod`.
@@ -292,12 +655,7 @@ async fn check_update(
     }
 
     let old_disk = disk_path(game_dir, update.kind, &update.file, update.enabled)?;
-    let new_entry_file = match update.file.split_once('/') {
-        Some((world, _)) if update.kind == ContentKind::Datapack => {
-            format!("{world}/{}", new_file.filename)
-        }
-        _ => new_file.filename.clone(),
-    };
+    let new_entry_file = renamed_entry(update, &new_file.filename);
     let new_active = content_path(game_dir, update.kind, &new_entry_file)?;
     let new_off = disabled_paths(update.kind, &new_active);
     let new_disk = if update.enabled {
@@ -310,7 +668,7 @@ async fn check_update(
             .unwrap_or(&new_off[0])
             .clone()
     };
-    let renamed = new_disk != old_disk;
+    let renamed = new_disk != old_disk && !only_case_differs(&old_disk, &new_disk);
     // The active or disabled copy that really exists clashes (a folder `<n>.disabled/` is
     // another active datapack, not a copy of `<n>`). Not if it is this same version, alone and
     // where it goes: an update that was cut before deleting the old file, to be finished now.
@@ -339,8 +697,57 @@ async fn check_update(
     })
 }
 
+/// Name in `content.json` of the update's file `name`: a datapack stays in its world.
+fn renamed_entry(update: &UpdateAvailable, name: &str) -> String {
+    match update.file.split_once('/') {
+        Some((world, _)) if update.kind == ContentKind::Datapack => format!("{world}/{name}"),
+        _ => name.to_owned(),
+    }
+}
+
+/// Is the new version already in the folder, with only one of the two copies turned on? The person
+/// keeps the other one to be able to go back. With both in the same state, it is an update that was
+/// cut (see `check_update`).
+async fn kept_beside(game_dir: &Path, update: &UpdateAvailable) -> bool {
+    let Some(file) = update.latest.file_for(update.kind) else {
+        return false;
+    };
+    let entry_file = renamed_entry(update, &file.filename);
+    let Ok(dest) = content_path(game_dir, update.kind, &entry_file) else {
+        return false;
+    };
+    matches!(
+        check_dest(update.kind, &dest, file.sha1.as_deref()).await,
+        Ok(DestState::Identical { disabled }) if disabled == update.enabled
+    )
+}
+
+/// Is what `new` finds the file `old`? A disk that does not tell capitals apart (macOS, Windows)
+/// says that a name exists when no file is written that way.
+fn only_case_differs(old: &Path, new: &Path) -> bool {
+    let (Some(dir), Some(name)) = (new.parent(), new.file_name()) else {
+        return false;
+    };
+    old.to_string_lossy().to_lowercase() == new.to_string_lossy().to_lowercase()
+        && new.exists()
+        && std::fs::read_dir(dir).is_ok_and(|d| !d.flatten().any(|e| e.file_name() == name))
+}
+
+/// Is the file to update on or off right now? Fails if it is no longer there.
+fn enabled_now(game_dir: &Path, update: &UpdateAvailable) -> Result<bool> {
+    for enabled in [update.enabled, !update.enabled] {
+        if disk_path(game_dir, update.kind, &update.file, enabled)?.exists() {
+            return Ok(enabled);
+        }
+    }
+    Err(Error::InvalidInput(format!(
+        "cannot update {}: it is no longer in the instance",
+        update.file
+    )))
+}
+
 /// Is the entry's file on disk, active or `.disabled`?
-async fn entry_on_disk(game_dir: &Path, entry: &ContentFile) -> bool {
+fn entry_on_disk(game_dir: &Path, entry: &ContentFile) -> bool {
     let Some(kind) = ContentKind::parse(&entry.kind) else {
         return false;
     };
@@ -348,24 +755,65 @@ async fn entry_on_disk(game_dir: &Path, entry: &ContentFile) -> bool {
         return false;
     };
     // A disabled datapack may be in `.disabled/` or as `<n>.disabled`.
-    tokio::fs::try_exists(&path).await.unwrap_or(false) || existing_off(kind, &path).is_some()
+    path.exists() || existing_off(kind, &path).is_some()
 }
 
-/// Is the project really installed? The `content.json` entry is not enough: its file (active
-/// or `.disabled`) must be on disk. An orphan entry (file deleted by hand) is ignored and
-/// the installation replaces it.
+/// Entries of the project that count for an install in `world`: a datapack is of its world, and
+/// having it in another one does not put it there. Without a world, the datapack of a project that is
+/// also a mod (`kind`) does not count: what is installed is the mod.
+fn installed_files<'a>(
+    index: &'a super::ContentIndex,
+    source: &'a str,
+    project_id: &'a str,
+    kind: Option<ContentKind>,
+    world: Option<&'a str>,
+) -> impl Iterator<Item = &'a ContentFile> {
+    index.files_of(source, project_id).filter(move |e| {
+        e.kind != ContentKind::Datapack.as_str()
+            || match world {
+                Some(w) => e.file.split_once('/').is_some_and(|(at, _)| at == w),
+                None => kind != Some(ContentKind::Mod),
+            }
+    })
+}
+
+/// Is the project really installed (a datapack, in `world`)? The `content.json` entry is not
+/// enough: its file (active or `.disabled`) must be on disk. An orphan entry (file deleted by
+/// hand) is ignored and the installation replaces it.
 pub(super) async fn installed_on_disk(
     game_dir: &Path,
     index: &super::ContentIndex,
     source: &str,
     project_id: &str,
+    kind: Option<ContentKind>,
+    world: Option<&str>,
 ) -> bool {
-    for entry in index.files_of(source, project_id) {
-        if entry_on_disk(game_dir, entry).await {
+    for entry in installed_files(index, source, project_id, kind, world) {
+        if entry_on_disk(game_dir, entry) {
             return true;
         }
     }
     false
+}
+
+fn is_not_found(e: &Error) -> bool {
+    matches!(e, Error::HttpStatus { status: 404, .. })
+}
+
+/// A file of the project (a datapack, in `world`) that is active on disk.
+fn active_on_disk<'a>(
+    game_dir: &Path,
+    index: &'a super::ContentIndex,
+    source: &'a str,
+    project_id: &'a str,
+    kind: Option<ContentKind>,
+    world: Option<&'a str>,
+) -> Option<&'a ContentFile> {
+    installed_files(index, source, project_id, kind, world).find(|entry| {
+        ContentKind::parse(&entry.kind)
+            .and_then(|kind| content_path(game_dir, kind, &entry.file).ok())
+            .is_some_and(|path| path.exists())
+    })
 }
 
 /// Entries (type, file) of the project whose file is not on disk: when installing it they
@@ -378,7 +826,7 @@ pub(super) async fn orphan_entries(
 ) -> Vec<(String, String)> {
     let mut orphans = Vec::new();
     for entry in index.files_of(source, project_id) {
-        if !entry_on_disk(game_dir, entry).await {
+        if !entry_on_disk(game_dir, entry) {
             orphans.push((entry.kind.clone(), entry.file.clone()));
         }
     }
@@ -456,6 +904,7 @@ fn outcome(instance_id: String, dry_run: bool, plan: Plan) -> InstallOutcome {
         installed,
         skipped: plan.skipped,
         warnings: plan.warnings,
+        missing_dependencies: plan.missing_dependencies,
     }
 }
 
@@ -464,7 +913,8 @@ impl Content {
     ///
     /// It chooses the newest version compatible with the instance's Minecraft and loader
     /// (resource packs, shaders and datapacks are not filtered by loader). With `version` that
-    /// version is forced. Datapacks need `world`.
+    /// version is forced. Datapacks need `world`; of a project that is both a mod and a datapack,
+    /// `world` installs the datapack.
     pub async fn install(
         &self,
         instance: &str,
@@ -509,32 +959,62 @@ impl Content {
             .map(|p| Work {
                 project: Some((*p).to_owned()),
                 version: version.map(str::to_owned),
+                datapack: world.is_some(),
                 depth: 0,
             })
             .collect();
-        self.install_queue(inst, source, queue, world, dry_run)
-            .await
+        let run = Run::default();
+        let updating = Updating {
+            mods: Vec::new(),
+            file: "",
+            run: &run,
+        };
+        let game_dir = self.core.instance_game_dir(&inst.id)?;
+        let jars = if dry_run {
+            None
+        } else {
+            active_jars(&inst, &game_dir).await
+        };
+        let mut done = self
+            .install_queue(inst.clone(), source, queue, world, &updating, dry_run)
+            .await?;
+        if run.installed.load(Relaxed) {
+            let (warnings, missing) = refused(&inst, &game_dir, jars, &run).await;
+            done.warnings.extend(warnings);
+            done.missing_dependencies += missing;
+        }
+        Ok(done)
     }
 
-    /// `install_many` from its queue: depth 0 is what was requested; the rest, dependencies.
+    /// `install_many` from its queue: depth 0 is what was requested; the rest, dependencies (of
+    /// `updating`, if nothing was requested).
     async fn install_queue(
         &self,
         inst: Instance,
         source: Source,
         mut queue: VecDeque<Work>,
         world: Option<&str>,
+        updating: &Updating<'_>,
         dry_run: bool,
     ) -> Result<InstallOutcome> {
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let index_path = self.index_path(&inst.id)?;
         let index = load_index(&index_path).await?;
 
-        let mut plan = Plan::default();
+        let mut plan = Plan {
+            said: updating.run.said.lock().unwrap().clone(),
+            replacing: updating.file.to_owned(),
+            ..Plan::default()
+        };
         while let Some(work) = queue.pop_front() {
             self.plan_one(
                 &inst, &index, &game_dir, source, world, work, &mut queue, &mut plan,
             )
             .await?;
+        }
+        if plan.lacks {
+            let mut said = updating.run.lack_said.lock().unwrap();
+            said.extend(updating.mods.iter().cloned());
         }
 
         // Repeated destinations with different content: two projects that bring the same name.
@@ -555,7 +1035,6 @@ impl Content {
             size: (p.file.size > 0).then_some(p.file.size),
         };
         let free = |p: &&Planned| matches!(p.state, DestState::Free);
-        let tasks: Vec<DownloadTask> = plan.planned.iter().filter(free).map(task_of).collect();
         for p in &plan.planned {
             if p.file.sha1.is_none() {
                 plan.warnings.push(format!(
@@ -576,25 +1055,36 @@ impl Content {
 
         let task_id = next_task_id();
         let task = TaskGuard::new(&self.core.inner.events, task_id);
-        let events = self.core.inner.events.clone();
         let concurrency = self.core.settings().await.max_concurrent_downloads;
-        let mut result = download_all(
-            self.core.http(),
-            tasks,
-            concurrency,
-            Verify::Size,
-            move |done, total| {
-                events.emit(Event::Progress {
-                    task_id,
-                    owner: None,
-                    stage: "content".into(),
-                    done,
-                    total,
-                    unit: ProgressUnit::Files,
-                });
-            },
-        )
-        .await;
+        let total = fresh.len() as u64;
+        let mut before = 0;
+        let mut result = Ok(0);
+        for group in download_order(&plan.planned) {
+            let tasks: Vec<_> = group.into_iter().filter(free).map(task_of).collect();
+            let count = tasks.len() as u64;
+            let events = self.core.inner.events.clone();
+            result = download_all(
+                self.core.http(),
+                tasks,
+                concurrency,
+                Verify::Size,
+                move |done, _| {
+                    events.emit(Event::Progress {
+                        task_id,
+                        owner: None,
+                        stage: "content".into(),
+                        done: before + done,
+                        total,
+                        unit: ProgressUnit::Files,
+                    });
+                },
+            )
+            .await;
+            if result.is_err() {
+                break;
+            }
+            before += count;
+        }
         if result.is_ok() {
             // A dependency shared with another install that failed in the meantime: it was not
             // recorded yet, so that one deleted it.
@@ -609,25 +1099,11 @@ impl Content {
                 download_all(self.core.http(), gone, concurrency, Verify::Size, |_, _| {}).await;
         }
         if result.is_ok() {
-            quitar_puestas_a_mano(&game_dir, &mut plan).await;
+            quitar_puestas_a_mano(&inst, &game_dir, updating, &mut plan).await;
+            warn_unfit(&inst, &index, &game_dir, updating, &mut plan).await;
         }
         let recorded = match result {
             Ok(_) => {
-                let entries: Vec<ContentFile> = plan
-                    .planned
-                    .iter()
-                    .map(|p| {
-                        let enabled = !matches!(p.state, DestState::Identical { disabled: true });
-                        entry_for(
-                            p.kind,
-                            &p.project,
-                            &p.version,
-                            &p.file,
-                            &p.entry_file,
-                            enabled,
-                        )
-                    })
-                    .collect();
                 // The orphan entries of those projects (another file name than the new version) are
                 // removed; `upsert` only replaces by name.
                 let mut orphans = Vec::new();
@@ -640,8 +1116,28 @@ impl Content {
                     for (kind, file) in &orphans {
                         idx.remove(kind, file);
                     }
-                    for e in entries {
-                        idx.upsert(e);
+                    drop_installed_meanwhile(&game_dir, idx, source, world, &mut plan);
+                    for p in &plan.planned {
+                        // A dependency that was already there from Modrinth stays so: only the files
+                        // of Modrinth are checked for updates.
+                        if p.dependency
+                            && source != Source::Modrinth
+                            && matches!(p.state, DestState::Identical { .. })
+                            && idx
+                                .find(p.kind.as_str(), &p.entry_file)
+                                .is_some_and(|e| e.source == Source::Modrinth.as_str())
+                        {
+                            continue;
+                        }
+                        let enabled = !matches!(p.state, DestState::Identical { disabled: true });
+                        idx.upsert(entry_for(
+                            p.kind,
+                            &p.project,
+                            &p.version,
+                            &p.file,
+                            &p.entry_file,
+                            enabled,
+                        ));
                     }
                     Ok(())
                 })
@@ -664,6 +1160,9 @@ impl Content {
         task.finish(&recorded);
         recorded?;
 
+        if (plan.planned.iter().filter(free)).any(|p| p.kind == ContentKind::Mod) {
+            updating.run.installed.store(true, Relaxed);
+        }
         Ok(outcome(inst.id, false, plan))
     }
 
@@ -680,15 +1179,38 @@ impl Content {
         plan: &mut Plan,
     ) -> Result<()> {
         let root = work.depth == 0;
-        let (project, pre): (ProjectHit, Option<ContentVersion>) =
-            match (&work.project, &work.version) {
-                (Some(p), _) => (self.project(source, p).await?, None),
-                (None, Some(v)) => {
-                    let ver = self.version(source, "", v).await?;
-                    (self.project(source, &ver.project_id).await?, Some(ver))
+        let found = match (&work.project, &work.version) {
+            // Its slug may be a mod's too.
+            (Some(p), _) if source == Source::CurseForge && work.datapack => {
+                let found = self.curseforge.project_info(p, ContentKind::Datapack);
+                found.await.map(|p| (p.hit, None))
+            }
+            (Some(p), _) => self.project(source, p).await.map(|p| (p, None)),
+            (None, Some(v)) => match self.version(source, "", v).await {
+                Ok(ver) => self
+                    .project(source, &ver.project_id)
+                    .await
+                    .map(|p| (p, Some(ver))),
+                Err(e) => Err(e),
+            },
+            (None, None) => return Ok(()),
+        };
+        let (project, pre): (ProjectHit, Option<ContentVersion>) = match found {
+            // Withdrawn or private, but the version that needs it still lists it. Any other error
+            // (no network, the site is down) does stop everything.
+            Err(e) if !root && is_not_found(&e) => {
+                let id = work.project.or(work.version).unwrap_or_default();
+                if active_on_disk(game_dir, index, source.as_str(), &id, None, world).is_some() {
+                    return Ok(());
                 }
-                (None, None) => return Ok(()),
-            };
+                let site = source.as_str();
+                return plan.soft(
+                    false,
+                    format!("required dependency {id} is no longer on {site} (HTTP 404)"),
+                );
+            }
+            r => r?,
+        };
 
         if !plan.seen.insert(project.id.clone()) {
             plan.skipped.push(SkippedItem {
@@ -698,12 +1220,28 @@ impl Content {
             });
             return Ok(());
         }
-        if installed_on_disk(game_dir, index, source.as_str(), &project.id).await {
+        let (site, asked) = (source.as_str(), project.kind);
+        if installed_on_disk(game_dir, index, site, &project.id, asked, world).await {
             let reason = if root {
                 "already installed; to change version use the updates"
             } else {
                 "already installed"
             };
+            if !root {
+                match active_on_disk(game_dir, index, site, &project.id, asked, world) {
+                    Some(e) if e.kind == ContentKind::Mod.as_str() => {
+                        plan.kept.push((project.title.clone(), e.file.clone()));
+                    }
+                    Some(_) => {}
+                    None => {
+                        let off = installed_files(index, site, &project.id, asked, world);
+                        let off = off.map(|e| e.file.clone()).collect();
+                        if !given_by_another(inst, game_dir, &plan.replacing, off).await {
+                            plan.disabled_dependency(&project.title)?;
+                        }
+                    }
+                }
+            }
             plan.skipped.push(SkippedItem {
                 project_id: project.id,
                 project_name: Some(project.title),
@@ -727,6 +1265,29 @@ impl Content {
                 ),
             );
         }
+
+        // The version asked for, if any.
+        let pinned = match (pre, &work.version) {
+            (Some(v), _) => Some(v),
+            (None, Some(vid)) => match self.version(source, &project.id, vid).await {
+                Err(e) if !root && is_not_found(&e) => None,
+                r => Some(r?),
+            },
+            (None, None) => None,
+        };
+        // A project can have both a mod and a datapack, in separate versions: the version asked for
+        // says which one it is and, without one, whether it is for a world.
+        let is_datapack = match &pinned {
+            Some(v) if root => {
+                modrinth::is_datapack(&v.loaders) && (work.datapack || v.loaders.len() == 1)
+            }
+            _ => work.datapack && project.datapack,
+        };
+        let kind = if is_datapack {
+            ContentKind::Datapack
+        } else {
+            kind
+        };
 
         // World of the datapacks.
         let target_world = if kind == ContentKind::Datapack {
@@ -753,10 +1314,10 @@ impl Content {
             None
         };
 
-        // Loader filter: only mods (and modpacks).
+        // Loader filter: only mods (and modpacks). To Modrinth, a datapack is one more loader.
         let loader = kind.uses_loader().then_some(inst.game.loader);
         if let Some(l) = loader
-            && loader_names(l).is_empty()
+            && loader_names(l, &inst.game.mc).is_empty()
         {
             return plan.soft(
                 root,
@@ -768,16 +1329,13 @@ impl Content {
             );
         }
         let mc = inst.game.mc.as_str();
-        let loaders: Vec<String> = loader
-            .map(|l| loader_names(l).into_iter().map(str::to_owned).collect())
-            .unwrap_or_default();
-
-        // Version: the pinned one or the best compatible one.
-        let pinned = match (pre, &work.version) {
-            (Some(v), _) => Some(v),
-            (None, Some(vid)) => Some(self.version(source, &project.id, vid).await?),
-            (None, None) => None,
+        let loaders: Vec<String> = match loader {
+            Some(l) => loader_names(l, mc).into_iter().map(str::to_owned).collect(),
+            None if kind == ContentKind::Datapack && project.datapack => vec!["datapack".into()],
+            None => Vec::new(),
         };
+
+        // The one asked for or the best compatible one.
         let version = match pinned {
             Some(v) => {
                 if v.project_id != project.id {
@@ -800,12 +1358,29 @@ impl Content {
             }
             None => None,
         };
+        // A version of a datapack may only have the `.jar` of its mod: another one is looked for,
+        // unless it is the one asked for.
+        let no_zip =
+            |v: &ContentVersion| kind == ContentKind::Datapack && v.file_for(kind).is_none();
+        let version = version.filter(|v| root || !no_zip(v));
         let version = match version {
             Some(v) => v,
             None => {
-                let all = self.versions(source, &project.id, Some(mc), loader).await?;
+                let mut all = self.versions(source, &project.id, Some(mc), loader).await?;
+                all.retain(|v| is_compatible(v, None, &loaders));
+                let only_jars = !all.is_empty() && all.iter().all(no_zip);
+                all.retain(|v| !no_zip(v));
                 match pick_best(all) {
                     Some(v) => v,
+                    None if only_jars => {
+                        return plan.soft(
+                            root,
+                            format!(
+                                "'{}' has no datapack (.zip) for Minecraft {mc}",
+                                project.title
+                            ),
+                        );
+                    }
                     None => {
                         let loader_txt = loader
                             .map(|l| format!(" and {}", l.as_str()))
@@ -822,8 +1397,13 @@ impl Content {
             }
         };
 
-        let Some(file) = version.primary_file().cloned() else {
-            return plan.soft(root, format!("'{}' has no files", project.title));
+        let Some(file) = version.file_for(kind).cloned() else {
+            let what = if no_zip(&version) {
+                format!("version {} has no datapack (.zip)", version.version_number)
+            } else {
+                "has no files".into()
+            };
+            return plan.soft(root, format!("'{}' {what}", project.title));
         };
         if let Err(e) = validate_filename(&file.filename) {
             return plan.soft(root, format!("'{}': {e}", project.title));
@@ -839,7 +1419,33 @@ impl Content {
             None => file.filename.clone(),
         };
         let dest = content_path(game_dir, kind, &entry_file)?;
-        let state = check_dest(kind, &dest, file.sha1.as_deref()).await?;
+        let state = match check_dest(kind, &dest, file.sha1.as_deref()).await {
+            // Another build of the dependency, put by hand: it is left as it is.
+            Err(Error::InvalidInput(_)) if !root => {
+                if !dest.exists() {
+                    if given_by_another(inst, game_dir, &plan.replacing, vec![entry_file]).await {
+                        return Ok(());
+                    }
+                    return plan.disabled_dependency(&project.title);
+                }
+                if kind == ContentKind::Mod {
+                    plan.kept.push((project.title.clone(), entry_file.clone()));
+                }
+                plan.skipped.push(SkippedItem {
+                    project_id: project.id,
+                    project_name: Some(project.title),
+                    reason: format!("another {entry_file} is already there"),
+                });
+                return Ok(());
+            }
+            r => r?,
+        };
+        if !root
+            && matches!(state, DestState::Identical { disabled: true })
+            && !given_by_another(inst, game_dir, &plan.replacing, vec![entry_file.clone()]).await
+        {
+            plan.disabled_dependency(&project.title)?;
+        }
         if file.fallback_url {
             plan.warnings.push(format!(
                 "{}: the author gives no download URL; using the CDN one, which may fail",
@@ -857,15 +1463,26 @@ impl Content {
                 continue;
             }
             if work.depth >= MAX_DEPTH {
-                plan.warnings.push(format!(
-                    "dependency of '{}' skipped: exceeds {MAX_DEPTH} levels",
-                    project.title
-                ));
+                if let Some(p) = &dep_project
+                    && (plan.seen.contains(p)
+                        || installed_on_disk(game_dir, index, source.as_str(), p, None, world)
+                            .await)
+                {
+                    continue;
+                }
+                plan.soft(
+                    false,
+                    format!(
+                        "dependency of '{}' skipped: exceeds {MAX_DEPTH} levels",
+                        project.title
+                    ),
+                )?;
                 continue;
             }
             queue.push_back(Work {
                 project: dep_project,
                 version: dep_version,
+                datapack: kind == ContentKind::Datapack,
                 depth: work.depth + 1,
             });
         }
@@ -888,7 +1505,22 @@ impl Content {
     pub async fn check_updates(&self, instance: &str) -> Result<Vec<UpdateAvailable>> {
         let inst = self.core.find_instance(instance).await?;
         let list = self.list_disk(&inst.id).await?;
-        self.updates_for(&inst, list).await
+        let game_dir = self.core.instance_game_dir(&inst.id)?;
+        let mut updates = Vec::new();
+        for u in self.updates_for(&inst, list).await? {
+            if !kept_beside(&game_dir, &u).await {
+                updates.push(u);
+            }
+        }
+        // Of several copies of a project, only one can take the name of the new version: the one
+        // turned on. The others are kept to go back.
+        let place = |u: &UpdateAvailable| {
+            let file = u.latest.file_for(u.kind)?;
+            Some((u.kind, renamed_entry(u, &file.filename)))
+        };
+        let in_use: Vec<_> = updates.iter().filter(|u| u.enabled).map(place).collect();
+        updates.retain(|u| u.enabled || !in_use.contains(&place(u)));
+        Ok(updates)
     }
 
     /// The newest version of each file in the group (nothing if there are no files or loaders:
@@ -935,26 +1567,48 @@ impl Content {
 
         let mc = vec![inst.game.mc.clone()];
         let mut found: Vec<(InstalledContent, String, ContentVersion)> = Vec::new();
-        let mod_loaders: Vec<String> = loader_names(inst.game.loader)
+        let mod_loaders: Vec<String> = loader_names(inst.game.loader, &inst.game.mc)
             .into_iter()
             .map(str::to_owned)
             .collect();
         let other_loaders: Vec<String> = NON_MOD_LOADERS.iter().map(|s| (*s).to_owned()).collect();
-        // Both groups at once (each is a trip to Modrinth). If both fail, the mods' error is
+        // On NeoForge 1.20.1 a mod made for it is not replaced by a version only for Forge (see
+        // `Content::versions`).
+        let native_loaders = vec!["neoforge".to_owned()];
+        let mut native = Vec::new();
+        if mod_loaders.len() > 1 && mod_loaders.contains(&native_loaders[0]) {
+            let hashes: Vec<String> = mods.iter().map(|(_, h)| h.clone()).collect();
+            let installed = self.modrinth.versions_by_hashes(&hashes).await?;
+            (native, mods) = mods
+                .into_iter()
+                .partition(|(_, h)| installed.get(h).is_some_and(is_for_neoforge));
+        }
+        // The groups at once (each is a trip to Modrinth). If all fail, the mods' error is
         // returned, as when they went one after the other.
-        let (de_mods, de_otros) = tokio::join!(
+        let (de_native, de_mods, de_otros) = tokio::join!(
+            self.latest_de_grupo(&native, &native_loaders, &mc),
             self.latest_de_grupo(&mods, &mod_loaders, &mc),
             self.latest_de_grupo(&others, &other_loaders, &mc),
         );
         for (group, latest, loaders) in [
+            (native, de_native?, &native_loaders),
             (mods, de_mods?, &mod_loaders),
             (others, de_otros?, &other_loaders),
         ] {
-            // Only if the "latest" is beta or alpha is the installed channel needed.
-            let menos_estables: Vec<String> = latest
+            // The version of a datapack may only have the `.jar` of its mod.
+            let has_file = |item: &InstalledContent, v: &ContentVersion| {
+                item.kind != ContentKind::Datapack || v.file_for(item.kind).is_some()
+            };
+            // Only if the "latest" is beta or alpha, or does not have the file, is the installed
+            // version needed.
+            let menos_estables: Vec<String> = group
                 .iter()
-                .filter(|(_, v)| v.release != ReleaseType::Release)
-                .map(|(h, _)| h.clone())
+                .filter(|(item, h)| {
+                    latest
+                        .get(h)
+                        .is_some_and(|v| v.release != ReleaseType::Release || !has_file(item, v))
+                })
+                .map(|(_, h)| h.clone())
                 .collect();
             let instaladas = self.modrinth.versions_by_hashes(&menos_estables).await?;
             for (item, hash) in group {
@@ -962,15 +1616,28 @@ impl Content {
                     continue;
                 };
                 let Some(instalada) = instaladas.get(&hash) else {
-                    found.push((item, hash, ultima.clone()));
+                    if has_file(&item, ultima) {
+                        found.push((item, hash, ultima.clone()));
+                    }
                     continue;
                 };
-                if ultima.release.rank() < instalada.release.rank() {
-                    let todas = self
+                if ultima.release.rank() < instalada.release.rank() || !has_file(&item, ultima) {
+                    let mut todas = self
                         .modrinth
                         .project_versions(&ultima.project_id, Some(&inst.game.mc), loaders)
                         .await?;
-                    if let Some(v) = elegir_actualizacion(instalada, ultima.clone(), todas) {
+                    todas.retain(|v| has_file(&item, v));
+                    let fits = is_compatible(instalada, Some(&inst.game.mc), loaders);
+                    // Without its file, the newest is the next one that has it.
+                    let ultima = if has_file(&item, ultima) {
+                        Some(ultima)
+                    } else {
+                        todas.iter().max_by_key(|v| &v.date_published)
+                    };
+                    let Some(ultima) = ultima.cloned() else {
+                        continue;
+                    };
+                    if let Some(v) = elegir_actualizacion(instalada, fits, ultima, todas) {
                         found.push((item, hash, v));
                     }
                 } else {
@@ -1003,34 +1670,159 @@ impl Content {
     }
 
     /// Updates a file; `None` if it is already up to date or is neither from Modrinth nor from
-    /// the Horizon registry.
+    /// the Horizon registry. The required dependencies that the new version is missing are
+    /// installed first, unless the file is disabled.
     /// It first makes a backup (only if there is something to update) and fails without touching
-    /// anything if it cannot, e.g. with the game open.
+    /// anything if it cannot, e.g. with the game open. If the update fails and changed nothing,
+    /// the backup is deleted.
     pub async fn update(&self, instance: &str, file: &str) -> Result<Option<UpdatedContent>> {
-        self.update_with_backup(instance, file, &mut None).await
+        let inst = self.core.find_instance(instance).await?;
+        let before = self.list_disk(&inst.id).await?;
+        let game_dir = self.core.instance_game_dir(&inst.id)?;
+        let jars = active_jars(&inst, &game_dir).await;
+        let mut backup = None;
+        let run = Run::default();
+        let mut done = self.update_in(&inst.id, file, &run, &mut backup).await;
+        if let Ok(Some(u)) = &mut done {
+            warn_refused(&inst, &game_dir, jars, &run, [u].into_iter()).await;
+        }
+        if let (Err(_), Some(made)) = (&done, backup) {
+            self.drop_unused_backup(&inst.id, &before, &made).await;
+        }
+        done
+    }
+
+    /// After an update that failed: if the content is still as in `before`, deletes the backup it
+    /// `made`. It is a manual one, so nothing prunes those that pressing Update again would leave.
+    /// One that the person has pinned or renamed since then is theirs.
+    async fn drop_unused_backup(
+        &self,
+        instance_id: &str,
+        before: &[InstalledContent],
+        made: &BackupEntry,
+    ) {
+        let now = self.list_disk(instance_id).await;
+        let backups = self.core.list_backups(instance_id).await;
+        if now.is_ok_and(|now| now == before)
+            && backups.is_ok_and(|b| b.contains(made))
+            && let Err(e) = self.core.delete_backup(instance_id, &made.id).await
+        {
+            tracing::warn!(backup = %made.id, error = %e, "could not delete an unused backup");
+        }
     }
 
     /// Like `update`, for several calls in a row with a single backup: the first one that has
-    /// something to update creates it and the others reuse `backup`.
+    /// something to update creates it and the others reuse `backup`. `files` are all those of the
+    /// run (`mod/a.jar`): a library that is about to be updated is not said to be too old.
     pub async fn update_with_backup(
         &self,
         instance: &str,
         file: &str,
+        files: &[String],
         backup: &mut Option<BackupEntry>,
     ) -> Result<Option<UpdatedContent>> {
+        let run = Run {
+            files,
+            ..Run::default()
+        };
+        self.update_in(instance, file, &run, backup).await
+    }
+
+    async fn update_in(
+        &self,
+        instance: &str,
+        file: &str,
+        run: &Run<'_>,
+        backup: &mut Option<BackupEntry>,
+    ) -> Result<Option<UpdatedContent>> {
+        let Some((inst, u)) = self.applicable_update(instance, file).await? else {
+            return Ok(None);
+        };
+        self.apply_with_backup(&inst, &u, run, backup)
+            .await
+            .map(Some)
+    }
+
+    /// The update of a file, if there is one. It fails if it cannot be applied: it is looked at
+    /// before the backup, not to leave a zip of the whole instance for nothing.
+    async fn applicable_update(
+        &self,
+        instance: &str,
+        file: &str,
+    ) -> Result<Option<(Instance, UpdateAvailable)>> {
         let inst = self.core.find_instance(instance).await?;
         let list = self.list_disk(&inst.id).await?;
         let item = resolve_one(&list, file)?.clone();
-        let updates = self.updates_for(&inst, vec![item]).await?;
-        let Some(u) = updates.first() else {
+        let Some(u) = self
+            .updates_for(&inst, vec![item])
+            .await?
+            .into_iter()
+            .next()
+        else {
             return Ok(None);
         };
-        // Before the backup: an update that cannot be applied must not leave a zip of the whole
-        // instance.
-        check_update(self, &self.core.instance_game_dir(&inst.id)?, u).await?;
+        check_update(self, &self.core.instance_game_dir(&inst.id)?, &u).await?;
+        Ok(Some((inst, u)))
+    }
+
+    async fn apply_with_backup(
+        &self,
+        inst: &Instance,
+        u: &UpdateAvailable,
+        run: &Run<'_>,
+        backup: &mut Option<BackupEntry>,
+    ) -> Result<UpdatedContent> {
         self.backup_once(&inst.id, "antes de actualizar contenido", backup)
             .await?;
-        Ok(Some(self.apply_update(&inst.id, u).await?))
+        // The game does not load a disabled file: it needs nothing yet.
+        let (done, _) = self.replace_file(inst, u, u.enabled.then_some(run)).await?;
+        Ok(done)
+    }
+
+    /// Updates several `files` (`mod/a.jar`), one by one, with a single backup: one that fails does
+    /// not stop the others. Like `update`, if nothing changed the backup is deleted.
+    /// It fails, without anything updated, if the backup cannot be made: it would fail again, after
+    /// copying the whole instance, for each of the other files.
+    pub async fn update_files(
+        &self,
+        instance: &str,
+        files: &[String],
+    ) -> Result<Vec<Result<Option<UpdatedContent>>>> {
+        let inst = self.core.find_instance(instance).await?;
+        let game_dir = self.core.instance_game_dir(&inst.id)?;
+        let jars = active_jars(&inst, &game_dir).await;
+        let before = self.list_disk(instance).await;
+        let mut backup = None;
+        let mut results = Vec::with_capacity(files.len());
+        let run = Run {
+            files,
+            ..Run::default()
+        };
+        for file in files {
+            let done = match self.applicable_update(instance, file).await {
+                Ok(Some((inst, u))) => {
+                    let said = run.old_loader_said.load(Relaxed);
+                    let applied = self.apply_with_backup(&inst, &u, &run, &mut backup).await;
+                    if applied.is_err() {
+                        // What it said is lost with it.
+                        run.old_loader_said.store(said, Relaxed);
+                    }
+                    match applied {
+                        // It was the backup that failed.
+                        Err(e) if backup.is_none() => return Err(e),
+                        applied => applied.map(Some),
+                    }
+                }
+                none => none.map(|_| None),
+            };
+            results.push(done);
+        }
+        let done = results.iter_mut().filter_map(|r| r.as_mut().ok()?.as_mut());
+        warn_refused(&inst, &game_dir, jars, &run, done).await;
+        if let (Ok(before), Some(made)) = (before, backup) {
+            self.drop_unused_backup(instance, &before, &made).await;
+        }
+        Ok(results)
     }
 
     /// Changes an installed file to another version of its project, newer or older (`install`
@@ -1070,7 +1862,8 @@ impl Content {
             current_version: item.version_number,
             latest,
         };
-        let plan = check_update(self, &self.core.instance_game_dir(&inst.id)?, &update).await?;
+        let game_dir = self.core.instance_game_dir(&inst.id)?;
+        let plan = check_update(self, &game_dir, &update).await?;
         // A project can have both a data pack (.zip) and a mod (.jar): the game only loads jars
         // from `mods/`.
         if update.kind != ContentKind::Mod
@@ -1082,9 +1875,41 @@ impl Content {
                 update.kind.as_str()
             )));
         }
-        self.backup_once(&inst.id, "antes de actualizar contenido", &mut None)
+        let made = self
+            .backup_before(&inst.id, "antes de actualizar contenido")
             .await?;
-        // The dependencies go first: if they cannot be downloaded, the file stays as it was.
+        let jars = active_jars(&inst, &game_dir).await;
+        let run = Run::default();
+        let changed = self.replace_file(&inst, &update, Some(&run)).await;
+        if changed.is_err() {
+            self.drop_unused_backup(&inst.id, &list, &made).await;
+        }
+        let (mut done, added) = changed?;
+        warn_refused(&inst, &game_dir, jars, &run, [&mut done].into_iter()).await;
+        Ok((done, added.map_or_else(Vec::new, |a| a.installed)))
+    }
+
+    /// Installs the required dependencies of the new version that are missing. `new` is its file,
+    /// already downloaded: it says which versions of them it accepts. Those of a Horizon mod are
+    /// not installed, only named.
+    async fn install_new_dependencies(
+        &self,
+        inst: &Instance,
+        update: &UpdateAvailable,
+        new: &Path,
+        run: &Run<'_>,
+    ) -> Result<Option<InstallOutcome>> {
+        if update.latest.source == Source::Horizon {
+            let warnings = self.missing_mods_of_update(inst, update).await?;
+            return Ok(Some(InstallOutcome {
+                instance_id: inst.id.clone(),
+                dry_run: false,
+                installed: Vec::new(),
+                skipped: Vec::new(),
+                missing_dependencies: warnings.len(),
+                warnings,
+            }));
+        }
         let deps: VecDeque<Work> = update
             .latest
             .required_dependencies()
@@ -1092,18 +1917,31 @@ impl Content {
             .map(|d| Work {
                 project: d.project_id.clone(),
                 version: d.version_id.clone(),
+                datapack: update.kind == ContentKind::Datapack,
                 depth: 1,
             })
             .collect();
-        let mut added = Vec::new();
-        if !deps.is_empty() {
-            let world = update.file.split_once('/').map(|(world, _)| world);
-            added = self
-                .install_queue(inst.clone(), source, deps, world, false)
-                .await?
-                .installed;
+        // A mod without them may still ask for a newer loader.
+        if deps.is_empty() && update.kind != ContentKind::Mod {
+            return Ok(None);
         }
-        Ok((self.apply_update(&inst.id, &update).await?, added))
+        let world = update.file.split_once('/').map(|(world, _)| world);
+        let source = update.latest.source;
+        // It is read where it is, for the changes that a pack makes to what its mods ask for.
+        let dir = new.parent().unwrap_or(new);
+        let file_name = new.file_name().unwrap_or_default().to_string_lossy();
+        let new = ModFile {
+            file_name: file_name.into_owned(),
+            enabled: true,
+        };
+        let updating = Updating {
+            mods: mods_de(read_jars_for(inst, dir, vec![new]).await?).concat(),
+            file: &update.file,
+            run,
+        };
+        self.install_queue(inst.clone(), source, deps, world, &updating, false)
+            .await
+            .map(Some)
     }
 
     /// Full manual backup before touching the instance's files; fails (without anything
@@ -1143,7 +1981,7 @@ impl Content {
 
     /// Applies all the instance's updates with a backup first (fails without touching anything
     /// if the backup cannot be made, e.g. with the game open). With `dry_run` it only says what
-    /// it would do. If an update fails, it stops there: `backup` is left with the previous
+    /// it would do. Like `update`, it installs the missing dependencies. If an update fails, it stops there: `backup` is left with the previous
     /// backup to go back.
     pub async fn apply_updates(
         &self,
@@ -1159,6 +1997,8 @@ impl Content {
             backup: None,
             updates,
             applied: Vec::new(),
+            dependencies: Vec::new(),
+            warnings: Vec::new(),
         };
         if dry_run || report.updates.is_empty() {
             return Ok(report);
@@ -1169,14 +2009,32 @@ impl Content {
         for u in &report.updates {
             check_update(self, &game_dir, u).await?;
         }
+        let key = |u: &UpdateAvailable| format!("{}/{}", u.kind.as_str(), u.file);
+        let files: Vec<String> = report.updates.iter().map(key).collect();
         let made = backup.insert(
             self.backup_before(&inst.id, "antes de actualizar contenido")
                 .await?,
         );
         report.backup = Some(made.clone());
+        let run = Run {
+            files: &files,
+            ..Run::default()
+        };
+        let jars = active_jars(&inst, &game_dir).await;
         for u in &report.updates {
-            report.applied.push(self.apply_update(&inst.id, u).await?);
+            // The game may have been opened since the backup, as in `backup_once`.
+            self.core.ensure_instance_stopped(&inst.id).await?;
+            let (done, added) = self
+                .replace_file(&inst, u, u.enabled.then_some(&run))
+                .await?;
+            if let Some(added) = added {
+                report.dependencies.extend(added.installed);
+                report.warnings.extend(added.warnings);
+            }
+            report.applied.push(done);
         }
+        let refused = warn_refused(&inst, &game_dir, jars, &run, report.applied.iter_mut()).await;
+        report.warnings.extend(refused);
         Ok(report)
     }
 
@@ -1189,14 +2047,23 @@ impl Content {
         update: &UpdateAvailable,
     ) -> Result<UpdatedContent> {
         let inst = self.core.find_instance(instance).await?;
+        Ok(self.replace_file(&inst, update, None).await?.0)
+    }
+
+    /// `apply_update` that can also install, before touching the file, the required dependencies
+    /// that the new version is missing: if they cannot be downloaded, the file stays as it was.
+    /// `dependencies` is then the run that the update is part of.
+    async fn replace_file(
+        &self,
+        inst: &Instance,
+        update: &UpdateAvailable,
+        dependencies: Option<&Run<'_>>,
+    ) -> Result<(UpdatedContent, Option<InstallOutcome>)> {
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let UpdatePlan {
             new_file,
-            old_disk,
-            new_entry_file,
             new_active,
-            new_disk,
-            renamed,
+            ..
         } = check_update(self, &game_dir, update).await?;
         // It is downloaded next to the destination and renamed: it is never left half done.
         let tmp = part_path(&new_active);
@@ -1213,25 +2080,64 @@ impl Content {
             };
             download_one(self.core.http(), &task).await
         };
-        if let Err(e) = downloaded {
-            let _ = tokio::fs::remove_file(&tmp).await;
-            self.core.forget_recreated(&inst.id).await;
-            return Err(e);
+        let ready = match (downloaded, dependencies) {
+            (Ok(()), Some(run)) => self.install_new_dependencies(inst, update, &tmp, run).await,
+            (r, _) => r.map(|()| None),
+        };
+        let mut added = match ready {
+            Ok(added) => added,
+            Err(e) => {
+                let _ = tokio::fs::remove_file(&tmp).await;
+                self.core.forget_recreated(&inst.id).await;
+                return Err(e);
+            }
+        };
+        let swapped = async {
+            // A backup of another update that is being written would miss this file: it lists the
+            // old one at the start and copies it later. Not before the download, which would make
+            // the backups wait for the network.
+            let (_, turn) = self.core.copy_turn(&inst.id).await?;
+            // The backup and the download take a while: the file may be on or off since then.
+            let now = UpdateAvailable {
+                enabled: enabled_now(&game_dir, update)?,
+                ..update.clone()
+            };
+            let plan = check_update(self, &game_dir, &now).await?;
+            tokio::fs::rename(&tmp, &plan.new_disk)
+                .await
+                .map_err(|e| Error::io(&plan.new_disk, e))?;
+            // With the old file held open by another program (Windows), the game would find both
+            // versions and `content.json` would forget one: it is left as it was.
+            if plan.renamed
+                && let Err(e) = tokio::fs::remove_file(&plan.old_disk).await
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                let _ = tokio::fs::remove_file(&plan.new_disk).await;
+                return Err(Error::io(&plan.old_disk, e));
+            }
+            // It took the place of the old one, which may have kept its capitals.
+            if !plan.renamed && plan.old_disk != plan.new_disk {
+                tokio::fs::rename(&plan.old_disk, &plan.new_disk)
+                    .await
+                    .map_err(|e| Error::io(&plan.new_disk, e))?;
+            }
+            Ok((turn, plan.new_disk, plan.new_entry_file, now.enabled))
         }
-        if let Err(e) = tokio::fs::rename(&tmp, &new_disk).await {
-            let _ = tokio::fs::remove_file(&tmp).await;
-            self.core.forget_recreated(&inst.id).await;
-            return Err(Error::io(&new_disk, e));
-        }
-        if renamed {
-            let _ = tokio::fs::remove_file(&old_disk).await;
-        }
+        .await;
+        // The turn lasts until `content.json` and the game's settings follow the file.
+        let (_turn, new_disk, new_entry_file, enabled) = match swapped {
+            Ok(done) => done,
+            Err(e) => {
+                let _ = tokio::fs::remove_file(&tmp).await;
+                self.core.forget_recreated(&inst.id).await;
+                return Err(e);
+            }
+        };
 
         let kind = update.kind.as_str();
         let old_file = update.file.clone();
         let latest = update.latest.clone();
         let entry_file = new_entry_file.clone();
-        let enabled = update.enabled;
         let recorded = update_index(self, &inst.id, |idx| {
             let previous = idx.remove(kind, &old_file);
             idx.upsert(ContentFile {
@@ -1258,18 +2164,39 @@ impl Content {
             self.core.forget_recreated(&inst.id).await;
             return Err(e);
         }
-        // Horizon chooses its shader by file name: if the chosen one changes name, the choice
-        // follows it.
+        // The game chooses its shader and its resource packs by file name: if one that is
+        // chosen changes name, the choice follows it. And the options of a shader, chosen or not.
         if update.file != new_entry_file {
-            self.follow_horizon_shader(&inst, update.kind, &update.file, Some(&new_entry_file))
+            if update.kind == ContentKind::Shader
+                && let Some(w) =
+                    follow_shader_options(&game_dir, &update.file, &new_entry_file).await
+            {
+                added.get_or_insert_default().warnings.push(w);
+            }
+            // The file is already the new one: it is no failed update.
+            if let Err(e) =
+                follow_pack_choice(&game_dir, update.kind, &update.file, &new_entry_file).await
+            {
+                added.get_or_insert_default().warnings.push(format!(
+                    "{new_entry_file} was updated, but the settings of the game may still choose \
+                     {}: {e}",
+                    update.file
+                ));
+            }
+            self.follow_horizon_shader(inst, update.kind, &update.file, Some(&new_entry_file))
                 .await?;
         }
-        Ok(UpdatedContent {
+        if let (Some(run), Some(added)) = (dependencies, &added) {
+            run.said.lock().unwrap().extend(added.warnings.clone());
+        }
+        let done = UpdatedContent {
             kind: update.kind,
             file: new_entry_file,
             from_version: update.current_version.clone(),
             to_version: update.latest.version_number.clone(),
-        })
+            missing_dependencies: added.as_ref().map_or(0, |a| a.missing_dependencies),
+        };
+        Ok((done, added))
     }
 
     /// Recognizes by SHA-1 (Modrinth) the files of unknown origin and fills in their provenance

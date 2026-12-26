@@ -1595,6 +1595,225 @@ async fn modpack_por_url_se_descarga_una_vez_y_no_se_queda_en_cache() {
     assert_eq!(cached_packs(&env), Vec::<String>::new());
 }
 
+/// Serves a pack with a single config file at a link that is always the same, by a server that
+/// answers 304 to who already has it.
+async fn serve_pack_version(env: &Env, text: &str) -> String {
+    let zip = build_zip(&[
+        ("modrinth.index.json", &mr_index(vec![])),
+        ("overrides/config/a.txt", text.as_bytes()),
+    ]);
+    let (etag, date) = (
+        format!("\"{}\"", sha1_hex(&zip)),
+        "Thu, 24 Dec 2026 10:00:00 GMT",
+    );
+    env.server.reset().await;
+    Mock::given(path("/packs/pack.mrpack"))
+        .and(header("if-none-match", etag.as_str()))
+        // `header` splits a value at its commas.
+        .and(move |r: &wiremock::Request| {
+            r.headers
+                .get("if-modified-since")
+                .is_some_and(|v| v == date)
+        })
+        .respond_with(ResponseTemplate::new(304))
+        .mount(&env.server)
+        .await;
+    Mock::given(path("/packs/pack.mrpack"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("ETag", etag)
+                .insert_header("Last-Modified", date)
+                .set_body_bytes(zip),
+        )
+        .mount(&env.server)
+        .await;
+    format!("{}/packs/pack.mrpack", env.server.uri())
+}
+
+/// The author corrects the pack and uploads it to the same link after somebody saw it with
+/// `--dry-run`: what is installed is what the link serves now.
+#[tokio::test]
+async fn a_pack_corrected_at_the_same_link_after_a_dry_run_is_the_one_installed() {
+    let env = env().await;
+    let url = serve_pack_version(&env, "with the mistake").await;
+    env.content.preview_modpack(&url, None).await.unwrap();
+
+    serve_pack_version(&env, "corrected").await;
+    let out = env.content.install_modpack(&url, None).await.unwrap();
+    let config = game_dir(&env, &out.instance).join("config/a.txt");
+    assert_eq!(std::fs::read_to_string(config).unwrap(), "corrected");
+
+    // Looking again before installing does not change it.
+    env.content.preview_modpack(&url, None).await.unwrap();
+    serve_pack_version(&env, "corrected twice").await;
+    env.content.preview_modpack(&url, None).await.unwrap();
+    let out = env.content.install_modpack(&url, None).await.unwrap();
+    let config = game_dir(&env, &out.instance).join("config/a.txt");
+    assert_eq!(std::fs::read_to_string(config).unwrap(), "corrected twice");
+    assert_eq!(cached_packs(&env), Vec::<String>::new());
+}
+
+/// The copy of the preview is still used if the link serves the same, and also if it cannot be
+/// known: the server fails or there is no network.
+#[tokio::test]
+async fn the_pack_of_a_dry_run_is_not_downloaded_again_if_it_did_not_change() {
+    let env = env().await;
+    let url = serve_pack_version(&env, "same").await;
+    env.content.preview_modpack(&url, None).await.unwrap();
+    env.content.preview_modpack(&url, None).await.unwrap();
+    env.content.install_modpack(&url, None).await.unwrap();
+    let asked = env.server.received_requests().await.unwrap();
+    let conditional = |r: &&wiremock::Request| r.headers.contains_key("if-none-match");
+    assert_eq!(asked.iter().filter(conditional).count(), 2);
+    assert_eq!(asked.len(), 3, "only the first one downloads it");
+
+    env.content.preview_modpack(&url, None).await.unwrap();
+    env.server.reset().await;
+    Mock::given(path("/packs/pack.mrpack"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&env.server)
+        .await;
+    env.content.preview_modpack(&url, None).await.unwrap();
+
+    let offline = Core::open(Options {
+        data_dir: Some(env.dir.path().to_path_buf()),
+        secrets: Some(Arc::new(MemoryStore::default())),
+        offline: true,
+        ..Options::default()
+    })
+    .await
+    .unwrap();
+    let out = offline.content().install_modpack(&url, None).await.unwrap();
+    let config = game_dir(&env, &out.instance).join("config/a.txt");
+    assert_eq!(std::fs::read_to_string(config).unwrap(), "same");
+}
+
+/// A name in Korean takes nine characters per letter once it is in a URL, but it is a normal
+/// one on disk: the copy of the cache has to fit too.
+#[tokio::test]
+async fn a_modpack_with_a_long_non_latin_file_name_installs_from_its_url() {
+    let env = env().await;
+    let zip = build_zip(&[("modrinth.index.json", &mr_index(vec![]))]);
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(zip.clone()))
+        .mount(&env.server)
+        .await;
+    let name = format!("{} 1.20.1.mrpack", "\u{ac00}".repeat(25));
+    // The same file, downloaded by hand, installs.
+    let local = env.dir.path().join(&name);
+    std::fs::write(&local, zip).unwrap();
+    let local = local.to_str().unwrap();
+    env.content.install_modpack(local, None).await.unwrap();
+
+    let url = url::Url::parse(&format!("{}/packs/{name}", env.server.uri())).unwrap();
+    env.content
+        .preview_modpack(url.as_str(), None)
+        .await
+        .expect("preview");
+    env.content
+        .install_modpack(url.as_str(), None)
+        .await
+        .expect("install");
+}
+
+/// `downloads` lists every address of the same file: one that is gone does not lose the pack.
+#[tokio::test]
+async fn a_mrpack_file_is_downloaded_from_its_second_address() {
+    let env = env().await;
+    // Only this one is served: `gone.jar` answers 404.
+    mount_file(&env.server, "a.jar", b"mod").await;
+    let base = format!("{}/files", env.server.uri());
+    let mut file = mr_file("mods/a.jar", "", b"mod", None);
+    file["downloads"] = json!([format!("{base}/gone.jar"), format!("{base}/a.jar")]);
+    // The first one works, and the one of Modrinth says which mod it is.
+    let mut known = mr_file("mods/b.jar", "", b"mod", None);
+    known["downloads"] = json!([
+        format!("{base}/a.jar"),
+        "https://cdn.modrinth.com/data/AANobbMI/versions/ABCD1234/b.jar"
+    ]);
+    let zip = build_zip(&[("modrinth.index.json", &mr_index(vec![file, known]))]);
+    let pack = env.dir.path().join("pack.mrpack");
+    std::fs::write(&pack, zip).unwrap();
+
+    let out = env
+        .content
+        .install_modpack(pack.to_str().unwrap(), None)
+        .await
+        .unwrap();
+    let game = game_dir(&env, &out.instance);
+    assert_eq!(std::fs::read(game.join("mods/a.jar")).unwrap(), b"mod");
+    let mods = env.content.list(&out.instance.id).await.unwrap();
+    let b = mods.iter().find(|m| m.file == "b.jar").unwrap();
+    assert_eq!(b.project_id.as_deref(), Some("AANobbMI"));
+}
+
+/// A pack without a name gives its file's to the instance, also from a URL: the key of the
+/// cache is internal.
+#[tokio::test]
+async fn a_nameless_modpack_from_a_url_is_named_like_its_file() {
+    let env = env().await;
+    let manifest = serde_json::to_vec(&json!({
+        "minecraft": {"version": "1.21.1", "modLoaders": []},
+        "manifestType": "minecraftModpack", "manifestVersion": 1,
+        "overrides": "overrides", "files": [],
+    }))
+    .unwrap();
+    let zip = build_zip(&[("manifest.json", &manifest)]);
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(zip.clone()))
+        .mount(&env.server)
+        .await;
+    for name in ["MyPack", "My Pack+ 1.2", "\u{ac00}\u{b098}"] {
+        let local = env.dir.path().join(format!("{name}.zip"));
+        std::fs::write(&local, &zip).unwrap();
+        let local = local.to_str().unwrap();
+        let from_file = env.content.install_modpack(local, None).await.unwrap();
+        assert_eq!(from_file.instance.name, name);
+
+        let url = url::Url::parse(&format!("{}/packs/{name}.zip", env.server.uri())).unwrap();
+        let from_url = env.content.install_modpack(url.as_str(), None).await;
+        assert_eq!(from_url.unwrap().instance.name, name);
+    }
+    // Encoded, the last part of the URL can hold what a file name cannot.
+    let url = format!("{}/packs/..%2F..%2Fup%3A.zip", env.server.uri());
+    let odd = env.content.install_modpack(&url, None).await.unwrap();
+    assert_eq!(odd.instance.name, "modpack");
+}
+
+/// The preview rejects the packs that the install rejects before downloading anything: a loader
+/// of another Minecraft and an empty name.
+#[tokio::test]
+async fn the_preview_rejects_what_the_install_rejects() {
+    let env = env().await;
+    let index = |name: &str, mc: &str, loader: &str, version: &str| {
+        serde_json::to_vec(&json!({
+            "formatVersion": 1, "game": "minecraft", "versionId": "1.0", "name": name,
+            "files": [], "dependencies": {"minecraft": mc, loader: version},
+        }))
+        .unwrap()
+    };
+    let packs = [
+        ("neoforge", index("Pack", "1.21.4", "neoforge", "21.1.77")),
+        ("nameless", index("", "1.21.1", "fabric-loader", "0.16.5")),
+    ];
+    for (case, index) in &packs {
+        let path = env.dir.path().join(format!("{case}.mrpack"));
+        std::fs::write(&path, build_zip(&[("modrinth.index.json", index)])).unwrap();
+        let pack = path.to_str().unwrap();
+        let install = env.content.install_modpack(pack, None).await.unwrap_err();
+        assert!(
+            matches!(install, Error::InvalidInput(_)),
+            "{case}: {install}"
+        );
+        let preview = env.content.preview_modpack(pack, None).await;
+        assert_eq!(
+            preview.map(|p| p.warnings).map_err(|e| e.to_string()),
+            Err(install.to_string()),
+            "{case}"
+        );
+    }
+}
+
 /// A URL does not publish the pack's hash: whoever downloads it sees that in the
 /// warnings (installation and preview); a local file does not warn.
 #[tokio::test]
@@ -2162,6 +2381,88 @@ async fn curseforge_usa_la_url_del_cdn_si_falta_downloadurl() {
     );
 }
 
+/// `GET /mods/{id}/files` as the official API answers it: newest first, at most 50 per
+/// page, starting at `index`.
+struct CfFilePages(Vec<Value>);
+
+impl wiremock::Respond for CfFilePages {
+    fn respond(&self, req: &wiremock::Request) -> ResponseTemplate {
+        let param = |name: &str| {
+            req.url
+                .query_pairs()
+                .find(|(k, _)| k == name)
+                .and_then(|(_, v)| v.parse::<usize>().ok())
+        };
+        let index = param("index").unwrap_or(0);
+        let size = param("pageSize").unwrap_or(50).min(50);
+        let data: Vec<_> = self.0.iter().skip(index).take(size).cloned().collect();
+        ResponseTemplate::new(200).set_body_json(json!({
+            "pagination": {
+                "index": index, "pageSize": size,
+                "resultCount": data.len(), "totalCount": self.0.len()
+            },
+            "data": data,
+        }))
+    }
+}
+
+/// A CurseForge project with 60 files for the same Minecraft and loader: the 55 newest are
+/// betas and the 5 oldest, releases.
+#[tokio::test]
+async fn curseforge_lists_and_chooses_among_all_the_files_of_a_project() {
+    let env = env().await;
+    env.core.set_curseforge_key("k").await.unwrap();
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let files: Vec<Value> = (0..60u64)
+        .map(|n| {
+            let id = 5_000_060 - n;
+            let name = format!("mod-{id}.jar");
+            let url = format!("{}/dl/{name}", env.server.uri());
+            let mut f = cf_file(id, 42, &name, Some(url), b"jar");
+            f["releaseType"] = json!(if n < 55 { 2 } else { 1 });
+            f["fileDate"] = json!(format!("2024-05-01T00:{:02}:00Z", 59 - n));
+            f["dependencies"] = json!([]);
+            f
+        })
+        .collect();
+    Mock::given(method("GET"))
+        .and(path("/cf/v1/mods/42/files"))
+        .and(query_param("gameVersion", "1.21.1"))
+        .and(query_param("modLoaderType", "4"))
+        .respond_with(CfFilePages(files))
+        .mount(&env.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/cf/v1/mods/42"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": {"id": 42, "slug": "mod", "name": "Mod", "classId": 6}
+        })))
+        .mount(&env.server)
+        .await;
+
+    let versions = env
+        .content
+        .versions(
+            Source::CurseForge,
+            "42",
+            Some("1.21.1"),
+            Some(LoaderKind::Fabric),
+        )
+        .await
+        .unwrap();
+    // What «Install» would put in the instance without choosing a version.
+    let out = env
+        .content
+        .install_many(&inst.id, Source::CurseForge, &["42"], None, None, true)
+        .await
+        .unwrap();
+    assert_eq!(
+        (versions.len(), out.installed[0].file.as_str()),
+        (60, "mod-5000005.jar"),
+        "all the files, and the newest release"
+    );
+}
+
 #[tokio::test]
 async fn instala_un_modpack_de_curseforge() {
     let env = env().await;
@@ -2272,6 +2573,9 @@ async fn instala_un_modpack_de_curseforge() {
         .await
         .unwrap_err();
     assert!(err.to_string().contains("777"), "{err}");
+    // What the app looks for to say why.
+    let gone = crate::notice::GONE_FROM_CURSEFORGE;
+    assert!(matches!(&err, Error::InvalidInput(why) if why.contains(gone)));
     assert_eq!(env.core.list_instances().await.unwrap().len(), before);
 }
 
@@ -3341,6 +3645,112 @@ async fn actualizar_un_archivo_deja_un_backup_con_lo_anterior() {
     }
 }
 
+/// «Update» pressed on a mod while another one is still updating: each backup holds both mods, in
+/// whichever version they had then.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_updates_at_once_leave_every_mod_in_both_backups() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    // What a pack has before `mods/`: the copy takes a while to get to them.
+    let config = game_dir(&env, &inst).join("config");
+    for i in 0..60u8 {
+        std::fs::write(config.join(format!("{i}.bin")), vec![i; 1 << 20]).unwrap();
+    }
+    // The download of a mod is not instant.
+    for file in ["a-2.jar", "b-2.jar"] {
+        Mock::given(method("GET"))
+            .and(path(format!("/files/{file}")))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_bytes(file.as_bytes().to_vec())
+                    .set_delay(Duration::from_millis(100)),
+            )
+            .with_priority(1)
+            .mount(&env.server)
+            .await;
+    }
+
+    let (a, b) = tokio::join!(
+        env.content.update(&inst.id, "a-1.jar"),
+        env.content.update(&inst.id, "b-1.jar"),
+    );
+    a.unwrap().expect("there was an update");
+    b.unwrap().expect("there was an update");
+
+    let backups = env.core.list_backups(&inst.id).await.unwrap();
+    assert_eq!(backups.len(), 2);
+    for backup in &backups {
+        let mods: Vec<String> = nombres_del_zip(&env, &inst, &backup.id)
+            .into_iter()
+            .filter(|n| n.contains("mods/") && n.ends_with(".jar"))
+            .collect();
+        for one in ["mods/a-", "mods/b-"] {
+            assert!(
+                mods.iter().any(|n| n.contains(one)),
+                "{one}*.jar is missing in the backup {}: {mods:?}",
+                backup.id
+            );
+        }
+    }
+}
+
+/// The switch of a mod or a datapack does not wait for a backup that is being written: the copy has
+/// it, on or off.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_switched_during_the_backup_is_in_it() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    let packs = game_dir(&env, &inst).join("saves/World/datapacks");
+    for pack in ["folder/data", ".disabled/back/data"] {
+        std::fs::create_dir_all(packs.join(pack)).unwrap();
+        std::fs::write(packs.join(pack).join("a.json"), "{}").unwrap();
+    }
+    std::fs::write(packs.join("dp.zip"), "zip").unwrap();
+    let backups = env.dir.path().join("backups").join(&inst.id);
+    let (listed, go_on) = crate::backup::tests::pause_at(&backups);
+    let switch = async {
+        // The backup stops with the files to copy already listed and none of them copied.
+        tokio::task::spawn_blocking(move || listed.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        for (file, enabled) in [
+            ("b-1.jar", false),
+            ("World/dp.zip", false),
+            ("World/folder", false),
+            ("World/back", true),
+        ] {
+            let switched = env.content.set_enabled(&inst.id, file, enabled);
+            tokio::time::timeout(Duration::from_secs(30), switched)
+                .await
+                .expect("it waits for the backup")
+                .unwrap();
+        }
+        go_on.send(()).unwrap();
+    };
+    let (updated, ()) = tokio::join!(env.content.update(&inst.id, "a-1.jar"), switch);
+    updated.unwrap().expect("there was an update");
+
+    let made = env.core.list_backups(&inst.id).await.unwrap();
+    let names = nombres_del_zip(&env, &inst, &made[0].id);
+    let mods: Vec<_> = names.iter().filter(|n| n.contains("mods/b-")).collect();
+    assert_eq!(mods, ["game/mods/b-1.jar.disabled"]);
+    let mut packs: Vec<_> = names
+        .iter()
+        .filter_map(|n| n.strip_prefix("game/saves/World/datapacks/"))
+        .filter(|n| !["", ".disabled/"].contains(n))
+        .collect();
+    packs.sort_unstable();
+    assert_eq!(
+        packs,
+        [
+            ".disabled/dp.zip",
+            ".disabled/folder/data/a.json",
+            "back/data/a.json",
+        ]
+    );
+}
+
 #[tokio::test]
 async fn sin_actualizacion_no_hace_backup() {
     let env = env().await;
@@ -3397,7 +3807,7 @@ async fn actualizar_varios_archivos_comparte_un_solo_backup() {
     let mut backup = None;
     for f in ["a-1.jar", "b-1.jar"] {
         env.content
-            .update_with_backup(&inst.id, f, &mut backup)
+            .update_with_backup(&inst.id, f, &[], &mut backup)
             .await
             .unwrap()
             .expect("había actualización");
@@ -3471,6 +3881,96 @@ fn con_el_juego_abierto(env: &Env, inst: &Instance) {
             started_at: 0,
         },
     );
+}
+
+/// Does `change` while `update` is downloading the new version of `a-1.jar`.
+async fn update_a_while<T>(
+    env: &Env,
+    update: impl Future<Output = T>,
+    change: impl Future<Output = ()>,
+) -> T {
+    Mock::given(method("GET"))
+        .and(path("/files/a-2.jar"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_bytes(b"a-2.jar")
+                .set_delay(Duration::from_millis(300)),
+        )
+        .with_priority(1)
+        .mount(&env.server)
+        .await;
+    let (updated, ()) = tokio::join!(update, async {
+        wait_for_request(env, "/files/a-2.jar").await;
+        change.await;
+    });
+    updated
+}
+
+async fn wait_for_request(env: &Env, wanted: &str) {
+    let asked = async || {
+        let all = env.server.received_requests().await.unwrap();
+        all.iter().any(|r| r.url.path() == wanted)
+    };
+    while !asked().await {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Updating a mod starts with a backup of the whole instance: there is time to turn it off
+/// meanwhile, and it does not come back turned on.
+#[tokio::test]
+async fn a_mod_turned_off_while_it_is_updated_stays_off() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    let updated = update_a_while(&env, env.content.update(&inst.id, "a-1.jar"), async {
+        env.content
+            .set_enabled(&inst.id, "a-1.jar", false)
+            .await
+            .unwrap();
+    })
+    .await;
+    assert_eq!(updated.unwrap().unwrap().file, "a-2.jar");
+    let mods = game_dir(&env, &inst).join("mods");
+    let mut names: Vec<_> = std::fs::read_dir(&mods)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["a-2.jar.disabled", "b-1.jar"]);
+    let index = index_of(&env, &inst).await;
+    assert!(!index.find("mod", "a-2.jar").unwrap().enabled);
+}
+
+/// The same with a mod that is removed meanwhile: it is not installed again.
+#[tokio::test]
+async fn a_mod_removed_while_it_is_updated_stays_removed() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    let updated = update_a_while(&env, env.content.update(&inst.id, "a-1.jar"), async {
+        env.content.remove(&inst.id, "a-1.jar").await.unwrap();
+    })
+    .await;
+    let list = env.content.list(&inst.id).await.unwrap();
+    let files: Vec<_> = list.iter().map(|c| c.file.as_str()).collect();
+    assert_eq!(files, ["b-1.jar"], "the update gave {updated:?}");
+    assert!(updated.is_err());
+}
+
+/// The game is opened when the backup is already made and the first mod is on its way: the next
+/// one is not replaced, as when they are updated one by one.
+#[tokio::test]
+async fn updating_everything_stops_when_the_game_opens() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    let mut backup = None;
+    let update = env.content.apply_updates(&inst.id, false, &mut backup);
+    let report = update_a_while(&env, update, async { con_el_juego_abierto(&env, &inst) }).await;
+    let mods = mods_con_bytes(&env, &inst);
+    assert!(
+        mods.contains_key("b-1.jar") && !mods.contains_key("b-2.jar"),
+        "b was replaced with the game open"
+    );
+    assert_eq!(report.unwrap_err().kind(), "instance_running");
 }
 
 /// `modmenu.jar` requires `fabric-screen-api-v1` and Fabric API is on the server.
@@ -3951,7 +4451,7 @@ async fn con_un_backup_ya_hecho_y_el_juego_abierto_no_se_actualiza_nada() {
 
     let e = env
         .content
-        .update_with_backup(&inst.id, "a-1.jar", &mut backup)
+        .update_with_backup(&inst.id, "a-1.jar", &[], &mut backup)
         .await
         .unwrap_err();
     assert_eq!(e.kind(), "instance_running", "{e}");
@@ -4013,7 +4513,7 @@ async fn actualizar_un_archivo_invalido_falla_antes_del_backup() {
     let mut backup = None;
     let err = env
         .content
-        .update_with_backup(&inst.id, "a-1.jar", &mut backup)
+        .update_with_backup(&inst.id, "a-1.jar", &[], &mut backup)
         .await
         .unwrap_err();
 
@@ -4103,8 +4603,16 @@ async fn a_content_install_closes_its_task_once() {
 }
 
 mod actualizar_cortado;
+mod after_changing_minecraft;
+mod capital_zip;
 mod curseforge_opcionales;
+mod curseforge_projects;
+mod cut_install;
+mod datapack_as_mod;
+mod datapack_two_worlds;
+mod datapack_zip;
 mod dependencia_puesta_a_mano;
+mod disabled_dependency;
 mod disabled_ida_y_vuelta;
 mod doctor_dependencia_desactivada;
 mod en_paralelo;
@@ -4117,14 +4625,25 @@ mod instalar_a_la_vez;
 #[cfg(unix)]
 mod linked_datapack;
 mod lista_grande;
+mod missing_dependencies;
+mod neoforge_1_20_1;
 mod no_bajar_canal;
 #[cfg(target_os = "linux")]
 mod non_utf8_names;
+mod old_copy_kept;
+mod old_jar_held_open;
+mod old_loader;
 mod origen;
 mod props;
 mod props_backups;
 mod props_tareas;
 mod quitar_shader_horizon;
 mod same_modpack_at_once;
+mod stale_dependency;
+mod stale_identity;
 mod tamano_declarado;
 mod two_processes;
+mod unavailable_dependency;
+mod update_changes_only_case;
+mod update_followed_choice;
+mod update_new_dependency;

@@ -123,7 +123,7 @@ pub struct Skipped {
     pub reason: String,
     /// It was already installed: it is not a failure.
     #[serde(skip)]
-    already: bool,
+    pub already: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]

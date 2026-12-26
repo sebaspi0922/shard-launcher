@@ -113,8 +113,8 @@ fn kinds() -> Vec<String> {
 }
 
 /// All the causes `errors::cause` gives: the core's (network, HTTP and disk) and
-/// `shard_account`, which the UI adds.
-const CAUSAS: [&str; 18] = [
+/// `shard_account` and `pack_file_gone`, which the UI adds.
+const CAUSAS: [&str; 19] = [
     "no_ca_certs",
     "tls_cert_time",
     "tls_cert_untrusted",
@@ -133,10 +133,11 @@ const CAUSAS: [&str; 18] = [
     "read_only",
     "file_too_large",
     "shard_account",
+    "pack_file_gone",
 ];
 
 /// (kind, cause) → its own key; the rest of the pairs, the kind's.
-const PROPIAS: [(&str, &str, &str); 16] = [
+const PROPIAS: [(&str, &str, &str); 17] = [
     ("network", "no_ca_certs", "errNetCerts"),
     ("network", "tls_cert_time", "errNetTlsCert"),
     ("network", "tls_cert_untrusted", "errNetTlsCert"),
@@ -153,6 +154,7 @@ const PROPIAS: [(&str, &str, &str); 16] = [
     ("io", "read_only", "errIoReadOnly"),
     ("io", "not_found", "errIoNotFound"),
     ("auth_unexpected", "shard_account", "errAuthShardUnexpected"),
+    ("invalid_input", "pack_file_gone", "errPackFileGone"),
 ];
 
 #[test]
@@ -305,6 +307,19 @@ fn los_errores_de_cuenta_nombran_el_servicio_que_fallo() {
             let (msa, _) = errors::describe(lang, &inesperado(service));
             assert!(msa.contains("Microsoft"), "{lang}/{service}: «{msa}»");
         }
+    }
+}
+
+/// With a file of the pack deleted from CurseForge, the dialog and the notice only show the text.
+#[test]
+fn a_pack_that_needs_a_deleted_file_is_not_told_as_wrong_input() {
+    let gone = lcore::notice::pack_file_gone(777, 10).message;
+    for lang in i18n::LANGS {
+        let (text, detail) = errors::describe(lang, &Error::InvalidInput(gone.clone()));
+        assert!(text.contains("CurseForge"), "{lang}: «{text}»");
+        assert!(detail.starts_with("invalid_input/") && detail.contains("777"));
+        let (other, _) = errors::describe(lang, &Error::InvalidInput("x".into()));
+        assert_eq!(other, i18n::text(lang, "errInvalidInput"));
     }
 }
 

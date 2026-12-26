@@ -91,6 +91,10 @@ impl Serialize for Warnings {
     }
 }
 
+/// Part of `pack_file_gone`, which is also the error of a pack that needs that file: the app tells it
+/// apart from other `invalid_input`.
+pub const GONE_FROM_CURSEFORGE: &str = "no longer exists on CurseForge";
+
 /// One function per notice: `nombre(parameters) => "English text"`. The text can use
 /// the parameters by name (`{path}`). It also generates [`KINDS`], with each `kind`
 /// and the names of its parameters.
@@ -163,7 +167,7 @@ notices! {
     pack_file_no_allowed_url(file) =>
         "{file}: skipped, no download URL is from an allowed server";
     pack_file_gone(file_id, project_id) =>
-        "file {file_id} of project {project_id} no longer exists on CurseForge";
+        "file {file_id} of project {project_id} {GONE_FROM_CURSEFORGE}";
     pack_file_missing(title) => "{title}: no file";
     pack_kind_no_folder(title) => "{title}: content type without its own folder; skipped";
     pack_file_origin_rejected(file, source, host) =>

@@ -157,7 +157,7 @@ mod props {
                     else {
                         return Ok(());
                     };
-                    let ofrecida = elegir_actualizacion(&instalada, ultima, todas.clone());
+                    let ofrecida = elegir_actualizacion(&instalada, true, ultima, todas.clone());
                     if let Some(v) = &ofrecida {
                         prop_assert!(v.release.rank() >= instalada.release.rank());
                     }

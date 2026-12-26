@@ -112,9 +112,19 @@ pub(crate) struct Version {
     pub api: String,
     #[serde(default)]
     pub capabilities: Vec<String>,
+    /// The mods it needs (only the required ones).
+    #[serde(default, deserialize_with = "lenient")]
+    pub dependencies: Vec<Dependency>,
     /// Minecraft version.
     pub game: String,
     pub file: FileEntry,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct Dependency {
+    pub id: String,
+    /// Range of versions (`^1`).
+    pub version: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -330,6 +340,7 @@ fn hit(p: &Project) -> ProjectHit {
         follows: p.stars,
         categories: p.categories.clone(),
         date_modified: p.updated.clone(),
+        datapack: false,
     }
 }
 
@@ -918,7 +929,11 @@ impl Content {
                 });
                 continue;
             }
-            if super::install::installed_on_disk(&game_dir, &installed, "horizon", &p.id).await {
+            if super::install::installed_on_disk(
+                &game_dir, &installed, "horizon", &p.id, None, world,
+            )
+            .await
+            {
                 skipped.push(SkippedItem {
                     project_id: p.id.clone(),
                     project_name: Some(p.name.clone()),
@@ -1002,6 +1017,14 @@ impl Content {
             });
         }
 
+        let mods: Vec<(&str, &Version)> = planned
+            .iter()
+            .map(|p| (p.project.id.as_str(), &p.version))
+            .collect();
+        let missing = self.missing_mods(inst, &game_dir, &mods).await?;
+        let missing_dependencies = missing.len();
+        warnings.extend(missing);
+
         let result = |dry_run: bool, planned: &[Planned], skipped, warnings| InstallOutcome {
             instance_id: inst.id.clone(),
             dry_run,
@@ -1020,6 +1043,7 @@ impl Content {
                 .collect(),
             skipped,
             warnings,
+            missing_dependencies,
         };
         if dry_run || planned.is_empty() {
             return Ok(result(dry_run, &planned, skipped, warnings));
@@ -1100,6 +1124,66 @@ impl Content {
         task.finish(&outcome);
         outcome?;
         Ok(result(false, &planned, skipped, warnings))
+    }
+
+    /// The [`Content::missing_mods`] of the version that a mod is about to be updated to. None if
+    /// the mod is turned off: the game does not load it, so it needs nothing yet.
+    pub(crate) async fn missing_mods_of_update(
+        &self,
+        inst: &Instance,
+        update: &UpdateAvailable,
+    ) -> Result<Vec<String>> {
+        let game_dir = self.core.instance_game_dir(&inst.id)?;
+        let id = update.project_id.as_str();
+        if !mod_on(&read_mod_list(&game_dir).await?, id) {
+            return Ok(Vec::new());
+        }
+        let index = self.horizon_index().await?;
+        let new = index
+            .project(id)
+            .and_then(|p| p.versions.iter().find(|v| v.version == update.latest.id))
+            .ok_or_else(|| version_not_in_registry(id, &update.latest.id))?;
+        self.missing_mods(inst, &game_dir, &[(id, new)]).await
+    }
+
+    /// A warning for each required mod of `mods` that is neither in it nor turned on in
+    /// `horizon-mods/` (also those put there by hand): without it, Horizon leaves out the mod that
+    /// needs it.
+    async fn missing_mods(
+        &self,
+        inst: &Instance,
+        game_dir: &Path,
+        mods: &[(&str, &Version)],
+    ) -> Result<Vec<String>> {
+        if mods.iter().all(|(_, v)| v.dependencies.is_empty()) {
+            return Ok(Vec::new());
+        }
+        let mut there = Vec::new();
+        for c in self.list_disk(&inst.id).await? {
+            if c.kind == ContentKind::Mod {
+                there.extend(hmod_mod_id(game_dir, &c.file).await);
+            }
+        }
+        let list = read_mod_list(game_dir).await?;
+        let mut missing = Vec::new();
+        for (id, v) in mods {
+            for d in &v.dependencies {
+                let why = if mods.iter().any(|(id, _)| *id == d.id) {
+                    continue;
+                } else if !there.contains(&d.id) {
+                    "not installed"
+                } else if !mod_on(&list, &d.id) {
+                    "disabled"
+                } else {
+                    continue;
+                };
+                missing.push(format!(
+                    "{id} needs {} {}, which is {why}: without it, Horizon leaves {id} out of the game",
+                    d.id, d.version
+                ));
+            }
+        }
+        Ok(missing)
     }
 
     /// Updates for what was installed from the registry: the newest version offered to the

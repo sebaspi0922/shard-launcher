@@ -1290,6 +1290,34 @@ struct Item {
     kind: ItemKind,
 }
 
+impl Item {
+    /// Its path and its name in the zip once turned on or off: `<name>.disabled`, or
+    /// `datapacks/.disabled/<name>` for a datapack (and what is in it, if it is a folder).
+    fn switched(&self) -> (PathBuf, String) {
+        if let ["game", "saves", _, "datapacks", pack] =
+            self.name.splitn(5, '/').collect::<Vec<_>>()[..]
+            // `<name>.disabled` is the old form of a disabled datapack.
+            && (pack.contains('/') || !pack.ends_with(".disabled"))
+            && let Some(packs) = self.abs.ancestors().nth(pack.split('/').count())
+        {
+            let to = match pack.strip_prefix(".disabled/") {
+                Some(on) => on.to_owned(),
+                None => format!(".disabled/{pack}"),
+            };
+            let prefix = &self.name[..self.name.len() - pack.len()];
+            return (packs.join(&to), format!("{prefix}{to}"));
+        }
+        match self.name.strip_suffix(".disabled") {
+            Some(name) => (self.abs.with_extension(""), name.to_owned()),
+            None => {
+                let mut abs = self.abs.clone().into_os_string();
+                abs.push(".disabled");
+                (abs.into(), format!("{}.disabled", self.name))
+            }
+        }
+    }
+}
+
 impl ZipJob {
     /// Leaves the whole zip in `part`.
     fn build(&self) -> Result<()> {
@@ -1317,6 +1345,8 @@ impl ZipJob {
             kind: ItemKind::Dir,
         });
         collect_game_items(&self.game_dir, &mut items)?;
+        #[cfg(test)]
+        tests::pause(self.part.parent().unwrap());
 
         let file = fs::File::create(&self.part).map_err(|e| Error::io(&self.part, e))?;
         let mut zip = zip::ZipWriter::new(io::BufWriter::new(file));
@@ -1331,20 +1361,33 @@ impl ZipJob {
         for item in &items {
             match item.kind {
                 ItemKind::Dir => {
-                    zip.add_directory(item.name.as_str(), base)
-                        .map_err(|e| zip_error(&self.part, e))?;
+                    // A datapack turned on or off takes its folder along: an empty one with its
+                    // name would come back as another datapack.
+                    if item.name == "game/" || item.abs.exists() {
+                        zip.add_directory(item.name.as_str(), base)
+                            .map_err(|e| zip_error(&self.part, e))?;
+                    }
                 }
                 ItemKind::File { size, mode } => {
+                    let mut name = item.name.clone();
                     let mut src = match fs::File::open(&item.abs) {
                         Ok(f) => f,
-                        // It disappeared between the listing and the copy.
-                        Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                        // It disappeared between the listing and the copy, or was turned on or off.
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                            let (abs, switched) = item.switched();
+                            let Ok(f) = fs::File::open(abs) else { continue };
+                            if items.iter().any(|i| i.name == switched) {
+                                continue;
+                            }
+                            name = switched;
+                            f
+                        }
                         Err(e) => return Err(Error::io(&item.abs, e)),
                     };
                     let opts = base
                         .unix_permissions(mode)
                         .large_file(size >= u64::from(u32::MAX));
-                    zip.start_file(item.name.as_str(), opts)
+                    zip.start_file(name.as_str(), opts)
                         .map_err(|e| zip_error(&self.part, e))?;
                     io::copy(&mut src, &mut zip).map_err(|e| Error::io(&item.abs, e))?;
                 }
@@ -2413,7 +2456,7 @@ fn write_atomic_std(path: &Path, bytes: &[u8]) -> Result<()> {
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::instance::{GameVersion, LoaderKind, NewInstance};
     use crate::launch::GameInfo;
@@ -2464,16 +2507,18 @@ mod tests {
     )>;
     static PAUSES: std::sync::Mutex<Pauses> = std::sync::Mutex::new(Vec::new());
 
-    /// The next [`pause`] of a restore in `dir` stops there. It returns what tells that it
-    /// arrived and what lets it go on (also when dropped).
-    fn pause_at(dir: &Path) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+    /// The next [`pause`] in `dir` stops there. It returns what tells that it arrived
+    /// and what lets it go on (also when dropped).
+    pub(crate) fn pause_at(
+        dir: &Path,
+    ) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
         let (arrived, wait_arrival) = std::sync::mpsc::channel();
         let (go_on, wait) = std::sync::mpsc::channel();
         PAUSES.lock().unwrap().push((dir.to_owned(), arrived, wait));
         (wait_arrival, go_on)
     }
 
-    /// Test pause in the blocking part of a restore.
+    /// Test pause in the blocking part of a restore, or of a backup (`dir` is where its zip goes).
     pub(super) fn pause(dir: &Path) {
         let found = {
             let mut pauses = PAUSES.lock().unwrap();

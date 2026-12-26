@@ -524,7 +524,7 @@ impl Core {
                     )));
                 }
                 let mut changed = Vec::new();
-                for rel in ["config/iris.properties", "optionsshaders.txt"] {
+                for rel in super::SHADER_SETTINGS {
                     let path = game_dir.join(rel);
                     let Ok(text) = tokio::fs::read_to_string(&path).await else {
                         continue;
@@ -532,11 +532,7 @@ impl Core {
                     if !text.lines().any(|l| l.trim().starts_with("shaderPack=")) {
                         continue;
                     }
-                    let escaped = name
-                        .replace('\\', "\\\\")
-                        .replace(':', "\\:")
-                        .replace('=', "\\=");
-                    let wanted = format!("shaderPack={escaped}");
+                    let wanted = super::shader_line(name);
                     // Already chosen (an old diagnosis): there is nothing to back up.
                     if text
                         .lines()
@@ -560,9 +556,10 @@ impl Core {
                     changed.push(rel);
                 }
                 if changed.is_empty() {
-                    return Err(Error::InvalidInput(
-                        "there is no shader configuration (config/iris.properties or optionsshaders.txt)".into(),
-                    ));
+                    return Err(Error::InvalidInput(format!(
+                        "there is no shader configuration ({})",
+                        super::SHADER_SETTINGS.join(", ")
+                    )));
                 }
                 Ok(format!(
                     "Shader {name} selected in {}.",

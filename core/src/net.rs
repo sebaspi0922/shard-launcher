@@ -98,6 +98,25 @@ struct CacheEntry {
     body: String,
 }
 
+/// What a server says of a file so that it can be asked later whether it changed.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Validators {
+    etag: Option<String>,
+    last_modified: Option<String>,
+}
+
+impl Validators {
+    /// `None` if the server gives none.
+    pub(crate) fn of(resp: &Response) -> Option<Self> {
+        let etag = header_string(resp, header::ETAG);
+        let last_modified = header_string(resp, header::LAST_MODIFIED);
+        (etag.is_some() || last_modified.is_some()).then_some(Self {
+            etag,
+            last_modified,
+        })
+    }
+}
+
 impl Http {
     /// It neither fails nor touches the network: the client (which loads the
     /// certificates) is created on the first `client()`, so what does not use the network
@@ -375,6 +394,27 @@ impl Http {
         };
         self.guardar_en_segundo_plano(path, entry);
         Ok(value)
+    }
+
+    /// Whether `url` still serves the file that came with `copy`. As in
+    /// [`Http::get_json_cached`], the copy is also good without a network or if the server fails
+    /// transiently.
+    pub(crate) async fn still_serves(&self, url: &str, copy: &Validators) -> bool {
+        let asked = self
+            .send(|c| {
+                let mut req = c.get(url);
+                if let Some(etag) = &copy.etag {
+                    req = req.header(header::IF_NONE_MATCH, etag);
+                }
+                if let Some(lm) = &copy.last_modified {
+                    req = req.header(header::IF_MODIFIED_SINCE, lm);
+                }
+                req
+            })
+            .await;
+        asked.map_or(true, |resp| {
+            resp.status() == StatusCode::NOT_MODIFIED || is_retryable(resp.status())
+        })
     }
 
     /// Saves the entry without making the caller of the JSON wait: with the usual atomic

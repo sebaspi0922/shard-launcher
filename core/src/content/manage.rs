@@ -8,11 +8,13 @@ use serde::Serialize;
 
 use super::types::ContentKind;
 use super::{Content, SOURCE_UNKNOWN, horizon, load_index, update_index};
+use crate::doctor::{SHADER_SETTINGS, shader_line, shader_of_line};
 use crate::fsutil::{blocking, copy_whole};
 use crate::instance::LoaderKind;
 use crate::paths::{safe_join, single_segment};
 use crate::world::{
-    DISABLED_DIR as DATAPACK_DISABLED_DIR, datapack_disabled_paths, datapack_off, move_datapack,
+    DISABLED_DIR as DATAPACK_DISABLED_DIR, datapack_disabled_paths, datapack_off, lower_zip,
+    move_datapack,
 };
 use crate::{Error, Result};
 
@@ -382,6 +384,82 @@ pub(crate) fn resolve_one<'a>(
     }
 }
 
+/// If the game's settings choose the shader or resource pack `old`, they choose `new` instead,
+/// in the same place. The rest of each file stays as it was.
+pub(super) async fn follow_pack_choice(
+    game_dir: &Path,
+    kind: ContentKind,
+    old: &str,
+    new: &str,
+) -> Result<()> {
+    let files: &[&str] = match kind {
+        ContentKind::Shader => &SHADER_SETTINGS,
+        ContentKind::ResourcePack => &["options.txt"],
+        _ => return Ok(()),
+    };
+    for file in files {
+        let path = game_dir.join(file);
+        let Ok(text) = tokio::fs::read_to_string(&path).await else {
+            continue;
+        };
+        let mut changed = false;
+        let mut out = String::with_capacity(text.len());
+        for full in text.split_inclusive('\n') {
+            let line = full.trim_end_matches(['\r', '\n']);
+            let followed = match kind {
+                ContentKind::Shader => {
+                    (shader_of_line(line).as_deref() == Some(old)).then(|| shader_line(new))
+                }
+                _ => follow_in_pack_list(line, old, new),
+            };
+            changed |= followed.is_some();
+            out.push_str(followed.as_deref().unwrap_or(line));
+            out.push_str(&full[line.len()..]);
+        }
+        if changed {
+            crate::fsutil::write_atomic(&path, out.as_bytes()).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Iris, Oculus and OptiFine keep the options of a shader in `<its file>.txt`: those of `old` are
+/// now of `new`, unless it already has its own. If they cannot be renamed, returns what to say.
+pub(super) async fn follow_shader_options(game_dir: &Path, old: &str, new: &str) -> Option<String> {
+    let path = |pack: &str| game_dir.join("shaderpacks").join(format!("{pack}.txt"));
+    let (from, to) = (path(old), path(new));
+    if tokio::fs::symlink_metadata(&to).await.is_ok() {
+        return None;
+    }
+    let e = tokio::fs::rename(&from, &to).await.err()?;
+    (e.kind() != std::io::ErrorKind::NotFound).then(|| {
+        format!("{new}: its options could not follow it, they are still in {old}.txt ({e})")
+    })
+}
+
+/// The line of `options.txt` with `new` instead of `old`, if it is a list of packs that has it.
+/// The game writes `file/<name>`, and only `<name>` up to 1.12.
+fn follow_in_pack_list(line: &str, old: &str, new: &str) -> Option<String> {
+    let (key, list) = line.split_once(':')?;
+    if !matches!(key, "resourcePacks" | "incompatibleResourcePacks") {
+        return None;
+    }
+    let mut packs: Vec<String> = serde_json::from_str(list).ok()?;
+    let mut changed = false;
+    for pack in &mut packs {
+        let prefix = if pack.starts_with("file/") {
+            "file/"
+        } else {
+            ""
+        };
+        if pack[prefix.len()..] == *old {
+            *pack = format!("{prefix}{new}");
+            changed = true;
+        }
+    }
+    changed.then(|| format!("{key}:{}", serde_json::json!(packs)))
+}
+
 impl Content {
     /// Files of `mods/`, `resourcepacks/`, `shaderpacks/` and the datapacks of each world, with
     /// the provenance from `content.json` when there is one.
@@ -479,7 +557,7 @@ impl Content {
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or_else(|| Error::InvalidPath(format!("invalid name: {}", source.display())))?;
-        let name = single_segment(name)?.to_owned();
+        let name = lower_zip(single_segment(name)?);
         let kind = match kind {
             Some(k) => k,
             None if name.to_ascii_lowercase().ends_with(".hshader") => ContentKind::Shader,
@@ -509,8 +587,19 @@ impl Content {
         }
         let from = source.to_path_buf();
         blocking(move || copy_whole(&from, &dest).map_err(|e| Error::io(&from, e))).await?;
+        self.forget(&inst.id, kind, &name).await?;
         let list = self.list(&inst.id).await?;
         Ok(resolve_one(&list, &format!("{}/{name}", kind.as_str()))?.clone())
+    }
+
+    /// Removes the `content.json` entry that a deleted file left behind: another file added by
+    /// hand with its name is not that project.
+    pub(crate) async fn forget(&self, instance: &str, kind: ContentKind, file: &str) -> Result<()> {
+        update_index(self, instance, |idx| {
+            idx.remove(kind.as_str(), file);
+            Ok(())
+        })
+        .await
     }
 
     /// Enables or disables a file (`<f>` ↔ `<f>.disabled`). In Horizon, a shader is chosen in

@@ -506,6 +506,18 @@ async fn shaders_paquetes_y_datapacks_van_a_su_carpeta() {
     assert!(r.game().join("saves/Mundo/datapacks/dp.zip").is_file());
 }
 
+/// A datapack belongs to a world: having it in one does not put it in another.
+#[tokio::test]
+async fn a_registry_datapack_can_be_installed_in_a_second_world() {
+    let r = registro().await;
+    for world in ["Uno", "Dos"] {
+        std::fs::create_dir_all(r.game().join("saves").join(world)).unwrap();
+        let out = r.install_con(&["dp"], None, Some(world)).await.unwrap();
+        let file = r.game().join("saves").join(world).join("datapacks/dp.zip");
+        assert!(file.is_file(), "not in {world}: {:?}", out.skipped);
+    }
+}
+
 #[tokio::test]
 async fn activar_desactivar_y_quitar_conservan_las_lineas_ajenas() {
     let r = registro().await;
@@ -903,4 +915,153 @@ async fn an_instance_deleted_during_the_download_does_not_come_back() {
     assert!(installed.is_err());
     let left = r.env.core.paths().instances_dir().join(&r.inst.id);
     assert!(!left.exists(), "its folder is there again");
+}
+
+/// The registry is from now on its index with `change` made to its projects.
+async fn change_index(r: &Registro, change: impl FnOnce(&mut Vec<Value>)) {
+    let server = &r.env.server;
+    let url = format!("{}/index.json", server.uri());
+    let mut index: Value = reqwest::get(&url).await.unwrap().json().await.unwrap();
+    change(index["projects"].as_array_mut().unwrap());
+    Mock::given(method("GET"))
+        .and(path("/changed.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(index))
+        .mount(server)
+        .await;
+    let url = format!("{}/changed.json", server.uri());
+    r.env
+        .core
+        .update_settings(|s| s.horizon_mods_index_url = Some(url))
+        .await
+        .unwrap();
+}
+
+/// Adds to the registry the mod `addon`, which needs `dep ^1` as the real addons do: in the
+/// index (`dependencies`, without a hash) and in the `[dependencies]` of its manifest. The
+/// optional one is only in the manifest.
+async fn registry_with_an_addon_of(dep: &str) -> Registro {
+    let r = registro().await;
+    let server = &r.env.server;
+    let toml = format!(
+        "id = \"addon\"\nname = \"addon\"\nversion = \"1.0.0\"\napi = \"0.2\"\ncapabilities = [\"registries\"]\nside = \"both\"\n\n[dependencies]\n{dep} = {{ version = \"^1\", reason = \"its recipes\" }}\nextra_glow = {{ version = \"^1\", optional = true }}\n"
+    );
+    let addon = Archivo::new(
+        "addon.hmod",
+        zip_bytes(&[("horizon-mod.toml", toml.as_bytes())]),
+    );
+    let mut v = version("1.0.0", "0.2", &addon, server);
+    v["dependencies"] = json!([{"id": dep, "version": "^1", "sha256": ""}]);
+    Mock::given(method("GET"))
+        .and(path("/files/addon.hmod"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(addon.data))
+        .mount(server)
+        .await;
+    change_index(&r, |projects| {
+        projects.push(project("addon", "mod", vec![v]));
+    })
+    .await;
+    r
+}
+
+/// Horizon leaves out of the game a mod whose required mod is missing. Whether Shard could install
+/// that one (`lights`) or not (a native mod), the install says that it is needed.
+#[tokio::test]
+async fn an_addon_without_the_mod_it_needs_says_so() {
+    for dep in ["native_thing", "lights"] {
+        let r = registry_with_an_addon_of(dep).await;
+        let out = r.install(&["addon"]).await.unwrap();
+        assert_eq!(out.missing_dependencies, 1, "{out:?}");
+        let said = |id: &str| out.warnings.iter().any(|w| w.contains(id));
+        assert!(said(&format!("needs {dep} ^1")), "{:?}", out.warnings);
+        assert!(!said("extra_glow"), "it is optional: {:?}", out.warnings);
+        assert_eq!(r.en_horizon_mods(), ["addon.hmod"]);
+    }
+}
+
+#[tokio::test]
+async fn an_addon_with_the_mod_it_needs_warns_of_nothing() {
+    let quiet = |out: InstallOutcome| {
+        assert_eq!(out.missing_dependencies, 0, "{out:?}");
+        assert!(!out.warnings.iter().any(|w| w.contains("needs")), "{out:?}");
+    };
+    // In the same operation, after it.
+    let r = registry_with_an_addon_of("lights").await;
+    quiet(r.install(&["addon", "lights"]).await.unwrap());
+    // Put there by hand, with another file name, and turned on.
+    let r = registry_with_an_addon_of("native_thing").await;
+    let mods = r.game().join("horizon-mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(
+        mods.join("by-hand.hmod"),
+        hmod("native_thing", "1.0.0", "0.2"),
+    )
+    .unwrap();
+    std::fs::write(r.game().join("horizon-mods.txt"), "mod.native_thing:true\n").unwrap();
+    quiet(r.install(&["addon"]).await.unwrap());
+}
+
+/// Horizon does not load a mod that is turned off: for the one that needs it, it is not there.
+#[tokio::test]
+async fn an_addon_whose_required_mod_is_turned_off_says_so() {
+    let r = registry_with_an_addon_of("lights").await;
+    r.install(&["lights"]).await.unwrap();
+    r.env
+        .content
+        .set_enabled(&r.inst.id, "lights.hmod", false)
+        .await
+        .unwrap();
+    let out = r.install(&["addon"]).await.unwrap();
+    assert_eq!(out.missing_dependencies, 1, "{out:?}");
+    let said = |w: &String| w.contains("needs lights ^1, which is disabled");
+    assert!(out.warnings.iter().any(said), "{:?}", out.warnings);
+    assert_eq!(r.mod_list(), "mod.addon:true\n", "it stays off");
+}
+
+/// `lights` 1.0.0 installed, whose 1.1.0 needs `native_thing`, which is not there.
+async fn with_an_update_that_needs_another_mod() -> Registro {
+    let r = registro().await;
+    change_index(&r, |projects| {
+        projects[0]["versions"][0]["dependencies"] =
+            json!([{"id": "native_thing", "version": "^1", "sha256": ""}]);
+    })
+    .await;
+    r.install_con(&["lights"], Some("1.0.0"), None)
+        .await
+        .unwrap();
+    r
+}
+
+#[tokio::test]
+async fn an_update_that_needs_a_missing_mod_says_so() {
+    let r = with_an_update_that_needs_another_mod().await;
+    let done = r.env.content.update(&r.inst.id, "lights.hmod").await;
+    assert_eq!(done.unwrap().unwrap().missing_dependencies, 1);
+
+    let r = with_an_update_that_needs_another_mod().await;
+    let report = r
+        .env
+        .content
+        .apply_updates(&r.inst.id, false, &mut None)
+        .await
+        .unwrap();
+    assert_eq!(report.applied[0].missing_dependencies, 1);
+    let warnings = &report.warnings;
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("lights needs native_thing ^1"),
+        "{warnings:?}"
+    );
+}
+
+/// The game does not load a mod that is turned off: its update needs nothing yet.
+#[tokio::test]
+async fn updating_a_turned_off_mod_warns_of_nothing() {
+    let r = with_an_update_that_needs_another_mod().await;
+    let c = &r.env.content;
+    c.set_enabled(&r.inst.id, "lights.hmod", false)
+        .await
+        .unwrap();
+    let report = c.apply_updates(&r.inst.id, false, &mut None).await.unwrap();
+    assert_eq!(report.applied[0].missing_dependencies, 0);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
 }

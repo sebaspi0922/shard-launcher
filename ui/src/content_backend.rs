@@ -5,9 +5,9 @@
 //! The filters' edition chooses the API: Java, the usual one; Bedrock, CurseForge's for
 //! Bedrock (`bedrock_*_content`); Horizon, the Horizon registry with the target instance.
 
-use lcore::bedrock::content::ContentType;
+use lcore::bedrock::content::{ContentType, ImportReport};
 use lcore::bedrock::curseforge::{BedrockClass, BedrockQuery};
-use lcore::content::{ContentKind, ContentQuery, SortOrder, Source};
+use lcore::content::{ContentKind, ContentQuery, ContentVersion, SortOrder, Source};
 use lcore::instance::{Edition, LoaderKind};
 
 use crate::backend::Backend;
@@ -81,6 +81,22 @@ fn curseforge_page(url: String) -> Option<String> {
     (host == "curseforge.com" || host.ends_with(".curseforge.com")).then_some(url)
 }
 
+/// Modrinth gives the versions of a project's mod and of its datapack together: for a datapack,
+/// only its own, each with the file that the core installs (a version without it is not offered).
+fn of_datapack(q: &VersionsQuery, mut versions: Vec<ContentVersion>) -> Vec<ContentVersion> {
+    if q.loader.as_deref() == Some("datapack") && source(&q.source) == Source::Modrinth {
+        versions.retain_mut(|v| {
+            v.files = v
+                .file_for(ContentKind::Datapack)
+                .cloned()
+                .into_iter()
+                .collect();
+            !v.files.is_empty() && v.loaders.iter().any(|l| l == "datapack")
+        });
+    }
+    versions
+}
+
 /// The file the core would install for a Bedrock project (the same `pick_best` it uses
 /// when installing without a version), or the error that the author does not allow
 /// downloading it from other apps.
@@ -114,7 +130,8 @@ async fn bedrock_pick(
     }
 }
 
-/// Result of an installation: new and skipped dependencies.
+/// Result of an installation: new dependencies and those that could not be installed, are disabled
+/// or do not fit. The core's `skipped` is what was already there.
 pub fn outcome(o: &lcore::content::InstallOutcome, project: &str) -> Outcome {
     Outcome {
         new_dependencies: o
@@ -122,7 +139,7 @@ pub fn outcome(o: &lcore::content::InstallOutcome, project: &str) -> Outcome {
             .iter()
             .filter(|i| i.dependency && i.project_id != project)
             .count(),
-        skipped: o.skipped.len(),
+        skipped: o.missing_dependencies,
         ..Default::default()
     }
 }
@@ -172,10 +189,10 @@ impl ContentActions for CoreContent {
                         .versions_horizon(&q.project, q.instance.as_deref(), q.mc.as_deref())
                         .await
                 }
-                Edition::Java => {
-                    core.content_versions(source(&q.source), &q.project, q.mc.as_deref(), loader)
-                        .await
-                }
+                Edition::Java => core
+                    .content_versions(source(&q.source), &q.project, q.mc.as_deref(), loader)
+                    .await
+                    .map(|v| of_datapack(&q, v)),
             }
             .map(|v| v.into_iter().map(Into::into).collect())
             .map_err(|e| Failure::new(&lang, &e));
@@ -193,6 +210,7 @@ impl ContentActions for CoreContent {
                     .await
                     .map(|(done, added)| Outcome {
                         new_dependencies: added.len(),
+                        skipped: done.missing_dependencies,
                         updated_to: Some(done.to_version),
                         ..Default::default()
                     })
@@ -388,15 +406,96 @@ async fn install_bedrock(
             return Err(bedrock_content::failure(lang, &e, missing));
         }
     };
-    Ok(Outcome {
-        skipped: out.projects.iter().map(|p| p.report.skipped.len()).sum(),
+    Ok(bedrock_outcome(out.projects.iter().map(|p| &p.report)))
+}
+
+/// Result of a Bedrock installation. A pack that was already there is not a failure.
+fn bedrock_outcome<'a>(reports: impl Iterator<Item = &'a ImportReport>) -> Outcome {
+    Outcome {
+        skipped_packs: reports
+            .flat_map(|r| &r.skipped)
+            .filter(|s| !s.already)
+            .count(),
         ..Default::default()
-    })
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use lcore::bedrock::content::Skipped;
+    use lcore::content::VersionFile;
+
     use super::*;
+
+    fn installed_x(
+        skipped: Vec<lcore::content::SkippedItem>,
+        missing_dependencies: usize,
+    ) -> lcore::content::InstallOutcome {
+        lcore::content::InstallOutcome {
+            instance_id: "survival".into(),
+            dry_run: false,
+            installed: vec![lcore::content::InstalledItem {
+                kind: ContentKind::Mod,
+                project_id: "X".into(),
+                project_name: "X".into(),
+                version_id: "v-x".into(),
+                version_number: "1.0.0".into(),
+                file: "x.jar".into(),
+                dependency: false,
+                already_present: false,
+            }],
+            skipped,
+            warnings: Vec::new(),
+            missing_dependencies,
+        }
+    }
+
+    #[test]
+    fn a_dependency_that_could_not_be_installed_is_said() {
+        let o = installed_x(Vec::new(), 1);
+        let toast = content::install_toast("en", "X", "Survival", &outcome(&o, "X"));
+        let text = "X installed in Survival, but 1 mod is missing, disabled or not compatible";
+        assert_eq!(toast, (text.to_owned(), true));
+    }
+
+    /// `skipped` of a new mod: its dependencies that were already there.
+    #[test]
+    fn a_dependency_already_installed_is_not_a_problem() {
+        let o = installed_x(
+            vec![lcore::content::SkippedItem {
+                project_id: "P7dR8mSH".into(),
+                project_name: Some("Fabric API".into()),
+                reason: "already installed".into(),
+            }],
+            0,
+        );
+        let toast = content::install_toast("en", "X", "Survival", &outcome(&o, "X"));
+        assert_eq!(toast, ("X installed in Survival".to_owned(), false));
+    }
+
+    /// Installing an add-on again, to activate it in a world, finds its packs there.
+    #[test]
+    fn only_the_packs_that_failed_are_a_problem() {
+        let toast = |already| {
+            let report = ImportReport {
+                skipped: vec![Skipped {
+                    name: "Texturas".into(),
+                    reason: String::new(),
+                    already,
+                }],
+                ..Default::default()
+            };
+            content::install_toast(
+                "en",
+                "X",
+                "Bedrock",
+                &bedrock_outcome([&report].into_iter()),
+            )
+        };
+        assert_eq!(toast(true), ("X installed in Bedrock".to_owned(), false));
+        let text = "X installed in Bedrock, but 1 pack couldn’t be installed";
+        assert_eq!(toast(false), (text.to_owned(), true));
+    }
 
     #[test]
     fn consulta_del_nucleo() {
@@ -424,6 +523,63 @@ mod tests {
             0,
         );
         assert_eq!(q.loader, Some(LoaderKind::Quilt));
+    }
+
+    #[test]
+    fn the_page_of_a_datapack_does_not_offer_the_mod_of_its_project() {
+        let file = |name: &str, primary: bool| VersionFile {
+            filename: name.into(),
+            url: String::new(),
+            sha1: None,
+            sha256: None,
+            size: 1,
+            primary,
+            fallback_url: false,
+        };
+        let version = |id: &str, loader: &str, files: Vec<VersionFile>| ContentVersion {
+            source: Source::Modrinth,
+            id: id.into(),
+            project_id: "BOTH".into(),
+            name: String::new(),
+            version_number: String::new(),
+            mc_versions: Vec::new(),
+            loaders: vec![loader.into()],
+            release: lcore::content::ReleaseType::Release,
+            date_published: String::new(),
+            files,
+            dependencies: Vec::new(),
+        };
+        let shown = |loader: &str| -> Vec<(String, String)> {
+            let q = VersionsQuery {
+                edition: Edition::Java,
+                source: "modrinth".into(),
+                project: "BOTH".into(),
+                mc: None,
+                loader: Some(loader.into()),
+                instance: None,
+            };
+            let all = vec![
+                version("mod", "fabric", vec![file("m.jar", true)]),
+                version("jar", "datapack", vec![file("j.jar", true)]),
+                version(
+                    "both",
+                    "datapack",
+                    vec![file("b.jar", true), file("b.zip", false)],
+                ),
+            ];
+            of_datapack(&q, all)
+                .into_iter()
+                .map(|v| (v.id.clone(), v.primary_file().unwrap().filename.clone()))
+                .collect()
+        };
+        let is = |id: &str, file: &str| (id.to_owned(), file.to_owned());
+        // Without a `.zip` there is no datapack to install.
+        assert_eq!(shown("datapack"), [is("both", "b.zip")]);
+        assert_eq!(
+            shown("fabric"),
+            [is("mod", "m.jar"), is("jar", "j.jar"), is("both", "b.jar")],
+            "filtered by the core"
+        );
     }
 
     #[test]

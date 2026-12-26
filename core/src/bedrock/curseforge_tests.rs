@@ -340,6 +340,33 @@ async fn las_versiones_dejan_fuera_lo_no_disponible_y_las_extensiones_raras() {
     assert!(sin_url.fallback_url);
 }
 
+/// The API gives the files in pages: what can be installed may not be in the first one.
+#[tokio::test]
+async fn the_versions_come_from_all_the_pages() {
+    let env = env().await;
+    env.core.set_curseforge_key("clave").await.unwrap();
+    mount_project(&env, 78022).await;
+    let pages = [
+        file(2, "notes.txt", "2024-02-01", None, b"b"),
+        file(1, "a.mcpack", "2024-01-01", None, b"a"),
+    ];
+    for (index, file) in pages.into_iter().enumerate() {
+        Mock::given(method("GET"))
+            .and(path("/cf/v1/mods/42/files"))
+            .and(query_param("index", index.to_string()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": [file],
+                "pagination": {"index": index, "pageSize": 1, "resultCount": 1, "totalCount": 2}
+            })))
+            .expect(1)
+            .mount(&env.server)
+            .await;
+    }
+    let versions = env.content.bedrock_versions("42").await.unwrap();
+    let ids: Vec<&str> = versions.iter().map(|v| v.id.as_str()).collect();
+    assert_eq!(ids, ["1"]);
+}
+
 #[tokio::test]
 async fn un_proyecto_de_otro_juego_da_error() {
     let env = env().await;

@@ -885,6 +885,61 @@ fn install_de_un_mod_ya_presente_lo_registra() {
     assert!(content.contains("sodium.jar"), "{content}");
 }
 
+/// `install_content` puts a datapack in the world it is given, as `content install --world`. A
+/// mod goes into none.
+#[test]
+fn install_content_takes_the_world_of_a_datapack() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let (mut s, mods) = Servidor::con_humo_de(data, "fabric");
+    std::fs::create_dir_all(data.join("instances/humo/game/saves/My World")).unwrap();
+    let api = "https://api.modrinth.com/v2";
+    let project = json!({"id": "DPdpDPdp", "slug": "dp", "project_type": "datapack",
+                         "title": "Data pack", "loaders": ["datapack"]});
+    seed_http(data, &format!("{api}/project/dp"), &project);
+    let zip = b"dp";
+    seed_http(
+        data,
+        &format!(
+            "{api}/project/DPdpDPdp/version?include_changelog=false\
+             &game_versions=%5B%221.21.1%22%5D"
+        ),
+        &json!([{
+            "id": "v-dp", "project_id": "DPdpDPdp", "name": "dp", "version_number": "1.0.0",
+            "game_versions": ["1.21.1"], "loaders": ["datapack"], "version_type": "release",
+            "date_published": "2026-01-01T00:00:00Z",
+            "files": [{"hashes": {"sha1": sha1_hex(zip)},
+                       "url": "https://cdn.modrinth.com/dp.zip", "filename": "dp.zip",
+                       "primary": true, "size": zip.len()}],
+            "dependencies": [],
+        }]),
+    );
+    let args = json!({"instance": "humo", "projects": ["dp"], "world": "My World",
+                      "dry_run": true});
+    let (err, out) = s.herramienta("install_content", args);
+    assert!(!err, "{out}");
+    assert_eq!(out["installed"][0]["kind"], "datapack", "{out}");
+
+    sembrar_mod(data, ("sodium", "AANobbMI", "sodium.jar"));
+    std::fs::write(mods.join("sodium.jar"), jar_de("sodium")).unwrap();
+    let (err, out) = s.herramienta(
+        "install_content",
+        json!({"instance": "humo", "projects": ["sodium"], "world": "My World", "confirm": true}),
+    );
+    assert!(err, "{out}");
+    assert_eq!(out["error"], "invalid_input", "{out}");
+
+    // Nor if there is something else to skip.
+    let install = |projects: Value, world: Value| json!({"instance": "humo", "projects": projects, "world": world, "confirm": true});
+    sembrar_mod(data, ("lithium", "gvQqBUqZ", "lithium.jar"));
+    let (err, out) = s.herramienta("install_content", install(json!(["sodium"]), Value::Null));
+    assert!(!err, "{out}");
+    let both = install(json!(["sodium", "lithium"]), json!("My World"));
+    let (err, out) = s.herramienta("install_content", both);
+    assert!(err, "{out}");
+    assert_eq!(out["error"], "invalid_input", "{out}");
+}
+
 // --- Propiedades ---------------------------------------------------------------------------
 
 /// Each case launches a server: fixed seed (deterministic CI) and few cases.
@@ -1812,7 +1867,7 @@ fn contenido_por_mcp_en_java_y_en_bedrock() {
     );
 
     // Bedrock on CurseForge: with no key (or no network) it fails before the network with the
-    // usual error body; `mc` is not valid on Bedrock nor `world` on Java.
+    // usual error body; `mc` is not valid on Bedrock.
     let sin_red = ["curseforge_key_missing", "secrets", "offline"];
     let (err, b) = s.herramienta(
         "search_content",
@@ -1826,12 +1881,6 @@ fn contenido_por_mcp_en_java_y_en_bedrock() {
     let (err, b) = s.herramienta(
         "search_content",
         json!({"query": "armas", "edition": "bedrock", "mc": "1.21.1"}),
-    );
-    assert!(err, "{b}");
-    assert_eq!(b["error"], "invalid_input");
-    let (err, b) = s.herramienta(
-        "install_content",
-        json!({"instance": "java", "projects": ["sodium"], "world": "x", "confirm": true}),
     );
     assert!(err, "{b}");
     assert_eq!(b["error"], "invalid_input");

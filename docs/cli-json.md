@@ -302,7 +302,25 @@ with a URL, the pack itself).
 
 Several projects in one command: all or nothing. What is already installed is
 skipped (`skipped`), so repeating the command changes nothing. `--version`
-only works with one project.
+only works with one project. A required dependency that could not be installed
+(no version for this Minecraft, no longer on the site), or that is there but
+disabled, does not stop the rest: `warnings` says so. A disabled one stays that
+way: `content enable` turns it on. Neither does one that is there but is for
+another Minecraft or loader, or is not the version that the new mod asks for: it
+stays too, and `warnings` says it. The same goes for the loader, if a mod asks for
+a newer build than the one the instance has: it does not move on its own
+(`instance update-loader` moves it). And if one of the new mods and another one do
+not accept each other's version, `warnings` says which: they stay, and the game may
+not open. `--dry-run` does not look at these last three.
+
+A datapack needs `--world`. A Modrinth project can be both a mod and a datapack:
+with `--world` its datapack is installed (skipped if the mod is there), and
+without it, the mod. With `--version`, what that version is. A datapack is always
+the `.zip` of its version: one that only has a `.jar` is passed over, also by the
+updates, and is an error with `--version`. A datapack that is
+only in another world is not skipped: it is installed in the one asked for. On
+CurseForge the mod and the datapack are two projects that can share a slug, and
+`--world` chooses the datapack too.
 
 ```json
 {
@@ -328,7 +346,23 @@ Without `--apply` it returns the list of updates (`[UpdateAvailable]`). With
 `--apply` it first makes a backup of the instance (label «antes de actualizar
 contenido», "before updating content") and then applies all of them; if there
 is nothing to update there is no backup. If the backup cannot be made (for
-example, with the game open), nothing changes. With `--dry-run` it only lists.
+example, with the game open), nothing changes. If the game is opened later, it
+stops before the next one with `instance_running` (7). With `--dry-run` it only lists.
+The required dependencies that a new version needs and are missing are
+installed before it, unless the file is disabled; `dependencies` lists them
+(with the shape of `installed` above) and `warnings` says which could not be
+installed, are disabled or do not fit, if a new version asks for a newer loader
+than the instance has, and which mods no longer accept the version of another
+one, or need something that it no longer has (it is not undone). `--dry-run`
+does not look for any of this.
+A file is not in the list if its new version is already next to it and only one
+of the two is enabled: the other one is a copy kept to go back. Neither is a
+disabled file if the update of an enabled one is the same file.
+If a shader or resource pack in use changes its file name, the game's settings
+(`config/iris.properties`, `config/oculus.properties`, `optionsshaders.txt`,
+`options.txt`) follow it. So do the options of a shader, in use or not
+(`shaderpacks/<file>.txt`), unless the new name already has its own; if they
+cannot be renamed, `warnings` says so and they stay where they were.
 
 ```json
 {
@@ -342,7 +376,9 @@ example, with the game open), nothing changes. With `--dry-run` it only lists.
     {"kind": "mod", "file": "sodium-fabric-0.8.14-beta.3+mc1.21.1.jar",
      "from_version": "mc1.21.1-0.8.13-fabric",
      "to_version": "mc1.21.1-0.8.14-beta.3-fabric"}
-  ]
+  ],
+  "dependencies": [],
+  "warnings": []
 }
 ```
 
@@ -378,6 +414,11 @@ its files) without creating the instance:
   "warnings": []
 }
 ```
+
+The pack that a `--dry-run` downloads from a URL is kept for the next command
+with the same URL, for 24 hours. If its server says which version it sent
+(`ETag` or `Last-Modified`), Shard first asks whether it is still the current one
+and, if not, downloads the new one.
 
 The instance is listed only when it is complete; an install that is cut leaves
 none.
@@ -659,8 +700,8 @@ read; in `latest.log` it is the 400 KiB tail).
 
 Pack fixes: `{"type": "select_resource_pack", "file": "…zip"}` adds the pack to
 `resourcePacks` in `options.txt`; `{"type": "set_shader_pack", "file":
-"…zip"}` changes `shaderPack=` in `config/iris.properties` or
-`optionsshaders.txt`.
+"…zip"}` changes `shaderPack=` in `config/iris.properties`,
+`config/oculus.properties` or `optionsshaders.txt`.
 
 ### `doctor <inst> --bisect [--timeout S]`
 
@@ -823,7 +864,8 @@ check that the engine is installed: `launch` does that, and it gives
 With a Bedrock instance (`game.loader: "bedrock"`), `content` uses the Bedrock
 installation ([bedrock.md](bedrock.md#content)); with Java and Horizon nothing
 changes, except that now `content import <inst> <file>` copies a `.zip` or
-`.hshader` (the «Add file» command). `--world` with an instance that is not
+`.hshader` (the «Add file» command); `.ZIP` is saved as `.zip`, the only one
+Java Minecraft sees. `--world` with an instance that is not
 Bedrock gives `invalid_input`. With the game open, `import`, `enable`,
 `disable` and `remove` give `instance_running` (code 7) if Shard can tell.
 
@@ -958,7 +1000,8 @@ files.
   null`).
 - `content install`: the same `InstallOutcome`; a mod's `file` is `<id>.hmod`
   (in `horizon-mods/`), without dependencies. `warnings` says which projects
-  their author does not sign.
+  their author does not sign and names each required mod that is not installed
+  or is disabled.
 - `content list`: the `.hmod` files are `kind: "mod"`, `source: "horizon"` if
   Shard installed them, and `enabled` is what `horizon-mods.txt` says.
 
@@ -1104,7 +1147,7 @@ extension get the same guidance from the tools and `shard://skill/SKILL.md`.
 | `engines_status` | Bedrock engines and Horizon builds, with their `edition`; with `edition`, only those of that edition; with `engine` (a Bedrock engine), the versions it lets you choose (what `bedrock_engines` used to give) | read-only, network with `engine` |
 | `install_engine` | downloads and verifies an engine (`engine`, `build`, `dry_run`) | writes, not destructive, network |
 | `install_modpack` | installs a modpack into a **new** instance (`dry_run`) | writes, not destructive |
-| `install_content` | installs projects and dependencies (`dry_run`); on a Horizon instance, from the Horizon registry; with a Bedrock instance, CurseForge projects (`world` enables them in that world); without `dry_run` it asks for `confirm: true` | backup first (not on Bedrock), destructive |
+| `install_content` | installs projects and dependencies (`dry_run`); on a Horizon instance, from the Horizon registry; a datapack needs `world` (its folder in `saves/`) and nothing else takes it; with a Bedrock instance, CurseForge projects (`world` enables them in that world); without `dry_run` it asks for `confirm: true` | backup first (not on Bedrock), destructive |
 | `update_content` | applies all the updates (`dry_run`); without `dry_run` it asks for `confirm: true` | backup first, destructive |
 | `import_content` | installs a local file (`world` enables the packs in a Bedrock world); asks for `confirm: true` | writes; destructive because on Bedrock it replaces a pack with the same uuid |
 | `set_content_enabled` | enables or disables a file (Bedrock: a pack in the `world` world) | backup first if something changes (not on Bedrock), destructive |

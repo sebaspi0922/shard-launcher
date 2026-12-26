@@ -1182,7 +1182,12 @@ fn los_controles_dicen_lo_que_se_busca() {
     // for the other.
     click(&by_label(&a.ui, "Datapacks")[0]);
     answer(&a);
+    a.rec.take();
     click(&by_id(&a.ui, "card-play")[0]);
+    // The mod that the same project may have is not asked for.
+    let asked = a.rec.take();
+    let datapack = |x: &String| x.starts_with("versions ") && x.contains("Some(\"datapack\")");
+    assert!(asked.iter().any(datapack), "{asked:?}");
     for id in ["survival-amigos", "create-aeronautica"] {
         a.content
             .worlds_loaded(id, vec![("Mundo".into(), "Mundo nuevo".into())]);

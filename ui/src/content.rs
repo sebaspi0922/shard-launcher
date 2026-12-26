@@ -309,7 +309,8 @@ pub fn installed_version<'a>(versions: &'a [Version], x: &Installed) -> Option<&
 
 /// What is installed of a project, and whether it is what another version would replace: the
 /// same kind (a project can have both a mod and a datapack) and, for a datapack, in `world`.
-/// Installed elsewhere, the core does not install it again.
+/// Installed as another kind, the page offers nothing (the core does install the mod of a project
+/// that only has its datapack in a world); a datapack of another world does not count.
 fn installed_project<'a>(
     list: &'a [Installed],
     project: &str,
@@ -321,6 +322,7 @@ fn installed_project<'a>(
     };
     list.iter()
         .filter(|x| x.project_id.as_deref() == Some(project))
+        .filter(|x| world.is_none() || x.kind != "datapack" || kind != "datapack" || here(x))
         .map(|x| (x, here(x)))
         .min_by_key(|(_, here)| !here)
 }
@@ -351,7 +353,10 @@ pub fn offered<'a>(versions: &'a [Version], current: Option<&Version>) -> Option
 pub struct Outcome {
     /// Installed dependencies that were not there.
     pub new_dependencies: usize,
+    /// Required dependencies that could not be installed or are disabled.
     pub skipped: usize,
+    /// Bedrock: packs of the project that could not be installed.
+    pub skipped_packs: usize,
     /// The version that replaced the installed one.
     pub updated_to: Option<String>,
 }
@@ -660,12 +665,16 @@ fn message_inline(text: &str, args: &[(&str, &str)], var: &str, value: &str) -> 
 
 /// Text of the notice after installing (`installAndReport`).
 pub fn install_toast(lang: &str, project: &str, instance: &str, out: &Outcome) -> (String, bool) {
-    if out.skipped > 0 {
-        let n = out.skipped.to_string();
+    if out.skipped > 0 || out.skipped_packs > 0 {
+        let (key, n) = match out.skipped_packs {
+            0 => ("installPartial", out.skipped),
+            packs => ("installPartialPacks", packs),
+        };
+        let n = n.to_string();
         (
             message(
                 lang,
-                "installPartial",
+                key,
                 &[("name", project), ("instance", instance), ("count", &n)],
             ),
             true,
@@ -708,6 +717,7 @@ pub struct VersionsQuery {
     pub source: String,
     pub project: String,
     pub mc: Option<String>,
+    /// `datapack` for a datapack: Modrinth's name for them.
     pub loader: Option<String>,
     /// Horizon: the instance, to offer what its build loads.
     pub instance: Option<String>,
@@ -1719,9 +1729,13 @@ impl Content {
             Edition::Bedrock => Some(ask(None, None, None)),
             // Horizon offers what the instance's build loads.
             Edition::Horizon => record.map(|r| ask(None, None, Some(r.id))),
-            Edition::Java => {
-                record.map(|r| ask(Some(r.mc), kind_uses_loader(kind).then_some(r.loader), None))
-            }
+            Edition::Java => record.map(|r| {
+                let loader = match kind {
+                    "datapack" => Some("datapack".into()),
+                    _ => kind_uses_loader(kind).then_some(r.loader),
+                };
+                ask(Some(r.mc), loader, None)
+            }),
         }
     }
 
@@ -3289,7 +3303,7 @@ mod tests {
             file(&list, "datapack", Some("Dos")),
             Some(("Dos/d.zip".into(), true))
         );
-        assert_eq!(file(&list, "datapack", Some("Tres")), uno(false));
+        assert_eq!(file(&list, "datapack", Some("Tres")), None);
         assert_eq!(file(&list, "datapack", None), uno(false));
         // The mod of the same project never replaces the datapack.
         assert_eq!(file(&list, "mod", None), uno(false));
@@ -3400,7 +3414,7 @@ mod tests {
         assert!(error);
         assert_eq!(
             text,
-            "Sodium instalado en Survival, pero se omitió 1 dependencia"
+            "Sodium instalado en Survival, pero 1 mod falta, está desactivado o no es compatible"
         );
         let two = Outcome {
             skipped: 2,
@@ -3408,7 +3422,7 @@ mod tests {
         };
         assert_eq!(
             install_toast("en", "Sodium", "Survival", &two).0,
-            "Sodium installed in Survival, but 2 dependencies were skipped"
+            "Sodium installed in Survival, but 2 mods are missing, disabled or not compatible"
         );
         let changed = Outcome {
             updated_to: Some("0.6.14".into()),

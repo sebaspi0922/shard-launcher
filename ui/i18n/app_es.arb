@@ -124,6 +124,7 @@
   "errHashMismatch": "Un archivo descargado llegó dañado. Vuelve a intentarlo.",
   "errIo": "No se pudo leer o escribir en el disco.",
   "errInvalidInput": "Hay un dato que no es válido.",
+  "errPackFileGone": "Este modpack necesita un archivo que ya no está en CurseForge. Puede que otra versión del modpack funcione.",
   "errInstanceIdCase": "Ya hay una carpeta en instances con el mismo nombre salvo por las mayúsculas: en Windows y macOS serían la misma carpeta. Usa otro nombre o cambia el nombre de esa carpeta.",
   "errImportRunning": "Ya hay otra importación en marcha. Espera a que termine y vuelve a intentarlo.",
   "instancesCaseConflict": "Hay instancias cuyo id solo se diferencia en las mayúsculas ({ids}): en Windows y macOS serían la misma carpeta. Cambia el nombre de una de sus carpetas en instances.",
@@ -671,6 +672,14 @@
       }
     }
   },
+  "contentUpdatedMissing": "{count, plural, =1{1 mod falta, está desactivado o no es compatible} other{{count} mods faltan, están desactivados o no son compatibles}}",
+  "@contentUpdatedMissing": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "contentIdentified": "Reconocidos: {found}. Sin reconocer: {missing}.",
   "@contentIdentified": {
     "placeholders": {
@@ -969,8 +978,18 @@
       }
     }
   },
-  "installPartial": "{name} instalado en {instance}, pero {count, plural, =1{se omitió 1 dependencia} other{se omitieron {count} dependencias}}",
+  "installPartial": "{name} instalado en {instance}, pero {count, plural, =1{1 mod falta, está desactivado o no es compatible} other{{count} mods faltan, están desactivados o no son compatibles}}",
   "@installPartial": {
+    "placeholders": {
+      "name": {},
+      "instance": {},
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "installPartialPacks": "{name} instalado en {instance}, pero {count, plural, =1{no se pudo instalar 1 paquete} other{no se pudieron instalar {count} paquetes}}",
+  "@installPartialPacks": {
     "placeholders": {
       "name": {},
       "instance": {},

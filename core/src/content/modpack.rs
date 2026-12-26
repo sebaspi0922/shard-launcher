@@ -13,11 +13,14 @@ use sha1::{Digest, Sha1};
 use super::manage::{DISABLED_SUFFIX, classify};
 use super::types::{ContentKind, Source};
 use super::{Content, ContentFile, ContentIndex, save_index};
-use crate::download::{DownloadTask, Verify, download_all, download_one, sha1_file};
+use crate::download::{
+    DownloadTask, Mirrors, Verify, download_all_with, download_one_with, sha1_file,
+};
 use crate::events::{Event, ProgressUnit, TaskGuard};
-use crate::fsutil::{BorraAlSoltar, blocking, sync_tree};
+use crate::fsutil::{BorraAlSoltar, blocking, read_json, sync_tree, write_json};
 use crate::install::next_task_id;
 use crate::instance::{GameVersion, Instance, LoaderKind, one_line_name, slugify};
+use crate::net::Validators;
 use crate::notice::{self, Notice, Warnings};
 use crate::paths::{safe_join, single_segment};
 use crate::{Error, Result};
@@ -89,6 +92,10 @@ impl std::fmt::Display for OriginRejected {
         )
     }
 }
+
+/// What an install downloads, with the other addresses of each file, and its `content.json`
+/// entries by path.
+type PackDownloads = (Vec<DownloadTask>, Mirrors, Vec<(String, ContentFile)>);
 
 /// A modpack read and validated, before creating the instance.
 struct PackPlan<T> {
@@ -300,8 +307,9 @@ fn classify_path(path: &str) -> Option<(ContentKind, String, bool)> {
     Some((kind, file, enabled))
 }
 
-/// `https://cdn.modrinth.com/data/<proyecto>/versions/<versión>/<archivo>`.
-fn modrinth_ids(url: &str) -> Option<(String, String)> {
+/// Project and version of `https://cdn.modrinth.com/data/<proyecto>/versions/<versión>/<archivo>`.
+/// Old files have the version's number there instead of its id (8 letters and digits): `None`.
+fn modrinth_ids(url: &str) -> Option<(String, Option<String>)> {
     let u = url::Url::parse(url).ok()?;
     if u.host_str()? != "cdn.modrinth.com" {
         return None;
@@ -309,7 +317,8 @@ fn modrinth_ids(url: &str) -> Option<(String, String)> {
     let segs: Vec<&str> = u.path_segments()?.collect();
     match segs.as_slice() {
         ["data", project, "versions", version, _, ..] => {
-            Some(((*project).to_owned(), (*version).to_owned()))
+            let is_id = version.len() == 8 && version.bytes().all(|b| b.is_ascii_alphanumeric());
+            Some(((*project).to_owned(), is_id.then(|| (*version).to_owned())))
         }
         _ => None,
     }
@@ -408,7 +417,7 @@ struct FetchedPack {
     cached: Option<CachedPack>,
     /// It was checked against a known SHA-1 (the one the API gives).
     verified: bool,
-    /// Name of the URL's file (the cache one carries its own prefix).
+    /// Name of the URL's file (the cache one has its own extension).
     name: String,
 }
 
@@ -418,6 +427,15 @@ struct CachedPack {
     own: BorraAlSoltar,
     /// Where a preview leaves it for the installation that usually follows.
     shared: PathBuf,
+    /// To ask later whether the URL still serves this copy, if its server allows it.
+    validators: Option<Validators>,
+}
+
+/// Where the [`Validators`] of the copy at `shared` are.
+fn validators_path(shared: &Path) -> PathBuf {
+    let mut path = shared.as_os_str().to_owned();
+    path.push(".json");
+    path.into()
 }
 
 impl FetchedPack {
@@ -427,9 +445,16 @@ impl FetchedPack {
     }
 
     /// Leaves the cache copy for the next one that asks for the same URL.
-    fn keep(self) {
-        if let Some(CachedPack { own, shared }) = self.cached {
-            let _ = std::fs::rename(&own.0, shared);
+    async fn keep(self) {
+        let Some(copy) = self.cached else { return };
+        if std::fs::rename(&copy.own.0, &copy.shared).is_ok()
+            && let Some(validators) = copy.validators
+            && write_json(&validators_path(&copy.shared), &validators)
+                .await
+                .is_err()
+        {
+            // Without them an old copy would pass for the one that the URL serves.
+            let _ = std::fs::remove_file(&copy.shared);
         }
     }
 }
@@ -515,7 +540,8 @@ impl Content {
     /// `<datos>/cache/modpacks/`, or taken from there if a preview left it. That copy has one name
     /// per URL and only one install gets it; the others download their own. What is older than
     /// `PACK_CACHE_TTL` in the cache is deleted. With `sha1` (the API's) what is downloaded is
-    /// checked and so is the cache copy before reusing it; if it does not match, it is discarded
+    /// checked and so is the cache copy before reusing it; without it, the server is asked whether
+    /// it still serves that copy, if it said how to know. A copy that does not match is discarded
     /// and downloaded again.
     async fn fetch_pack(&self, source: &str, sha1: Option<&str>) -> Result<FetchedPack> {
         if source.starts_with("http://") || source.starts_with("https://") {
@@ -525,13 +551,22 @@ impl Content {
                 .path_segments()
                 .and_then(|mut s| s.next_back())
                 .unwrap_or_default();
+            // Only `%` means something in a path; a form also has `+`, `&` and `=`.
+            let raw = raw
+                .replace('+', "%2B")
+                .replace('&', "%26")
+                .replace('=', "%3D");
+            let raw: String = url::form_urlencoded::parse(raw.as_bytes())
+                .map(|(name, _)| name)
+                .collect();
             let clean: String = raw
                 .chars()
                 .map(|c| {
-                    if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
-                        c
-                    } else {
+                    // What Windows does not allow in a file name.
+                    if c.is_control() || r#"/\:*?"<>|"#.contains(c) {
                         '_'
+                    } else {
+                        c
                     }
                 })
                 .collect();
@@ -546,12 +581,18 @@ impl Content {
                 .map_err(|e| Error::io(&dir, e))?;
             prune_pack_cache(&dir).await;
             let key = hex::encode(&Sha1::digest(source.as_bytes())[..8]);
-            let dest = dir.join(format!("{key}-{name}"));
-            // Only the extension changes: a pack without a name gives its file's to the instance.
-            let path = dest.with_extension(format!("{:08x}", fastrand::u32(..)));
+            // Only the extension is internal: a pack without a name gives its file's to the instance.
+            // Cut to fit in the 255 bytes a file name can have: `key` already makes it unique.
+            let stem = name.rsplit_once('.').map_or(&*name, |(stem, _)| stem);
+            let stem = &stem[..stem.floor_char_boundary(200)];
+            let dest = dir.join(format!("{stem}.{key}"));
+            let path = dest.with_extension(format!("{key}-{:08x}", fastrand::u32(..)));
             let own = BorraAlSoltar(path.clone());
             let sha1 = sha1.map(str::trim).filter(|h| !h.is_empty());
             let mut reused = std::fs::rename(&dest, &path).is_ok();
+            let saved = validators_path(&dest);
+            let mut validators: Option<Validators> = read_json(&saved).await.ok().flatten();
+            let _ = tokio::fs::remove_file(&saved).await;
             if let Some(esperado) = sha1
                 && reused
             {
@@ -559,9 +600,13 @@ impl Content {
                 reused = sha1_file(&path)
                     .await
                     .is_ok_and(|h| h.eq_ignore_ascii_case(esperado));
+            } else if let Some(copy) = &validators
+                && reused
+            {
+                reused = self.core.http().still_serves(source, copy).await;
             }
             if !reused {
-                download_one(
+                validators = download_one_with(
                     self.core.http(),
                     &DownloadTask {
                         url: source.to_owned(),
@@ -569,12 +614,17 @@ impl Content {
                         sha1: sha1.map(str::to_owned),
                         size: None,
                     },
+                    Verify::Full,
                 )
                 .await?;
             }
             Ok(FetchedPack {
                 path,
-                cached: Some(CachedPack { own, shared: dest }),
+                cached: Some(CachedPack {
+                    own,
+                    shared: dest,
+                    validators,
+                }),
                 verified: sha1.is_some(),
                 name,
             })
@@ -648,8 +698,9 @@ impl Content {
                 (p.name, p.game, p.warnings, files)
             }
         };
+        self.check_pack(&name, &game).await?;
         warnings.extend(aviso);
-        fetched.keep();
+        fetched.keep().await;
         Ok(ModpackPreview {
             dry_run: true,
             format,
@@ -661,6 +712,14 @@ impl Content {
         })
     }
 
+    /// What `create_instance` checks, before downloading anything.
+    async fn check_pack(&self, name: &str, game: &GameVersion) -> Result<()> {
+        if name.trim().is_empty() {
+            return Err(Error::InvalidInput("the name cannot be empty".into()));
+        }
+        self.core.validate_game(game).await
+    }
+
     /// Skeleton common to both formats: builds the plan's instance in a hidden folder (`armar`
     /// gives the downloads and the `content.json` entries from the planned files) and places it
     /// when it is complete, so a half-made one is never listed, played or deleted. If something
@@ -670,7 +729,7 @@ impl Content {
         plan: PackPlan<T>,
         pack: &Path,
         override_prefixes: Vec<String>,
-        armar: impl FnOnce(&Path, &[T]) -> Result<(Vec<DownloadTask>, Vec<(String, ContentFile)>)>,
+        armar: impl FnOnce(&Path, &[T]) -> Result<PackDownloads>,
     ) -> Result<ModpackInstall> {
         let PackPlan {
             name,
@@ -678,12 +737,8 @@ impl Content {
             files: planned,
             warnings,
         } = plan;
-        // What `create_instance` checks, before downloading anything.
+        self.check_pack(&name, &game).await?;
         let name = name.trim();
-        if name.is_empty() {
-            return Err(Error::InvalidInput("the name cannot be empty".into()));
-        }
-        self.core.validate_game(&game).await?;
         let base = slugify(name);
         let planned_id = self.core.unique_instance_id(name).await?;
         let new = Instance::nueva(name, game);
@@ -695,8 +750,8 @@ impl Content {
             tokio::fs::create_dir(&game_dir)
                 .await
                 .map_err(|e| Error::io(&game_dir, e))?;
-            let (tasks, entries) = armar(&game_dir, &planned)?;
-            self.fill_pack(task_id, &staged, pack, tasks, entries, override_prefixes)
+            let downloads = armar(&game_dir, &planned)?;
+            self.fill_pack(task_id, &staged, pack, downloads, override_prefixes)
                 .await
         }
         .await;
@@ -743,18 +798,24 @@ impl Content {
         let prefixes = vec!["overrides".to_owned(), "client-overrides".to_owned()];
         self.run_pack_install(plan, &pack, prefixes, |game_dir, planned| {
             let mut tasks = Vec::new();
+            let mut mirrors = Mirrors::new();
             let mut entries: Vec<(String, ContentFile)> = Vec::new();
-            for (path, f, url) in planned {
+            for (path, f) in planned {
                 let sha1 = f.hashes.get("sha1").cloned();
+                let dest = safe_join(game_dir, path)?;
+                mirrors.insert(dest.clone(), f.downloads[1..].to_vec());
                 tasks.push(DownloadTask {
-                    url: url.clone(),
-                    dest: safe_join(game_dir, path)?,
+                    url: f.downloads[0].clone(),
+                    dest,
                     sha1: sha1.clone(),
                     size: f.file_size,
                 });
                 if let Some((kind, file, enabled)) = classify_path(path) {
+                    // Any of them may be the one that works; Modrinth's says which mod it is.
+                    let known = f.downloads.iter().find(|u| modrinth_ids(u).is_some());
+                    let url = known.unwrap_or(&f.downloads[0]);
                     let (project_id, version_id, source) = match modrinth_ids(url) {
-                        Some((p, v)) => (Some(p), Some(v), Source::Modrinth.as_str()),
+                        Some((p, v)) => (Some(p), v, Source::Modrinth.as_str()),
                         None => (None, None, super::SOURCE_UNKNOWN),
                     };
                     entries.push((
@@ -775,7 +836,7 @@ impl Content {
                     ));
                 }
             }
-            Ok((tasks, entries))
+            Ok((tasks, mirrors, entries))
         })
         .await
     }
@@ -817,17 +878,18 @@ impl Content {
                     ));
                 }
             }
-            Ok((tasks, entries))
+            Ok((tasks, Mirrors::new(), entries))
         })
         .await
     }
 
-    /// Reads and validates a `.mrpack` without creating anything.
+    /// Reads and validates a `.mrpack` without creating anything. The files keep only their
+    /// allowed addresses, at least one.
     async fn plan_mrpack(
         &self,
         pack: &Path,
         name: Option<String>,
-    ) -> Result<PackPlan<(String, MrFile, String)>> {
+    ) -> Result<PackPlan<(String, MrFile)>> {
         let raw = {
             let pack = pack.to_path_buf();
             blocking(move || read_zip_entry(&pack, "modrinth.index.json")).await?
@@ -850,9 +912,9 @@ impl Content {
 
         // Everything is validated before creating anything.
         let mut warnings = Warnings::default();
-        let mut planned: Vec<(String, MrFile, String)> = Vec::new();
+        let mut planned: Vec<(String, MrFile)> = Vec::new();
         let mut seen_paths = HashSet::new();
-        for f in index.files {
+        for mut f in index.files {
             safe_join(Path::new("/"), &f.path).map_err(|_| {
                 Error::InvalidPath(format!("the modpack has an unsafe path: {:?}", f.path))
             })?;
@@ -881,16 +943,13 @@ impl Content {
                     f.path
                 )));
             }
-            let Some(url) = f
-                .downloads
-                .iter()
-                .find(|u| self.host_allowed(u, MRPACK_HOSTS, &[]))
-                .cloned()
-            else {
+            f.downloads
+                .retain(|u| self.host_allowed(u, MRPACK_HOSTS, &[]));
+            if f.downloads.is_empty() {
                 warnings.push(notice::pack_file_no_allowed_url(&f.path));
                 continue;
-            };
-            planned.push((f.path.clone(), f, url));
+            }
+            planned.push((f.path.clone(), f));
         }
 
         let display_name = name
@@ -993,6 +1052,7 @@ impl Content {
                         follows: 0,
                         categories: Vec::new(),
                         date_modified: None,
+                        datapack: false,
                     });
                 let Some(file) = version.primary_file() else {
                     warnings.push(notice::pack_file_missing(&project.title));
@@ -1066,15 +1126,15 @@ impl Content {
         task_id: u64,
         staged: &Path,
         pack: &Path,
-        tasks: Vec<DownloadTask>,
-        entries: Vec<(String, ContentFile)>,
+        (tasks, mirrors, entries): PackDownloads,
         override_prefixes: Vec<String>,
     ) -> Result<(usize, usize)> {
         let events = self.core.inner.events.clone();
         let concurrency = self.core.settings().await.max_concurrent_downloads;
-        let downloaded = download_all(
+        let downloaded = download_all_with(
             self.core.http(),
             tasks,
+            mirrors,
             concurrency,
             // Popular packs declare a wrong size with the right hash.
             Verify::Hash,
@@ -1197,12 +1257,30 @@ mod tests {
     #[test]
     fn ids_de_modrinth_desde_la_url_del_cdn() {
         assert_eq!(
-            modrinth_ids("https://cdn.modrinth.com/data/AANobbMI/versions/ABC123/sodium.jar"),
-            Some(("AANobbMI".into(), "ABC123".into()))
+            modrinth_ids("https://cdn.modrinth.com/data/AANobbMI/versions/ABCD1234/sodium.jar"),
+            Some(("AANobbMI".into(), Some("ABCD1234".into())))
         );
         assert_eq!(modrinth_ids("https://github.com/x/y/z.jar"), None);
         assert_eq!(modrinth_ids("https://cdn.modrinth.com/otra/ruta.jar"), None);
         assert_eq!(modrinth_ids("no es una url"), None);
+    }
+
+    /// The first one is of version `kKonWfiD`: its number, saved as an id, is a version that does
+    /// not exist.
+    #[test]
+    fn a_version_number_in_the_cdn_url_is_not_a_version_id() {
+        for (url, project) in [
+            (
+                "https://cdn.modrinth.com/data/1KVo5zza/versions/1.12.3/Fabulously%20Optimized-1.12.3.mrpack",
+                "1KVo5zza",
+            ),
+            (
+                "https://cdn.modrinth.com/data/P7dR8mSH/versions/0.42.0%2B1.16/fabric-api-0.42.0%2B1.16.jar",
+                "P7dR8mSH",
+            ),
+        ] {
+            assert_eq!(modrinth_ids(url), Some((project.into(), None)), "{url}");
+        }
     }
 
     #[test]

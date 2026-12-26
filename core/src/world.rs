@@ -16,6 +16,7 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use serde::Serialize;
 
+use crate::content::ContentKind;
 use crate::fsutil::{blocking, copy_whole, make_link, mtime_secs, write_atomic_std};
 use crate::launcher::Core;
 use crate::notice::{self, Notice};
@@ -373,21 +374,21 @@ impl Core {
         world: &str,
         source: &Path,
     ) -> Result<DatapackInfo> {
-        let world = self.world_dir(instance_id, world).await?;
-        let packs = world.join("datapacks");
-        self.ensure_worlds_free(instance_id, &[world]).await?;
+        let world_dir = self.world_dir(instance_id, world).await?;
+        let packs = world_dir.join("datapacks");
+        self.ensure_worlds_free(instance_id, &[world_dir]).await?;
         let name = source
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or_else(|| Error::InvalidPath(format!("invalid name: {}", source.display())))?;
-        let name = single_segment(name)?.to_owned();
-        if name.starts_with('.') || !name.to_ascii_lowercase().ends_with(".zip") {
+        let name = lower_zip(single_segment(name)?);
+        if name.starts_with('.') || !name.ends_with(".zip") {
             return Err(Error::InvalidInput(format!(
                 "{name} is not a datapack (.zip)"
             )));
         }
         let source = source.to_path_buf();
-        blocking(move || {
+        let added = blocking(move || {
             if !source.is_file() {
                 return Err(Error::InvalidInput(format!(
                     "file {} does not exist",
@@ -409,7 +410,15 @@ impl Core {
                 size_bytes,
             })
         })
-        .await
+        .await?;
+        self.content()
+            .forget(
+                instance_id,
+                ContentKind::Datapack,
+                &format!("{world}/{}", added.name),
+            )
+            .await?;
+        Ok(added)
     }
 
     /// Screenshots from `screenshots/`, newest first.
@@ -881,6 +890,16 @@ fn world_info(folder: &str, dir: &Path, with_size: bool) -> WorldInfo {
 
 fn exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
+}
+
+/// `Pack.ZIP` as `Pack.zip`: Java Minecraft does not see a pack whose extension has capitals.
+pub(crate) fn lower_zip(name: &str) -> String {
+    let mut name = name.to_owned();
+    if name.to_ascii_lowercase().ends_with(".zip") {
+        let dot = name.len() - ".zip".len();
+        name[dot..].make_ascii_lowercase();
+    }
+    name
 }
 
 /// Where the disabled datapack `name` of `packs` can be: first `.disabled/<name>` (where it is

@@ -825,6 +825,22 @@ fn parse_fabric(text: &str, budget: &mut Budget) -> Option<(ModMeta, Vec<String>
     Some((m, jars))
 }
 
+/// The other ids that the Fabric or Quilt mod of a jar declares as its own (`provides`), without
+/// those of the jars it carries: the loader does not start with another jar of one of them.
+pub(crate) fn own_provides(path: &Path, format: MetaFormat) -> Vec<(String, String)> {
+    let budget = &mut Budget::new();
+    let mut read = || {
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
+        let mut text = |name| read_text(&mut zip, name, 0, budget);
+        match format {
+            MetaFormat::Fabric => text("fabric.mod.json").and_then(|t| parse_fabric(&t, budget)),
+            MetaFormat::Quilt => text("quilt.mod.json").and_then(|t| parse_quilt(&t, budget)),
+            MetaFormat::Forge | MetaFormat::NeoForge => None,
+        }
+    };
+    read().map_or_else(Vec::new, |(m, _)| m.provides)
+}
+
 /// Changes in `jars` what `config/fabric_loader_dependencies.json` changes in Fabric: a pack uses
 /// it so that a mod does not ask for another one, or goes with one that it rejects.
 pub(crate) fn override_dependencies(jars: &mut [JarMeta], game_dir: &Path) {
@@ -1192,6 +1208,24 @@ pub(crate) fn loads_here(input: &super::DoctorInput, meta: &ModMeta) -> bool {
     format_loads(meta.format, &target, has_connector(&all, &target), meta)
 }
 
+/// Those of `mods` that the loader of the instance can read and are for its game version.
+pub(crate) fn only_loaded(mut mods: Vec<ModMeta>, t: &Target) -> Vec<ModMeta> {
+    let connector = has_connector(&mods.iter().collect::<Vec<_>>(), t);
+    mods.retain(|m| format_loads(m.format, t, connector, m));
+    let off: BTreeSet<String> = (mods.iter().filter(|m| is_off_platform(m, t)))
+        .map(|m| m.file.clone())
+        .collect();
+    mods.retain(|m| !off.contains(&m.file));
+    mods
+}
+
+/// Is it made for another game or loader version?
+fn is_off_platform(m: &ModMeta, t: &Target) -> bool {
+    m.depends.iter().any(|d| {
+        matches!(platform_version(&d.id, t), Some(Some(have)) if platform_matches(d, have, t) == Some(false))
+    })
+}
+
 /// Does the instance's loader load this format? `connector`: whether it has Connector.
 fn format_loads(format: MetaFormat, t: &Target, connector: bool, meta: &ModMeta) -> bool {
     let mc = Version::parse(t.mc);
@@ -1412,11 +1446,7 @@ fn count_mods<'a>(
     // drawing more conclusions from its depends or breaks.
     let off_platform: Vec<&str> = loaded
         .iter()
-        .filter(|m| {
-            m.depends.iter().any(|d| {
-                matches!(platform_version(&d.id, t), Some(Some(have)) if platform_matches(d, have, t) == Some(false))
-            })
-        })
+        .filter(|m| is_off_platform(m, t))
         .map(|m| m.file.as_str())
         .collect();
     let mut present: BTreeMap<&str, Vec<(&str, &ModMeta)>> = BTreeMap::new();
@@ -1449,6 +1479,33 @@ pub(crate) fn is_present(jars: &[JarMeta], t: &Target, mod_id: &str) -> bool {
     count_mods(jars, t, &[], &mut Vec::new())
         .present
         .contains_key(mod_id)
+}
+
+/// Is the jar `file` no good for the mods that need it? With the criteria of [`check`], none of its
+/// mods counts, or what the game loads of them is a version that one of `asking` does not accept. A
+/// jar with no known mods is not judged.
+pub(crate) fn does_not_serve(jars: &[JarMeta], t: &Target, file: &str, asking: &[ModMeta]) -> bool {
+    let present = count_mods(jars, t, &[], &mut Vec::new()).present;
+    let mods = jars.iter().find_map(|j| match j {
+        JarMeta::Mods { mods, .. } if mods.iter().any(|m| m.file == file) => Some(mods),
+        _ => None,
+    });
+    let Some(mods) = mods else {
+        return false;
+    };
+    let gives = |id: &str| {
+        mods.iter()
+            .any(|m| m.id == id || m.provides.iter().any(|(p, _)| p == id))
+    };
+    let refused = |d: &Rule| {
+        let providers = present.get(d.id.as_str());
+        providers.is_some_and(|p| p.iter().all(|(v, _)| d.matches(v) == Some(false)))
+    };
+    !mods.iter().any(|m| present.contains_key(m.id.as_str()))
+        || asking
+            .iter()
+            .flat_map(|m| &m.depends)
+            .any(|d| platform_version(&d.id, t).is_none() && gives(&d.id) && refused(d))
 }
 
 /// Looks for problems in the active mods. `identified` are the files that Modrinth or

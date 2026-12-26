@@ -12,9 +12,13 @@ description: Add, update, turn off or remove mods, resource packs, shaders and B
    Prefer projects with many `downloads` and a recent `date_modified`.
 3. Install with `install_content`: `instance`, `projects` (each a `slug` or `id` from the
    search) and `dry_run: true` first. Show the user the plan (`installed`, `skipped` and
-   `warnings` for Java and Horizon, where dependencies come on their own; `projects` and
+   `warnings` for Java, where dependencies come on their own, and for Horizon, where
+   `warnings` names the ones that are missing or disabled; `projects` and
    `warnings` for Bedrock), then call it again with `confirm: true`. Java and Horizon are
-   backed up first. For Bedrock, `world` turns the packs on in that world.
+   backed up first. A datapack needs `world`, the folder of the world it goes into. For
+   Bedrock, `world` turns the packs on in that world. If the `warnings` of a Java install say
+   that a mod does not work with another one, the game may not open: tell the user, and offer
+   `restore_backup`.
 4. A file the user already has: `import_content` with `path` and `confirm: true`. It makes no
    backup.
 5. A modpack: `install_modpack` with `source` (a .mrpack or CurseForge zip, by path or https
@@ -27,6 +31,11 @@ description: Add, update, turn off or remove mods, resource packs, shaders and B
 `check_updates` lists them without changing anything. Warn the user about any `latest.release`
 that is `beta` or `alpha`. `update_content` applies all of them: `dry_run: true` first, then
 `confirm: true`. It backs up the instance before changing anything; `restore_backup` undoes it.
+The libraries that a new version needs and were missing come with it (`dependencies`).
+If `warnings` says that the loader is too old for a mod, tell the user: it does not move on its
+own (`instance update-loader`, through `run_command`). If it says that a mod does not work with
+the version of another one, or needs something that is no longer installed, the game may not open:
+tell the user, and offer `restore_backup`.
 
 ## Turning something off or removing it
 

@@ -367,3 +367,148 @@ fn an_old_nested_library_does_not_reject_a_good_copy() {
     assert!(sirve(pide("2.1")));
     assert!(sirve(pide("1.5")));
 }
+
+/// Changing the version of a mod asks the same of a copy placed by hand as installing it: an old
+/// library that the new version does not accept does not take the place of the good one.
+#[tokio::test]
+async fn changing_version_keeps_the_dependency_when_the_copy_by_hand_is_too_old() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let library = fabric_mod(ID_DEPENDENCIA, VERSION_DEPENDENCIA, json!({}));
+    mount_simple(
+        &env.server,
+        DEPENDENCIA,
+        "mod",
+        ARCHIVO_DEPENDENCIA,
+        &library,
+    )
+    .await;
+    let old = fabric_mod(
+        "mod-a",
+        "1.0.0",
+        json!({"depends": {ID_DEPENDENCIA: ">=0.100.0"}}),
+    );
+    let new = fabric_mod(
+        "mod-a",
+        "2.0.0",
+        json!({"depends": {ID_DEPENDENCIA: ">=0.105.0"}}),
+    );
+    let mut v1 = Ver::new("v1", "A", "a-1.jar", &old);
+    v1.deps = vec![(DEPENDENCIA, "required")];
+    let mut v2 = Ver::new("v2", "A", "a-2.jar", &new);
+    v2.deps = vec![(DEPENDENCIA, "required")];
+    v2.number = "2.0.0";
+    mount_project(&env.server, "A", "mod").await;
+    mount_versions(&env.server, "A", vec![v1.json(&env.server)]).await;
+    Mock::given(method("GET"))
+        .and(path("/v2/version/v2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(v2.json(&env.server)))
+        .mount(&env.server)
+        .await;
+    mount_file(&env.server, "a-1.jar", &old).await;
+    mount_file(&env.server, "a-2.jar", &new).await;
+
+    let mods = game_dir(&env, &inst).join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(
+        mods.join("fabric-api-0.100.jar"),
+        fabric_mod(ID_DEPENDENCIA, "0.100.0", json!({})),
+    )
+    .unwrap();
+    // The copy by hand is good for version 1: it is not installed again.
+    env.content
+        .install(&inst.id, Source::Modrinth, "A", None, None)
+        .await
+        .unwrap();
+    assert!(!mods.join(ARCHIVO_DEPENDENCIA).exists());
+
+    let (done, added) = env
+        .content
+        .change_version(&inst.id, "a-1.jar", "v2")
+        .await
+        .unwrap();
+    assert_eq!(done.file, "a-2.jar");
+    let added: Vec<_> = added.iter().map(|i| i.project_id.as_str()).collect();
+    assert_eq!(added, [DEPENDENCIA], "in mods/: {:?}", ids_activos(&mods));
+    assert!(mods.join(ARCHIVO_DEPENDENCIA).is_file());
+}
+
+/// A library of the previous loader is not a copy: the game does not load it, so the one that was
+/// just downloaded stays.
+#[tokio::test]
+async fn a_library_for_another_loader_does_not_replace_the_dependency() {
+    let env = env().await;
+    let inst = instance(&env, "1.20.1", LoaderKind::Forge).await;
+    let mods = game_dir(&env, &inst).join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    let forge = crate::doctor::metadata::tests::jar(&[(
+        "META-INF/mods.toml",
+        b"modLoader=\"javafml\"\nloaderVersion=\"[46,)\"\nlicense=\"LGPL-3\"\n[[mods]]\nmodId=\"architectury\"\nversion=\"9.2.14\"\n",
+    )]);
+    std::fs::write(mods.join("architectury-9.2.14-forge.jar"), forge).unwrap();
+    // "Change version" to Fabric: the mods stay.
+    env.core
+        .update_instance(&inst.id, |i| {
+            i.game.loader = LoaderKind::Fabric;
+            i.game.loader_version = Some("0.16.10".into());
+        })
+        .await
+        .unwrap();
+
+    let good = "architectury-9.2.14-fabric.jar";
+    let library = fabric_mod("architectury", "9.2.14", json!({}));
+    let asked = fabric_mod(
+        "mod-a",
+        "1.0.0",
+        json!({"depends": {"architectury": ">=9.0.0"}}),
+    );
+    let mut a = Ver::new("v-A", "A", "a.jar", &asked);
+    a.game = "1.20.1";
+    a.deps = vec![("ARCH", "required")];
+    let mut arch = Ver::new("v-ARCH", "ARCH", good, &library);
+    arch.game = "1.20.1";
+    for (v, file, data) in [(a, "a.jar", &asked), (arch, good, &library)] {
+        mount_project(&env.server, v.project, "mod").await;
+        mount_versions(&env.server, v.project, vec![v.json(&env.server)]).await;
+        mount_file(&env.server, file, data).await;
+    }
+
+    let out = env
+        .content
+        .install(&inst.id, Source::Modrinth, "A", None, None)
+        .await
+        .unwrap();
+    assert!(
+        mods.join(good).is_file(),
+        "skipped: {:?}, in mods/: {:?}",
+        out.skipped,
+        ids_activos(&mods)
+    );
+}
+
+/// Nor is one for the previous Minecraft, whatever the mod asks of its version.
+#[tokio::test]
+async fn a_library_for_another_minecraft_does_not_replace_the_dependency() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let mods = game_dir(&env, &inst).join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    let library =
+        |version, game| fabric_mod("lib", version, json!({"depends": {"minecraft": game}}));
+    std::fs::write(mods.join("mine.jar"), library("1.0.0", "~1.20.1")).unwrap();
+    let good = library("1.1.0", "~1.21.1");
+    mount_simple(&env.server, "LIB", "mod", "lib-1.1.0.jar", &good).await;
+    let asked = fabric_mod("mod-a", "1.0.0", json!({"depends": {"lib": "*"}}));
+    let mut a = Ver::new("v-A", "A", "a.jar", &asked);
+    a.deps = vec![("LIB", "required")];
+    mount_project(&env.server, "A", "mod").await;
+    mount_versions(&env.server, "A", vec![a.json(&env.server)]).await;
+    mount_file(&env.server, "a.jar", &asked).await;
+
+    let out = env
+        .content
+        .install(&inst.id, Source::Modrinth, "A", None, None)
+        .await
+        .unwrap();
+    assert!(mods.join("lib-1.1.0.jar").is_file(), "{out:?}");
+}

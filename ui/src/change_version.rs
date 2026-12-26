@@ -99,12 +99,14 @@ pub fn downgrade(from: &str, to: &str, p: &Picker) -> bool {
 /// Can the mods that loaded with `from` stop loading with `to`? Changing the loader does not
 /// touch the mods folder (`Core::change_instance_version`): the jars stay and the new loader
 /// skips the ones that are not for it. Vanilla loads none, so leaving it does not lose any.
-pub fn mods_at_risk(from: &str, to: &str) -> bool {
-    let accepted = |l: &str| LoaderKind::parse(l).map_or_else(Vec::new, loader_names);
+/// Each loader comes with its Minecraft version.
+pub fn mods_at_risk((from, from_mc): (&str, &str), (to, to_mc): (&str, &str)) -> bool {
+    let accepted =
+        |l: &str, mc: &str| LoaderKind::parse(l).map_or_else(Vec::new, |l| loader_names(l, mc));
     if from == to || from == "vanilla" {
         return false;
     }
-    let (before, after) = (accepted(from), accepted(to));
+    let (before, after) = (accepted(from, from_mc), accepted(to, to_mc));
     // Empty: a loader whose mods are not known (custom, LabyMod).
     before.is_empty() || before.iter().any(|l| !after.contains(l))
 }
@@ -288,7 +290,10 @@ impl ChangeVersion {
                 .as_deref()
                 .is_some_and(|mc| downgrade(&s.current.mc, mc, &s.picker)),
         );
-        st.set_mods_at_risk(mods_at_risk(&s.current.loader, &s.picker.loader));
+        st.set_mods_at_risk(mods_at_risk(
+            (&s.current.loader, &s.current.mc),
+            (&s.picker.loader, s.picker.mc.as_deref().unwrap_or_default()),
+        ));
         st.set_picker(s.picker.view(&lang));
         st.set_backup(s.backup);
         st.set_busy(s.busy);
@@ -600,6 +605,7 @@ mod tests {
 
     #[test]
     fn mods_que_pueden_no_cargar() {
+        let at_risk = |from, to, mc| mods_at_risk((from, mc), (to, mc));
         for (from, to) in [
             ("fabric", "neoforge"),
             ("forge", "neoforge"),
@@ -609,7 +615,7 @@ mod tests {
             ("custom", "vanilla"),
             ("labymod", "fabric"),
         ] {
-            assert!(mods_at_risk(from, to), "{from} → {to}");
+            assert!(at_risk(from, to, "1.21.1"), "{from} → {to}");
         }
         for (from, to) in [
             ("fabric", "fabric"),
@@ -619,8 +625,11 @@ mod tests {
             // Vanilla was not loading any.
             ("vanilla", "fabric"),
         ] {
-            assert!(!mods_at_risk(from, to), "{from} → {to}");
+            assert!(!at_risk(from, to, "1.21.1"), "{from} → {to}");
         }
+        // NeoForge loads the Forge ones on 1.20.1.
+        assert!(!at_risk("forge", "neoforge", "1.20.1"));
+        assert!(mods_at_risk(("forge", "1.20.1"), ("neoforge", "1.21.1")));
     }
 
     #[test]

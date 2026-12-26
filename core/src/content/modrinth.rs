@@ -13,8 +13,8 @@ use serde_json::json;
 use tokio::sync::Semaphore;
 
 use super::types::{
-    ContentKind, ContentQuery, ContentVersion, Dependency, DependencyKind, Page, ProjectHit,
-    ReleaseType, Source, VersionFile, loader_names,
+    ContentKind, ContentQuery, ContentVersion, Dependency, DependencyKind, NON_MOD_LOADERS, Page,
+    ProjectHit, ReleaseType, Source, VersionFile, loader_names,
 };
 use super::{build_url, post_json};
 use crate::Result;
@@ -77,7 +77,7 @@ impl Modrinth {
         )?;
         let raw: RawSearch = self.http.get_json_cached(&url, TTL_SEARCH).await?;
         Ok(Page {
-            items: raw.hits.into_iter().map(RawHit::into_hit).collect(),
+            items: raw.hits.into_iter().map(|h| h.into_hit(q.kind)).collect(),
             offset: raw.offset,
             limit: raw.limit,
             total: raw.total_hits,
@@ -226,7 +226,7 @@ pub fn facets(q: &ContentQuery) -> String {
     if q.kind.uses_loader()
         && let Some(loader) = q.loader
     {
-        let names = loader_names(loader);
+        let names = loader_names(loader, q.mc.as_deref().unwrap_or_default());
         if !names.is_empty() {
             groups.push(names.iter().map(|n| format!("categories:{n}")).collect());
         }
@@ -272,12 +272,17 @@ struct RawHit {
 }
 
 impl RawHit {
-    fn into_hit(self) -> ProjectHit {
+    /// `asked`: the type of the search. The API calls datapacks `mod`, also when it filters by them.
+    fn into_hit(self, asked: ContentKind) -> ProjectHit {
         ProjectHit {
             source: Source::Modrinth,
             id: self.project_id,
             slug: self.slug,
-            kind: ContentKind::parse(&self.project_type),
+            kind: match asked {
+                ContentKind::Datapack => Some(asked),
+                _ => ContentKind::parse(&self.project_type),
+            },
+            datapack: is_datapack(&self.categories),
             title: self.title,
             description: self.description,
             author: self.author,
@@ -310,16 +315,27 @@ struct RawProject {
     #[serde(default)]
     categories: Vec<String>,
     #[serde(default)]
+    loaders: Vec<String>,
+    #[serde(default)]
     updated: Option<String>,
 }
 
 impl RawProject {
+    /// The API calls datapacks `mod`: it is one if no mod loader runs it.
     fn into_hit(self) -> ProjectHit {
+        let datapack = is_datapack(&self.loaders);
+        let mod_loader = |l: &String| !NON_MOD_LOADERS.contains(&l.as_str());
         ProjectHit {
             source: Source::Modrinth,
             id: self.id,
             slug: self.slug,
-            kind: ContentKind::parse(&self.project_type),
+            kind: match ContentKind::parse(&self.project_type) {
+                Some(ContentKind::Mod) if datapack && !self.loaders.iter().any(mod_loader) => {
+                    Some(ContentKind::Datapack)
+                }
+                kind => kind,
+            },
+            datapack,
             title: self.title,
             description: self.description,
             author: None,
@@ -330,6 +346,11 @@ impl RawProject {
             date_modified: self.updated,
         }
     }
+}
+
+/// The API lists datapacks as one more loader.
+pub(super) fn is_datapack(loaders: &[String]) -> bool {
+    loaders.iter().any(|l| l == "datapack")
 }
 
 #[derive(Deserialize)]
@@ -443,7 +464,7 @@ pub(crate) fn para_fuzz(bytes: &[u8]) {
 
     if let Some(r) = leer::<RawSearch>(bytes, "Modrinth search") {
         for h in r.hits {
-            let hit = h.into_hit();
+            let hit = h.into_hit(ContentKind::Mod);
             assert!(hit.icon_url.as_deref() != Some(""));
         }
     }

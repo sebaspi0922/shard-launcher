@@ -1,5 +1,6 @@
 //! Parallel downloads with hash verification, `.part` + rename and retries.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -11,7 +12,7 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
 use crate::fsutil::blocking;
-use crate::net::{Http, check_status};
+use crate::net::{Http, Validators, check_status};
 use crate::{Error, Result};
 
 const ATTEMPTS: u32 = 3;
@@ -28,6 +29,9 @@ pub struct DownloadTask {
     pub sha1: Option<String>,
     pub size: Option<u64>,
 }
+
+/// Other addresses of the same file, by the `dest` of its task.
+pub(crate) type Mirrors = HashMap<PathBuf, Vec<String>>;
 
 /// How an existing file is judged to be valid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,11 +111,16 @@ pub async fn maven_sha1(http: &Http, url: &str) -> Result<Option<String>> {
 
 /// Downloads a file verifying the hash on the fly, and its size if known.
 pub async fn download_one(http: &Http, task: &DownloadTask) -> Result<()> {
-    download_one_with(http, task, Verify::Full).await
+    download_one_with(http, task, Verify::Full).await.map(drop)
 }
 
-/// [`download_one`], where [`Verify::Hash`] accepts another size if the SHA-1 matches.
-async fn download_one_with(http: &Http, task: &DownloadTask, verify: Verify) -> Result<()> {
+/// [`download_one`], where [`Verify::Hash`] accepts another size if the SHA-1 matches. It returns
+/// what [`Http::still_serves`] needs, if the server gives it.
+pub(crate) async fn download_one_with(
+    http: &Http,
+    task: &DownloadTask,
+    verify: Verify,
+) -> Result<Option<Validators>> {
     let (size, tope) = if manda_el_hash(task, verify) {
         (None, tope_holgado(task.size))
     } else {
@@ -134,10 +143,10 @@ async fn download_one_with(http: &Http, task: &DownloadTask, verify: Verify) -> 
 
 /// Repeats `attempt` while it fails with an error from [`is_retryable`], up to `ATTEMPTS`
 /// times and waiting longer each time. Without network it does not try.
-async fn retrying<F, Fut>(http: &Http, url: &str, mut attempt: F) -> Result<()>
+async fn retrying<T, F, Fut>(http: &Http, url: &str, mut attempt: F) -> Result<T>
 where
     F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = Result<()>>,
+    Fut: std::future::Future<Output = Result<T>>,
 {
     if http.is_offline() {
         return Err(Error::Offline {
@@ -147,7 +156,7 @@ where
     let mut last_err = None;
     for n in 1..=ATTEMPTS {
         match attempt().await {
-            Ok(()) => return Ok(()),
+            Ok(done) => return Ok(done),
             Err(e) => {
                 let retry = is_retryable(&e);
                 tracing::debug!(url = %url, attempt = n, error = %e, "download failed");
@@ -177,7 +186,7 @@ async fn stream_to_part<D: Digest>(
     tope: u64,
     idle: Option<Duration>,
     progress: impl Fn(u64, u64),
-) -> Result<()> {
+) -> Result<Option<Validators>> {
     let parent = dest
         .parent()
         .ok_or_else(|| Error::InvalidPath(dest.display().to_string()))?;
@@ -197,6 +206,7 @@ async fn stream_to_part<D: Digest>(
         return Err(demasiado_grande(url, size, tope, anunciado));
     }
     let total = size.or(resp.content_length()).unwrap_or(0);
+    let validators = Validators::of(&resp);
 
     // No `.await` between the guard and the creation: with `tokio::fs::File::create` an abort
     // while the pool was creating the file deleted before it existed and the `.part` was left
@@ -241,7 +251,8 @@ async fn stream_to_part<D: Digest>(
         }
         tokio::fs::rename(&part, dest)
             .await
-            .map_err(|e| Error::io(dest, e))
+            .map_err(|e| Error::io(dest, e))?;
+        Ok(validators)
     }
     .await
 }
@@ -351,6 +362,7 @@ pub(crate) async fn download_sha256_once(
         progress,
     )
     .await
+    .map(drop)
 }
 
 /// `step` of the download of `url`, or an error if it takes more than `idle`.
@@ -551,6 +563,19 @@ pub async fn download_all(
     verify: Verify,
     progress: impl Fn(u64, u64) + Send + Sync + 'static,
 ) -> Result<usize> {
+    download_all_with(http, tasks, Mirrors::new(), concurrency, verify, progress).await
+}
+
+/// [`download_all`], where a file that fails is downloaded from the next of its `mirrors`; it
+/// only fails if none works.
+pub(crate) async fn download_all_with(
+    http: &Http,
+    tasks: Vec<DownloadTask>,
+    mut mirrors: Mirrors,
+    concurrency: usize,
+    verify: Verify,
+    progress: impl Fn(u64, u64) + Send + Sync + 'static,
+) -> Result<usize> {
     let r = crate::settings::Settings::DESCARGAS_SIMULTANEAS;
     let concurrency = concurrency.clamp(*r.start(), *r.end());
     let mut tasks = tasks;
@@ -568,7 +593,8 @@ pub async fn download_all(
     let semaphore = Arc::new(Semaphore::new(concurrency));
     let mut set = JoinSet::new();
 
-    for task in pendientes {
+    for mut task in pendientes {
+        let others = mirrors.remove(&task.dest).unwrap_or_default();
         let http = http.clone();
         let semaphore = semaphore.clone();
         let done = done.clone();
@@ -578,7 +604,15 @@ pub async fn download_all(
             let downloaded = if is_valid(&task, verify).await {
                 false
             } else {
-                download_one_with(&http, &task, verify).await?;
+                let mut result = download_one_with(&http, &task, verify).await;
+                for url in others {
+                    if result.is_ok() {
+                        break;
+                    }
+                    task.url = url;
+                    result = download_one_with(&http, &task, verify).await;
+                }
+                result?;
                 true
             };
             let n = done.fetch_add(1, Ordering::Relaxed) + 1;
