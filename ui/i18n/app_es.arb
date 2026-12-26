@@ -752,6 +752,7 @@
   },
   "worldDelete": "Borrar el mundo",
   "worldDeleteDesc": "Se borra para siempre, sin pasar por la papelera.",
+  "worldDeleting": "Borrándolo… Si se está haciendo una copia, espera a que termine.",
   "worldDeleteTitle": "¿Borrar «{name}»?",
   "@worldDeleteTitle": {
     "placeholders": {
@@ -764,6 +765,13 @@
   "@worldDeleted": {
     "placeholders": {
       "name": {}
+    }
+  },
+  "worldNotDeleted": "El mundo «{name}» no se borró. {reason}",
+  "@worldNotDeleted": {
+    "placeholders": {
+      "name": {},
+      "reason": {}
     }
   },
   "datapacksAdd": "Añadir datapacks",

@@ -410,6 +410,7 @@ impl Core {
         let part = dir.join(format!("{id}.zip.part"));
 
         let job = ZipJob {
+            instance_id: instance.id.clone(),
             instance_dir: self.instance_dir(&instance.id)?,
             game_dir: self.instance_game_dir(&instance.id)?,
             part: part.clone(),
@@ -1263,6 +1264,8 @@ fn zip_error(path: &Path, e: zip::result::ZipError) -> Error {
 struct Ticker {
     events: EventBus,
     task_id: u64,
+    /// The instance, to tell apart the backups that are made at once.
+    owner: Option<String>,
     stage: &'static str,
     total: u64,
     done: u64,
@@ -1274,7 +1277,7 @@ impl Ticker {
         if self.done.is_multiple_of(32) || self.done >= self.total {
             self.events.emit(Event::Progress {
                 task_id: self.task_id,
-                owner: None,
+                owner: self.owner.clone(),
                 stage: self.stage.into(),
                 done: self.done,
                 total: self.total.max(self.done),
@@ -1289,6 +1292,7 @@ impl Ticker {
 // ---------------------------------------------------------------------------
 
 struct ZipJob {
+    instance_id: String,
     instance_dir: PathBuf,
     game_dir: PathBuf,
     part: PathBuf,
@@ -1341,6 +1345,7 @@ impl ZipJob {
         let mut ticker = Ticker {
             events: self.events.clone(),
             task_id: self.task_id,
+            owner: Some(self.instance_id.clone()),
             stage: "backup",
             total: items.len() as u64,
             done: 0,
@@ -1632,6 +1637,7 @@ impl RestoreJob {
         let mut ticker = Ticker {
             events: self.events.clone(),
             task_id: self.task_id,
+            owner: Some(self.instance_id.clone()),
             stage: "restore",
             total,
             done: 0,
@@ -2207,6 +2213,7 @@ pub(crate) fn extraer_para_fuzz(archive: &Path, dest: &Path, strip: &str) {
     let mut ticker = Ticker {
         events: EventBus::new(),
         task_id: 0,
+        owner: None,
         stage: "restore",
         total: 0,
         done: 0,
@@ -5540,6 +5547,7 @@ mod props {
         let mut ticker = Ticker {
             events: EventBus::new(),
             task_id: 0,
+            owner: None,
             stage: "restore",
             total: 0,
             done: 0,

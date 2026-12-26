@@ -326,6 +326,97 @@ fn mundos_renombrar_y_borrar() {
     assert_eq!(st.get_items().row_count(), 2);
 }
 
+/// Deleting a world waits for the backup under way, which can take minutes. Meanwhile the page is
+/// not as if nothing had been asked for, and asking again does not delete it twice: the second one
+/// would end in an error, with the world already deleted.
+fn a_world_being_deleted_says_so_and_is_deleted_once() {
+    let a = app();
+    worlds_loaded(&a);
+    // Out of the way: what is under the pointer changes on its own.
+    let paint = || {
+        a.ui.window().dispatch_event(WindowEvent::PointerExited);
+        settle();
+        a.ui.window().take_snapshot().expect("snapshot")
+    };
+    let delete = || {
+        // The button can be off meanwhile.
+        click(&by_id(&a.ui, "delete-world")[0]);
+        if a.ui.global::<WorldsState>().get_delete_open() {
+            click(&button(&a.ui, "Borrar para siempre"));
+        }
+        a.rec.take()
+    };
+    let before = paint();
+    assert!(
+        before.as_bytes() == paint().as_bytes(),
+        "the page changes on its own"
+    );
+    assert_eq!(
+        delete(),
+        [format!("delete-world {ID} Mundo de verano Mundo de verano")]
+    );
+    let mut wrong = Vec::new();
+    if before.as_bytes() == paint().as_bytes() {
+        wrong.push("nothing on the page says that it is being deleted".to_owned());
+    }
+    let again = delete();
+    if !again.is_empty() {
+        wrong.push(format!("asked for again: {again:?}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // If it fails it can be asked for again.
+    let failed = Err(fail("io", "No se pudo borrar"));
+    a.worlds
+        .deleted(ID, "Mundo de verano", "Mundo de verano", failed);
+    a.worlds.listed(ID, Ok(fixtures::worlds::sample_worlds()));
+    settle();
+    a.rec.take();
+    assert_eq!(delete().len(), 1);
+}
+
+/// Deleting a world can wait for a backup, and by then the person may be on another page: a failure
+/// is said there too, with the world it is about.
+fn a_world_that_was_not_deleted_is_said_on_any_page() {
+    let disk = lcore::Error::Io {
+        path: "x".into(),
+        source: std::io::Error::other("x"),
+    };
+    let running = lcore::Error::InstanceRunning(ID.into());
+    let cases = [
+        (&disk, "No se pudo leer o escribir en el disco."),
+        // Not "this instance": it is not the one in view.
+        (
+            &running,
+            "El juego está abierto: ciérralo para editar el mundo.",
+        ),
+    ];
+    for (error, reason) in cases {
+        for on_another in [false, true] {
+            let a = app();
+            worlds_loaded(&a);
+            click(&by_id(&a.ui, "delete-world")[0]);
+            click(&button(&a.ui, "Borrar para siempre"));
+            a.detail.close();
+            if on_another {
+                a.detail.open("vanilla-puro", Some(InstanceTab::Worlds));
+            }
+            settle();
+            let failure = Err(Failure::new("es", error));
+            a.worlds
+                .deleted(ID, "Mundo de verano", "Mundo de verano", failure);
+            settle();
+            assert_eq!(
+                (toast(&a.ui), a.ui.get_toast_error()),
+                (
+                    format!("El mundo «Mundo de verano» no se borró. {reason}"),
+                    true
+                ),
+                "another instance: {on_another}"
+            );
+        }
+    }
+}
+
 fn mundos_datapacks() {
     let a = app();
     worlds_loaded(&a);
@@ -778,6 +869,8 @@ fn mundos_y_capturas() {
     mundos_lo_que_dice_cada_uno();
     mundos_modo_dificultad_hardcore_y_trucos();
     mundos_renombrar_y_borrar();
+    a_world_being_deleted_says_so_and_is_deleted_once();
+    a_world_that_was_not_deleted_is_said_on_any_page();
     mundos_datapacks();
     mundo_ilegible_en_el_idioma_de_la_interfaz();
     a_damaged_level_dat_is_not_a_disk_error();

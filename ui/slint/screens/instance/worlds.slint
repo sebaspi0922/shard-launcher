@@ -35,6 +35,8 @@ export struct WorldItem {
     // icon.png del mundo o el paisaje de la carpeta (52 y 72).
     icon: image,
     icon-large: image,
+    // It was asked to be deleted and it is still here.
+    deleting: bool,
 }
 
 export struct DatapackItem {
@@ -516,7 +518,7 @@ component WorldDetail inherits Rectangle {
                         horizontal-stretch: 1;
                         Txt { text: @tr("worldDelete"); style: Type.title-small; }
                         Rectangle { height: 2px; }
-                        Txt { text: @tr("worldDeleteDesc"); style: Type.body-small; color: Palette.text-secondary; }
+                        Txt { text: root.world.deleting ? @tr("worldDeleting") : @tr("worldDeleteDesc"); style: Type.body-small; color: Palette.text-secondary; }
                     }
                     DangerButton {
                         icon: Icons.delete-forever;
