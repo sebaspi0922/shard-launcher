@@ -439,7 +439,8 @@ fn menu_cambiar_etiqueta_y_eliminar() {
     click(&by_id(&a.ui, "dots")[3]);
     click(&by_label(&a.ui, "Eliminar").into_iter().last().unwrap());
     assert!(st.get_delete_open());
-    assert!(!by_label(&a.ui, "Se borra «Base terminada» del disco.").is_empty());
+    let asks = format!("Se borra «Base terminada · {}» del disco.", a.item(3).date);
+    assert!(!by_label(&a.ui, &asks).is_empty());
     click(&by_label(&a.ui, "Cancelar").into_iter().last().unwrap());
     assert!(!st.get_delete_open());
     assert!(a.rec.take().is_empty());
@@ -922,15 +923,21 @@ fn the_wheel_does_not_leave_the_menu_beside_another_backup() {
     );
 }
 
-/// Without a label every backup is called the same: the question to delete one says its date, as the
-/// one to restore it does.
-fn deleting_a_backup_without_a_label_says_which_one() {
+/// Several backups can be called the same, without a label or with the one Shard gives to those it
+/// makes before restoring: the question to delete one says its date, as the one to restore it does.
+fn deleting_a_backup_says_which_one() {
+    for label in [None, Some("Antes de restaurar")] {
+        deleting_one_of_two_with_the_same_title(label);
+    }
+}
+
+fn deleting_one_of_two_with_the_same_title(label: Option<&str>) {
     let a = app("es");
     let entries: Vec<BackupEntry> = ["backup-4", "backup-1"]
         .into_iter()
         .map(|id| {
-            let mut e = entry(id, false, None);
-            e.automatic = true;
+            let mut e = entry(id, false, label);
+            e.automatic = label.is_none();
             e
         })
         .collect();
@@ -994,5 +1001,5 @@ fn pestana_copias() {
     a_held_enter_does_not_create_the_backup();
     a_held_enter_does_not_close_the_rename_dialog();
     the_wheel_does_not_leave_the_menu_beside_another_backup();
-    deleting_a_backup_without_a_label_says_which_one();
+    deleting_a_backup_says_which_one();
 }
