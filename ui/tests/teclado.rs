@@ -30,6 +30,7 @@ use shard_ui::doctor::Doctor;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
+use shard_ui::instances::Phase;
 use shard_ui::join::JoinFriend;
 use shard_ui::notices::CrashNotice;
 use shard_ui::prefs::{AccentMode, UiPrefs};
@@ -2665,6 +2666,54 @@ fn the_close_question_closes_an_open_dropdown() {
     assert!(!a.servers.dialog_open(), "Esc no longer closes the dialog");
 }
 
+/// Tab does not leave an open dropdown for what is behind it: the menu keeps the keyboard or closes.
+fn tab_does_not_go_behind_an_open_dropdown() {
+    let mut wrong = Vec::new();
+    for (way, press) in [
+        ("Tab", teclado::tab::<MainWindow> as fn(&MainWindow)),
+        ("Shift+Tab", teclado::shift_tab::<MainWindow>),
+    ] {
+        for in_dialog in [true, false] {
+            let a = app(if in_dialog {
+                Route::Servers
+            } else {
+                Route::Content
+            });
+            if in_dialog {
+                a.servers.open_dialog(None);
+                settle();
+                tab_hasta(&a.ui, 10, |f| f.id == "select").expect("the instance of the server");
+            } else {
+                a.ctl.refresh();
+                settle();
+                tab_hasta(&a.ui, 40, |f| f.etiqueta == "Loader").expect("a filter of Explore");
+            }
+            teclado::enter(&a.ui);
+            let is_open = || a.ui.global::<SelectMenu>().get_open();
+            assert!(is_open());
+            assert_eq!(teclado::focused(&a.ui).unwrap().id, "select-menu");
+            press(&a.ui);
+            let focus = teclado::focused(&a.ui);
+            if is_open() && focus.as_ref().is_none_or(|f| f.id != "select-menu") {
+                let at = focus.map(|f| f.to_string());
+                wrong.push(format!(
+                    "{way} (dialog: {in_dialog}): the menu is open and the keyboard is at {at:?}"
+                ));
+            }
+            teclado::esc(&a.ui);
+            if is_open() {
+                wrong.push(format!(
+                    "{way} (dialog: {in_dialog}): Esc no longer closes the menu"
+                ));
+            } else if in_dialog && a.servers.dialog_open() {
+                teclado::esc(&a.ui);
+                assert!(!a.servers.dialog_open(), "{way}: Esc closes the dialog");
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// The plan of the Doctor gets the keyboard back from «Close Shard?», and does not take it when it
 /// arrives under the question.
 fn the_close_question_over_the_plan_of_the_doctor() {
@@ -2795,6 +2844,7 @@ fn recorridos_con_tab() {
     a_double_click_does_not_close_what_it_opens();
     quick_clicks_open_close_and_open_a_menu();
     the_close_question_closes_an_open_dropdown();
+    tab_does_not_go_behind_an_open_dropdown();
     the_close_question_over_the_plan_of_the_doctor();
     a_click_on_the_edge_of_the_jvm_arguments_puts_the_cursor_in_them();
 }
