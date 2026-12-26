@@ -302,7 +302,7 @@
   "sourceUnknown": "Unknown source",
   "byAuthor": "by {author}",
   "errCurseforgeKey": "The CurseForge API key is missing. Add it in Settings › Integrations.",
-  "errSecrets": "The system keyring could not be used.",
+  "errSecrets": "The system keyring could not be used. On Linux, install or open one, such as GNOME Keyring, KWallet or KeePassXC. If one is already open, unlock it or create a default keyring in it.",
   "kindMods": "Mods",
   "kindResourcepacks": "Resource packs",
   "kindShaders": "Shaders",
