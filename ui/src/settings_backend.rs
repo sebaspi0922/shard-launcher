@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::backend::{Backend, Saving, both_cases};
 use crate::errors::Failure;
+use crate::i18n::Lang;
 use crate::prefs::BACKGROUNDS_DIR;
 use crate::settings::{self, Fields, Java, SettingsActions, Values};
 
@@ -18,7 +19,7 @@ const MAX_BACKGROUND_BYTES: u64 = 64 * 1024 * 1024;
 #[derive(Clone)]
 pub struct CoreSettings {
     pub backend: Backend,
-    pub lang: String,
+    pub lang: Lang,
     /// Saves one at a time, always with the latest values: this way an old write cannot finish
     /// after a new one. Reads also wait for their turn.
     writer: Arc<tokio::sync::Mutex<()>>,
@@ -26,10 +27,10 @@ pub struct CoreSettings {
 }
 
 impl CoreSettings {
-    pub fn new(backend: Backend, lang: &str) -> Self {
+    pub fn new(backend: Backend, lang: impl Into<Lang>) -> Self {
         Self {
             backend,
-            lang: lang.to_owned(),
+            lang: lang.into(),
             writer: Arc::default(),
             pending: Arc::default(),
         }
@@ -328,7 +329,7 @@ impl SettingsActions for CoreSettings {
                 .update_settings(|s| v.apply(s, fields))
                 .await
                 .map(|s| Values::from_core(&s))
-                .map_err(|e| Failure::new(&lang, &e));
+                .map_err(|e| Failure::new(&lang.get(), &e));
             // Another channel offers other versions: what was offered may no longer apply.
             let recheck = r.is_ok() && fields.has(Fields::UPDATE_CHANNEL);
             settings::post(move |s| s.saved(seq, r));
@@ -346,7 +347,7 @@ impl SettingsActions for CoreSettings {
                 .list_java()
                 .await
                 .map(|l| l.into_iter().map(Java::from).collect())
-                .map_err(|e| Failure::new(&lang, &e));
+                .map_err(|e| Failure::new(&lang.get(), &e));
             settings::post(move |s| s.java_listed(r));
         });
     }
@@ -358,7 +359,7 @@ impl SettingsActions for CoreSettings {
                 .install_java_task(major, task_id)
                 .await
                 .map(Java::from)
-                .map_err(|e| Failure::new(&lang, &e));
+                .map_err(|e| Failure::new(&lang.get(), &e));
             settings::post(move |s| s.java_installed(major, r));
         });
     }
@@ -384,7 +385,8 @@ impl SettingsActions for CoreSettings {
         let lang = self.lang.clone();
         let data_dir = own_data_dir(self.backend.core.paths().root());
         self.backend.rt.spawn_blocking(move || {
-            let r = autostart_set(on, data_dir.as_deref()).map_err(|e| Failure::new(&lang, &e));
+            let r =
+                autostart_set(on, data_dir.as_deref()).map_err(|e| Failure::new(&lang.get(), &e));
             settings::post(move |s| s.autostart_set(r));
         });
     }
@@ -396,7 +398,7 @@ impl SettingsActions for CoreSettings {
     fn pick_background(&self) {
         let dir = self.backend.core.paths().root().join(BACKGROUNDS_DIR);
         let lang = self.lang.clone();
-        let label = crate::i18n::text(&lang, "appearanceImages");
+        let label = crate::i18n::text(&lang.get(), "appearanceImages");
         self.backend.rt.spawn(async move {
             let picked = rfd::AsyncFileDialog::new()
                 .add_filter(label, &both_cases(&BACKGROUND_EXTENSIONS))
@@ -411,7 +413,7 @@ impl SettingsActions for CoreSettings {
                 .await
                 .unwrap_or_else(|e| Err(lcore::Error::InvalidInput(e.to_string())))
                 .map(Some)
-                .map_err(|e| Failure::new(&lang, &e));
+                .map_err(|e| Failure::new(&lang.get(), &e));
             settings::post(move |s| s.background_imported(r));
         });
     }

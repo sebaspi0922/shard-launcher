@@ -49,7 +49,7 @@ The direct connection is Dialtone, added in e4mc 6.0.0 and on by default (`dialt
 
 ### Joining a friend
 
-Servidores › «Unirme a un amigo» (join a friend): one field for what the friend sent and one button, «Entrar». Shard asks the world for its version, chooses the instance and opens the game in that world. There are no accounts of ours, no list and no server. It shows the page of that instance, where the player sees how it is going and, if the game does not open, why.
+Servidores › «Unirme a un amigo» (join a friend): one field for what the friend sent and one button, «Entrar». Shard asks the world for its version, chooses the instance and opens the game in that world. There are no accounts of ours, no list and no server. It shows the page of that instance, where the player sees how it is going and, if the game does not open, why. «Reintentar» there enters the same world.
 
 The same dialog says what is missing, one thing at a time:
 
