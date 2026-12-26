@@ -329,9 +329,11 @@ impl Servers {
                     .unwrap_or_default()
                     .into(),
             );
+            // Without a name the core keeps the address as its name: it is not one the person chose.
             st.set_dialog_name(
                 server
                     .as_ref()
+                    .filter(|s| s.name != s.address)
                     .map(|s| s.name.clone())
                     .unwrap_or_default()
                     .into(),
