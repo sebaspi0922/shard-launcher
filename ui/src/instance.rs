@@ -491,6 +491,8 @@ impl InstanceDetail {
 
     /// The id of a deleted instance is free: nothing of it is left for the next one.
     fn forget(&self, id: &str) {
+        // Not in the controller: there the id may already be of a modpack that has just ended.
+        crate::content::with(|c| c.instance_deleted(id));
         self.ctl.instance_deleted(id);
     }
 
