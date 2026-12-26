@@ -17,6 +17,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 use lcore::bedrock::content::{BedrockContent as CoreItem, ContentType};
 
 use crate::backend::Backend;
+use crate::content::world_labels;
 use crate::controller::{Controller, fill, sync};
 use crate::errors::Failure;
 use crate::inst_content::plural;
@@ -400,13 +401,18 @@ impl BedrockContent {
         let Some(pack) = items.iter().find(|c| c.file == file && c.activable()) else {
             return;
         };
-        let worlds: Vec<BedrockWorld> = items
+        let worlds: Vec<(String, String)> = items
             .iter()
             .filter(|w| w.kind == "world")
-            .map(|w| BedrockWorld {
-                id: w.file.as_str().into(),
-                name: w.name.as_str().into(),
-                active: pack.worlds.contains(&w.file),
+            .map(|w| (w.file.clone(), w.name.clone()))
+            .collect();
+        let worlds: Vec<BedrockWorld> = worlds
+            .iter()
+            .zip(world_labels(&worlds))
+            .map(|((file, _), label)| BedrockWorld {
+                id: file.as_str().into(),
+                name: label.into(),
+                active: pack.worlds.contains(file),
             })
             .collect();
         if let Some(ui) = self.ui.upgrade() {

@@ -1002,6 +1002,27 @@ pub fn plain_option(value: &str, label: &str) -> SelectOption {
     }
 }
 
+/// What each world (folder, name) is called where one is chosen: its name, and also its folder if
+/// another world has the same name (Minecraft lets them repeat).
+pub fn world_labels(worlds: &[(String, String)]) -> Vec<String> {
+    worlds
+        .iter()
+        .map(|(folder, name)| {
+            if worlds.iter().filter(|(_, n)| n == name).count() < 2 {
+                return name.clone();
+            }
+            // Bedrock's ids carry the folder of all the worlds.
+            let folder = folder.strip_prefix("minecraftWorlds/").unwrap_or(folder);
+            // «New World (1)» already says the name: twice, the number would be cut.
+            if folder.starts_with(name.as_str()) {
+                folder.to_owned()
+            } else {
+                format!("{name} · {folder}")
+            }
+        })
+        .collect()
+}
+
 /// The project page lets you choose a world: datapacks go in one and Bedrock packs can be
 /// left active in one.
 fn wants_world(edition: Edition, kind: &str) -> bool {
@@ -2732,7 +2753,8 @@ impl Content {
         wopts.extend(
             worlds
                 .iter()
-                .map(|(folder, name)| plain_option(folder, name)),
+                .zip(world_labels(&worlds))
+                .map(|((folder, _), label)| plain_option(folder, &label)),
         );
         st.set_sheet_world_options(ModelRc::from(Rc::new(VecModel::from(wopts))));
         st.set_sheet_world(s.world.clone().unwrap_or_default().into());

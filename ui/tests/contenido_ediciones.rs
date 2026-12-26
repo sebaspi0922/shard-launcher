@@ -931,6 +931,71 @@ fn contenido_horizon(a: &App, out: &Path, lang: &str) {
     a.rec.take();
 }
 
+/// Minecraft names the folder of the second «New World» «New World (1)» and keeps the name: where
+/// a world is chosen, the two are told apart, and one with a name of its own is only its name.
+fn two_worlds_with_one_name_can_be_told_apart() {
+    let a = montar("en");
+    ir_a_contenido(&a);
+    a.contestar();
+    let datapacks = comun::all_by_label(&a.ui, "Datapacks");
+    click(datapacks.first().expect("the chip of the datapacks"));
+    a.contestar();
+    click(&by_id(&a.ui, "card-play")[0]);
+    let java = "create-aeronautica";
+    a.st().invoke_sheet_pick_instance(java.into());
+    a.content.worlds_loaded(
+        java,
+        [
+            ("New World", "New World"),
+            ("Base", "Base"),
+            ("New World (1)", "New World"),
+        ]
+        .map(|(folder, name)| (folder.to_owned(), name.to_owned()))
+        .to_vec(),
+    );
+    settle();
+    let options = a.st().get_sheet_world_options();
+    let offered: Vec<String> = options
+        .iter()
+        .filter(|o| !o.value.is_empty())
+        .map(|o| o.label.to_string())
+        .collect();
+    a.st().invoke_sheet_close();
+    settle();
+
+    a.detail.open(BEDROCK, Some(InstanceTab::Content));
+    let mut items = fixtures::sample_bedrock_content();
+    let world = items.iter().find(|i| i.kind == "world").unwrap().clone();
+    items.retain(|i| i.kind != "world");
+    for (folder, name) in [
+        ("aB3x9QZpWkE=", "My World"),
+        ("Zk81mPq0rTs=", "My World"),
+        ("Lm9TtR4wqYs=", "Skyblock"),
+    ] {
+        let mut w = world.clone();
+        w.file = format!("minecraftWorlds/{folder}");
+        w.name = name.into();
+        items.push(w);
+    }
+    a.bedrock.listed_now(BEDROCK, Ok(Listing::Items(items)));
+    settle();
+    click(&by_id(&a.ui, "bedrock-worlds-menu")[0]);
+    let worlds = a.ui.global::<BedrockContentState>().get_menu_worlds();
+    let menu: Vec<String> = worlds.iter().map(|w| w.name.to_string()).collect();
+    a.ui.hide().unwrap();
+
+    for (shown, own) in [(&offered, "Base"), (&menu, "Skyblock")] {
+        assert_eq!(shown.len(), 3, "{offered:?} {menu:?}");
+        assert_eq!(shown.iter().filter(|l| *l == own).count(), 1, "{shown:?}");
+        let different: std::collections::HashSet<_> = shown.iter().collect();
+        assert_eq!(
+            different.len(),
+            3,
+            "two worlds that look the same: Java {offered:?}, Bedrock {menu:?}"
+        );
+    }
+}
+
 #[test]
 fn contenido_por_edicion() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -966,4 +1031,5 @@ fn contenido_por_edicion() {
         "{b:?}"
     );
     a.ui.hide().unwrap();
+    two_worlds_with_one_name_can_be_told_apart();
 }
