@@ -358,9 +358,17 @@ impl Shell {
 
     /// Name of the last instance for the menu's «Jugar …».
     pub fn set_tray_last(&self, name: &str) {
-        *self.tray_last.borrow_mut() = name.into();
+        // The menu of the system takes a single one of these as the mark of the shortcut.
+        let name: slint::SharedString = if cfg!(target_os = "linux") {
+            name.replace('_', "__").into()
+        } else if cfg!(windows) {
+            name.replace('&', "&&").into()
+        } else {
+            name.into()
+        };
+        *self.tray_last.borrow_mut() = name.clone();
         if let Some(t) = self.tray.borrow().as_ref() {
-            t.set_last_instance(name.into());
+            t.set_last_instance(name);
         }
     }
 }
@@ -558,6 +566,25 @@ mod tests {
             tray.as_ref().unwrap().get_last_instance(),
             "Survival con amigos"
         );
+    }
+
+    /// In the menu of the tray a single `_` (Linux) or `&` (Windows) is not painted: it marks the
+    /// letter that comes after as the shortcut. Doubled, it is painted once.
+    #[test]
+    fn the_tray_menu_paints_the_whole_name() {
+        let ui = window();
+        let shell = Shell::new(&ui, CloseBehavior::Ask, None);
+        shell.ensure_tray();
+        shell.set_tray_last("Tom & Ana_mods");
+        let expected = if cfg!(target_os = "linux") {
+            "Tom & Ana__mods"
+        } else if cfg!(windows) {
+            "Tom && Ana_mods"
+        } else {
+            "Tom & Ana_mods"
+        };
+        let tray = shell.tray.borrow();
+        assert_eq!(tray.as_ref().unwrap().get_last_instance(), expected);
     }
 
     /// Shard hidden in the tray, and «Jugar …» clicked there.
