@@ -1,7 +1,6 @@
 //! Procedural art from `app/lib/ui/widgets/art.dart`, ported 1:1: same hash, same
 //! random generator as Dart and same HCT colors, so the landscapes come out the same
-//! as in Flutter. It is rasterized on the CPU into a BGRA image (GPUI has no radial
-//! gradients).
+//! as in Flutter. It is rasterized on the CPU.
 
 use material_colors::{color::Rgb, hct::Hct};
 
@@ -184,11 +183,59 @@ const BIOMES: [Biome; 6] = [
     },
 ];
 
-/// RGBA canvas on the CPU with "source over" blending and edge coverage.
+/// Colour of a rectangle: the same everywhere, by height or by pixel. Heights and pixels are
+/// given by their centre, in physical px.
+enum Paint {
+    Solid(Rgba),
+    Row(Box<dyn Fn(f64) -> Rgba>),
+    Pixel(Box<dyn Fn(f64, f64) -> Rgba>),
+}
+
+struct Rect {
+    l: f64,
+    t: f64,
+    r: f64,
+    b: f64,
+    paint: Paint,
+}
+
+/// RGBA canvas on the CPU with "source over" blending and edge coverage. It keeps the
+/// rectangles and paints them row by row: the colours are blended in `f64`, and a whole hero
+/// of those would take 13 MB.
 pub struct Canvas {
     pub w: usize,
     pub h: usize,
-    px: Vec<[f64; 4]>,
+    rects: Vec<Rect>,
+}
+
+fn blend(p: &mut [f64; 4], c: Rgba, cover: f64) {
+    let a = c.a * cover;
+    if a <= 0.0 {
+        return;
+    }
+    let [r, g, b, under] = *p;
+    let out_a = a + under * (1.0 - a);
+    let mix = |v: f64, p: f64| (v * a + p * under * (1.0 - a)) / out_a;
+    *p = [mix(c.r, r), mix(c.g, g), mix(c.b, b), out_a];
+}
+
+/// `v.round()` as a byte, without the call to libm that `round` is on x86-64.
+fn byte(v: f64) -> u8 {
+    let v = v.max(0.0);
+    let whole = v as u32;
+    (whole + u32::from(v - whole as f64 >= 0.5)).min(255) as u8
+}
+
+/// `f`, without repeating it while the pixel does not change: a row is a few runs of the same
+/// colour.
+fn by_runs<T: Copy>(f: impl Fn([f64; 4]) -> T) -> impl FnMut([f64; 4]) -> T {
+    let mut last = ([0.0; 4], f([0.0; 4]));
+    move |p| {
+        if p != last.0 {
+            last = (p, f(p));
+        }
+        last.1
+    }
 }
 
 impl Canvas {
@@ -196,54 +243,90 @@ impl Canvas {
         Self {
             w,
             h,
-            px: vec![[0.0; 4]; w * h],
+            rects: Vec::new(),
         }
-    }
-
-    fn blend(&mut self, x: usize, y: usize, c: Rgba, cover: f64) {
-        let a = c.a * cover;
-        if a <= 0.0 {
-            return;
-        }
-        let p = &mut self.px[y * self.w + x];
-        let out_a = a + p[3] * (1.0 - a);
-        if out_a <= 0.0 {
-            return;
-        }
-        for (i, v) in [c.r, c.g, c.b].into_iter().enumerate() {
-            p[i] = (v * a + p[i] * p[3] * (1.0 - a)) / out_a;
-        }
-        p[3] = out_a;
     }
 
     /// Rectangle with fractional coverage at the edges (antialiasing).
-    pub fn rect(&mut self, l: f64, t: f64, r: f64, b: f64, color: impl Fn(f64, f64) -> Rgba) {
-        let (x0, x1) = (
-            l.max(0.0).floor() as usize,
-            (r.min(self.w as f64)).ceil() as usize,
-        );
-        let (y0, y1) = (
-            t.max(0.0).floor() as usize,
-            (b.min(self.h as f64)).ceil() as usize,
-        );
-        for y in y0..y1 {
-            let cy = (b.min(y as f64 + 1.0) - t.max(y as f64)).clamp(0.0, 1.0);
-            for x in x0..x1 {
-                let cx = (r.min(x as f64 + 1.0) - l.max(x as f64)).clamp(0.0, 1.0);
-                let c = color(x as f64 + 0.5, y as f64 + 0.5);
-                self.blend(x, y, c, cx * cy);
+    pub fn rect(&mut self, l: f64, t: f64, r: f64, b: f64, color: Rgba) {
+        self.push(l, t, r, b, Paint::Solid(color));
+    }
+
+    fn push(&mut self, l: f64, t: f64, r: f64, b: f64, paint: Paint) {
+        self.rects.push(Rect { l, t, r, b, paint });
+    }
+
+    /// Paints into `out`, RGBA and not premultiplied.
+    fn paint(&self, out: &mut [u8]) {
+        let mut row = vec![[0.0; 4]; self.w];
+        for (y, out) in out.chunks_exact_mut((self.w * 4).max(1)).enumerate() {
+            row.fill([0.0; 4]);
+            for rect in &self.rects {
+                rect.paint_row(y as f64, &mut row);
+            }
+            let mut bytes = by_runs(|p| [byte(p[0]), byte(p[1]), byte(p[2]), byte(p[3] * 255.0)]);
+            for (out, p) in out.as_chunks_mut::<4>().0.iter_mut().zip(&row) {
+                *out = bytes(*p);
             }
         }
     }
 
-    /// Pixels in BGRA, not premultiplied; GPUI expects BGRA.
-    pub fn to_bgra(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.w * self.h * 4);
-        for p in &self.px {
-            let c = |v: f64| v.round().clamp(0.0, 255.0) as u8;
-            out.extend_from_slice(&[c(p[2]), c(p[1]), c(p[0]), c(p[3] * 255.0)]);
-        }
+    pub fn to_rgba(&self) -> Vec<u8> {
+        let mut out = vec![0; self.w * self.h * 4];
+        self.paint(&mut out);
         out
+    }
+
+    pub fn image(&self) -> slint::Image {
+        let mut px = slint::SharedPixelBuffer::new(self.w as u32, self.h as u32);
+        self.paint(px.make_mut_bytes());
+        slint::Image::from_rgba8(px)
+    }
+}
+
+impl Rect {
+    /// Blends the part of the rectangle that is in row `y`.
+    fn paint_row(&self, y: f64, row: &mut [[f64; 4]]) {
+        let cy = self.b.min(y + 1.0) - self.t.max(y);
+        let x0 = self.l.max(0.0).floor() as usize;
+        let x1 = self.r.min(row.len() as f64).ceil() as usize;
+        if cy <= 0.0 || x0 >= x1 {
+            return;
+        }
+        let color = match &self.paint {
+            Paint::Pixel(color) => {
+                for (x, p) in (x0..).zip(&mut row[x0..x1]) {
+                    blend(p, color(x as f64 + 0.5, y + 0.5), self.cover(x) * cy);
+                }
+                return;
+            }
+            Paint::Row(color) => color(y + 0.5),
+            Paint::Solid(color) => *color,
+        };
+        // Only the first and the last pixel can be half covered.
+        for x in [x0, x1 - 1].into_iter().take(x1 - x0) {
+            blend(&mut row[x], color, self.cover(x) * cy);
+        }
+        let Some(inside) = row.get_mut(x0 + 1..x1 - 1) else {
+            return;
+        };
+        if color.a * cy == 1.0 {
+            inside.fill([color.r, color.g, color.b, 1.0]);
+        } else {
+            let mut blended = by_runs(|mut p| {
+                blend(&mut p, color, cy);
+                p
+            });
+            for p in inside {
+                *p = blended(*p);
+            }
+        }
+    }
+
+    /// Part of the width of pixel `x` that the rectangle covers.
+    fn cover(&self, x: usize) -> f64 {
+        let x = x as f64;
+        (self.r.min(x + 1.0) - self.l.max(x)).clamp(0.0, 1.0)
     }
 }
 
@@ -295,29 +378,36 @@ pub fn landscape(seed: &str, block: f64, w: f64, h: f64, scale: f64) -> Canvas {
     let s = scale;
 
     let (sky_top, sky_bottom) = sky(hash);
-    cv.rect(0.0, 0.0, pw as f64, ph as f64, |_, y| {
-        sky_top.lerp(sky_bottom, y / ph as f64)
-    });
+    let (pw_f, ph_f) = (pw as f64, ph as f64);
+    let gradient = move |y: f64| sky_top.lerp(sky_bottom, y / ph_f);
+    cv.push(0.0, 0.0, pw_f, ph_f, Paint::Row(Box::new(gradient)));
 
     let sun = place_sun(&mut rnd, w, h);
     let r = sun.2;
     let halo = tone(sky_hue + 40.0, 40.0, 85.0);
     let (hx, hy, hr) = (sun.0 * s, sun.1 * s, r * 5.0 * s);
-    cv.rect(hx - hr, hy - hr, hx + hr, hy + hr, |x, y| {
+    let glow = move |x: f64, y: f64| {
         let d = ((x - hx).powi(2) + (y - hy).powi(2)).sqrt() / hr;
         if d >= 1.0 {
             halo.alpha(0.0)
         } else {
             halo.alpha(0.32 * (1.0 - d))
         }
-    });
+    };
+    cv.push(
+        hx - hr,
+        hy - hr,
+        hx + hr,
+        hy + hr,
+        Paint::Pixel(Box::new(glow)),
+    );
     let outer = tone(sky_hue + 40.0, 24.0, 90.0).alpha(0.9);
     cv.rect(
         (sun.0 - r) * s,
         (sun.1 - r) * s,
         (sun.0 + r) * s,
         (sun.1 + r) * s,
-        |_, _| outer,
+        outer,
     );
     let inner = tone(sky_hue + 40.0, 10.0, 98.0);
     let ir = r * 0.6;
@@ -326,7 +416,7 @@ pub fn landscape(seed: &str, block: f64, w: f64, h: f64, scale: f64) -> Canvas {
         (sun.1 - ir) * s,
         (sun.0 + ir) * s,
         (sun.1 + ir) * s,
-        |_, _| inner,
+        inner,
     );
 
     let layers = [(0.56, 0.14, 0.5), (0.70, 0.12, 0.22), (0.84, 0.08, 0.0)];
@@ -351,23 +441,23 @@ pub fn landscape(seed: &str, block: f64, w: f64, h: f64, scale: f64) -> Canvas {
             run -= 1;
             let py = (y * h / block).round() * block;
             let x = c as f64 * block;
-            cv.rect(x * s, py * s, (x + block + 0.5) * s, h * s, |_, _| body);
+            cv.rect(x * s, py * s, (x + block + 0.5) * s, h * s, body);
             cv.rect(
                 x * s,
                 py * s,
                 (x + block + 0.5) * s,
                 (py + block * 0.34) * s,
-                |_, _| top,
+                top,
             );
         }
     }
 
     // Bottom vignette: transparent up to 45 % and black from 45 % down.
-    let ph_f = ph as f64;
-    cv.rect(0.0, 0.0, pw as f64, ph_f, |_, y| {
+    let vignette = move |y: f64| {
         let t = ((y / ph_f - 0.45) / 0.55).clamp(0.0, 1.0);
         Rgba::hex(0xFF000000).alpha(0.45 * t)
-    });
+    };
+    cv.push(0.0, 0.0, pw_f, ph_f, Paint::Row(Box::new(vignette)));
     cv
 }
 
@@ -420,16 +510,51 @@ mod tests {
             ("vanilla-puro", 836.0, 204.0),
         ] {
             let cv = landscape(seed, 18.0, w, h, 1.0);
-            let light = |i: usize| cv.px[i][0] + cv.px[i][1] + cv.px[i][2];
-            let i = (0..cv.px.len())
-                .max_by(|&a, &b| light(a).total_cmp(&light(b)))
-                .unwrap();
+            let px = cv.to_rgba();
+            let light = |i: &usize| px[i * 4..][..3].iter().map(|&v| v as u32).sum::<u32>();
+            let i = (0..cv.w * cv.h).max_by_key(light).unwrap();
             let (x, y) = ((i % cv.w) as f64 + 0.5, (i / cv.w) as f64 + 0.5);
             let sun = sun(seed, w, h);
             assert!(
                 (x - sun.x).abs() <= sun.half && (y - sun.y).abs() <= sun.half,
                 "{seed}: {x}, {y}"
             );
+        }
+    }
+
+    /// The same pixels as painting every rectangle whole, one after the other.
+    #[test]
+    fn painting_by_rows_changes_no_pixel() {
+        let reference = |cv: &Canvas| -> Vec<u8> {
+            let mut px = vec![[0.0; 4]; cv.w * cv.h];
+            for rect in &cv.rects {
+                for (i, p) in px.iter_mut().enumerate() {
+                    let (x, y) = (i % cv.w, (i / cv.w) as f64);
+                    let cy = (rect.b.min(y + 1.0) - rect.t.max(y)).clamp(0.0, 1.0);
+                    let color = match &rect.paint {
+                        Paint::Solid(c) => *c,
+                        Paint::Row(c) => c(y + 0.5),
+                        Paint::Pixel(c) => c(x as f64 + 0.5, y + 0.5),
+                    };
+                    blend(p, color, rect.cover(x) * cy);
+                }
+            }
+            px.iter()
+                .flat_map(|p| [p[0], p[1], p[2], p[3] * 255.0])
+                .map(|v| v.round().clamp(0.0, 255.0) as u8)
+                .collect()
+        };
+        for (seed, w, h, scale) in [
+            ("survival-amigos", 204.0, 88.0, 1.0),
+            ("vanilla-puro", 141.3, 57.7, 1.5),
+            ("create-aeronautica", 96.0, 96.0, 22.0 / 96.0),
+            ("quilt-pruebas", 1.0, 1.0, 1.25),
+        ] {
+            let cv = landscape(seed, 18.0, w, h, scale);
+            assert!(cv.to_rgba() == reference(&cv), "{seed}");
+        }
+        for v in [-3.0, 0.0, 0.49999999999999994, 0.5, 1.5, 254.5, 300.0] {
+            assert_eq!(byte(v), v.round().clamp(0.0, 255.0) as u8, "{v}");
         }
     }
 
