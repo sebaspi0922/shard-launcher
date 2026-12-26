@@ -3312,6 +3312,33 @@ fn a_double_click_on_a_dialog_does_not_press_what_is_under_it() {
     assert!(wrong.is_empty(), "the second click: {wrong:#?}");
 }
 
+/// Two lists that fail for different reasons: neither error is kept quiet.
+fn change_version_shows_two_different_errors() {
+    let id = "survival-amigos";
+    let a = app(Route::Instances);
+    a.detail.open(id, Some(InstanceTab::Settings));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    a.change
+        .open(Current::from_detail(&a.detail.detail().unwrap()));
+    let failure = |key: &str| Failure {
+        kind: "network".into(),
+        cause: None,
+        message: shard_ui::i18n::text("es", key),
+        detail: key.into(),
+    };
+    let (versions, loader) = (failure("errNetConnect"), failure("errNetTlsCert"));
+    a.change.versions_loaded(false, Err(versions.clone()));
+    a.change
+        .loader_versions_loaded("fabric", "1.21.4", Err(loader.clone()));
+    settle();
+    assert!(!comun::all_by_label(&a.ui, &versions.message).is_empty());
+    assert!(
+        !comun::all_by_label(&a.ui, &loader.message).is_empty(),
+        "nothing says why there are no Fabric versions"
+    );
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -3383,4 +3410,5 @@ fn recorridos_con_tab() {
     a_button_waits_for_the_last_layer_to_take_the_focus_back();
     removing_the_last_row_does_not_send_the_keyboard_to_the_rail();
     a_double_click_on_a_dialog_does_not_press_what_is_under_it();
+    change_version_shows_two_different_errors();
 }
