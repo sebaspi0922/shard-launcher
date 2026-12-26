@@ -11,7 +11,7 @@ use tokio::task::JoinSet;
 
 use crate::download::{DownloadTask, Verify, download_all, is_valid, maven_sha1, sha1_file};
 use crate::events::{Event, NoticeKind, ProgressUnit, TaskGuard};
-use crate::fsutil::{BorraAlSoltar, blocking, read_json, sync_tree, write_atomic};
+use crate::fsutil::{BorraAlSoltar, blocking, read_json, rename_guarded, sync_tree, write_atomic};
 use crate::launcher::Core;
 use crate::meta::VersionInfo;
 use crate::meta::library::{LibraryKind, ResolvedLibrary};
@@ -567,15 +567,13 @@ async fn link_or_copy(src: &Path, dst: &Path) -> Result<()> {
     // Copied under its own name and then a rename: another process may have linked `dst` first,
     // and copying over that link would empty `src`, which is the same file.
     let tmp = crate::download::part_path(dst);
-    let _guard = BorraAlSoltar(tmp.clone());
+    let guard = BorraAlSoltar(tmp.clone());
     tokio::fs::copy(src, &tmp)
         .await
         .map_err(|e| Error::io(&tmp, e))?;
-    match tokio::fs::rename(&tmp, dst).await {
+    match rename_guarded(guard, dst).await {
         // Windows may refuse to replace the one that another process has just put there.
-        Err(e) if sha1_file(src).await? != sha1_file(dst).await.unwrap_or_default() => {
-            Err(Error::io(dst, e))
-        }
+        Err(e) if sha1_file(src).await? != sha1_file(dst).await.unwrap_or_default() => Err(e),
         _ => Ok(()),
     }
 }
