@@ -19,8 +19,9 @@ description: Add, update, turn off or remove mods, resource packs, shaders and B
    backup.
 5. A modpack: `install_modpack` with `source` (a .mrpack or CurseForge zip, by path or https
    URL) and `dry_run: true` first. It always creates a new instance and never touches the
-   others. A modpack found with `search_content` cannot be installed by its slug: ask the
-   user for the file or its download URL.
+   others. A modpack found with `search_content` cannot be installed by its slug: call
+   `run_command` with `content versions` and its `project`, and pass the primary
+   `files[].url` of the version you choose as `source`.
 
 ## Updates
 
