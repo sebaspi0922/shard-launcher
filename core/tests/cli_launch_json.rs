@@ -85,6 +85,62 @@ impl Drop for Procesos {
     }
 }
 
+/// Without `--json`, `launch` shows the whole log of the game, also when whoever reads it (`less`)
+/// is slower than the game: no line disappears in the middle.
+#[test]
+fn launch_shows_every_line_to_a_slow_reader() {
+    const LINES: usize = 20_000;
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    instala_version_falsa(&data);
+    // Fake Java: writes a long log at once and closes.
+    let pidfile = dir.path().join("game.pid");
+    let java = dir.path().join("java");
+    let script = format!(
+        "#!/bin/sh\necho $$ > '{}'\nexec seq -f 'line %.0f' 1 {LINES}\n",
+        pidfile.display()
+    );
+    write(&java, script);
+    std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let java = java.to_str().unwrap();
+    ok(&data, &["account", "add-offline", "Player"]);
+    ok(&data, &["instance", "create", "Fake", "--mc", "falso"]);
+    ok(&data, &["instance", "set", "fake", "java-path", java]);
+
+    let mut processes = Procesos {
+        cli: Command::new(env!("CARGO_BIN_EXE_shard"))
+            .arg("--data-dir")
+            .arg(&data)
+            .args(["--offline", "launch", "fake"])
+            .env_remove("SHARD_DATA_DIR")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+        pidfile,
+    };
+    // The reader stops until the game has written everything, like `less` on its first screen.
+    let log = data.join("instances/fake/logs/latest.log");
+    let last = format!("line {LINES}\n");
+    let written = || std::fs::read_to_string(&log).is_ok_and(|t| t.ends_with(&last));
+    espera(written, "the game to write its log");
+    let mut stdout = String::new();
+    let mut output = processes.cli.stdout.take().unwrap();
+    output.read_to_string(&mut stdout).unwrap();
+    assert!(processes.cli.wait().unwrap().success());
+
+    let seen: Vec<usize> = stdout
+        .lines()
+        .filter_map(|l| l.strip_prefix("line ")?.parse().ok())
+        .collect();
+    let gap = seen.windows(2).find(|v| v[1] != v[0] + 1);
+    assert!(
+        seen.len() == LINES && gap.is_none(),
+        "{} of {LINES} lines came out; first gap: {gap:?}",
+        seen.len()
+    );
+}
+
 #[test]
 fn ctrl_c_mientras_el_juego_sigue_deja_un_documento() {
     let dir = tempfile::tempdir().unwrap();

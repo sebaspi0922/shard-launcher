@@ -207,7 +207,7 @@ pub struct InstanceArg {
 pub struct DiagnoseArgs {
     #[doc = instance_doc!()]
     pub instance: String,
-    /// How many lines from the end of latest.log to include.
+    /// How many lines from the end of latest.log to include; values outside 1-2000 are clamped.
     #[serde(default)]
     #[schemars(extend("default" = 150))]
     pub log_lines: Option<usize>,
@@ -813,6 +813,8 @@ impl Shard {
         let r = async {
             let instance = self.core.find_instance(&a.instance).await?;
             let id = instance.id;
+            // 0 would be the whole file.
+            let lines = a.log_lines.unwrap_or(150).clamp(1, 2000);
             let report = if instance.game.loader == LoaderKind::Bedrock {
                 None
             } else {
@@ -828,10 +830,7 @@ impl Shard {
                 crash.lines.clear();
                 crash.truncated = false;
             }
-            let log = self
-                .core
-                .read_log(&id, LogSource::Latest, a.log_lines.unwrap_or(150))
-                .await?;
+            let log = self.core.read_log(&id, LogSource::Latest, lines).await?;
             Ok(serde_json::json!({
                 "instance_id": id,
                 "doctor": report,

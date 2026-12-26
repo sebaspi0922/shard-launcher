@@ -21,6 +21,7 @@ use crate::download::{DownloadTask, Verify, download_one, is_valid, maven_sha1, 
 use crate::file_lock::{stdin_with, take_turn};
 use crate::fsutil::{blocking, write_atomic};
 use crate::instance::LoaderKind;
+use crate::launch::hide_console;
 use crate::launcher::Core;
 use crate::meta::library::Coordinate;
 use crate::meta::rules::{Features, Platform};
@@ -1009,7 +1010,7 @@ async fn run_installer(
         version = full,
         "running the installer"
     );
-    let mut child = tokio::process::Command::new(java)
+    let mut child = hide_console(&mut tokio::process::Command::new(java))
         .arg("-jar")
         .arg(&installer)
         .arg("--installClient")
