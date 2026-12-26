@@ -3414,7 +3414,7 @@ mod tests {
         assert!(error);
         assert_eq!(
             text,
-            "Sodium instalado en Survival, pero 1 dependencia obligatoria falta, está desactivada o es de otra versión"
+            "Sodium instalado en Survival, pero 1 mod falta, está desactivado o no es compatible"
         );
         let two = Outcome {
             skipped: 2,
@@ -3422,7 +3422,7 @@ mod tests {
         };
         assert_eq!(
             install_toast("en", "Sodium", "Survival", &two).0,
-            "Sodium installed in Survival, but 2 required dependencies are missing, disabled or the wrong version"
+            "Sodium installed in Survival, but 2 mods are missing, disabled or not compatible"
         );
         let changed = Outcome {
             updated_to: Some("0.6.14".into()),

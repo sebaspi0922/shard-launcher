@@ -446,7 +446,7 @@ mod tests {
     fn a_dependency_that_could_not_be_installed_is_said() {
         let o = installed_x(Vec::new(), 1);
         let toast = content::install_toast("en", "X", "Survival", &outcome(&o, "X"));
-        let text = "X installed in Survival, but 1 required dependency is missing, disabled or the wrong version";
+        let text = "X installed in Survival, but 1 mod is missing, disabled or not compatible";
         assert_eq!(toast, (text.to_owned(), true));
     }
 
