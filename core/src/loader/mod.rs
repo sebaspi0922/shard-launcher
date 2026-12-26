@@ -79,11 +79,16 @@ impl Core {
     /// `loader_version`, also an `instance.json` from before this field), it is pinned to
     /// the one resolved now and saved: a new stable does not reach it by itself, only
     /// through `update_loader`. If it cannot be saved, it launches anyway and warns in
-    /// the log.
+    /// the log. Without the promotions of Forge, it is the newest one: not pinning it would
+    /// change the build by itself once they arrive, and wait for them on each launch.
     pub(crate) async fn prepare_instance_loader(&self, instance: &mut Instance) -> Result<String> {
         let antes = instance.game.clone();
         if antes.loader_version.is_none() && con_lista(antes.loader) {
-            instance.game.loader_version = Some(self.latest_loader(&antes).await?);
+            let (version, unknown) = self.latest_loader(&antes).await?;
+            if let Some(e) = unknown {
+                tracing::warn!(instance = %instance.id, error = %e, "no Forge promotions; using the newest");
+            }
+            instance.game.loader_version = Some(version);
         }
         let id = self.prepare_loader(&instance.game).await?;
         if instance.game != antes {
@@ -103,11 +108,13 @@ impl Core {
         Ok(id)
     }
 
-    /// Latest stable of the loader of `game` for its Minecraft version.
-    async fn latest_loader(&self, game: &GameVersion) -> Result<String> {
+    /// Latest stable of the loader of `game` for its Minecraft version. With an error next to it,
+    /// it is only a guess (see `forge::latest_stable`).
+    async fn latest_loader(&self, game: &GameVersion) -> Result<(String, Option<Error>)> {
         match game.loader {
             LoaderKind::Fabric | LoaderKind::Quilt => {
-                fabric::latest_stable(self, fabric::Flavor::from(game.loader), &game.mc).await
+                let flavor = fabric::Flavor::from(game.loader);
+                Ok((fabric::latest_stable(self, flavor, &game.mc).await?, None))
             }
             LoaderKind::Forge | LoaderKind::NeoForge => {
                 forge::latest_stable(self, forge::Flavor::from(game.loader), &game.mc).await
@@ -146,7 +153,10 @@ impl Core {
                 ),
             }));
         }
-        let to = self.latest_loader(game).await?;
+        let (to, unknown) = self.latest_loader(game).await?;
+        if let Some(e) = unknown {
+            return Err(e);
+        }
         let from = game.loader_version.clone();
         let updated = match from.as_deref() {
             None => true,
@@ -186,9 +196,21 @@ impl Core {
                     automatic: false,
                 };
                 backup = Some(self.create_backup(&instance.id, request).await?);
-                let v = to.clone();
-                self.update_instance(&instance.id, |i| i.game.loader_version = Some(v))
-                    .await?;
+                // The backup can take minutes: only if nobody changed the game in the meantime.
+                let mut same = false;
+                self.update_instance(&instance.id, |i| {
+                    same = i.game == *game;
+                    if same {
+                        i.game = nuevo;
+                    }
+                })
+                .await?;
+                if !same {
+                    return Err(Error::InvalidInput(
+                        "the instance changed version or loader meanwhile: its loader was not updated"
+                            .into(),
+                    ));
+                }
             }
         }
         Ok(LoaderUpdate {
@@ -273,7 +295,7 @@ impl Core {
                 let flavor = forge::Flavor::from(game.loader);
                 let version = match &game.loader_version {
                     Some(v) => v.clone(),
-                    None => forge::latest_stable(self, flavor, &game.mc).await?,
+                    None => forge::latest_stable(self, flavor, &game.mc).await?.0,
                 };
                 if let Some(id) = forge::installed_id(self, flavor, &game.mc, &version).await? {
                     return Ok(id);

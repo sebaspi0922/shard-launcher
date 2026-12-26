@@ -272,6 +272,7 @@ mod tests {
                 status: 500,
                 url: "u".into(),
             },
+            Error::ProgramNetwork("n".into()),
             Error::Offline { url: "u".into() },
             Error::InvalidPath("p".into()),
             Error::Secrets("s".into()),
@@ -333,6 +334,7 @@ mod tests {
             Error::Io { .. }
             | Error::Json { .. }
             | Error::Network(_)
+            | Error::ProgramNetwork(_)
             | Error::HttpStatus { .. }
             | Error::Offline { .. } => {}
             Error::InvalidPath(_)
