@@ -704,6 +704,27 @@ fn a_vanilla_instance_is_not_told_to_add_mods() {
     }
 }
 
+/// In Java the shaders need a mod that loads them, such as Iris: the empty tab of a Vanilla
+/// instance names them, if it does, together with the loader.
+fn a_vanilla_instance_is_not_told_to_add_shaders() {
+    for lang in ["es", "en"] {
+        let a = app(lang);
+        a.detail.open("vanilla-puro", Some(InstanceTab::Content));
+        let detail = fixtures::detail::sample_detail("vanilla-puro").unwrap();
+        a.detail.loaded("vanilla-puro", Ok(detail));
+        a.content.listed("vanilla-puro", Ok(vec![]));
+        settle();
+        let text = shard_ui::i18n::text(lang, "contentEmptyBodyVanilla");
+        assert!(!by_label(&a.ui, &text).is_empty(), "{lang}: not shown");
+        for sentence in text.split(". ") {
+            assert!(
+                !sentence.contains("shader") || sentence.contains("loader"),
+                "{lang}: {sentence}"
+            );
+        }
+    }
+}
+
 /// The connection failed for a moment: the button that looks for icons again asks for the one
 /// that did not come.
 fn an_icon_that_failed_is_asked_for_again_in_the_tab() {
@@ -908,6 +929,7 @@ fn pestana_contenido() {
         the_line_over_a_row_survives_its_switch(size);
     }
     a_vanilla_instance_is_not_told_to_add_mods();
+    a_vanilla_instance_is_not_told_to_add_shaders();
     an_icon_that_failed_is_asked_for_again_in_the_tab();
     pressing_the_open_tab_keeps_box_and_list_together();
     the_keyboard_goes_back_to_the_list_after_a_dialog();

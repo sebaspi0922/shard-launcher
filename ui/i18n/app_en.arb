@@ -325,7 +325,7 @@
   "contentDisabled": "Disabled",
   "contentEmptyTitle": "No content yet",
   "contentEmptyBody": "Add mods, resource packs or shaders from Modrinth.",
-  "contentEmptyBodyVanilla": "Add resource packs or shaders from Modrinth. To use mods, choose a loader in More options › Change version.",
+  "contentEmptyBodyVanilla": "Add resource packs from Modrinth. To use mods or shaders, choose a loader in More options › Change version.",
   "contentNoMatches": "Nothing matches the filter",
   "contentIdentify": "Identify",
   "contentUpdateAll": "Update all",
