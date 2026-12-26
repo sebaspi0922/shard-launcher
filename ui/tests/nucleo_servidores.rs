@@ -286,6 +286,7 @@ fn servidores_con_el_nucleo_real() {
     coming_back_asks_for_the_statuses_again();
     opening_servers_reads_the_list_again(&rt);
     removing_a_server_that_is_gone_takes_its_row(&rt);
+    a_server_without_a_name_follows_its_new_address(&rt);
 }
 
 /// Servers alone, with a real core on `dir`.
@@ -402,6 +403,32 @@ fn removing_a_server_that_is_gone_takes_its_row(rt: &Runtime) {
     wait("the row goes away", move || {
         names(&w.unwrap()) == ["127.0.0.1:2"]
     });
+    p.ui.hide().unwrap();
+}
+
+/// A server added without a name is called like its address, as the empty field says («El de la
+/// dirección»), also after changing only the address.
+fn a_server_without_a_name_follows_its_new_address(rt: &Runtime) {
+    let dir = tempfile::tempdir().unwrap();
+    let p = page(rt, dir.path(), true, &[]);
+    p.ui.set_route(Route::Servers);
+    add(&p.ui, "127.0.0.1:1");
+    wait_checked(&p.ui, 1);
+    let id = rt.block_on(p.core.list_servers()).unwrap()[0].id.clone();
+    p.servers.open_dialog(Some(id));
+    p.ui.global::<ServersState>()
+        .set_dialog_address("127.0.0.1:2".into());
+    click_id(&p.ui, "filled", by_id(&p.ui, "filled").len() - 1);
+    let w = p.ui.as_weak();
+    wait("saved", move || {
+        !w.unwrap().global::<ServersState>().get_dialog_open()
+    });
+    let saved = rt.block_on(p.core.list_servers()).unwrap().remove(0);
+    assert_eq!(saved.address, "127.0.0.1:2");
+    assert_eq!(
+        saved.name, "127.0.0.1:2",
+        "it keeps the old address as name"
+    );
     p.ui.hide().unwrap();
 }
 
