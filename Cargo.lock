@@ -3582,6 +3582,7 @@ dependencies = [
  "ring",
  "rmcp",
  "rustls",
+ "secret-service",
  "serde",
  "serde_json",
  "sha1",

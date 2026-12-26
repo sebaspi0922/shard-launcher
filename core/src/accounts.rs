@@ -174,10 +174,12 @@ impl Core {
     /// Step 1 of the SISU login: returns the code and leaves the polling in a task that is
     /// cancelled when `DeviceCode` is dropped.
     pub async fn begin_msa_login(&self) -> Result<DeviceCode> {
-        // Without a keyring the account could not be saved at the end: it is told before the person
-        // goes to Microsoft's page. With `--offline` nobody goes there, and that is what is told.
+        // Without a keyring that can save, the account would be lost at the end: it is told before
+        // the person goes to Microsoft's page. With `--offline` nobody goes there, and that is what
+        // is told.
         if !self.http().is_offline() {
             self.secret_get(sisu_service(), "sign-in".into()).await?;
+            self.secret_can_save().await?;
         }
         msa::begin_login(self.http().client()?.clone())
             .await

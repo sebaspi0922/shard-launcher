@@ -9,6 +9,8 @@ use std::sync::Mutex;
 
 #[cfg(target_os = "linux")]
 use keyring_core::api::CredentialStoreApi;
+#[cfg(target_os = "linux")]
+use secret_service::{EncryptionType, blocking::SecretService};
 use sha2::{Digest, Sha256};
 #[cfg(target_os = "linux")]
 use zbus_secret_service_keyring_store::Store;
@@ -20,6 +22,10 @@ pub trait SecretStore: Send + Sync + fmt::Debug {
     fn set(&self, service: &str, user: &str, secret: &str) -> Result<()>;
     /// Deletes the secret; it is not an error if it did not exist.
     fn delete(&self, service: &str, user: &str) -> Result<()>;
+    /// An error if a new secret could not be saved now. The system may ask to unlock the keyring.
+    fn can_save(&self) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// System keyring: Secret Service, Credential Manager or Keychain.
@@ -47,6 +53,38 @@ impl SecretStore for KeyringStore {
 
     fn delete(&self, service: &str, user: &str) -> Result<()> {
         KEYRING.delete(service, user)
+    }
+
+    /// The first step of a save. Saving a test entry is not an option: KeePassXC asks the person
+    /// before deleting it.
+    #[cfg(target_os = "linux")]
+    fn can_save(&self) -> Result<()> {
+        let unlock = || {
+            let service = SecretService::connect(EncryptionType::Dh)?;
+            let keyring = service.get_default_collection()?;
+            if keyring.is_locked()? {
+                keyring.unlock()?;
+            }
+            Ok(())
+        };
+        unlock().map_err(|e: secret_service::Error| no_access(&e))
+    }
+}
+
+/// On Linux: the keyring answers, but it stays locked or has no default one to save in.
+fn no_access(e: &dyn std::error::Error) -> Error {
+    tracing::debug!(error = %e, "the keyring gives no access");
+    Error::Secrets(
+        "the system keyring is open but cannot be used: unlock it, or create a default keyring if \
+         it has none"
+            .into(),
+    )
+}
+
+fn failed(e: keyring::Error) -> Error {
+    match e {
+        keyring::Error::NoStorageAccess(_) if cfg!(target_os = "linux") => no_access(&e),
+        _ => Error::Secrets(e.to_string()),
     }
 }
 
@@ -129,19 +167,19 @@ impl SecretStore for Entries {
         match self.with(service, user, |entry| entry.get_password())? {
             Ok(v) => Ok(Some(v)),
             Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(Error::Secrets(e.to_string())),
+            Err(e) => Err(failed(e)),
         }
     }
 
     fn set(&self, service: &str, user: &str, secret: &str) -> Result<()> {
         self.with(service, user, |entry| entry.set_password(secret))?
-            .map_err(|e| Error::Secrets(e.to_string()))
+            .map_err(failed)
     }
 
     fn delete(&self, service: &str, user: &str) -> Result<()> {
         match self.with(service, user, |entry| entry.delete_credential())? {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(Error::Secrets(e.to_string())),
+            Err(e) => Err(failed(e)),
         }
     }
 }

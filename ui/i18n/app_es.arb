@@ -602,7 +602,7 @@
     }
   },
   "errCurseforgeKey": "Falta la clave de API de CurseForge. Añádela en Ajustes › Integraciones.",
-  "errSecrets": "No se pudo usar el almacén de claves del sistema. En Linux, instala o abre uno, como GNOME Keyring, KWallet o KeePassXC.",
+  "errSecrets": "No se pudo usar el almacén de claves del sistema. En Linux, instala o abre uno, como GNOME Keyring, KWallet o KeePassXC. Si ya hay uno abierto, desbloquéalo o crea en él un almacén predeterminado.",
   "kindMods": "Mods",
   "kindResourcepacks": "Paquetes de recursos",
   "kindShaders": "Shaders",

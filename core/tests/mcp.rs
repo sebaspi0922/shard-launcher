@@ -2613,27 +2613,24 @@ fn a_keyring_that_starts_later_is_found_without_restarting_shard() {
     );
 }
 
-/// The keyring restarts while Shard is open: the session Shard had with it is gone, and it opens
-/// another one. With a real gnome-keyring on a bus of its own; it needs `dbus-daemon` and
-/// `gnome-keyring-daemon`, which the CI does not have: `cargo test -- --ignored keyring`.
+/// A program that is stopped at the end of its test.
 #[cfg(target_os = "linux")]
-#[test]
-#[ignore = "needs dbus-daemon and gnome-keyring-daemon"]
-fn a_keyring_that_restarts_is_used_again() {
-    use std::time::{Duration, Instant};
-    struct Program(std::process::Child);
-    impl Drop for Program {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
+struct Program(std::process::Child);
+
+#[cfg(target_os = "linux")]
+impl Drop for Program {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
-    let dir = tempfile::tempdir().unwrap();
-    let (home, data) = (dir.path().join("home"), dir.path().join("data"));
-    let address = format!("unix:path={}", dir.path().join("bus").display());
-    std::fs::create_dir_all(home.join("run")).unwrap();
-    // A bus that starts nothing by itself.
-    let config = dir.path().join("bus.conf");
+}
+
+/// A session bus in `dir` that starts nothing by itself, and its address.
+#[cfg(target_os = "linux")]
+fn private_bus(dir: &std::path::Path) -> (Program, String) {
+    std::fs::create_dir_all(dir.join("home/run")).unwrap();
+    let address = format!("unix:path={}", dir.join("bus").display());
+    let config = dir.join("bus.conf");
     comun::write(
         &config,
         format!(
@@ -2642,25 +2639,45 @@ fn a_keyring_that_restarts_is_used_again() {
              <allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>"
         ),
     );
-    let _bus = Program(
-        Command::new("dbus-daemon")
-            .arg(format!("--config-file={}", config.display()))
-            .arg("--nofork")
-            .spawn()
-            .unwrap(),
-    );
-    let with_home = |program: &str| {
-        let mut c = Command::new(program);
-        c.env("HOME", &home)
-            .env("XDG_DATA_HOME", home.join("data"))
-            .env("XDG_RUNTIME_DIR", home.join("run"))
-            .env("DBUS_SESSION_BUS_ADDRESS", &address)
-            .env("RUST_LOG", "off")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        c
-    };
+    let bus = Command::new("dbus-daemon")
+        .arg(format!("--config-file={}", config.display()))
+        .arg("--nofork")
+        .spawn()
+        .unwrap();
+    (Program(bus), address)
+}
+
+/// `program` on the bus of [`private_bus`], with its home there too.
+#[cfg(target_os = "linux")]
+fn on_private_bus(program: &str, dir: &std::path::Path) -> Command {
+    let home = dir.join("home");
+    let mut c = Command::new(program);
+    c.env("HOME", &home)
+        .env("XDG_DATA_HOME", home.join("data"))
+        .env("XDG_RUNTIME_DIR", home.join("run"))
+        .env(
+            "DBUS_SESSION_BUS_ADDRESS",
+            format!("unix:path={}", dir.join("bus").display()),
+        )
+        .env("RUST_LOG", "off")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    c
+}
+
+/// The keyring restarts while Shard is open: the session Shard had with it is gone, and it opens
+/// another one. With a real gnome-keyring on a bus of its own; it needs `dbus-daemon` and
+/// `gnome-keyring-daemon`, which the CI does not have: `cargo test -- --ignored keyring`.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs dbus-daemon and gnome-keyring-daemon"]
+fn a_keyring_that_restarts_is_used_again() {
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let (_bus, address) = private_bus(dir.path());
+    let with_home = |program: &str| on_private_bus(program, dir.path());
     let give = |child: &mut std::process::Child, text: &str| {
         child
             .stdin
@@ -2713,4 +2730,52 @@ fn a_keyring_that_restarts_is_used_again() {
     let _second = keyring();
     let (_, b) = s.herramienta("search_content", search);
     assert_eq!(b["error"], "offline", "after the keyring restarts: {b}");
+}
+
+/// A session that nobody unlocked with a password (automatic sign-in) can have a keyring that
+/// answers but has no default one, so nothing can be saved: it is said before the person goes to
+/// Microsoft's page, and with what to do. It needs the same as the test above.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs dbus-daemon and gnome-keyring-daemon"]
+fn a_keyring_that_cannot_save_is_told_before_the_microsoft_sign_in() {
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let (_bus, _) = private_bus(dir.path());
+    let _keyring = Program(
+        on_private_bus("gnome-keyring-daemon", dir.path())
+            .args(["--foreground", "--components=secrets"])
+            .spawn()
+            .unwrap(),
+    );
+    let shard = |args: &[&str]| -> Value {
+        let mut child = on_private_bus(env!("CARGO_BIN_EXE_shard"), dir.path())
+            .arg("--data-dir")
+            .arg(dir.path().join("data"))
+            .arg("--json")
+            .args(args)
+            // Nothing answers there: a request to Microsoft would be `network`.
+            .envs(["HTTPS_PROXY", "https_proxy"].map(|name| (name, "http://127.0.0.1:9")))
+            .envs(["NO_PROXY", "no_proxy"].map(|name| (name, "")))
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(b"sample-key-not-a-real-one\n").unwrap();
+        drop(stdin);
+        serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap()
+    };
+    // Until it is on the bus: there is nothing to delete, and that is no error.
+    let start = Instant::now();
+    while shard(&["settings", "clear-curseforge-key"])["error"] == "secrets" {
+        assert!(start.elapsed() < Duration::from_secs(20), "no keyring");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    for args in [["account", "login"], ["settings", "set-curseforge-key"]] {
+        let error = shard(&args);
+        assert_eq!(error["error"], "secrets", "{args:?}: {error}");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains("default keyring"), "{args:?}: {message}");
+    }
 }
