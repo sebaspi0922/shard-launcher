@@ -1,29 +1,107 @@
 # Errores de la app, el comando `shard`, el MCP y los textos, antes de la 0.2.1
 
-**PROVISIONAL.** La sesión sigue: van siete rondas de búsqueda; está en marcha la octava, con la revisión final de los seis PR completos.
+## Qué quedó
 
-## Qué quedó hasta ahora
+Seis PR en borrador contra `main`, uno por tema. Corrigen unas 200 causas. Nada está fusionado.
 
-Seis PR en borrador contra `main`, uno por tema. Nada está fusionado.
+| Fusionar | PR | Qué arregla | Lo más grave |
+|---|---|---|---|
+| 1.º | [#730](https://github.com/sebaspi0922/shard-launcher/pull/730) Comando y MCP | Órdenes que decían «bien» sin serlo | Dejar inservible una instancia de Bedrock; actualizar Horizon sin copia |
+| 2.º | [#729](https://github.com/sebaspi0922/shard-launcher/pull/729) Diálogos y teclado | Doble clic, menús, foco, lector de pantalla | Borrar para siempre con un doble clic |
+| 3.º | [#728](https://github.com/sebaspi0922/shard-launcher/pull/728) Contenido | Explorar y Contenidos | Mods viejos y nuevos mezclados |
+| 4.º | [#726](https://github.com/sebaspi0922/shard-launcher/pull/726) Estado de verdad | La app no se enteraba de lo que cambiaba fuera | Guardar encima de ajustes más nuevos |
+| 5.º | [#725](https://github.com/sebaspi0922/shard-launcher/pull/725) Fallos que se dicen | Errores y guardados callados | Copias automáticas que fallaban en silencio |
+| 6.º | [#727](https://github.com/sebaspi0922/shard-launcher/pull/727) Ventana y registros | Bandeja, Registros, Ajustes | Un juego que no abre y nadie lo dice |
 
-| PR | Qué arregla |
-|---|---|
-| [#725](https://github.com/sebaspi0922/shard-launcher/pull/725) | Fallos y guardados que no se decían |
-| [#726](https://github.com/sebaspi0922/shard-launcher/pull/726) | La app muestra el estado de verdad |
-| [#727](https://github.com/sebaspi0922/shard-launcher/pull/727) | Ventana, bandeja, registros y ajustes |
-| [#728](https://github.com/sebaspi0922/shard-launcher/pull/728) | Explorar y contenido de las instancias |
-| [#729](https://github.com/sebaspi0922/shard-launcher/pull/729) | Diálogos, menús, teclado y lector de pantalla |
-| [#730](https://github.com/sebaspi0922/shard-launcher/pull/730) | El comando `shard` y el MCP |
+El orden es por gravedad y se puede cambiar.
 
-La tabla de errores de cada uno está en su PR.
+### Los peores
 
-## Números hasta ahora
+| Gravedad | Qué pasaba | PR |
+|---|---|---|
+| Pierde datos | Un doble clic en la papelera borraba la instancia para siempre; en Copias, borraba o restauraba la copia | #729 |
+| Pierde datos | `instance set loader` en Bedrock borraba el motor de la instancia, sin vuelta atrás | #730 |
+| Pierde datos | `horizon update` cambiaba de Minecraft sin copiar antes los mundos | #730 |
+| Pierde datos | `backup create` en Bedrock decía «hecha», sin ningún mundo dentro | #730 |
+| Pierde datos | `lan setup` borraba e4mc y Fabric API y, si fallaba la descarga, no los devolvía | #730 |
+| Pierde datos | Guardar los Ajustes de una instancia borraba lo que se había cambiado desde el comando | #726 |
+| Pierde datos | Con el disco lleno, las copias automáticas fallaban y no se decía | #725 |
+| Pierde datos | Restaurar una copia durante «Actualizar todo» dejaba mods viejos y nuevos mezclados | #728 |
+| No deja jugar | Una coma de menos en `settings.json` impedía abrir Shard | #730 |
+| No deja jugar | Jugar en Bedrock pedía una cuenta que no hace falta | #726 |
+| No deja jugar | Un juego que no abría no decía por qué | #726, #727 |
+| No deja jugar | Un `content.json` cortado escondía todos los mods | #728 |
 
-- Errores comprobados con una prueba que falla, por ronda: 110, 45, 25, 12, 14, 7 y 12. En las cuatro últimas, solo uno impedía jugar y ninguno perdía datos.
-- Seguridad: 1, sin publicar.
+El resto está en la tabla de cada PR.
 
-## Lo que ya se sabe para fusionar
+### Al fusionar
 
-- Entre ellos hay choques, casi todos en pruebas añadidas en el mismo sitio: se quedan las dos partes.
-- En `ui/src/controller.rs` (#726 y #727) los dos avisan de un juego que no abre: queda el aviso de #726, y se conserva la línea de #727 que trae la ventana al frente.
-- La rama `fix/cli-and-mcp-say-what-happens` es una versión vieja de la de #730: no se fusiona.
+Los seis son independientes, pero chocan entre sí. Casi siempre son pruebas añadidas en el mismo sitio: se quedan las dos partes. Los que piden mirar:
+
+- `ui/src/controller.rs` (#726 y #727): queda el aviso de #726 y la línea de #727 que trae la ventana al frente. En `instance_deleted` se llama a `console.forget(id)`, el nombre que usa #727.
+- `ui/slint/components/curseforge_key.slint` (#725 y #729): quedan `saving` y `confirm-remove`.
+- `ui/slint/screens/instance/content.slint` (#728 y #729): el botón conserva `ready` y también `layer-open` y `list-row`.
+- También chocan con #714, #715, #722, #731, #732 y #733, de otros hilos.
+
+## Números
+
+- Ocho rondas de búsqueda: 289 avisos, que son 230 causas comprobadas con una prueba que falla. Por ronda: 110, 45, 25, 12, 14, 7, 12 y 5.
+- Unas 27 de esas causas ya las arreglan otros PR; no las toqué. Una queda sin arreglar (decisión 1).
+- Los otros 59 avisos no cuentan: repetidos entre sí o con un issue, de otra área, o decisiones tuyas.
+- Seguridad: 1 fallo, sin publicar. El detalle está solo en el último mensaje de la sesión.
+- **No llegué a dos rondas seguidas sin errores.** Paré en la octava: desde la cuarta ninguno borra mundos, cuentas ni instancias, y lo nuevo ya son casos pequeños. Una novena seguramente encontraría alguno más.
+
+## Qué probé
+
+Con las seis ramas juntas, en su versión final y al día con `main`:
+
+- Linux: 2.655 pruebas pasan y 3 fallan. Esas 3 fallan solo por ejecutarse como administrador, también en `main`.
+- Windows de verdad: 2.326 de 2.326.
+- macOS de verdad: 2.568 de 2.569. La que falló era una prueba mía que esperaba poco tiempo; la cambié y ya pasa allí.
+- El CI de los seis PR está en verde y ninguno choca con `main`.
+
+La última revisión de mis propios cambios encontró dos cosas que yo había roto y dos arreglos a medias. Están corregidos, con su prueba.
+
+Las capturas se hicieron en una pantalla virtual de Linux, a 1280x720 y 960x600, en español y en inglés, con datos inventados.
+
+## Qué falta
+
+- Borra a mano la última línea («Generated by…») del texto de los PR #725, #726, #727, #729 y #730. La pone el servicio de GitHub de la nube cada vez que escribo y no me deja quitarla. Los commits no llevan firmas, pero salen con el autor «Claude», que es la identidad de esta máquina.
+- El texto de #728 se editó desde tu cuenta y no lo toqué. Le falta decir: se distinguen los mundos con el mismo nombre; restaurar una copia detiene «Actualizar todo»; y en Vanilla ya no se ofrecen shaders sin loader (su última fila aún lo dice).
+- Si restauras una copia durante «Actualizar todo», la app dice «Hay un dato que no es válido» en vez del motivo.
+- Restaurar con el comando `shard` mientras la app actualiza mods no detiene la actualización: solo se nota dentro del mismo programa.
+- Tras cerrar un diálogo abierto con el teclado desde un botón de la página (Importar, Añadir servidor…), Tab vuelve a empezar por la barra lateral.
+- Borra dos ramas: este entorno no deja hacerlo. `lab/bugs-interfaz` era para las pruebas y `fix/cli-and-mcp-say-what-happens` es una versión vieja de #730. Orden: `git push origin --delete lab/bugs-interfaz fix/cli-and-mcp-say-what-happens`.
+- Sin probar: cuentas, tiendas de mods y juegos reales; llaveros reales; un lector de pantalla real; el escritorio de Windows y de macOS (allí solo corrieron las pruebas).
+- No pude leer ni escribir en `sebas-cerebro`: esta sesión solo tiene acceso a este repo.
+
+## Qué debes decidir
+
+1. **Llavero de Linux que arranca después de Shard.** Hay que reiniciar Shard para poder guardar la cuenta. El arreglo está hecho y probado, pero nombra tres dependencias directas nuevas (ya venían dentro de `keyring`). Recomiendo aceptarlo: basta revertir `d46f69dd` en #725.
+2. **`shard instance delete` acepta el principio de un id.** Repetir la orden puede borrar otra instancia de nombre parecido. Está documentado así. Recomiendo pedir el id completo en las órdenes que borran.
+3. **Las copias automáticas rotan aunque nadie juegue.** Si un mundo se daña, sus copias van echando a las buenas. Recomiendo no copiar si nada cambió.
+4. **`instance set mc` no hace copia ni avisa** (cerca de #655). Recomiendo que haga la copia, como la app.
+5. **Archivos dañados.** Con `accounts.json` ilegible la app dice «no hay cuentas», y una instancia con `instance.json` dañado desaparece sin aviso en la app. Recomiendo decir qué archivo falla.
+6. **Idioma «Sistema» en Windows y macOS** siempre da español. Leer el idioma real pide una dependencia. Recomiendo hacerlo.
+7. **#728 cambia algo de cómo funciona Shard**: escribe en `options.txt` para conservar el paquete de recursos elegido. Está explicado en el PR. Recomiendo aceptarlo.
+8. **Abrir Shard dos veces** abre otra ventana. Recomiendo mostrar la primera.
+9. **Bedrock y Horizon aceptan memoria y argumentos de Java que no hacen nada.** Recomiendo ocultarlos.
+10. Menores: un error 4xx de un servidor se muestra como «Sin conexión»; poner solo el ancho o solo el alto de la ventana se ignora; «ayer» llega hasta 48 horas; la lista de Instancias vuelve arriba al regresar; los argumentos de Java con comillas se parten; el ajuste de consola de desarrollo no se usa; «Actualizar loader» no muestra avance; el `.exe` no tiene icono; los números de los hallazgos del Doctor cambian de una vez a otra; en Horizon 26.4.1 no salen los mods hechos para 26.3 y 26.4; el documento de arquitectura promete guardar claves en un archivo y eso no existe.
+
+## Fuera de mi área
+
+- Doctor: «Deshacer» no devuelve el loader anterior (sin comprobar).
+- Java (#690): sin red, el comando muestra avisos internos en la terminal.
+- Arranque: si el juego deja otro proceso con su salida abierta, la app sigue en «En juego».
+- Instancias: `instance purge` que falla a medias deja archivos escondidos y la instancia ya no sale en la lista.
+- Cuentas: quitar una cuenta falla si el llavero no funciona.
+- Disco lleno: el error nombra el archivo de origen, no el disco.
+
+## Qué quedó sin mirar
+
+- Explorar y la página de un proyecto con Modrinth y CurseForge de verdad, y Amigos con un mundo abierto de verdad.
+- Wayland, salvo un repaso corto de la ventana.
+- Un lote de borrados con nombres raros desde el comando: el control de seguridad de la nube no dejó ejecutarlo.
+- Escalas de pantalla distintas de 100 %, salvo casos sueltos.
+
+NUBE_FIN
