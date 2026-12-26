@@ -141,7 +141,8 @@ component ChangeVersionDialog inherits FormDialog {
             select-version(v) => { ChangeVersionState.select-loader-version(v); }
         }
     }
-    if ChangeVersionState.picker.lv-state == 4: VerticalLayout {
+    // Without a connection both lists fail for the same reason: one note, the one of the versions.
+    if ChangeVersionState.picker.lv-state == 4 && ChangeVersionState.picker.error == "": VerticalLayout {
         Rectangle { height: 16px; }
         ErrorNote { message: ChangeVersionState.picker.lv-error; detail: ChangeVersionState.picker.lv-error-detail; details-label: @tr("details"); }
     }
