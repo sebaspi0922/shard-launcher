@@ -1134,7 +1134,7 @@ extension get the same guidance from the tools and `shard://skill/SKILL.md`.
 |---|---|---|
 | `list_instances` | instances, each with its `edition`; with `edition`, only those of that edition | read-only |
 | `instance_details` | settings, content and backups of an instance. On Bedrock, `content` is the engine's packs, worlds and templates (what `content list` gives); if they cannot be read, `content` is empty and the error is in `content_error`. The same with `backups` and `backups_error` | read-only |
-| `diagnose` | doctor + last crash report + end of `latest.log`; if a bisection was left half-done, it undoes it first. On Bedrock, which the doctor does not check, `doctor` is `null` | destructive |
+| `diagnose` | doctor + the crash report of the last run, if any + end of `latest.log`; if a bisection was left half-done, it undoes it first. On Bedrock, which the doctor does not check, `doctor` is `null` | destructive |
 | `search_content` | searches Modrinth by version and loader (or those of an instance); `source: "horizon"` searches the Horizon mod registry, the default source with a Horizon instance; with `edition: "bedrock"` or a Bedrock instance, add-ons, textures or worlds on CurseForge | read-only, network |
 | `check_updates` | available updates | read-only, network |
 | `create_instance` | creates an empty instance (validates the version). `edition` (`java`, `bedrock`, `horizon`), `engine` (Bedrock) and `build` (Bedrock, Horizon); `bedrock` still works as an alias of `edition: "bedrock"` with that engine, but no longer appears in the schema. With `horizon` it downloads the build if missing and adds `build` to the result | writes, not destructive |

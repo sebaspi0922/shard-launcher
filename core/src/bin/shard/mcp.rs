@@ -793,8 +793,8 @@ impl Shard {
         title = "Diagnose a crash",
         description = "Explains why an instance crashed or fails to start, from its last run: \
                        the doctor's diagnoses (cause, culprit mod, automatic fix if any), the \
-                       latest crash report and the end of latest.log. It is not read-only for \
-                       one reason: a mod bisection left half-done is undone first, \
+                       crash report of that run, if any, and the end of latest.log. It is not \
+                       read-only for one reason: a mod bisection left half-done is undone first, \
                        re-enabling the mods and restoring the settings it changed. Use it \
                        after a failed run and before apply_fix, which takes a diagnosis `id` \
                        from here; if launch_instance itself failed, its error is the answer, \
@@ -818,7 +818,16 @@ impl Shard {
             } else {
                 Some(self.core.diagnose(&id).await?)
             };
-            let crash = self.core.read_log(&id, LogSource::Crash, 200).await?;
+            let mut crash = self.core.read_log(&id, LogSource::Crash, 200).await?;
+            // The doctor already left out the report of an earlier game: it is not an answer here.
+            if report
+                .as_ref()
+                .is_some_and(|r| r.crash_report_path.is_none())
+            {
+                crash.path = None;
+                crash.lines.clear();
+                crash.truncated = false;
+            }
             let log = self
                 .core
                 .read_log(&id, LogSource::Latest, a.log_lines.unwrap_or(150))

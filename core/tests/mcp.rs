@@ -2755,6 +2755,53 @@ fn diagnose_does_not_call_bedrock_healthy() {
     assert!(r["latest_log"].is_object(), "{r}");
 }
 
+/// `diagnose` is about the last run: the crash report of a game before it is not an answer, as the
+/// doctor of the same answer already knows.
+#[test]
+fn diagnose_leaves_out_the_crash_report_of_an_earlier_game() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _) = Servidor::con_humo(dir.path());
+    let humo = dir.path().join("instances/humo");
+    std::fs::create_dir_all(humo.join("game/logs")).unwrap();
+    std::fs::write(humo.join("game/logs/latest.log"), "Stopping!\n").unwrap();
+    let now = std::time::SystemTime::now();
+    let started_at = now.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - 60;
+    std::fs::write(
+        humo.join(".last_launch.json"),
+        json!({"started_at": started_at, "pid": null, "running": false, "ended_at": started_at + 30})
+            .to_string(),
+    )
+    .unwrap();
+    let reports = humo.join("game/crash-reports");
+    std::fs::create_dir_all(&reports).unwrap();
+    let report = reports.join("crash-2026-10-01_10.00.00-client.txt");
+    let text = "---- Minecraft Crash Report ----\n\nDescription: Rendering overlay\n\n\
+                java.lang.IllegalStateException: from another day\n";
+    std::fs::write(&report, text).unwrap();
+    let dated = |time| {
+        let file = std::fs::File::options().write(true).open(&report).unwrap();
+        file.set_modified(time).unwrap();
+    };
+
+    // Of the last run: it comes, in both places.
+    dated(now);
+    let (err, r) = s.herramienta("diagnose", json!({"instance": "humo"}));
+    assert!(!err, "{r}");
+    assert!(r["doctor"]["crash_report_path"].is_string(), "{r}");
+    assert!(r["crash_report"]["path"].is_string(), "{r}");
+
+    dated(now - std::time::Duration::from_secs(24 * 3600));
+    let (err, r) = s.herramienta("diagnose", json!({"instance": "humo"}));
+    assert!(!err, "{r}");
+    assert_eq!(r["doctor"]["crash_report_path"], Value::Null, "{r}");
+    assert_eq!(r["crash_report"]["path"], Value::Null, "{r}");
+    assert_eq!(r["crash_report"]["lines"], json!([]), "{r}");
+    // `read_logs` promises the newest one, of any age.
+    let (err, r) = s.herramienta("read_logs", json!({"instance": "humo", "crash": true}));
+    assert!(!err, "{r}");
+    assert!(r["path"].is_string(), "{r}");
+}
+
 /// The play time of a game that ended with no Shard open, as `shard instance list` gives it.
 #[test]
 fn list_instances_and_details_count_a_game_that_ended_without_shard() {
