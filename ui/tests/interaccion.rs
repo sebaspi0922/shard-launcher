@@ -2019,6 +2019,60 @@ fn resize_physical(ui: &MainWindow, w: f32, h: f32) {
     settle();
 }
 
+/// The system can maximize and restore the window without Shard's button (Win+Up, Win+Down, a
+/// menu of the window manager): the button says what the window is.
+fn maximize_button_follows_the_system() {
+    let a = app("es");
+    let shell = Shell::new(&a.ui, CloseBehavior::Ask, None);
+    shell.pause_background(&a.ctl.appearance);
+    let by_the_system = |maximized: bool, width: u32, height: u32| {
+        a.ui.window().set_maximized(maximized);
+        a.ui.window()
+            .set_size(slint::PhysicalSize::new(width, height));
+        settle();
+    };
+
+    click(&by_label(&a.ui, "Maximizar"));
+    by_the_system(true, 1920, 1080);
+    by_label(&a.ui, "Restaurar");
+    by_the_system(false, 1280, 720);
+    assert!(
+        !a.ui.get_is_maximized(),
+        "the system restored the window and Shard still takes it for maximized"
+    );
+    by_label(&a.ui, "Maximizar");
+
+    by_the_system(true, 1920, 1080);
+    assert!(
+        a.ui.get_is_maximized(),
+        "the system maximized the window and Shard did not notice"
+    );
+    by_label(&a.ui, "Restaurar");
+    drop(shell);
+}
+
+/// The system takes the mouse to resize from an edge, and the release never reaches the window
+/// (X11): the next click still acts.
+fn first_click_after_resizing_from_an_edge() {
+    let a = app("es");
+    let shell = Shell::new(&a.ui, CloseBehavior::Ask, None);
+    let position = slint::LogicalPosition::new(1278.0, 400.0);
+    a.ui.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    a.ui.window().dispatch_event(WindowEvent::PointerPressed {
+        position,
+        button: PointerEventButton::Left,
+    });
+    settle();
+    click(&by_label(&a.ui, "Servidores"));
+    assert_eq!(
+        a.ui.get_route(),
+        Route::Servers,
+        "the click after the resize was lost"
+    );
+    drop(shell);
+}
+
 #[test]
 fn interacciones() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2040,6 +2094,8 @@ fn interacciones() {
     estados_de_carga_error_y_vacio();
     navegar_por_el_rail();
     cerrar_pregunta_y_recuerda();
+    maximize_button_follows_the_system();
+    first_click_after_resizing_from_an_edge();
     sin_bandeja_minimiza_en_vez_de_ocultar();
     inicio_y_cambiar_instancia();
     paisaje_del_hero_una_vez_por_rafaga();

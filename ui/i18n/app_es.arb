@@ -520,6 +520,8 @@
   "consoleEmptyBody": "Lanza la instancia para ver aquí la salida del juego.",
   "consoleOutsideTitle": "Sin registros de esta partida",
   "consoleOutsideBody": "El juego se abrió fuera de esta sesión de Shard. Lo que escribe está en la carpeta «logs» de la instancia.",
+  "consoleHandoffTitle": "Aquí no hay registros",
+  "consoleHandoffBody": "Minecraft se abre en su propia aplicación y Shard no puede ver lo que escribe.",
   "consoleLinesSkipped": "Shard: puede que aquí falten líneas del juego. Llegaron más rápido de lo que la consola podía mostrarlas.",
   "consoleCopied": "{n, plural, one{1 línea copiada} other{{n} líneas copiadas}}",
   "@consoleCopied": {

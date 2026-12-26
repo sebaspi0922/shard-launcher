@@ -6,14 +6,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::backend::{Backend, Saving};
+use crate::backend::{Backend, Saving, both_cases};
 use crate::errors::Failure;
+use crate::prefs::BACKGROUNDS_DIR;
 use crate::settings::{self, Fields, Java, SettingsActions, Values};
 
 /// Supported background extensions and maximum size (like the bridge).
 const BACKGROUND_EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 const MAX_BACKGROUND_BYTES: u64 = 64 * 1024 * 1024;
-const BACKGROUNDS_DIR: &str = "backgrounds";
 
 #[derive(Clone)]
 pub struct CoreSettings {
@@ -116,6 +116,24 @@ pub fn copy_background(src: &Path, dir: &Path) -> lcore::Result<PathBuf> {
     Ok(dest)
 }
 
+/// Copies the image that the person chose, if Shard can show it: a HEIC photo renamed to .jpg would
+/// take the place of the background and nothing would be seen.
+pub fn import_background(src: &Path, dir: &Path) -> lcore::Result<PathBuf> {
+    use image::ImageError;
+    match crate::backdrop::open_photo(src) {
+        // The copy says it better if it is the disk that fails. A file that is cut is not that.
+        Err(ImageError::IoError(e)) if e.kind() != std::io::ErrorKind::UnexpectedEof => {}
+        Err(e) => {
+            return Err(lcore::Error::InvalidInput(format!(
+                "unreadable image {}: {e}",
+                src.display()
+            )));
+        }
+        Ok(_) => {}
+    }
+    copy_background(src, dir)
+}
+
 /// Executable as it goes in the Windows registry value: a path with spaces
 /// (`C:\Program Files\…`) in quotes; otherwise it would split in two.
 pub fn registry_exe(exe: &str) -> String {
@@ -126,46 +144,121 @@ pub fn registry_exe(exe: &str) -> String {
     }
 }
 
+/// `root` for the autostart (without a separator at the end), if it is not the folder that Shard
+/// opens on its own: one from `--data-dir` or from a variable that the session may not have.
+fn own_data_dir(root: &Path) -> Option<PathBuf> {
+    let usual = lcore::paths::host_data_dir().map(|d| d.join(lcore::paths::APP_ID));
+    (Some(root) != usual.as_deref()).then(|| root.components().collect())
+}
+
 /// Autostart with the session on Windows (registry) and macOS (LaunchAgent), with
 /// `--background`. On Linux `autostart_linux` handles it (XDG directory, escaped `Exec` and
 /// `Icon=`).
 #[cfg(not(target_os = "linux"))]
-fn autostart() -> Result<auto_launch::AutoLaunch, String> {
+fn autostart(data_dir: Option<&Path>) -> Result<auto_launch::AutoLaunch, String> {
     autostart_for(
         &std::env::current_exe()
             .map_err(|e| e.to_string())?
             .display()
             .to_string(),
+        data_dir.map(|d| d.display().to_string()).as_deref(),
     )
 }
 
-/// The autostart of `exe` (`build()` touches neither the registry nor the LaunchAgent).
+/// The autostart of `exe` with its data folder, if it is not the usual one (`build()` touches
+/// neither the registry nor the LaunchAgent).
 /// Separate from `autostart` so it can be tested with any path.
 #[cfg(not(target_os = "linux"))]
-pub fn autostart_for(exe: &str) -> Result<auto_launch::AutoLaunch, String> {
+pub fn autostart_for(exe: &str, data_dir: Option<&str>) -> Result<auto_launch::AutoLaunch, String> {
     // On macOS the path goes as is (the LaunchAgent stores it separately).
     let path = if cfg!(windows) {
         registry_exe(exe)
     } else {
         exe.to_owned()
     };
+    let mut args = Vec::new();
+    if let Some(dir) = data_dir {
+        args.push("--data-dir".to_owned());
+        args.push(if cfg!(windows) {
+            registry_exe(dir)
+        } else {
+            // `auto-launch` writes it into the XML of the LaunchAgent as is.
+            dir.replace('&', "&amp;").replace('<', "&lt;")
+        });
+    }
+    args.push("--background".to_owned());
     auto_launch::AutoLaunchBuilder::new()
         .set_app_name("Shard")
         .set_app_path(&path)
-        .set_args(&["--background"])
+        .set_args(&args)
         .build()
         .map_err(|e| e.to_string())
 }
 
+/// Program of a value that [`autostart_for`] left in the Windows registry.
+pub fn registry_program(value: &str) -> &str {
+    match value.strip_prefix('"') {
+        Some(quoted) => quoted.split('"').next(),
+        None => value.split(" --").next(),
+    }
+    .unwrap_or_default()
+}
+
+/// Programs that open at login, for the system and for the person.
+#[cfg(windows)]
+fn autostart_programs() -> Vec<PathBuf> {
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW,
+    };
+    use windows_sys::w;
+    [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER]
+        .into_iter()
+        .filter_map(|root| {
+            let mut value = vec![0u16; 4096];
+            let mut bytes = (value.len() * 2) as u32;
+            // SAFETY: the names end in zero and `bytes` is the size of `value`.
+            let code = unsafe {
+                RegGetValueW(
+                    root,
+                    w!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run"),
+                    w!("Shard"),
+                    RRF_RT_REG_SZ,
+                    std::ptr::null_mut(),
+                    value.as_mut_ptr().cast(),
+                    &mut bytes,
+                )
+            };
+            let end = value.iter().position(|c| *c == 0)?;
+            (code == 0).then(|| registry_program(&String::from_utf16_lossy(&value[..end])).into())
+        })
+        .collect()
+}
+
+/// Program of the LaunchAgent that `auto-launch` writes.
+#[cfg(target_os = "macos")]
+fn autostart_programs() -> Vec<PathBuf> {
+    let program = || {
+        let file = std::env::home_dir()?.join("Library/LaunchAgents/Shard.plist");
+        let text = fs::read_to_string(file).ok()?;
+        let (_, args) = text.split_once("<key>ProgramArguments</key>")?;
+        let (_, first) = args.split_once("<string>")?;
+        Some(first.split_once("</string>")?.0.into())
+    };
+    program().into_iter().collect()
+}
+
+/// Is autostart enabled? Not if the Shard it would open is gone (one that was in another folder).
 #[cfg(not(target_os = "linux"))]
 fn autostart_is_enabled() -> Result<bool, String> {
-    autostart()?.is_enabled().map_err(|e| e.to_string())
+    let on = autostart(None)?.is_enabled().map_err(|e| e.to_string())?;
+    let programs = autostart_programs();
+    Ok(on && (programs.is_empty() || programs.iter().any(|p| p.exists())))
 }
 
 #[cfg(not(target_os = "linux"))]
-fn autostart_set(on: bool) -> lcore::Result<bool> {
+fn autostart_set(on: bool, data_dir: Option<&Path>) -> lcore::Result<bool> {
     let set = || -> Result<bool, String> {
-        let a = autostart()?;
+        let a = autostart(data_dir)?;
         if on { a.enable() } else { a.disable() }.map_err(|e| e.to_string())?;
         a.is_enabled().map_err(|e| e.to_string())
     };
@@ -267,8 +360,9 @@ impl SettingsActions for CoreSettings {
 
     fn set_autostart(&self, on: bool) {
         let lang = self.lang.clone();
+        let data_dir = own_data_dir(self.backend.core.paths().root());
         self.backend.rt.spawn_blocking(move || {
-            let r = autostart_set(on).map_err(|e| Failure::new(&lang, &e));
+            let r = autostart_set(on, data_dir.as_deref()).map_err(|e| Failure::new(&lang, &e));
             settings::post(move |s| s.autostart_set(r));
         });
     }
@@ -283,7 +377,7 @@ impl SettingsActions for CoreSettings {
         let label = crate::i18n::text(&lang, "appearanceImages");
         self.backend.rt.spawn(async move {
             let picked = rfd::AsyncFileDialog::new()
-                .add_filter(label, &BACKGROUND_EXTENSIONS)
+                .add_filter(label, &both_cases(&BACKGROUND_EXTENSIONS))
                 .pick_file()
                 .await;
             let Some(file) = picked else {
@@ -291,7 +385,7 @@ impl SettingsActions for CoreSettings {
                 return;
             };
             let src = file.path().to_owned();
-            let r = tokio::task::spawn_blocking(move || copy_background(&src, &dir))
+            let r = tokio::task::spawn_blocking(move || import_background(&src, &dir))
                 .await
                 .unwrap_or_else(|e| Err(lcore::Error::InvalidInput(e.to_string())))
                 .map(Some)
@@ -327,6 +421,20 @@ fn check_update_now(b: crate::backend::Backend) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_program_of_the_windows_registry_is_the_one_that_was_written() {
+        for exe in [
+            r"C:\Shard\shard-ui.exe",
+            r"C:\Program Files\Shard\shard-ui.exe",
+        ] {
+            let value = format!("{} --background", registry_exe(exe));
+            assert_eq!(registry_program(&value), exe);
+        }
+        // Earlier versions wrote it without quotes.
+        let old = r"C:\Program Files\Shard\shard-ui.exe";
+        assert_eq!(registry_program(&format!("{old} --background")), old);
+    }
 
     #[test]
     fn copia_el_fondo_y_borra_el_anterior() {
@@ -374,6 +482,15 @@ mod tests {
         assert_eq!((first.exists(), second.exists()), (false, true));
     }
 
+    /// A camera names its photos IMG_2041.JPG, and on Linux the chooser tells it from .jpg.
+    #[test]
+    fn the_chooser_shows_the_photos_in_capitals() {
+        let shown = both_cases(&BACKGROUND_EXTENSIONS);
+        for ext in ["png", "PNG", "jpg", "JPG", "jpeg", "JPEG", "webp", "WEBP"] {
+            assert!(shown.iter().any(|e| e == ext), "{ext} is not in {shown:?}");
+        }
+    }
+
     /// Someone may keep their photos in that folder: only the copies are Shard's to delete.
     #[test]
     fn choosing_a_background_leaves_the_photos_of_the_person() {
@@ -393,6 +510,32 @@ mod tests {
         copy_background(&out.join("wedding.jpg"), &out).unwrap();
         assert_eq!(photos.map(|f| out.join(f).exists()), [true; 4]);
         assert_eq!(leftovers.map(|f| out.join(f).exists()), [false; 2]);
+    }
+
+    /// A damaged photo, or a HEIC one with the name of a JPEG: there is nothing to show.
+    #[test]
+    fn a_file_that_is_not_an_image_is_not_a_background() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("backgrounds");
+        let src = dir.path().join("phone.png");
+        let kind = || import_background(&src, &out).map_err(|e| e.kind());
+        assert_eq!(kind(), Err("io"), "it is not there");
+        image::RgbImage::new(64, 64).save(&src).unwrap();
+        let png = fs::read(&src).unwrap();
+        let bad: [&[u8]; 3] = [
+            b"\0\0\0\x18ftypheic\0\0\0\0mif1heic",
+            &png[..png.len() / 2],
+            b"",
+        ];
+        for bytes in bad {
+            fs::write(&src, bytes).unwrap();
+            assert_eq!(kind(), Err("invalid_input"), "{} bytes", bytes.len());
+            let copies = fs::read_dir(&out).map_or(0, |d| d.count());
+            assert_eq!(copies, 0, "no copy is left");
+        }
+        fs::write(&src, &png).unwrap();
+        let copy = import_background(&src, &out).unwrap();
+        assert_eq!(fs::read(copy).unwrap(), png);
     }
 
     #[test]
@@ -448,8 +591,8 @@ mod tests {
         ok.get()
     }
 
-    /// The only test in the library with a window: the Slint platform is single-threaded, so
-    /// the fixed case and the property run one after the other here.
+    /// It has a window, and the Slint platform is single-threaded: the fixed case and the property
+    /// run one after the other here.
     #[test]
     fn la_lectura_espera_a_los_guardados_en_curso() {
         la_lectura_espera_a_los_guardados_en_curso_fijo();

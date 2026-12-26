@@ -35,6 +35,9 @@ export global ConsoleState {
     in-out property <string> query;
     // Follow the end (it turns off when scrolling up and returns on reaching the bottom).
     in-out property <bool> follow: true;
+    // The person scrolls down: on reaching the bottom, following resumes (Rust forgets it when it
+    // changes which lines are shown: then the list moves on its own).
+    in-out property <bool> down;
     callback filter(string);
     callback toggle(int);
     callback clear();
@@ -207,6 +210,7 @@ component ToolButton inherits Rectangle {
 component LogLine inherits Rectangle {
     in property <LogRow> item;
     in property <bool> last;
+    callback wheel(length);
     property <length> pad-top: item.number == 1 ? 12px : 0;
     property <length> pad-bottom: last ? 12px : 0;
     property <color> marker: item.level == LogGroup.error ? Palette.danger : item.level == LogGroup.warn ? Palette.warning : transparent;
@@ -216,6 +220,7 @@ component LogLine inherits Rectangle {
     // 12 px × 1.55 = 18.6, which Flutter paints as 19; wrapped lines
     // continue with the font's natural height (Slint has no leading).
     height: pad-top + line.height + pad-bottom;
+    TouchArea { scroll-event(e) => { root.wheel(e.delta-y); reject } }
     line := Rectangle {
         y: root.pad-top;
         height: 19px + (max(1, round(body.preferred-height / (12px * 1.32))) - 1) * 12px * 1.32;
@@ -254,10 +259,35 @@ export component LogsTab inherits Rectangle {
     in property <string> instance-id;
     // The game was opened by another process: nothing will arrive here.
     in property <bool> outside;
+    // Bedrock with an engine that Shard opens and does not follow: nothing will ever arrive.
+    in property <bool> handoff;
     property <[string]> labels: [@tr("logLevelError"), @tr("logLevelWarn"), @tr("logLevelInfo"), @tr("logLevelDebug")];
     property <[color]> tints: [Palette.danger, Palette.warning, Palette.text-secondary, Palette.text-muted];
+    // Where the list was and how far it could scroll.
+    property <length> last-y;
+    property <length> last-range;
+    property <length> range: lv.content-height - lv.visible-height;
     function to-end() {
-        lv.content-y = min(0px, lv.visible-height - lv.content-height);
+        lv.content-y = min(0px, -root.range);
+        last-y = lv.content-y;
+    }
+    // If the person scrolls up, following stops; on returning to the bottom, it resumes (24 px
+    // margin, like Flutter). A list that fits has nowhere to go: it only settles on its own.
+    function scrolled(dy: length) {
+        if dy > 0 && root.range > 0 {
+            ConsoleState.down = false;
+            ConsoleState.follow = false;
+        } else if dy < 0 && root.range > 0 {
+            ConsoleState.down = true;
+        }
+        if ConsoleState.down && -lv.content-y >= root.range - 24px { ConsoleState.follow = true; }
+    }
+    function moved() {
+        // With another range, the list may have moved on its own (new lines, another estimate
+        // of their height, another size of the window).
+        scrolled(root.range == last-range ? lv.content-y - last-y : 0px);
+        last-y = lv.content-y;
+        last-range = root.range;
     }
     VerticalLayout {
         spacing: 12px;
@@ -299,6 +329,7 @@ export component LogsTab inherits Rectangle {
                 tooltip: @tr("consoleFollow");
                 active: ConsoleState.follow;
                 clicked => {
+                    ConsoleState.down = false;
                     ConsoleState.follow = !ConsoleState.follow;
                     if ConsoleState.follow { root.to-end(); }
                 }
@@ -338,8 +369,8 @@ export component LogsTab inherits Rectangle {
                 clip: true;
                 if ConsoleState.total == 0: EmptyState {
                     icon: Icons.terminal;
-                    title: root.outside ? @tr("consoleOutsideTitle") : @tr("consoleEmptyTitle");
-                    body: root.outside ? @tr("consoleOutsideBody") : @tr("consoleEmptyBody");
+                    title: root.outside ? @tr("consoleOutsideTitle") : root.handoff ? @tr("consoleHandoffTitle") : @tr("consoleEmptyTitle");
+                    body: root.outside ? @tr("consoleOutsideBody") : root.handoff ? @tr("consoleHandoffBody") : @tr("consoleEmptyBody");
                 }
                 if ConsoleState.total > 0 && ConsoleState.shown == 0: Txt {
                     y: (parent.height - self.height) / 2;
@@ -360,17 +391,21 @@ export component LogsTab inherits Rectangle {
                 accessible-role: list;
                 accessible-id: "lines";
                 changed content-height => { if ConsoleState.follow { root.to-end(); } }
-                changed visible-height => { if ConsoleState.follow { root.to-end(); } }
-                // If the user scrolls up, following stops; on returning to the bottom,
-                // it resumes (24 px margin, like Flutter). Only with what
-                // the user does: jumping to the end or changing the
-                // list height estimate does not count.
+                changed visible-height => {
+                    // In a taller window the end comes to the person.
+                    ConsoleState.down = false;
+                    if ConsoleState.follow { root.to-end(); }
+                }
+                changed content-y => { root.moved(); }
                 scrolled => {
-                    ConsoleState.follow = -self.content-y >= self.content-height - self.visible-height - 24px;
+                    root.scrolled(self.content-y - root.last-y);
+                    root.last-y = self.content-y;
                 }
                 for row in ConsoleState.rows: LogLine {
                     item: row;
                     last: row.number == ConsoleState.shown;
+                    // The wheel moves the list from the next frame on, and new lines may come before.
+                    wheel(dy) => { root.scrolled(dy); }
                 }
             }
             Rectangle {

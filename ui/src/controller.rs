@@ -111,6 +111,8 @@ pub struct Controller {
     opener: RefCell<Option<Opener>>,
     new_instance_hook: RefCell<Option<Hook>>,
     trash_hook: RefCell<Option<Hook>>,
+    /// The instance launched last from the tray and what brings the window to the front.
+    from_tray: RefCell<Option<(String, Hook)>>,
     /// Instancia elegida en Inicio (`homeSelectionProvider`).
     selected: RefCell<Option<String>>,
     /// Saved servers (`None` = not read yet) and their status per address.
@@ -236,6 +238,7 @@ impl Controller {
             opener: RefCell::default(),
             new_instance_hook: RefCell::default(),
             trash_hook: RefCell::default(),
+            from_tray: RefCell::default(),
             selected: RefCell::default(),
             servers: RefCell::default(),
             statuses: RefCell::default(),
@@ -399,7 +402,13 @@ impl Controller {
             crate::settings::with(|s| s.route_changed(r));
             crate::content::route_changed();
         });
-        on!(ctl, ui, on_resized, |c, w, h| c.appearance.resized(w, h));
+        on!(ctl, ui, on_resized, |c, w, h| {
+            // The system also maximizes and restores, without the button.
+            if let Some(ui) = c.ui.upgrade() {
+                ui.set_is_maximized(ui.window().is_maximized());
+            }
+            c.appearance.resized(w, h);
+        });
         ctl.appearance.set_prefs(UiPrefs::default());
         ctl.refresh();
         ctl.refresh_notices();
@@ -514,9 +523,26 @@ impl Controller {
     pub fn play(&self, id: &str) {
         let begun = self.model.borrow_mut().launches.begin(id);
         if begun {
+            self.from_tray.take();
             self.refresh();
             self.actions.play(id);
         }
+    }
+
+    /// «Jugar …» in the tray menu. The window may be hidden: `show` brings it to the front if
+    /// there is something to say about this launch.
+    pub fn play_from_tray(&self, id: &str, show: impl Fn() + 'static) {
+        self.play(id);
+        *self.from_tray.borrow_mut() = Some((id.to_owned(), Box::new(show)));
+    }
+
+    /// `true` if `id` was launched from the tray: the window comes to the front.
+    fn show_if_from_tray(&self, id: &str) -> bool {
+        let launch = self.from_tray.borrow_mut().take_if(|(i, _)| i == id);
+        if let Some((_, show)) = &launch {
+            show();
+        }
+        launch.is_some()
     }
 
     /// Any Stop button: opens the question.
@@ -611,6 +637,7 @@ impl Controller {
 
     /// Resultado de `Core::launch`.
     pub fn launch_done(&self, id: &str, result: Result<u64, Failure>) {
+        let failed = result.is_err();
         let timers = match result {
             Ok(game) => self.model.borrow_mut().launches.launched(id, game),
             Err(f) => {
@@ -620,6 +647,16 @@ impl Controller {
         };
         self.timers(timers);
         self.refresh();
+        // Home shows the reason of its instance; the other screens may not.
+        if failed
+            && self.show_if_from_tray(id)
+            && self.ui.upgrade().is_some_and(|ui| {
+                ui.get_route() != Route::Home || self.home_instance_id().as_deref() != Some(id)
+            })
+        {
+            let f = self.launch_failure(id);
+            self.toast(&format!("{}: {}", f.title, f.detail), true);
+        }
     }
 
     fn timers(&self, list: Vec<launch::Timer>) {
@@ -687,6 +724,9 @@ impl Controller {
                 let msg = i18n::text(&self.lang(), "bedrockXboxSignedOutLaunched")
                     .replace("{name}", &name);
                 self.toast(&msg, false);
+            }
+            if *needed {
+                self.show_if_from_tray(instance_id);
             }
         }
     }
@@ -816,7 +856,12 @@ impl Controller {
     /// Instances with a live game from another process (see `Launches::sync_external`). It
     /// only repaints if something changed: it is called every few seconds forever.
     pub fn sync_external_games(&self, running: &[String]) {
+        let outside = |id: &&String| self.model.borrow().launches.outside(id);
+        let others: Vec<&String> = running.iter().filter(|id| !outside(id)).collect();
         if self.model.borrow_mut().launches.sync_external(running) {
+            for id in others.into_iter().filter(outside) {
+                crate::console::with(|k| k.forget(id));
+            }
             self.refresh();
         }
     }
