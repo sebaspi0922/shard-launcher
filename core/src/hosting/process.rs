@@ -240,7 +240,8 @@ impl Core {
         };
         if supervisor_alive(&dir) {
             status.supervised = true;
-            match control::ask(&dir, &Request::Status, ANSWER_TIMEOUT).await {
+            let control = control_address(&dir).await;
+            match control::ask(&control, &Request::Status, ANSWER_TIMEOUT).await {
                 Ok(Reply::Status {
                     state,
                     ready,
@@ -283,20 +284,23 @@ impl Core {
         let server = self.hosted_server(id).await?;
         let dir = self.hosted_server_dir(&server.id)?;
         if supervisor_alive(&dir) {
+            let control = control_address(&dir).await;
             let request = Request::Stop {
                 timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
             };
-            let answer = control::ask(&dir, &request, timeout + STOP_MARGIN).await;
+            let answer = control::ask(&control, &request, timeout + STOP_MARGIN).await;
             return match answer {
                 Ok(Reply::Stopped { forced, exit_code }) => Ok(StopOutcome {
                     server_id: server.id,
                     forced,
                     exit_code,
                 }),
-                Ok(Reply::Error { message }) => Err(control_error(&dir, io::Error::other(message))),
-                Ok(_) => Err(control_error(&dir, io::ErrorKind::InvalidData.into())),
+                Ok(Reply::Error { message }) => {
+                    Err(control_error(&control, io::Error::other(message)))
+                }
+                Ok(_) => Err(control_error(&control, io::ErrorKind::InvalidData.into())),
                 Err(_) if closing(&dir).await => Err(Error::ServerNotRunning(server.id)),
-                Err(e) => Err(control_error(&dir, e)),
+                Err(e) => Err(control_error(&control, e)),
             };
         }
         let Some(record) = orphan_server(&dir).await else {
@@ -333,19 +337,20 @@ impl Core {
     }
 
     /// Who is connected, with `list` through the console [VERIFICAR the format in each version; on
-    /// Bedrock the names go on the next line].
+    /// Bedrock the names go on the next line, as up to Java 1.12.2].
     pub async fn hosted_server_players(&self, id: &str) -> Result<Players> {
         let server = self.hosted_server(id).await?;
         let dir = self.hosted_server_dir(&server.id)?;
         if !supervisor_alive(&dir) {
             return Err(Error::ServerNotRunning(server.id));
         }
-        match control::ask(&dir, &Request::List, ANSWER_TIMEOUT * 2).await {
+        let control = control_address(&dir).await;
+        match control::ask(&control, &Request::List, ANSWER_TIMEOUT * 2).await {
             Ok(Reply::Players(players)) => Ok(players),
-            Ok(Reply::Error { message }) => Err(control_error(&dir, io::Error::other(message))),
-            Ok(_) => Err(control_error(&dir, io::ErrorKind::InvalidData.into())),
+            Ok(Reply::Error { message }) => Err(control_error(&control, io::Error::other(message))),
+            Ok(_) => Err(control_error(&control, io::ErrorKind::InvalidData.into())),
             Err(_) if closing(&dir).await => Err(Error::ServerNotRunning(server.id)),
-            Err(e) => Err(control_error(&dir, e)),
+            Err(e) => Err(control_error(&control, e)),
         }
     }
 }
@@ -375,6 +380,7 @@ pub struct ServerLog {
 impl Core {
     /// Adds `player` to the allowlist of the running server (`whitelist add`) and
     /// returns where to join. With the server off it fails with `server_not_running`;
+    /// while it is still starting, with `io`, and nobody is added;
     /// a name that is not a Minecraft name, or that has no account, with
     /// `invalid_input`.
     pub async fn invite_to_server(&self, id: &str, player: &str) -> Result<Invitation> {
@@ -389,10 +395,11 @@ impl Core {
         if !supervisor_alive(&dir) {
             return Err(Error::ServerNotRunning(server.id));
         }
+        let control = control_address(&dir).await;
         let request = Request::Allow {
             player: player.to_owned(),
         };
-        let added = match control::ask(&dir, &request, ANSWER_TIMEOUT * 2).await {
+        let added = match control::ask(&control, &request, ANSWER_TIMEOUT * 2).await {
             Ok(Reply::Allowed { added }) => added,
             Ok(Reply::NoSuchPlayer) => {
                 return Err(Error::InvalidInput(format!(
@@ -400,11 +407,11 @@ impl Core {
                 )));
             }
             Ok(Reply::Error { message }) => {
-                return Err(control_error(&dir, io::Error::other(message)));
+                return Err(control_error(&control, io::Error::other(message)));
             }
-            Ok(_) => return Err(control_error(&dir, io::ErrorKind::InvalidData.into())),
+            Ok(_) => return Err(control_error(&control, io::ErrorKind::InvalidData.into())),
             Err(_) if closing(&dir).await => return Err(Error::ServerNotRunning(server.id)),
-            Err(e) => return Err(control_error(&dir, e)),
+            Err(e) => return Err(control_error(&control, e)),
         };
         Ok(Invitation {
             server_id: server.id,
@@ -494,8 +501,17 @@ fn start_error(record: Option<RunRecord>, program: &Path) -> Error {
     Error::io(program, source)
 }
 
-fn control_error(dir: &Path, e: io::Error) -> Error {
-    Error::io(control::endpoint(dir), e)
+fn control_error(address: &Path, e: io::Error) -> Error {
+    Error::io(address, e)
+}
+
+/// Where the live supervisor of `dir` listens: what it wrote in its record, because it may have
+/// been started with another spelling of the folder.
+async fn control_address(dir: &Path) -> PathBuf {
+    match read_record(dir).await {
+        Some(record) => record.control,
+        None => control::endpoint(dir),
+    }
 }
 
 async fn read_record(dir: &Path) -> Option<RunRecord> {
@@ -575,12 +591,23 @@ fn process_identity(pid: u32) -> Option<(i64, Option<PathBuf>)> {
     ))
 }
 
+/// What a Java server says in a line of its console: the text right after the first `]: ` (after
+/// `[time] [Server thread/INFO]`, Paper's `[time INFO]` or Forge's extra `[logger]`) or, before
+/// Minecraft 1.7, after `date time [INFO] `. A player's chat line has `<name>` there.
+fn java_message(line: &str) -> Option<&str> {
+    static OLD_PREFIX: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d \[[A-Z]+\] ").expect("old prefix regex")
+    });
+    match OLD_PREFIX.find(line) {
+        Some(prefix) => Some(&line[prefix.end()..]),
+        None => line.split_once("]: ").map(|(_, message)| message),
+    }
+}
+
 /// Line with which the server says it already accepts players. The text has to be the server's
-/// own message: in Java the one right after the first `]: ` (after `[time] [Server
-/// thread/INFO]`, Paper's `[time INFO]` or Forge's extra `[logger]`), in Bedrock the one after
-/// `[… INFO] `. A player's chat line has `<name>` there.
+/// own message: in Java what `java_message` gives, in Bedrock what follows `[… INFO] `.
 pub(super) fn is_ready_line(line: &str) -> bool {
-    let java = line.split_once("]: ").map_or(line, |(_, message)| message);
+    let java = java_message(line).unwrap_or(line);
     if java.starts_with("Done (") && java.contains("For help, type") {
         return true;
     }
@@ -588,16 +615,16 @@ pub(super) fn is_ready_line(line: &str) -> bool {
     bedrock.trim_end() == "Server started."
 }
 
-/// The response to `list`: `There are 1 of a max of 20 players online: Ana` (Java 1.13+),
-/// `There are 1/20 players online:` (old Java and Bedrock). It has to come from the server (`]:
-/// ` before it or start of line): a player who types that in the chat comes out as `]: <Beto>
-/// There are…` and does not count.
+/// The response to `list`: `There are 1 of a max of 20 players online: Ana` (Java 1.16+; from 1.13
+/// to 1.15.2, `of a max 20`), `There are 1/20 players online:` (old Java and Bedrock). It has to
+/// come from the server (`java_message` or the whole line): a player who types that in the chat
+/// comes out as `]: <Beto> There are…` and does not count.
 pub(super) fn parse_list(line: &str) -> Option<Players> {
     static LIST: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"(?:^|\]: )There are (\d+)(?: of a max of |/)(\d+) players online:(.*)$")
+        regex::Regex::new(r"^There are (\d+)(?: of a max (?:of )?|/)(\d+) players online:(.*)$")
             .expect("regex de list")
     });
-    let caps = LIST.captures(line)?;
+    let caps = LIST.captures(java_message(line).unwrap_or(line))?;
     Some(Players {
         online: caps[1].parse().ok()?,
         max: caps[2].parse().ok()?,
@@ -608,6 +635,14 @@ pub(super) fn parse_list(line: &str) -> Option<Players> {
             .map(str::to_owned)
             .collect(),
     })
+}
+
+/// The line that follows `There are 2/20 players online:` up to Minecraft 1.12.2: `Ana, Beto`. As
+/// many names as players there are: any other message in between is not one.
+fn parse_names(line: &str, online: u32) -> Option<Vec<String>> {
+    let names: Vec<&str> = java_message(line)?.trim_end().split(", ").collect();
+    (names.len() == online as usize && names.iter().all(|n| valid_player_name(n)))
+        .then(|| names.into_iter().map(str::to_owned).collect())
 }
 
 /// Supervisor mode: `args` are those that follow [`HOST_RUN_ARG`] (`<carpeta> -- <programa>
@@ -764,7 +799,14 @@ impl Supervisor {
                         tokio::spawn(answer_list(answers, order.reply));
                     }
                     Request::Allow { player } => {
-                        if valid_player_name(&player) {
+                        if !self.record.ready {
+                            // The console would run it once the world loads, long after whoever
+                            // asks was told that it failed.
+                            let _ = order.reply.send(Reply::Error {
+                                message: "the server is still starting: invite when it is ready"
+                                    .into(),
+                            });
+                        } else if valid_player_name(&player) {
                             let answers = seen.subscribe();
                             send_line(&mut stdin, &format!("whitelist add {player}")).await;
                             tokio::spawn(answer_allow(answers, player, order.reply));
@@ -893,25 +935,37 @@ async fn serve(
     let _ = write.shutdown().await;
 }
 
-/// Waits for the `list` line that follows the command.
+/// Waits for the `list` line that follows the command and, up to Minecraft 1.12.2, for the next one,
+/// with the names. If those do not come, the count alone is the answer.
 async fn answer_list(mut lines: broadcast::Receiver<String>, reply: oneshot::Sender<Reply>) {
-    let found = tokio::time::timeout(ANSWER_TIMEOUT, async {
+    let mut found: Option<Players> = None;
+    let _ = tokio::time::timeout(ANSWER_TIMEOUT, async {
         loop {
-            match lines.recv().await {
-                Ok(line) => {
-                    if let Some(players) = parse_list(&line) {
-                        return Some(players);
-                    }
+            let line = match lines.recv().await {
+                Ok(line) => line,
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => return,
+            };
+            if let Some(players) = &mut found {
+                if let Some(names) = parse_names(&line, players.online) {
+                    players.names = names;
+                    return;
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => {}
-                Err(broadcast::error::RecvError::Closed) => return None,
+            } else {
+                found = parse_list(&line);
+                if found
+                    .as_ref()
+                    .is_some_and(|p| p.online == 0 || !p.names.is_empty())
+                {
+                    return;
+                }
             }
         }
     })
     .await;
     let _ = reply.send(match found {
-        Ok(Some(players)) => Reply::Players(players),
-        _ => Reply::Error {
+        Some(players) => Reply::Players(players),
+        None => Reply::Error {
             message: "the server did not answer the list command".into(),
         },
     });
@@ -951,11 +1005,10 @@ pub(super) fn valid_player_name(name: &str) -> bool {
 }
 
 /// The server's answer to `whitelist add <player>`, read only from the server's own
-/// messages (the text right after the first `]: `), so a player cannot fake it in the
+/// messages (`java_message`), so a player cannot fake it in the
 /// chat [VERIFICAR the texts with a real server; they are the game's en_us strings].
 pub(super) fn parse_allow(line: &str, player: &str) -> Option<Reply> {
-    let (_, message) = line.split_once("]: ")?;
-    let message = message.trim_end();
+    let message = java_message(line)?.trim_end();
     if let Some(name) = message
         .strip_prefix("Added ")
         .and_then(|m| m.strip_suffix(" to the whitelist"))
@@ -963,6 +1016,15 @@ pub(super) fn parse_allow(line: &str, player: &str) -> Option<Reply> {
         return name
             .eq_ignore_ascii_case(player)
             .then_some(Reply::Allowed { added: true });
+    }
+    // Up to 1.12.2; since 1.13, `That player does not exist`.
+    if let Some(name) = message
+        .strip_prefix("Could not add ")
+        .and_then(|m| m.strip_suffix(" to the whitelist"))
+    {
+        return name
+            .eq_ignore_ascii_case(player)
+            .then_some(Reply::NoSuchPlayer);
     }
     match message {
         "Player is already whitelisted" => Some(Reply::Allowed { added: false }),

@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use lcore::meta::is_version;
 use lcore::world::{DatapackInfo, Difficulty, GameMode, WorldInfo, WorldPatch};
 use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
 
@@ -59,7 +60,7 @@ pub fn last_ago(now: i64, last_played_ms: Option<i64>) -> i32 {
 /// Version a world was saved with, if it is not the one the instance runs.
 pub fn other_version(world: Option<&str>, instance: Option<&str>) -> String {
     world
-        .filter(|v| Some(*v) != instance)
+        .filter(|v| !instance.is_some_and(|id| is_version(id, v)))
         .unwrap_or_default()
         .to_owned()
 }
@@ -803,6 +804,22 @@ mod tests {
         assert_eq!(other_version(None, Some("1.21.4")), "");
         // Without the instance there is nothing to compare with: it is said.
         assert_eq!(other_version(Some("1.21.1"), None), "1.21.1");
+    }
+
+    /// `level.dat` has the name of the version and the instance its id: in snapshots,
+    /// pre-releases and release candidates they are written differently.
+    #[test]
+    fn a_world_of_the_same_snapshot_is_not_of_another_version() {
+        for (name, id) in [
+            ("25w14a", "25w14a"),
+            ("26.1 Snapshot 3", "26.1-snapshot-3"),
+            ("1.21.11 Release Candidate 1", "1.21.11-rc1"),
+            ("1.21.11 Pre-Release 3", "1.21.11-pre3"),
+        ] {
+            assert_eq!(other_version(Some(name), Some(id)), "", "{id}");
+        }
+        let other = "26.1 Snapshot 3";
+        assert_eq!(other_version(Some(other), Some("26.1-snapshot-4")), other);
     }
 
     #[test]

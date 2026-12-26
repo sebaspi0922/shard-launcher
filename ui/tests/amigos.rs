@@ -277,6 +277,10 @@ fn fabric(lang: &'static str) {
         2 * shard_ui::friends::LINK_POLL.as_millis() as u64,
     );
     assert!(a.rec.take().is_empty());
+    // Nor does a read that found nothing remove it: `LanLinkEnded` does.
+    a.friends
+        .link_read(FABRIC, a.friends.epoch(FABRIC), Ok(None));
+    assert_eq!(a.view(), FriendsView::Link);
     // «Copiar invitación» asks which mods the friend needs. Without any, or if they could not
     // be read, it copies only the address.
     let invitar = format!("lan-invite {FABRIC} {DOMINIO}");
@@ -301,6 +305,11 @@ fn fabric(lang: &'static str) {
     assert!(!a.ui.global::<FriendsState>().get_menu_open());
     assert_eq!(a.rec.take(), [format!("copy {DOMINIO}")]);
     assert_eq!(a.toast(), a.t("friendsCopiedAddress"));
+    // The open game keeps e4mc and its world published: turning it off waits for it to close.
+    click(&a.one("friends-more"));
+    click(&a.button(&a.t("friendsTurnOff")));
+    assert_eq!(a.rec.take(), [""; 0]);
+    assert_eq!(a.toast(), a.t("closeGameFirst"));
 
     // The link of another instance does not get mixed in.
     a.event(Event::LanLinkEnded {
@@ -464,6 +473,51 @@ fn juego_de_otro_proceso() {
     a.ui.hide().unwrap();
 }
 
+/// With the game of another process no `LanLink` or `LanLinkEnded` arrives: the tab goes on
+/// reading the log, so that the link changes when the world is opened again and goes away when
+/// it is closed.
+fn link_of_another_process_stays_up_to_date() {
+    let a = App::new("es", fixtures::sample_instances());
+    let read = |link: Option<&str>| {
+        a.friends
+            .link_read(FABRIC, a.friends.epoch(FABRIC), Ok(link.map(str::to_owned)));
+        settle();
+    };
+    let asks = [format!("lan-link {FABRIC}")];
+    a.ctl.sync_external_games(&[FABRIC.into()]);
+    a.open(FABRIC);
+    a.friends.checked(FABRIC, Ok(Check::Enabled));
+    settle();
+    read(Some(DOMINIO));
+    assert_eq!(a.label("friends-domain"), DOMINIO);
+    a.rec.take();
+
+    // The world is closed and opened again: another link in the log.
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(
+        shard_ui::friends::LINK_POLL.as_millis() as u64,
+    );
+    assert_eq!(a.rec.take(), asks, "with a link, the log is still read");
+    read(Some("otra-vez.sa.e4mc.link"));
+    assert_eq!(a.label("friends-domain"), "otra-vez.sa.e4mc.link");
+
+    // Out of view the log is not read; when the tab is back, at once.
+    a.detail.select_tab(InstanceTab::Logs);
+    settle();
+    a.rec.take();
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(
+        2 * shard_ui::friends::LINK_POLL.as_millis() as u64,
+    );
+    assert!(!a.rec.take().contains(&asks[0]));
+    a.detail.select_tab(InstanceTab::Friends);
+    settle();
+    assert!(a.rec.take().contains(&asks[0]));
+
+    // The world is closed: the log has no link.
+    read(None);
+    assert_eq!(a.view(), FriendsView::Waiting);
+    a.ui.hide().unwrap();
+}
+
 /// Vanilla: the dialog says it switches to Fabric with a copy, with the privacy notice, and
 /// requests the change.
 fn vanilla(lang: &'static str) {
@@ -565,5 +619,6 @@ fn pestana_amigos() {
         sin_build(lang);
     }
     juego_de_otro_proceso();
+    link_of_another_process_stays_up_to_date();
     sin_pestana();
 }

@@ -4,8 +4,9 @@
 //! On Unix it is a socket (0600) in `<data>/hosting/.ctl/` (0700), named after a hash of the
 //! server folder: a Unix socket path cannot pass ~104 bytes, and the server folder itself can
 //! be longer than that. On Windows it is a named pipe that only takes local clients. Either way
-//! the name comes from the server folder, so whoever wants to talk to the supervisor does not
-//! need to read anything first.
+//! the name comes from the path of the server folder as the supervisor got it. The same folder has
+//! other spellings (a link, another case), so whoever wants to talk to the supervisor takes the
+//! address from its record (`.run.json`).
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -93,9 +94,9 @@ pub(super) fn endpoint(dir: &Path) -> PathBuf {
 }
 
 /// Sends a command and waits for its response, with one deadline for everything.
-pub(super) async fn ask(dir: &Path, request: &Request, limit: Duration) -> io::Result<Reply> {
+pub(super) async fn ask(address: &Path, request: &Request, limit: Duration) -> io::Result<Reply> {
     let exchange = async {
-        let mut conn = connect(&endpoint(dir)).await?;
+        let mut conn = connect(address).await?;
         write_message(&mut conn, request).await?;
         read_message(&mut BufReader::new(conn.take(MAX_MESSAGE)))
             .await?

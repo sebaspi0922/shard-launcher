@@ -487,3 +487,74 @@ async fn a_second_stop_waits_for_the_java_of_a_stop_that_was_cut() {
     assert!(core.stop_instance(&id).await.unwrap().stopped);
     assert_saved_and_gone(&game_dir, java);
 }
+
+/// The e4mc link is valid while the world is published, however much the game writes after it.
+/// The one of a world closed before does not count.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_lan_link_survives_a_long_log() {
+    let dir = tempfile::tempdir().unwrap();
+    // 5.6 MB of log after the link, more than `read_log` reads.
+    let (core, id) = instancia_con(
+        dir.path(),
+        "echo '[09:01:10] [Netty Server IO #1/INFO]: Domain assigned: old-world.cl.e4mc.link'\n\
+         echo '[09:05:02] [Server thread/INFO]: Stopping server'\n\
+         echo '[09:06:44] [Netty Server IO #3/INFO]: Domain assigned: neurotic-slug.cl.e4mc.link'\n\
+         yes '[12:00:00] [Server thread/INFO]: some mod says something' | head -n 100000\n\
+         echo listo\nwhile :; do sleep 0.05; done",
+    )
+    .await;
+    let mut events = core.subscribe();
+    let info = core.launch(&id, LaunchOptions::default()).await.unwrap();
+    hasta_la_linea(&mut events, info.game_id, "listo").await;
+    let link = core.lan_link(&id).await.unwrap();
+    assert!(core.stop_game(info.game_id).await);
+    assert!(link.running);
+    assert_eq!(link.domain.as_deref(), Some("neurotic-slug.cl.e4mc.link"));
+}
+
+/// The open game keeps e4mc and the link: `lan off` says that it only counts once it is closed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lan_off_with_the_game_open_says_that_the_link_is_still_valid() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, id) = instancia_con(dir.path(), "echo listo\nwhile :; do sleep 0.05; done").await;
+    let mut jar = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    jar.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    std::io::Write::write_all(
+        &mut jar,
+        br#"{"schemaVersion": 1, "id": "e4mc_minecraft", "version": "6.2.3"}"#,
+    )
+    .unwrap();
+    let game_dir = core.instance_game_dir(&id).unwrap();
+    write(
+        game_dir.join("mods/e4mc.jar"),
+        jar.finish().unwrap().into_inner(),
+    );
+    // The CLI is another process: it knows the game by its folder, which the real one has among
+    // its arguments.
+    let arg = game_dir.to_string_lossy().into_owned();
+    core.update_instance(&id, |i| i.java.jvm_args = Some(vec![arg]))
+        .await
+        .unwrap();
+    let off = || {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_shard"))
+            .arg("--data-dir")
+            .arg(dir.path())
+            .args(["--offline", "lan", "off", &id])
+            .env_remove("SHARD_DATA_DIR")
+            .env("RUST_LOG", "off")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let mut events = core.subscribe();
+    let info = core.launch(&id, LaunchOptions::default()).await.unwrap();
+    hasta_la_linea(&mut events, info.game_id, "listo").await;
+    let open = off();
+    assert!(core.stop_game(info.game_id).await);
+    hasta_el_cierre(&mut events, info.game_id).await;
+    let closed = off();
+    assert!(open.contains("The game is open"), "{open}");
+    assert!(!closed.contains("The game is open"), "{closed}");
+}

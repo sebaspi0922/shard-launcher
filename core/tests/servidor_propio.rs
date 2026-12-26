@@ -26,6 +26,11 @@ const SAVES_ON_SIGTERM: &str = "saves-on-sigterm";
 /// Fake server that hangs: SIGTERM does not close it.
 #[cfg(unix)]
 const DEAF_TO_SIGTERM: &str = "deaf-to-sigterm";
+/// Fake server that answers `list` as Minecraft did up to 1.12.2.
+const NAMES_APART: &str = "names-apart";
+/// Fake server that takes longer to load than Shard waits for an answer: until then it runs no
+/// command.
+const SLOW_TO_LOAD: &str = "slow-to-load";
 /// Any process that stays open (the "recycled pid").
 const DORMIR: &str = "--shard-dormir";
 /// As the server program: the supervisor never starts it. It writes its pid to
@@ -34,7 +39,7 @@ const SLOW_SUPERVISOR: &str = "--shard-slow-supervisor";
 /// Nobody is left alive forever if a test fails halfway.
 const VIDA_MAXIMA: Duration = Duration::from_secs(120);
 
-const PRUEBAS: [&str; 8] = [
+const PRUEBAS: [&str; 11] = [
     "prende_contesta_list_y_se_apaga_con_stop",
     "el_que_ignora_stop_se_cierra_al_vencer_el_plazo",
     "tras_reiniciar_el_launcher_lo_encuentra_y_lo_apaga",
@@ -43,6 +48,9 @@ const PRUEBAS: [&str; 8] = [
     "a_start_that_times_out_leaves_nothing_running",
     "a_server_without_supervisor_saves_before_closing",
     "a_server_without_supervisor_that_hangs_is_killed",
+    "stops_through_another_path_to_the_same_folder",
+    "a_server_before_1_13_gives_the_names_on_the_next_line",
+    "an_invitation_while_the_server_loads_sends_nothing",
 ];
 
 fn main() {
@@ -77,6 +85,13 @@ fn main() {
             }
             "a_server_without_supervisor_that_hangs_is_killed" => {
                 rt.block_on(orphan_that_hangs_is_killed());
+            }
+            "stops_through_another_path_to_the_same_folder" => rt.block_on(other_path()),
+            "a_server_before_1_13_gives_the_names_on_the_next_line" => {
+                rt.block_on(names_on_the_next_line());
+            }
+            "an_invitation_while_the_server_loads_sends_nothing" => {
+                rt.block_on(invite_while_loading());
             }
             otra => unreachable!("{otra}"),
         }
@@ -113,6 +128,10 @@ fn servidor_falso(modo: &str) {
         eula.lines().last().unwrap_or("")
     )
     .unwrap();
+    if modo == SLOW_TO_LOAD {
+        out.flush().unwrap();
+        std::thread::sleep(Duration::from_secs(6));
+    }
     writeln!(
         out,
         "[Server thread/INFO]: Done (0.042s)! For help, type \"help\""
@@ -123,6 +142,17 @@ fn servidor_falso(modo: &str) {
     for linea in std::io::stdin().lock().lines() {
         let Ok(linea) = linea else { break };
         match linea.trim() {
+            "list" if modo == NAMES_APART => {
+                // With other lines in between: a player's and one of the server.
+                for message in [
+                    "There are 2/20 players online:",
+                    "<Beto> Mallory, Eve",
+                    "Beto joined the game",
+                    "Ana, Beto",
+                ] {
+                    writeln!(out, "[Server thread/INFO]: {message}").unwrap();
+                }
+            }
             "list" => {
                 // A player who passes as the response, and the real one.
                 writeln!(
@@ -623,4 +653,84 @@ async fn orphan_that_hangs_is_killed() {
         assert!(start.elapsed() >= deadline, "{:?}", start.elapsed());
         wait_until_gone(pid);
     }
+}
+
+/// The same server folder has other spellings: a link to the data folder or, on Windows, the id in
+/// another case. A server started by one is stopped by the other.
+async fn other_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("datos");
+    let core = comun::abrir_sin_red(&real).await;
+    let id = servidor_aceptado(&core).await;
+    #[cfg(unix)]
+    let (other, other_id) = {
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        (comun::abrir_sin_red(&link).await, id.clone())
+    };
+    #[cfg(not(unix))]
+    let (other, other_id) = (comun::abrir_sin_red(&real).await, id.to_uppercase());
+    core.start_hosted_server(&id, lanzamiento("obediente"))
+        .await
+        .unwrap();
+    esperar_listo(&core, &id).await;
+
+    let status = other.hosted_server_status(&other_id).await.unwrap();
+    assert_eq!(status.state, HostState::Running, "{status:?}");
+    let players = other.hosted_server_players(&other_id).await;
+    let invited = other.invite_to_server(&other_id, "Ana").await;
+    let stopped = other
+        .stop_hosted_server(&other_id, Duration::from_secs(20))
+        .await;
+    if stopped.is_err() {
+        // Nothing is left on: the path it was started by does stop it.
+        core.stop_hosted_server(&id, Duration::from_secs(20))
+            .await
+            .unwrap();
+    }
+    assert!(stopped.is_ok(), "{stopped:?}");
+    assert!(
+        players.is_ok() && invited.is_ok(),
+        "{players:?} {invited:?}"
+    );
+}
+
+/// Up to 1.12.2 `list` answers with two messages: how many there are, and their names.
+async fn names_on_the_next_line() {
+    let datos = tempfile::tempdir().unwrap();
+    let core = comun::abrir_sin_red(datos.path()).await;
+    let id = servidor_aceptado(&core).await;
+    core.start_hosted_server(&id, lanzamiento(NAMES_APART))
+        .await
+        .unwrap();
+    esperar_listo(&core, &id).await;
+    let players = core.hosted_server_players(&id).await;
+    core.stop_hosted_server(&id, Duration::from_secs(20))
+        .await
+        .unwrap();
+    let players = players.unwrap();
+    assert_eq!((players.online, players.max), (2, 20));
+    assert_eq!(players.names, ["Ana", "Beto"], "{players:?}");
+}
+
+/// A server reads its console from the start, but runs the commands once the world has loaded. An
+/// invitation in between fails and stays failed: the friend is not added later.
+async fn invite_while_loading() {
+    let datos = tempfile::tempdir().unwrap();
+    let core = comun::abrir_sin_red(datos.path()).await;
+    let id = servidor_aceptado(&core).await;
+    let status = core
+        .start_hosted_server(&id, lanzamiento(SLOW_TO_LOAD))
+        .await
+        .unwrap();
+    assert!(!status.ready, "{status:?}");
+    let early = core.invite_to_server(&id, "Ana").await;
+    esperar_listo(&core, &id).await;
+    let later = core.invite_to_server(&id, "Ana").await;
+    core.stop_hosted_server(&id, Duration::from_secs(20))
+        .await
+        .unwrap();
+    let early = early.unwrap_err().to_string();
+    assert!(early.contains("still starting"), "{early}");
+    assert!(later.unwrap().added, "the first invitation reached it");
 }

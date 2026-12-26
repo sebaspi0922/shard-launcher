@@ -10,18 +10,18 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use super::{HostState, HostStatus, HostedServer, ServerKind, ServerLaunch, WORK_DIR};
 use crate::doctor::metadata::{FabricSide, JarMeta, fabric_side, read_jar};
-use crate::download::{DownloadTask, Verify, download_all, maven_sha1};
-use crate::fsutil::blocking;
+use crate::download::{DownloadTask, Verify, download_all, is_valid, maven_sha1};
+use crate::fsutil::{blocking, sync_dir, sync_tree};
 use crate::instance::LoaderKind;
 use crate::launcher::Core;
 use crate::meta::library::Library;
 use crate::meta::rules::{Features, Platform};
-use crate::net::check_status;
 use crate::{Error, Result};
 
 #[cfg(test)]
@@ -31,6 +31,9 @@ pub(crate) const FABRIC_META: &str = "https://meta.fabricmc.net/v2";
 const SERVER_JAR: &str = "server.jar";
 const PROPERTIES: &str = "server.properties";
 const MODS_DIR: &str = "mods";
+/// Inside the server's `mods/`: the new ones until they are all there. Fabric does not look into
+/// folders.
+const NEW_MODS: &str = ".new";
 /// Ports tried after the saved one when it is taken.
 const PORT_TRIES: u16 = 100;
 /// Java when the version JSON does not say (versions before 1.17 ran on Java 8).
@@ -290,8 +293,12 @@ impl Core {
                     .collect();
                 let mut lib_tasks = self.library_downloads(&libs)?;
                 // The profile gives the sha1 of most libraries; the loader's and
-                // intermediary's come from the Maven (`.sha1`). Nothing goes unchecked.
+                // intermediary's come from the Maven (`.sha1`). Nothing is downloaded unchecked;
+                // what is already there needs no Maven, as in the client.
                 for task in lib_tasks.iter_mut().filter(|t| t.sha1.is_none()) {
+                    if is_valid(task, Verify::Size).await {
+                        continue;
+                    }
                     task.sha1 =
                         Some(maven_sha1(self.http(), &task.url).await?.ok_or_else(|| {
                             Error::InvalidInput(format!(
@@ -351,31 +358,42 @@ impl Core {
             urlencode(&server.mc),
             urlencode(&loader)
         );
-        if self.http().is_offline() {
-            return Err(Error::Offline { url });
-        }
-        let resp = self.http().send(|c| c.get(&url)).await?;
-        if matches!(
-            resp.status(),
-            reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::BAD_REQUEST
-        ) {
-            return Err(Error::VersionNotFound(format!(
+        // Asked for once, like the client's: with it on disk, the server starts without Fabric's
+        // site.
+        match self.http().get_json_cached(&url, Duration::MAX).await {
+            Err(Error::HttpStatus {
+                status: 400 | 404, ..
+            }) => Err(Error::VersionNotFound(format!(
                 "Fabric {loader} server for {}",
                 server.mc
-            )));
+            ))),
+            profile => profile,
         }
-        let bytes = crate::net::leer_cuerpo(check_status(resp)?).await?;
-        serde_json::from_slice(&bytes).map_err(|e| Error::json("Fabric server profile", e))
     }
 
     /// Saves the next free port when the server's own is taken (by another program, or
     /// another server of Shard that is on).
     async fn free_server_port(&self, server: HostedServer) -> Result<HostedServer> {
+        // A server opens its port some seconds after it starts: until then only its
+        // `server.json` says which one it is.
+        let mut in_use = Vec::new();
+        for other in self.hosted_servers().await? {
+            // Itself, if another start got ahead: that one fails later, and the port saved is
+            // still the one it opens.
+            if other.id != server.id
+                && self
+                    .hosted_server_status(&other.id)
+                    .await
+                    .is_ok_and(|s| s.state != HostState::Stopped)
+            {
+                in_use.push(other.port);
+            }
+        }
         let port = server.port;
         let free = blocking(move || {
             Ok((0..PORT_TRIES)
                 .filter_map(|n| port.checked_add(n))
-                .find(|&p| port_is_free(p)))
+                .find(|p| !in_use.contains(p) && port_is_free(*p)))
         })
         .await?;
         match free {
@@ -390,8 +408,10 @@ impl Core {
 
     /// Copies the instance's Fabric mods to the server's `mods/`: all but those that
     /// only run on the client and e4mc. What the server had in `mods/` from before is
-    /// replaced. Fails, copying nothing, when a mod that would go needs one that only
-    /// runs on the client.
+    /// replaced, and the server takes the instance's version of Fabric Loader, which the
+    /// new mods may ask for. Fails, copying nothing, when a mod that would go needs one that only
+    /// runs on the client, or when the instance is gone or is no longer Fabric for the
+    /// Minecraft version of the server.
     pub async fn sync_server_mods(&self, id: &str) -> Result<ServerMods> {
         let server = self.hosted_server(id).await?;
         let mut out = ServerMods {
@@ -406,16 +426,54 @@ impl Core {
             return Err(Error::ServerRunning(server.id));
         }
         // By its exact id: `lan_file` also takes another instance with a similar name.
-        self.get_instance(instance).await?;
+        let origin = self.get_instance(instance).await?;
+        if origin.game.mc != server.mc || origin.game.loader != LoaderKind::Fabric {
+            return Err(Error::InvalidInput(format!(
+                "{} now uses {} {} and the server is Fabric {}: its mods would not work there",
+                origin.id,
+                origin.game.loader.as_str(),
+                origin.game.mc,
+                server.mc
+            )));
+        }
         let from = self.instance_game_dir(instance)?.join(MODS_DIR);
         let to = self
             .hosted_server_dir(&server.id)?
             .join(WORK_DIR)
             .join(MODS_DIR);
-        let e4mc = self.content().lan_file(instance).await?;
-        let (copied, left_out) = blocking(move || copy_mods(&from, &to, e4mc.as_deref())).await?;
-        out.copied = copied;
-        out.left_out = left_out;
+        let e4mc = self.content().lan_files(&origin.id).await?;
+        let e4mc: Vec<_> = e4mc.into_iter().map(|c| c.file).collect();
+        let dir = to.clone();
+        let staged = blocking(move || stage_mods(&from, &dir, &e4mc)).await?;
+        // Without a version yet (not played with it), the instance uses the latest: the server
+        // keeps its own unless the new mods refuse it.
+        let refused = |loader: &str| {
+            let mods = staged.mods.iter().filter_map(|j| match j {
+                JarMeta::Mods { mods, .. } => Some(mods),
+                JarMeta::Corrupt { .. } => None,
+            });
+            mods.flatten().flat_map(|m| &m.depends).any(|d| {
+                matches!(d.id.as_str(), "fabricloader" | "fabric-loader")
+                    && d.matches(loader) == Some(false)
+            })
+        };
+        let loader = origin.game.loader_version;
+        if loader != server.loader_version
+            && (loader.is_some() || server.loader_version.as_deref().is_some_and(refused))
+        {
+            // Before the mods: if it is cut here, the ones it had also run on a newer loader, while
+            // the new ones may not run on the old one.
+            let saved = self
+                .update_hosted_server(&server.id, |s| s.loader_version = loader)
+                .await;
+            if let Err(e) = saved {
+                let _ = tokio::fs::remove_dir_all(to.join(NEW_MODS)).await;
+                return Err(e);
+            }
+        }
+        out.copied = staged.copied.clone();
+        out.left_out = staged.left_out;
+        blocking(move || place_mods(&to, &staged.copied)).await?;
         Ok(out)
     }
 }
@@ -530,16 +588,32 @@ pub(crate) fn merge_properties(existing: &str, set: &[(&str, String)]) -> String
     out
 }
 
-/// Copies the `.jar`s of `from` that run on the server into `to`, and removes from
-/// `to` the jars that are not among them. Returns (copied, left out).
-fn copy_mods(from: &Path, to: &Path, e4mc: Option<&str>) -> Result<(Vec<String>, Vec<LeftOutMod>)> {
+/// What `stage_mods` left in [`NEW_MODS`].
+struct StagedMods {
+    copied: Vec<String>,
+    left_out: Vec<LeftOutMod>,
+    /// What the copied jars say.
+    mods: Vec<JarMeta>,
+}
+
+/// Copies the `.jar`s of `from` that run on the server into a folder of `to`, whose own jars
+/// stay as they were until `place_mods`.
+fn stage_mods(from: &Path, to: &Path, e4mc: &[String]) -> Result<StagedMods> {
     let mut jars: Vec<String> = match std::fs::read_dir(from) {
         Ok(entries) => entries
             .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
             .filter_map(|e| e.file_name().into_string().ok())
             .filter(|n| n.ends_with(".jar"))
-            .collect(),
+            // Of what a link points to: the game follows it. If that is not there (another disk)
+            // and the server has the mod, it is no leftover.
+            .filter_map(|n| match std::fs::metadata(from.join(&n)) {
+                Ok(m) => m.is_file().then_some(Ok(n)),
+                Err(e) => to
+                    .join(&n)
+                    .exists()
+                    .then(|| Err(Error::io(from.join(&n), e))),
+            })
+            .collect::<Result<_>>()?,
         // `mods/` or `game/` linked to a disk that is not there is not an instance without mods.
         Err(e)
             if e.kind() == std::io::ErrorKind::NotFound
@@ -561,7 +635,7 @@ fn copy_mods(from: &Path, to: &Path, e4mc: Option<&str>) -> Result<(Vec<String>,
     for file in jars {
         let path = from.join(&file);
         let meta = read_jar(&path, &file, true);
-        let reason = if Some(file.as_str()) == e4mc {
+        let reason = if e4mc.contains(&file) {
             Some(LeftOutReason::E4mc)
         } else if fabric_side(&path) == Some(FabricSide::Client) {
             Some(LeftOutReason::ClientOnly)
@@ -610,18 +684,50 @@ fn copy_mods(from: &Path, to: &Path, e4mc: Option<&str>) -> Result<(Vec<String>,
             }
         }
     }
-    std::fs::create_dir_all(to).map_err(|e| Error::io(to, e))?;
+    // Whole and apart first: a full disk leaves the server with the mods it had. Inside `to`, to
+    // be on its disk.
+    let new = to.join(NEW_MODS);
+    let _ = std::fs::remove_dir_all(&new); // what a cut copy left
+    std::fs::create_dir_all(&new).map_err(|e| Error::io(&new, e))?;
     for file in &copied {
-        let dest = to.join(file);
-        std::fs::copy(from.join(file), &dest).map_err(|e| Error::io(&dest, e))?;
-    }
-    for entry in std::fs::read_dir(to).map_err(|e| Error::io(to, e))? {
-        let entry = entry.map_err(|e| Error::io(to, e))?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.ends_with(".jar") && !copied.contains(&name) {
-            let path = entry.path();
-            std::fs::remove_file(&path).map_err(|e| Error::io(&path, e))?;
+        if let Err(e) = std::fs::copy(from.join(file), new.join(file)) {
+            let _ = std::fs::remove_dir_all(&new);
+            return Err(Error::io(to.join(file), e));
         }
     }
-    Ok((copied, left_out))
+    // On the disk before the old ones go: a power cut would leave empty files.
+    sync_tree(&new)?;
+    Ok(StagedMods {
+        copied,
+        left_out,
+        mods: server_mods,
+    })
+}
+
+/// Puts the jars that `stage_mods` copied in `to`, and removes from `to` the ones that are not
+/// among them.
+fn place_mods(to: &Path, copied: &[String]) -> Result<()> {
+    let new = to.join(NEW_MODS);
+    let remove_jars = |leftover: &dyn Fn(&str) -> bool| -> Result<()> {
+        for entry in std::fs::read_dir(to).map_err(|e| Error::io(to, e))? {
+            let entry = entry.map_err(|e| Error::io(to, e))?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".jar") && leftover(&name) {
+                let path = entry.path();
+                std::fs::remove_file(&path).map_err(|e| Error::io(&path, e))?;
+            }
+        }
+        Ok(())
+    };
+    // Before the new ones only what can be the same file as one of them, with other capitals.
+    let capitals: Vec<String> = copied.iter().map(|f| f.to_lowercase()).collect();
+    remove_jars(&|n| !copied.iter().any(|f| f == n) && capitals.contains(&n.to_lowercase()))?;
+    for file in copied {
+        let dest = to.join(file);
+        std::fs::rename(new.join(file), &dest).map_err(|e| Error::io(&dest, e))?;
+    }
+    let _ = std::fs::remove_dir(&new);
+    sync_dir(to);
+    // Last: if one cannot be deleted, the new ones are already there.
+    remove_jars(&|n| !copied.iter().any(|f| f == n))
 }

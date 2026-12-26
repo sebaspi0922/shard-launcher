@@ -315,6 +315,17 @@ fn lee_la_respuesta_de_list() {
     );
 }
 
+/// The game's text from 1.13 to 1.15.2 has one `of` less than since 1.16.
+#[test]
+fn reads_the_answer_to_list_from_1_13_to_1_15() {
+    let p = parse_list(
+        "[12:00:05] [Server thread/INFO]: There are 2 of a max 20 players online: Ana, Beto",
+    )
+    .unwrap();
+    assert_eq!((p.online, p.max), (2, 20));
+    assert_eq!(p.names, ["Ana", "Beto"]);
+}
+
 /// The console log of a server left on for days stops growing at its size limit: the
 /// current file moves to `.1` and a new one starts.
 #[tokio::test]
@@ -571,6 +582,16 @@ fn only_the_server_answers_whitelist_add() {
     }
 }
 
+/// Up to 1.12.2 the server says with another text that there is no account with that name.
+#[test]
+fn a_name_without_account_is_understood_up_to_1_12() {
+    let line = "[12:00:00] [Server thread/INFO]: Could not add Anaa to the whitelist";
+    assert_eq!(parse_allow(line, "Anaa"), Some(Reply::NoSuchPlayer));
+    assert_eq!(parse_allow(line, "Beto"), None);
+    let chat = "[12:00:00] [Server thread/INFO]: <Beto> Could not add Anaa to the whitelist";
+    assert_eq!(parse_allow(chat, "Anaa"), None);
+}
+
 #[test]
 fn a_player_name_cannot_carry_another_command() {
     for ok in ["Ana", "beto_99", "x", "ABCDEFGHIJKLMNOP"] {
@@ -632,4 +653,27 @@ async fn the_console_log_tail() {
     assert_eq!(e.kind(), "server_not_running", "{e}");
     let e = core.invite_to_server(&s.id, "Ana Beto").await.unwrap_err();
     assert_eq!(e.kind(), "invalid_input", "{e}");
+}
+
+/// Minecraft 1.6.4 and older write `date time [INFO] message`, without `]: `.
+#[test]
+fn a_server_before_1_7_is_ready_lists_its_players_and_takes_invitations() {
+    let line = |message: &str| format!("2013-09-19 15:26:49 [INFO] {message}");
+    let done = "Done (9.281s)! For help, type \"help\" or \"?\"";
+    let list = "There are 1/20 players online:";
+    let added = "Added Ana to the whitelist";
+    assert!(is_ready_line(&line(done)));
+    let players = parse_list(&line(list)).unwrap();
+    assert_eq!((players.online, players.max), (1, 20));
+    assert_eq!(
+        parse_allow(&line(added), "Ana"),
+        Some(Reply::Allowed { added: true })
+    );
+    // The same in the chat still does not count.
+    for chat in ["<Beto> ", "<Beto> ]: "] {
+        let line = |message: &str| line(&format!("{chat}{message}"));
+        assert!(!is_ready_line(&line(done)), "{chat}");
+        assert_eq!(parse_list(&line(list)), None, "{chat}");
+        assert_eq!(parse_allow(&line(added), "Ana"), None, "{chat}");
+    }
 }

@@ -919,7 +919,8 @@ enum LanCmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Disable e4mc in the instance (`.disabled`, nothing deleted).
+    /// Disable e4mc in the instance (`.disabled`, nothing deleted). An open game keeps e4mc and
+    /// its link until it is closed.
     Off {
         /// Id, name or id prefix of the instance.
         instance: String,
@@ -2997,9 +2998,14 @@ async fn lan(core: &Core, out: &Out, cmd: LanCmd) -> Result<()> {
                     "e4mc is installed ({f}), but it is not for this loader and Minecraft \
                      version: `shard lan setup {id}` installs the right build, if there is one."
                 ),
-                (Some(f), false) => {
-                    println!("e4mc is installed but off ({f}): `shard lan setup {id}` turns it on.")
-                }
+                (Some(f), false) if st.compatible == Some(true) => println!(
+                    "e4mc is installed ({f}), but a mod it needs is missing, off or for another \
+                     version: `shard lan setup {id}` puts it right, if there is a build for it."
+                ),
+                (Some(f), false) => println!(
+                    "e4mc is installed ({f}), but it is off or cannot work in this instance: \
+                     `shard lan setup {id}` puts it right, if there is a build for it."
+                ),
                 (None, _) => println!("e4mc is not installed: `shard lan setup {id}`."),
             });
         }
@@ -3093,9 +3099,16 @@ async fn lan(core: &Core, out: &Out, cmd: LanCmd) -> Result<()> {
         LanCmd::Off { instance } => {
             let id = core.find_instance(&instance).await?.id;
             let st = core.lan_off(&id).await?;
+            let running = core.is_instance_running(&id).await;
             out.value(&st, || {
                 if st.installed {
                     println!("e4mc disabled in {id}.");
+                    if running {
+                        println!(
+                            "The game is open: if it loaded e4mc, the link still works until you \
+                             close it."
+                        );
+                    }
                 } else {
                     println!("e4mc is not installed in {id}: nothing to do.");
                 }

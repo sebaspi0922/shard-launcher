@@ -511,23 +511,29 @@ each player could see the other's IP address.
 
 - `lan setup <inst> [--switch-to-fabric] [--dry-run]` installs or re-enables e4mc with
   the build for the instance's loader (Fabric, Quilt, Forge or NeoForge) and Minecraft
-  version, plus Fabric API where e4mc needs it, and removes an e4mc build that no longer
-  fits. On a ready instance it changes nothing (`changed: false`). A Vanilla instance
-  fails with `invalid_input` unless `--switch-to-fabric`, which moves it to Fabric after a
+  version, plus Fabric API where e4mc needs it and it is missing or off, and removes an
+  e4mc build that no longer fits. On a ready instance it changes nothing
+  (`changed: false`). An e4mc that did not come from Modrinth, such as one added by hand,
+  is disabled, not deleted, so that the game does not load two. A Vanilla instance fails
+  with `invalid_input` unless `--switch-to-fabric`, which moves it to Fabric after a
   backup. No build for that loader and version: `lan_unsupported` (7). It needs Modrinth:
   offline, `offline`.
 - `lan status <inst>`: whether e4mc is in `mods/` (`installed`) and would work
   (`enabled`). `compatible` says whether Modrinth lists the active build for the
   instance's loader and Minecraft version; with `false`, `enabled` is `false` too. It is
   `null` when it is not known: offline, a build Modrinth does not have, or e4mc not active.
+  With `true`, `enabled` is `false` when Fabric API, which e4mc needs, is missing, off or
+  for another version; `lan setup` fixes it. Of an e4mc added by hand, `enabled` is what its
+  jar says: `false` if it is for another loader or Minecraft version, or lacks a mod it needs.
 - `lan link <inst> [--wait S]` reads the domain from the log of the running game. With
   the game closed, before the world is opened to LAN or after e4mc stops publishing,
   `domain` is `null`. `--wait` keeps checking for up to S seconds while the game runs.
   `invite` is what the friend passes to `lan join` or pastes in Shard: the domain and, only
   if the world has mods that add blocks or items, the loader and the ids of those mods
   (`quiet-otter.cl.e4mc.link neoforge create`, at most 12 and then how many more, `+3`). It is `null` whenever `domain` is.
-- `lan off <inst>` disables e4mc (`.disabled`) without deleting it and returns the same
-  as `lan status`.
+- `lan off <inst>` disables every copy of e4mc in `mods/` (`.disabled`) without deleting it
+  and returns the same as `lan status`. An open game keeps e4mc and its link until it is
+  closed.
 - `lan join <code> [--prepare] [--anyway] [--dry-run]` joins the world of a friend's code. It
   asks the world for its version, chooses the instance that fits and opens the game there,
   detached. Without an instance for that world it opens nothing, unless `--prepare`, which
@@ -571,9 +577,15 @@ between versions without notice.
   and Java, writes Shard's keys in `server.properties` (`online-mode=true`, the
   allowlist on, `server-ip=127.0.0.1`, the port) and returns the state as soon as the
   process is open; `host status` says `ready`. A taken port moves to the next free one.
+  Once downloaded, it starts without the network.
 - `host stop <server>` sends `stop` and closes it by force after 60 s (`forced`).
 - `host invite <server> <player>` adds the player to the allowlist of the running server
-  (`server_not_running` when off); `added` is `false` if they were already there.
+  (`server_not_running` when off); `added` is `false` if they were already there. Until
+  `host status` says `ready` it fails with `io` and adds nobody.
+- `host update-mods <server>` copies the instance's mods again and gives the server the
+  instance's version of Fabric Loader, which the next start downloads. It fails with
+  `invalid_input`, and changes nothing, if the instance is now on another Minecraft version
+  or loader than the server.
 - `host remove <server>` moves the folder to `hosting/.trash/`.
 
 ```json
