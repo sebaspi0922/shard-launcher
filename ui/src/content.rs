@@ -1002,6 +1002,39 @@ pub fn plain_option(value: &str, label: &str) -> SelectOption {
     }
 }
 
+/// What each world (folder, name) is called where one is chosen: its name, and also its folder if
+/// another one is called the same (Minecraft lets names repeat).
+pub fn world_labels(worlds: &[(String, String)]) -> Vec<String> {
+    let mut labels: Vec<String> = worlds.iter().map(|(_, name)| name.clone()).collect();
+    let mut with_folder = vec![false; worlds.len()];
+    // Again until none repeats: the folder of one can be the name of another.
+    loop {
+        let repeated: Vec<usize> = (0..worlds.len())
+            .filter(|&i| !with_folder[i] && labels.iter().filter(|l| **l == labels[i]).count() > 1)
+            .collect();
+        if repeated.is_empty() {
+            return labels;
+        }
+        for i in repeated {
+            with_folder[i] = true;
+            labels[i] = name_and_folder(&worlds[i]);
+        }
+    }
+}
+
+fn name_and_folder((folder, name): &(String, String)) -> String {
+    // Bedrock's ids carry the folder of all the worlds.
+    let folder = folder.strip_prefix("minecraftWorlds/").unwrap_or(folder);
+    // «New World (1)» already says the name: twice, the number would be cut. Minecraft writes the
+    // signs that a folder can't have, and the dots, as «_».
+    let plain = |s: &str| s.replace(|c: char| !c.is_alphanumeric(), "_");
+    if plain(folder).starts_with(&plain(name)) {
+        folder.to_owned()
+    } else {
+        format!("{name} · {folder}")
+    }
+}
+
 /// The project page lets you choose a world: datapacks go in one and Bedrock packs can be
 /// left active in one.
 fn wants_world(edition: Edition, kind: &str) -> bool {
@@ -2733,7 +2766,8 @@ impl Content {
         wopts.extend(
             worlds
                 .iter()
-                .map(|(folder, name)| plain_option(folder, name)),
+                .zip(world_labels(&worlds))
+                .map(|((folder, _), label)| plain_option(folder, &label)),
         );
         st.set_sheet_world_options(ModelRc::from(Rc::new(VecModel::from(wopts))));
         st.set_sheet_world(s.world.clone().unwrap_or_default().into());

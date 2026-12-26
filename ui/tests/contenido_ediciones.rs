@@ -1067,6 +1067,109 @@ fn the_worlds_menu_with_many_worlds_is_inside_the_window() {
     a.ui.hide().unwrap();
 }
 
+/// Minecraft names the folder of the second «New World» «New World (1)» and keeps the name: where
+/// a world is chosen, the two are told apart, and one with a name of its own is only its name.
+fn two_worlds_with_one_name_can_be_told_apart() {
+    let a = montar("en");
+    ir_a_contenido(&a);
+    a.contestar();
+    let datapacks = comun::all_by_label(&a.ui, "Datapacks");
+    click(datapacks.first().expect("the chip of the datapacks"));
+    a.contestar();
+    click(&by_id(&a.ui, "card-play")[0]);
+    let java = "create-aeronautica";
+    a.st().invoke_sheet_pick_instance(java.into());
+    let offer = |worlds: &[(&str, &str)]| -> Vec<String> {
+        a.content.worlds_loaded(
+            java,
+            worlds
+                .iter()
+                .map(|(folder, name)| ((*folder).to_owned(), (*name).to_owned()))
+                .collect(),
+        );
+        settle();
+        let options = a.st().get_sheet_world_options();
+        options
+            .iter()
+            .filter(|o| !o.value.is_empty())
+            .map(|o| o.label.to_string())
+            .collect()
+    };
+    let offered = offer(&[
+        ("New World", "New World"),
+        ("Base", "Base"),
+        ("New World (1)", "New World"),
+    ]);
+    // The name of the third is the folder of the second.
+    let crossed = offer(&[
+        ("New World", "New World"),
+        ("New World (1)", "New World"),
+        ("New World (2)", "New World (1)"),
+    ]);
+    // Minecraft changes the dots in the folder: the name is not said twice for that, or a long
+    // one leaves no room for the number.
+    let dots = offer(&[
+        ("Mundo de Fernando 1_21_4", "Mundo de Fernando 1.21.4"),
+        ("Mundo de Fernando 1_21_4 (1)", "Mundo de Fernando 1.21.4"),
+    ]);
+    a.st().invoke_sheet_close();
+    settle();
+
+    a.detail.open(BEDROCK, Some(InstanceTab::Content));
+    let mut items = fixtures::sample_bedrock_content();
+    let world = items.iter().find(|i| i.kind == "world").unwrap().clone();
+    items.retain(|i| i.kind != "world");
+    for (folder, name) in [
+        ("aB3x9QZpWkE=", "My World"),
+        ("Zk81mPq0rTs=", "My World"),
+        ("Lm9TtR4wqYs=", "Skyblock"),
+    ] {
+        let mut w = world.clone();
+        w.file = format!("minecraftWorlds/{folder}");
+        w.name = name.into();
+        items.push(w);
+    }
+    let pack = items.iter_mut().find(|i| i.activable()).unwrap();
+    pack.worlds = vec!["minecraftWorlds/Zk81mPq0rTs=".into()];
+    a.bedrock.listed_now(BEDROCK, Ok(Listing::Items(items)));
+    settle();
+    let row = by_id(&a.ui, "txt-bedrock-details")[0]
+        .accessible_label()
+        .unwrap();
+    click(&by_id(&a.ui, "bedrock-worlds-menu")[0]);
+    let worlds = a.ui.global::<BedrockContentState>().get_menu_worlds();
+    let menu: Vec<String> = worlds.iter().map(|w| w.name.to_string()).collect();
+    a.ui.hide().unwrap();
+
+    assert_eq!(
+        crossed,
+        [
+            "New World",
+            "New World (1)",
+            "New World (1) · New World (2)"
+        ]
+    );
+    assert_eq!(
+        dots,
+        ["Mundo de Fernando 1_21_4", "Mundo de Fernando 1_21_4 (1)"]
+    );
+    // The pack's row says which one it is active in with the words of the menu.
+    assert!(
+        row.ends_with(&format!("Active in {}", menu[1])),
+        "{row:?} {menu:?}"
+    );
+    for (shown, own) in [(&offered, "Base"), (&menu, "Skyblock")] {
+        assert_eq!(shown.len(), 3, "{offered:?} {menu:?}");
+        assert_eq!(shown.iter().filter(|l| *l == own).count(), 1, "{shown:?}");
+        let different: std::collections::HashSet<_> = shown.iter().collect();
+        assert_eq!(
+            different.len(),
+            3,
+            "two worlds that look the same: Java {offered:?}, Bedrock {menu:?}"
+        );
+    }
+}
+
 #[test]
 fn contenido_por_edicion() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -1106,4 +1209,5 @@ fn contenido_por_edicion() {
     );
     a.ui.hide().unwrap();
     the_worlds_menu_with_many_worlds_is_inside_the_window();
+    two_worlds_with_one_name_can_be_told_apart();
 }
