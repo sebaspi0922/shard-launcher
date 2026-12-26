@@ -20,7 +20,14 @@ fn a_panic_is_written_down() {
     assert!(text.contains("crash_log.rs:"), "where: {text}");
     assert!(text.contains("\nfixed text\n"), "what: {text}");
     assert!(text.contains(env!("CARGO_PKG_VERSION")), "{text}");
-    assert!(text.contains("a_panic_is_written_down"), "trace: {text}");
+    // The trace reaches where it panicked. Without debug info, as in the CI, Windows gives the
+    // functions of this file the name of another one: there, the one of `core` that they call.
+    let frame = if cfg!(windows) {
+        "core::panicking::panic_fmt"
+    } else {
+        "a_panic_is_written_down"
+    };
+    assert!(text.contains(frame), "trace: {text}");
 
     let text = panics(|| panic!("reading the account: {:?}", ("Ana", 42)));
     assert!(text.contains("\nfixed text\n"), "the first one stays");
