@@ -80,7 +80,10 @@ pub enum Error {
     InstanceNotFound(String),
 
     /// `launch --edition` with no instance of that edition. Same `kind` as `InstanceNotFound`.
-    #[error("No {0} instances. Create one with `shard instance create <name> --edition {0}`.")]
+    #[error(
+        "No {0} instances. Create one with `shard instance create <name> --edition {0}{mc}`.",
+        mc = if *.0 == "java" { " --mc <version>" } else { "" }
+    )]
     NoInstanceOfEdition(&'static str),
 
     #[error("'{query}' is ambiguous: it could be {}; use the id", candidates.join(", "))]

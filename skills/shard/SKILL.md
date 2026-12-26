@@ -75,8 +75,9 @@ delete") or a `group` (e.g. "backup"): it returns each command's path, `access`
 when the command says `confirm_required` or its arguments match `confirm_when`,
 `confirm: true`. It returns the same JSON as `--json`. Accounts, skins, the
 CurseForge key, the Java path of an instance, `horizon import`, `doctor --bisect`,
-`bedrock login` and `update --install` are not available over MCP. There is no `launch --print`: for a modpack found with
-`search_content`, ask the user for its `.mrpack` file or download URL.
+`bedrock login` and `update --install` are not available over MCP. There is no `launch --print`. For a modpack found with
+`search_content`, run `content versions` with its `project` and pass the primary
+`files[].url` to `install_modpack`.
 
 Tools and commands that delete, replace or install something
 (`remove_content`, `restore_backup`, `stop_instance`, `import_content`,

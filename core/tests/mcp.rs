@@ -2829,6 +2829,100 @@ fn the_java_path_reason_does_not_send_to_the_app() {
     assert!(!reason.contains("in the app"), "{reason}");
 }
 
+/// The server itself gives the download URL of a modpack found with `search_content`, and
+/// `install_modpack` takes it: what the agent reads names that way and does not send the person
+/// to look for the URL.
+#[test]
+fn the_texts_say_where_the_url_of_a_modpack_comes_from() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let url = "https://cdn.modrinth.com/data/COZY/versions/v1/cozy-1.0.0.mrpack";
+    let index = json!({
+        "formatVersion": 1, "game": "minecraft", "versionId": "1.0.0", "name": "Cozy",
+        "files": [], "dependencies": {"minecraft": "1.21.1"},
+    });
+    // The pack is already in the cache: the test has no network.
+    let packs = data.join("cache/modpacks");
+    std::fs::create_dir_all(&packs).unwrap();
+    let key = &sha1_hex(url.as_bytes())[..16];
+    let pack = packs.join(format!("{key}-cozy-1.0.0.mrpack"));
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&pack).unwrap());
+    zip.start_file(
+        "modrinth.index.json",
+        zip::write::SimpleFileOptions::default(),
+    )
+    .unwrap();
+    zip.write_all(index.to_string().as_bytes()).unwrap();
+    zip.finish().unwrap();
+    let sha1 = sha1_hex(&std::fs::read(&pack).unwrap());
+    seed_http(
+        data,
+        "https://api.modrinth.com/v2/project/cozy/version?include_changelog=false",
+        &json!([{
+            "id": "v1", "project_id": "COZY", "name": "Cozy 1.0.0", "version_number": "1.0.0",
+            "game_versions": ["1.21.1"], "loaders": ["fabric"], "version_type": "release",
+            "date_published": "2026-01-01T00:00:00Z",
+            "files": [{"hashes": {"sha1": sha1}, "url": url, "filename": "cozy-1.0.0.mrpack",
+                       "primary": true, "size": 1}],
+            "dependencies": [],
+        }]),
+    );
+
+    // The way exists over MCP, with nothing from the person.
+    let mut s = Servidor::nuevo(data);
+    let (err, versions) = s.herramienta(
+        "run_command",
+        json!({"command": "content versions", "args": {"project": "cozy"}}),
+    );
+    assert!(!err, "{versions}");
+    let source = &versions[0]["files"][0]["url"];
+    assert_eq!(source, url, "{versions}");
+    let (err, plan) = s.herramienta(
+        "install_modpack",
+        json!({"source": source, "dry_run": true}),
+    );
+    assert!(!err, "{plan}");
+    assert_eq!(plan["name"], "Cozy", "{plan}");
+
+    // And each text that speaks of a modpack found with `search_content` says so.
+    let tools = s.c.call(2, "tools/list", json!({}))["tools"].clone();
+    let search = tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "search_content")
+        .unwrap()["description"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut read = |id: u64, uri: &str| {
+        s.c.call(id, "resources/read", json!({"uri": uri}))["contents"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let skill = read(3, "shard://skill/SKILL.md");
+    let over_mcp = skill
+        .split("\n## ")
+        .find(|part| part.starts_with("Over MCP"))
+        .unwrap()
+        .to_owned();
+    let packs = read(4, "skill://mods-and-packs/SKILL.md");
+    let silent: Vec<&str> = [
+        ("search_content", search),
+        ("SKILL.md, Over MCP", over_mcp),
+        ("mods-and-packs", packs),
+    ]
+    .into_iter()
+    .filter(|(_, text)| !text.contains("content versions"))
+    .map(|(name, _)| name)
+    .collect();
+    assert!(
+        silent.is_empty(),
+        "they do not say that `content versions` gives the URL: {silent:?}"
+    );
+}
+
 /// The table of `docs/cli-json.md` has a row for each tool of the server.
 #[test]
 fn the_docs_list_every_tool() {

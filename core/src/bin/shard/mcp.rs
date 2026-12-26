@@ -849,8 +849,9 @@ impl Shard {
                        slug, title, description, downloads, date_modified}], offset, limit, \
                        total}, and Bedrock items also carry `type` and `website_url`; pass \
                        `slug` or `id` to install_content. A modpack result cannot be \
-                       installed by slug: install_modpack needs the .mrpack file or its \
-                       download URL, which the user has to provide. Read-only; needs network.",
+                       installed by slug: pass install_modpack the primary `files[].url` that \
+                       run_command returns for `content versions` with its `project`. \
+                       Read-only; needs network.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,

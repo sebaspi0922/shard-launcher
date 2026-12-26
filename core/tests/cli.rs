@@ -900,6 +900,41 @@ fn instalar_build_falsa(data: &Path, tag: &str) {
     std::fs::write(builds.join(format!("{tag}.json")), meta.to_string()).unwrap();
 }
 
+/// `launch --edition` with none of that edition names a command to create one: that command, with
+/// its placeholders filled in, has every option `instance create` asks for.
+#[test]
+fn the_command_to_create_the_first_instance_of_an_edition_is_complete() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    for edition in ["horizon", "bedrock", "java"] {
+        let none = shard(data, &["launch", "--edition", edition]);
+        assert_eq!(none.code, 3, "{}", none.stderr);
+        let said = none.json["message"].as_str().unwrap();
+        let command = said.split('`').nth(1).expect("a command in the message");
+        // `docs/cli-json.md` gives the Java command in full.
+        if edition == "java" {
+            let docs = include_str!("../../docs/cli-json.md");
+            let docs = docs.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(docs.contains(command), "the docs do not say `{command}`");
+        }
+        let filled = command
+            .replace("<name>", "First")
+            .replace("<version>", "1.21.1");
+        let args: Vec<&str> = filled.split(' ').skip(1).collect();
+        let made = shard(data, &args);
+        // Without network a Horizon build cannot be downloaded: that is not a missing option.
+        assert_ne!(
+            made.json["error"], "invalid_input",
+            "{edition}: `{command}` answers {}",
+            made.json["message"]
+        );
+        if edition == "java" {
+            assert_eq!(made.code, 0, "{}", made.stderr);
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn lanzar_por_edicion() {
