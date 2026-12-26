@@ -620,7 +620,7 @@
   "contentDisabled": "Desactivado",
   "contentEmptyTitle": "Sin contenido todavía",
   "contentEmptyBody": "Añade mods, paquetes de recursos o shaders desde Modrinth.",
-  "contentEmptyBodyVanilla": "Añade paquetes de recursos o shaders desde Modrinth. Para usar mods, elige un loader en Más opciones › Cambiar versión.",
+  "contentEmptyBodyVanilla": "Añade paquetes de recursos desde Modrinth. Para usar mods o shaders, elige un loader en Más opciones › Cambiar versión.",
   "contentNoMatches": "Nada coincide con el filtro",
   "contentIdentify": "Identificar",
   "contentUpdateAll": "Actualizar todo",
