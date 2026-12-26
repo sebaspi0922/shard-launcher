@@ -3,10 +3,12 @@
 //! core directly and returns the result to the UI thread with `post`.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ffi::OsString;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use lcore::Core;
 use lcore::events::Event;
@@ -27,6 +29,9 @@ use crate::tanda::Tanda;
 
 /// How many reads of the instance list have started.
 static READS: AtomicU64 = AtomicU64::new(0);
+
+/// The `instance.json` files as the last read of the list found them (`None` before the first).
+static LISTED: Mutex<Option<InstanceFiles>> = Mutex::new(None);
 
 /// Saves of what the person chose that have not finished, and the notice that one did.
 static SAVES: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
@@ -71,10 +76,47 @@ pub(crate) fn begin_read() -> u64 {
     READS.fetch_add(1, Ordering::SeqCst) + 1
 }
 
+/// Date and size of each `instance.json`, by folder.
+type InstanceFiles = HashMap<OsString, (Option<SystemTime>, u64)>;
+
+/// Only looks at the files: it is asked every few seconds, and reading them would also warn
+/// about a broken one each time.
+async fn instance_files(core: &Core) -> InstanceFiles {
+    let dir = core.paths().instances_dir();
+    let look = move || {
+        let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+        entries
+            .filter_map(|e| {
+                let m = std::fs::metadata(e.path().join("instance.json")).ok()?;
+                Some((e.file_name(), (m.modified().ok(), m.len())))
+            })
+            .collect()
+    };
+    tokio::task::spawn_blocking(look).await.unwrap_or_default()
+}
+
+/// Reads the list and the open page again if another process (the CLI, an agent) created,
+/// changed or deleted an instance since the last read.
+async fn read_instances_changed_outside(core: &Core) {
+    let files = instance_files(core).await;
+    let changed = LISTED
+        .lock()
+        .expect("instance files")
+        .as_ref()
+        .is_some_and(|listed| *listed != files);
+    if changed {
+        read_instances(core, false).await;
+        crate::instance::post(|d| d.reload());
+    }
+}
+
 /// Reads the instance list and delivers it to the UI. With `show_error`, a failure is
 /// shown on screen; otherwise it is only logged.
 pub(crate) async fn read_instances(core: &Core, show_error: bool) {
     let seq = begin_read();
+    // Before the list: what changes while it is read is noticed later.
+    let files = instance_files(core).await;
+    *LISTED.lock().expect("instance files") = Some(files);
     match core.list_instances().await {
         Ok(list) => {
             let conflicts = lcore::instance::case_conflicts(&list);
@@ -127,7 +169,8 @@ pub const MANTENIMIENTO_ESPERA: Duration = Duration::from_secs(5);
 pub const BACKUPS_CADA: Duration = Duration::from_secs(15 * 60);
 
 /// How often the live games of other processes are checked (`--detach`, another CLI or a
-/// previous app session): they do not send events to this window.
+/// previous app session) and the instances that those processes change: they do not send
+/// events to this window.
 pub const EXTERNAL_GAMES_INTERVAL: Duration = Duration::from_secs(3);
 
 /// Package version (`0.1.0.r23`), set by the packaging at build time; empty in custom
@@ -203,7 +246,7 @@ impl Backend {
         });
     }
 
-    /// Saved servers and, afterwards, their status (ping in parallel; the core keeps the
+    /// Saved servers and, afterwards, the status of each one as it answers (the core keeps the
     /// result for 30 s).
     pub fn load_servers(&self) {
         let core = self.core.clone();
@@ -255,6 +298,7 @@ impl Backend {
                     }
                     Err(e) => tracing::debug!(error = %e, "no se pudieron leer las partidas de otros procesos"),
                 }
+                read_instances_changed_outside(&core).await;
                 tokio::time::sleep(EXTERNAL_GAMES_INTERVAL).await;
             }
         });
@@ -576,13 +620,29 @@ fn resync(live: &[lcore::launch::GameInfo]) {
     post(move |c| c.resync_games(&games));
 }
 
-/// Requests the status of the addresses and delivers it to the UI.
+/// Servers asked for their status at once. A silent one holds its place for 5 s or more, so with
+/// few places a list with old servers would delay the ones that answer.
+const PINGS_AT_ONCE: usize = 32;
+
+/// Requests the status of the addresses and delivers each one to the UI as it arrives.
 async fn ping(core: &lcore::Core, addresses: Vec<String>) {
-    if addresses.is_empty() {
-        return;
+    let gate = Arc::new(tokio::sync::Semaphore::new(PINGS_AT_ONCE));
+    let mut tasks = tokio::task::JoinSet::new();
+    for address in addresses {
+        let (core, gate) = (core.clone(), gate.clone());
+        tasks.spawn(async move {
+            let _place = gate.acquire_owned().await;
+            ping_statuses(&core, &[address]).await
+        });
     }
-    let st = ping_statuses(core, &addresses).await;
-    post(move |c| c.set_statuses(st));
+    while let Some(first) = tasks.join_next().await {
+        // Those that are already here go together: a single repaint.
+        let mut st = first.unwrap_or_default();
+        while let Some(next) = tasks.try_join_next() {
+            st.extend(next.unwrap_or_default());
+        }
+        post(move |c| c.set_statuses(st));
+    }
 }
 
 /// Account it launches with: the requested one, otherwise the active one and otherwise
@@ -718,8 +778,12 @@ impl Actions for CoreActions {
     }
 
     fn restart_update(&self, path: &std::path::Path) {
-        // Open games continue: the game does not depend on the launcher.
-        match std::process::Command::new(path).spawn() {
+        // Open games continue: the game does not depend on the launcher. The data folder may come
+        // from `--data-dir`. In the variable and not as an argument, which has to be UTF-8.
+        let opened = std::process::Command::new(path)
+            .env(lcore::paths::DATA_DIR_ENV, self.0.core.paths().root())
+            .spawn();
+        match opened {
             Ok(_) => crate::window::quit(),
             Err(e) => {
                 tracing::warn!(path = %path.display(), error = %e, "no se pudo abrir la versión nueva")

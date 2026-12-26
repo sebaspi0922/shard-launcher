@@ -289,6 +289,13 @@ impl BedrockContent {
         self.actions.list(id, self.seq.get());
     }
 
+    /// An install from Explore into `id` ended.
+    pub(crate) fn changed_outside(&self, id: &str) {
+        if self.is_current(id) {
+            self.request_list(id);
+        }
+    }
+
     fn items(&self) -> Vec<Item> {
         match &*self.load.borrow() {
             Load::Ready(Listing::Items(l)) => l.clone(),

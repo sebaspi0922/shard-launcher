@@ -800,6 +800,25 @@ fn campo_con_etiqueta_se_desplaza_hasta_el_cursor() {
     settle();
 }
 
+/// A face that could not be downloaded is asked for again the next time the accounts are read.
+fn a_failed_face_is_asked_for_again() {
+    let a = app("en");
+    let read = || {
+        let mut list = fixtures::sample_accounts();
+        list[0].skin_url = Some("https://textures.example/a1".into());
+        a.acc.set_accounts(Ok(list));
+        a.rec.take()
+    };
+    let asked = ["face https://textures.example/a1"];
+    assert_eq!(read(), asked);
+    assert!(read().is_empty(), "it is already on its way");
+    a.acc.face_loaded("https://textures.example/a1", None);
+    assert_eq!(read(), asked);
+    a.acc
+        .face_loaded("https://textures.example/a1", Some(vec![255; 8 * 8 * 4]));
+    assert!(read().is_empty(), "it is already here");
+}
+
 #[test]
 fn cuentas_y_skins() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -811,6 +830,7 @@ fn cuentas_y_skins() {
     )))
     .unwrap();
     panel_cambia_de_cuenta_y_quita_con_confirmacion();
+    a_failed_face_is_asked_for_again();
     una_lista_larga_se_ve_cortada_y_con_la_activa();
     cuenta_antigua_visible_sin_activacion();
     alta_offline_valida_el_nombre();

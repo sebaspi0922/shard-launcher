@@ -20,6 +20,13 @@ pub struct Record {
     pub playtime_seconds: u64,
 }
 
+impl Record {
+    /// Whether the game can be opened straight into a server: Bedrock takes no address.
+    pub fn enters_servers(&self) -> bool {
+        self.edition != Edition::Bedrock.as_str()
+    }
+}
+
 impl From<lcore::instance::Instance> for Record {
     fn from(i: lcore::instance::Instance) -> Self {
         Self {

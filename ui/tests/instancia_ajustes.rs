@@ -301,6 +301,33 @@ fn con_acciones_apuntadas() -> MainWindow {
     click(&one(&ui, "save"));
     assert!(rec.take().is_empty());
 
+    // The tab that is already open, and the running game's pill in the rail, which opens this same
+    // instance: nobody left the tab, so what was typed stays.
+    click(&one(&ui, "discard"));
+    edit(&ui, "name-field", 0, " IV");
+    assert_eq!(st.get_name(), "Survival con amigos IV");
+    assert!(st.get_dirty());
+    // The instance's tab, not the rail's «Ajustes».
+    let pestana = by_id(&ui, "tab")
+        .into_iter()
+        .find(|e| e.accessible_label().as_deref() == Some("Ajustes"))
+        .expect("the Settings tab");
+    assert_eq!(pestana.accessible_item_selected(), Some(true));
+    rec.take();
+    click(&pestana);
+    assert_eq!(
+        (st.get_name().as_str(), st.get_dirty()),
+        ("Survival con amigos IV", true),
+        "a click on the tab that is already open"
+    );
+    ui.invoke_activity_clicked("survival-amigos".into());
+    assert_eq!(
+        (st.get_name().as_str(), st.get_dirty()),
+        ("Survival con amigos IV", true),
+        "the pill of this instance's running game"
+    );
+    rec.take();
+
     // On returning to the tab, what was not saved is lost (new widget).
     ui.global::<InstanceState>()
         .invoke_select_tab(InstanceTab::Logs);

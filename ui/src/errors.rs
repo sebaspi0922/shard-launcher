@@ -20,6 +20,9 @@ fn cause_key(kind: &str, cause: &str) -> Option<&'static str> {
         ("network", "connect") => "errNetConnect",
         ("network", "interrupted") => "errNetInterrupted",
         ("http_status", "server_error" | "rate_limited") => "errHttpServer",
+        ("http_status", "not_found") => "errHttpNotFound",
+        ("http_status", "forbidden") => "errHttpForbidden",
+        ("http_status", "curseforge_key") => "errCurseforgeKeyRejected",
         ("io", "disk_full" | "quota") => "errIoDiskFull",
         ("io", "permission_denied") => "errIoPermission",
         ("io", "read_only") => "errIoReadOnly",
@@ -78,7 +81,8 @@ fn kind_key(kind: &str) -> &'static str {
     }
 }
 
-/// The cause the UI goes by: the core's (`Error::cause`) or, for an unexpected failure of the
+/// The cause the UI goes by: the core's (`Error::cause`) or, if CurseForge denies access,
+/// `curseforge_key` (all it asks for is the key) and, for an unexpected failure of the
 /// Shard account, `shard_account`. The service only travels in the variant, not in the
 /// `kind`, and that error is not a Microsoft one. Whatever keeps only the `kind` and the cause
 /// (a failed launch on the card) still tells them apart.
@@ -89,6 +93,10 @@ pub fn cause(e: &lcore::Error) -> Option<&'static str> {
         {
             Some("shard_account")
         }
+        lcore::Error::HttpStatus {
+            status: 401 | 403,
+            url,
+        } if url.starts_with(lcore::content::curseforge::DEFAULT_BASE) => Some("curseforge_key"),
         _ => e.cause(),
     }
 }
@@ -396,7 +404,7 @@ mod tests {
     }
 
     /// (kind, cause) → specific key; the causes come from `Error::cause`.
-    const POR_CAUSA: [(&str, &str, &str); 17] = [
+    const POR_CAUSA: [(&str, &str, &str); 18] = [
         ("network", "no_ca_certs", "errNetCerts"),
         ("network", "tls_cert_time", "errNetTlsCert"),
         ("network", "tls_cert_untrusted", "errNetTlsCert"),
@@ -407,6 +415,8 @@ mod tests {
         ("network", "interrupted", "errNetInterrupted"),
         ("http_status", "server_error", "errHttpServer"),
         ("http_status", "rate_limited", "errHttpServer"),
+        ("http_status", "not_found", "errHttpNotFound"),
+        ("http_status", "forbidden", "errHttpForbidden"),
         ("io", "disk_full", "errIoDiskFull"),
         ("io", "quota", "errIoDiskFull"),
         ("io", "permission_denied", "errIoPermission"),
@@ -414,8 +424,45 @@ mod tests {
         ("io", "not_found", "errIoNotFound"),
         // Without its own key: the kind's.
         ("io", "file_too_large", "errIo"),
-        ("http_status", "forbidden", "errNetwork"),
     ];
+
+    /// CurseForge answered: it is the key, not the connection. Elsewhere, the text of a refusal.
+    #[test]
+    fn a_key_that_curseforge_rejects_is_not_a_connection_problem() {
+        let shown = |status, base: &str| {
+            let url = format!("{base}/mods/search?gameId=432");
+            super::Failure::new("en", &Error::HttpStatus { status, url }).message
+        };
+        let curseforge = lcore::content::curseforge::DEFAULT_BASE;
+        for status in [401, 403] {
+            assert_eq!(
+                shown(status, curseforge),
+                "CurseForge didn’t accept the API key. Change it in Settings › Integrations."
+            );
+            assert_eq!(
+                shown(status, lcore::content::modrinth::DEFAULT_BASE),
+                crate::i18n::text("en", "errHttpForbidden")
+            );
+        }
+        assert_eq!(
+            shown(503, curseforge),
+            crate::i18n::text("en", "errHttpServer")
+        );
+    }
+
+    /// GitHub's API also says 403 when the request limit runs out: it passes by itself.
+    #[test]
+    fn the_request_limit_of_github_is_not_a_refusal() {
+        for url in [
+            lcore::horizon::release::DEFAULT_RELEASES_URL,
+            lcore::bedrock::bol::LATEST_RELEASE_URL,
+            lcore::update::RELEASES_URL,
+        ] {
+            let url = url.to_owned();
+            let f = super::Failure::new("en", &Error::HttpStatus { status: 403, url });
+            assert_eq!(f.message, crate::i18n::text("en", "errHttpServer"));
+        }
+    }
 
     #[test]
     fn la_causa_elige_una_clave_que_existe_en_los_arb() {
@@ -432,7 +479,10 @@ mod tests {
         assert_eq!(super::key("network", Some("nueva")), "errNetwork");
         assert_eq!(super::key("io", Some("dns")), "errIo");
         // HTTP's `not_found` is not the disk's.
-        assert_eq!(super::key("http_status", Some("not_found")), "errNetwork");
+        assert_eq!(
+            super::key("http_status", Some("not_found")),
+            "errHttpNotFound"
+        );
         assert_eq!(
             super::key("java_required", Some("timeout")),
             "errJavaRequired"

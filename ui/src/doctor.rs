@@ -530,7 +530,7 @@ impl Doctor {
     }
 
     /// Result of the fix: notice and new analysis (memory, JVM or loader change the instance:
-    /// the list is reloaded in `CoreDoctor`).
+    /// the list and its page are reloaded in `CoreDoctor`).
     pub fn fixed(&self, instance_id: &str, r: Result<String, Failure>) {
         *self.applying.borrow_mut() = None;
         // It is only analyzed again if the dialog is still on that instance.
@@ -659,7 +659,22 @@ impl Doctor {
 /// Doctor against the core.
 pub struct CoreDoctor {
     pub backend: crate::backend::Backend,
-    pub lang: String,
+    pub lang: i18n::Lang,
+}
+
+/// A fix or an undo changed `id`: the list is read again and, if its page is open behind the
+/// dialog, so are its settings, its content and its backups.
+fn instance_changed(b: &crate::backend::Backend, id: &str) {
+    b.load();
+    let id = id.to_owned();
+    crate::instance::post(move |d| {
+        if d.id().as_deref() == Some(id.as_str()) {
+            d.reload();
+        }
+        crate::inst_content::with(|c| c.changed_outside(&id));
+        crate::bedrock_content::with(|c| c.changed_outside(&id));
+        crate::backups::with(|b| b.changed_outside(&id));
+    });
 }
 
 impl DoctorActions for CoreDoctor {
@@ -676,7 +691,7 @@ impl DoctorActions for CoreDoctor {
                 Ok::<_, lcore::Error>((report, can_undo))
             }
             .await
-            .map_err(|e| Failure::new(&lang, &e));
+            .map_err(|e| Failure::new(&lang.get(), &e));
             post(move |d| {
                 let report = r.map(|(report, can_undo)| Report {
                     can_undo,
@@ -714,10 +729,9 @@ impl DoctorActions for CoreDoctor {
                 b.core.apply_fix(&id, fix).await.map(|_| fix.clone())
             }
             .await
-            .map_err(|e| Failure::new(&lang, &e));
-            if r.is_ok() {
-                b.load();
-            }
+            .map_err(|e| Failure::new(&lang.get(), &e));
+            // Also after a failure: the backup, and what was done before it, stay.
+            instance_changed(&b, &id);
             post(move |d| d.fixed(&id, r.map(|fix| fix_text(&d.shell.lang(), &fix, true))));
         });
     }
@@ -730,9 +744,9 @@ impl DoctorActions for CoreDoctor {
                 .core
                 .identify_and_fix(&id, !apply)
                 .await
-                .map_err(|e| Failure::new(&lang, &e));
-            if apply && r.is_ok() {
-                b.load();
+                .map_err(|e| Failure::new(&lang.get(), &e));
+            if apply {
+                instance_changed(&b, &id);
             }
             post(move |d| d.planned(seq, r.map(|p| Plan::localized(&p, &d.shell.lang()))));
         });
@@ -747,10 +761,9 @@ impl DoctorActions for CoreDoctor {
                 .undo_doctor_fix(&id)
                 .await
                 .map(|_| ())
-                .map_err(|e| Failure::new(&lang, &e));
-            if r.is_ok() {
-                b.load();
-            }
+                .map_err(|e| Failure::new(&lang.get(), &e));
+            // Also after a failure: the backup, and what was done before it, stay.
+            instance_changed(&b, &id);
             post(move |d| d.undone(&id, r));
         });
     }

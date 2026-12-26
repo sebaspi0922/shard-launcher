@@ -11,6 +11,7 @@ use comun::{all_by_label as by_label, click_y_settle as click};
 
 use std::rc::Rc;
 
+use shard_ui::change_version::{ChangeVersion, Current};
 use shard_ui::controller::Controller;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder, inst_content as fx};
@@ -464,6 +465,47 @@ fn quitar_con_confirmacion() {
     assert_eq!(a.rec.take(), [format!("content-list {ID}")]);
 }
 
+/// The new version of a removed file goes with it: neither the notice nor «Actualizar todo»
+/// count it.
+fn removing_a_mod_takes_its_update_away() {
+    let a = loaded("es");
+    let sodium = "mod/sodium-fabric-0.6.13+mc1.21.4.jar";
+    let left: Vec<_> = fx::sample_updates()
+        .into_iter()
+        .filter(|u| u.key() == sodium)
+        .collect();
+    assert_eq!(left.len(), 1);
+    a.content.updates_loaded(ID, Ok(left.clone()));
+    settle();
+    assert_eq!(st(&a).get_updates_count(), 1);
+    // The second row is Sodium.
+    click(&by_id(&a.ui, "content-remove")[1]);
+    let accept = by_label(&a.ui, "Quitar").into_iter().last().unwrap();
+    click(&accept);
+    assert_eq!(
+        a.rec.take(),
+        [format!("content-remove {ID} {sodium} Sodium")]
+    );
+    a.content.removed(ID, "Sodium", Ok(()));
+    a.content.listed(
+        ID,
+        Ok(fx::sample_content()
+            .into_iter()
+            .filter(|c| c.key() != sodium)
+            .collect()),
+    );
+    a.rec.take();
+    // The same with a check that started before removing it and answers now.
+    a.content.updates_loaded(ID, Ok(left));
+    settle();
+    assert!(!names(&a).contains(&"Sodium".to_owned()));
+    let count = st(&a).get_updates_count();
+    if let Some(b) = by_id(&a.ui, "update-all-play").first() {
+        click(b);
+    }
+    assert_eq!((count, a.rec.take()), (0, Vec::new()));
+}
+
 fn actualizar_uno_y_todos() {
     let a = loaded("es");
     // New version: Sodium and Fresh Animations (this one, out of view).
@@ -518,6 +560,34 @@ fn actualizar_uno_y_todos() {
     assert!(a.ui.get_toast_error());
 }
 
+/// «Actualizar todo» takes as long as the backup and the downloads: looking at another tab
+/// meanwhile and coming back neither hides that it is running nor lets it start twice.
+fn actualizar_todo_sigue_al_cambiar_de_pestana() {
+    let a = loaded("es");
+    click(&by_id(&a.ui, "update-all-play")[0]);
+    let asked = a.rec.take();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(asked[0].starts_with("content-update-all "), "{asked:?}");
+
+    a.detail.select_tab(InstanceTab::Worlds);
+    settle();
+    a.detail.select_tab(InstanceTab::Content);
+    fx::deliver(&a.content, ID);
+    settle();
+    a.rec.take();
+    click(&by_id(&a.ui, "update-all-play")[0]);
+    assert!(a.rec.take().is_empty(), "a second update was started");
+    assert!(st(&a).get_updating_all());
+
+    // The result of another instance does not end this one.
+    a.content.updated_all("create-aeronautica", 1, 0);
+    settle();
+    assert!(st(&a).get_updating_all());
+    a.content.updated_all(ID, 2, 0);
+    settle();
+    assert!(!st(&a).get_updating_all());
+}
+
 fn identificar_desconocidos() {
     let a = loaded("es");
     click(&by_id(&a.ui, "identify-play")[0]);
@@ -544,6 +614,31 @@ fn identificar_desconocidos() {
     settle();
     assert_eq!(toast(&a), "Sin conexión");
     assert!(a.ui.get_toast_error());
+}
+
+/// Identifying reads every file and asks Modrinth: like the updates, it is still running after
+/// looking at another tab, and the result of another instance does not end it.
+fn identify_stays_running_after_changing_tab() {
+    let a = loaded("es");
+    click(&by_id(&a.ui, "identify-play")[0]);
+    assert_eq!(a.rec.take(), [format!("content-identify {ID}")]);
+
+    a.detail.select_tab(InstanceTab::Worlds);
+    settle();
+    a.detail.select_tab(InstanceTab::Content);
+    fx::deliver(&a.content, ID);
+    settle();
+    a.rec.take();
+    click(&by_id(&a.ui, "identify-play")[0]);
+    assert!(a.rec.take().is_empty(), "a second pass was started");
+    assert!(st(&a).get_identifying());
+
+    a.content.identified("create-aeronautica", Ok((1, 0)));
+    settle();
+    assert!(st(&a).get_identifying());
+    a.content.identified(ID, Ok((1, 1)));
+    settle();
+    assert!(!st(&a).get_identifying());
 }
 
 fn vacio_error_e_ingles() {
@@ -613,6 +708,42 @@ fn vacio_error_e_ingles() {
     assert_eq!(toast(&a), "1 file updated");
 }
 
+/// «Cambiar versión» with this tab open: what was new for the old Minecraft is not what is new
+/// for the other one, so it is looked for again.
+fn cambiar_version_busca_otra_vez() {
+    let a = loaded("es");
+    let change = ChangeVersion::new(&a.ui, a.detail.clone(), Box::new(a.rec.clone()));
+    // Everything is up to date for the Minecraft it has.
+    a.content.updates_loaded(ID, Ok(vec![]));
+    settle();
+    let mut d = fixtures::detail::sample_detail(ID).unwrap();
+    change.open(Current::from_detail(&d));
+    a.rec.take();
+    change.done(change.attempt(), Ok(("1.21.5".into(), "fabric".into())));
+    settle();
+    assert_eq!(a.rec.take(), [format!("load-instance {ID}")]);
+    d.instance.game.mc = "1.21.5".into();
+    a.detail.loaded(ID, Ok(d.clone()));
+    settle();
+    let checked = [
+        format!("content-updates {ID}"),
+        format!("content-icons {ID}"),
+    ];
+    assert_eq!(a.rec.take(), checked);
+    // What was found for the old version is not offered while it looks.
+    a.content.updates_loaded(ID, Ok(fx::sample_updates()));
+    assert_eq!(st(&a).get_updates_count(), 2);
+    d.instance.game.mc = "1.21.6".into();
+    a.detail.loaded(ID, Ok(d.clone()));
+    settle();
+    assert_eq!(a.rec.take(), checked);
+    assert_eq!(st(&a).get_updates_count(), 0);
+    // Read again with the same version (its settings were saved): nothing to look for.
+    a.detail.loaded(ID, Ok(d));
+    settle();
+    assert!(a.rec.take().is_empty());
+}
+
 #[test]
 fn pestana_contenido() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -630,7 +761,11 @@ fn pestana_contenido() {
     archivo_en_el_globo_y_origen_desconocido();
     activar_desactivar_con_vuelta_atras();
     quitar_con_confirmacion();
+    removing_a_mod_takes_its_update_away();
     actualizar_uno_y_todos();
+    actualizar_todo_sigue_al_cambiar_de_pestana();
     identificar_desconocidos();
+    identify_stays_running_after_changing_tab();
     vacio_error_e_ingles();
+    cambiar_version_busca_otra_vez();
 }

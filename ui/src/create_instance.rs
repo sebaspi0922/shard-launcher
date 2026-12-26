@@ -12,6 +12,7 @@ use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use tokio::task::{AbortHandle, JoinHandle};
 
 use crate::accounts::fill;
 use crate::backend::Backend;
@@ -406,8 +407,16 @@ impl Picker {
         match self.loader.as_str() {
             BEDROCK => self.chosen_engine().is_some_and(|e| e.installed),
             HORIZON => true,
-            _ => self.mc.is_some(),
+            _ => self.mc.is_some() && !self.without_loader_versions(),
         }
+    }
+
+    /// The official list arrived and the loader has nothing for that Minecraft: the instance
+    /// could never be opened. If it could not be read, that is not known.
+    pub fn without_loader_versions(&self) -> bool {
+        self.loader != HORIZON
+            && self.loader != BEDROCK
+            && matches!(self.loader_versions(), Some(Load::Ready(l)) if l.is_empty())
     }
 
     /// The one already chosen keeps the loader version: a click on it does not go back to the
@@ -578,9 +587,7 @@ impl Picker {
             }
             None if self.loader_mc().is_none() || self.loader == "vanilla" => 0,
             None | Some(Load::Loading) => 1,
-            Some(Load::Ready(l))
-                if l.is_empty() && self.loader != HORIZON && self.loader != BEDROCK =>
-            {
+            Some(_) if self.without_loader_versions() => {
                 let mc = self.mc.as_deref().unwrap_or_default();
                 let text = i18n::text(lang, "createNoLoaderVersions")
                     .replace("{loader}", &loader_label(lang, &self.loader))
@@ -710,6 +717,8 @@ pub trait CreateActions {
     /// Creates, reloads the instance list and → [`CreateInstance::created`] with the same
     /// `attempt`.
     fn create(&self, new: &NewInstance, attempt: u64);
+    /// The dialog closed: what the creation was still downloading is stopped.
+    fn cancel_create(&self) {}
     /// Horizon is offered. Flutter does not have it: the parity scenes leave it out.
     fn horizon(&self) -> bool {
         false
@@ -759,6 +768,8 @@ pub struct CreateInstance {
     session: RefCell<Option<Session>>,
     /// Changes on open and on close: a result from another attempt does not touch the dialog.
     attempt: Cell<u64>,
+    /// Engine being installed: it goes on with the dialog closed.
+    installing: RefCell<Option<String>>,
 }
 
 impl CreateInstance {
@@ -775,6 +786,7 @@ impl CreateInstance {
             actions,
             session: RefCell::default(),
             attempt: Cell::new(0),
+            installing: RefCell::default(),
         });
         CREATE.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<CreateInstanceState>();
@@ -796,11 +808,7 @@ impl CreateInstance {
             .update(|s| s.picker.select_mc(&id)));
         on!(me, st, on_select_loader, |c, l| c
             .update(|s| s.picker.select_loader(&l)));
-        on!(me, st, on_select_edition, |c, e| c.update(|s| {
-            if s.picker.select_edition(&e) {
-                s.picking = false;
-            }
-        }));
+        on!(me, st, on_select_edition, |c, e| c.select_edition(&e));
         on!(me, st, on_back, |c| c.update(|s| s.picking = true));
         on!(me, st, on_select_engine, |c, id| c
             .update(|s| s.picker.select_engine(&id)));
@@ -839,6 +847,7 @@ impl CreateInstance {
         self.attempt.set(self.attempt.get() + 1);
         let mut picker = Picker::new(None, "vanilla", None);
         picker.want_engines = self.actions.bedrock();
+        picker.installing = self.installing.borrow().clone();
         *self.session.borrow_mut() = Some(Session {
             picker,
             picking: self.has_editions(),
@@ -859,6 +868,7 @@ impl CreateInstance {
 
     pub fn close(&self) {
         self.attempt.set(self.attempt.get() + 1);
+        self.actions.cancel_create();
         *self.session.borrow_mut() = None;
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<CreateInstanceState>().set_open(false);
@@ -1030,14 +1040,40 @@ impl CreateInstance {
     }
 
     /// The «Instalar» ("Install") of an engine finished: if it failed, the error stays in the
-    /// dialog.
+    /// dialog, or goes in a notice if it was closed.
     pub fn engine_installed(&self, r: Result<(), Failure>) {
+        self.installing.take();
+        if let Err(f) = &r
+            && !self.is_open()
+        {
+            self.shell.toast(&f.message, true);
+        }
         self.update(|s| {
             s.picker.installing = None;
             if let Err(f) = r {
                 s.error = Some(f);
             }
         });
+    }
+
+    fn select_edition(&self, edition: &str) {
+        // With an engine missing, they are looked at again: the person may have just installed
+        // it from the page its button opened. Meanwhile, the list that was there stays.
+        let again = edition == BEDROCK
+            && self
+                .session
+                .borrow()
+                .as_ref()
+                .and_then(|s| s.picker.engines())
+                .is_some_and(|l| l.iter().any(|e| e.available && !e.installed));
+        self.update(|s| {
+            if s.picker.select_edition(edition) {
+                s.picking = false;
+            }
+        });
+        if again {
+            self.actions.bedrock_engines();
+        }
     }
 
     /// Button of a missing engine.
@@ -1049,7 +1085,14 @@ impl CreateInstance {
         });
         if let Some(e) = engine {
             if e.install == EngineInstall::Verified {
-                self.update(|s| s.picker.installing = Some(e.id.clone()));
+                if self.installing.borrow().is_some() {
+                    return;
+                }
+                *self.installing.borrow_mut() = Some(e.id.clone());
+                self.update(|s| {
+                    s.picker.installing = Some(e.id.clone());
+                    s.error = None;
+                });
             }
             self.actions.engine_action(&e);
         }
@@ -1134,12 +1177,12 @@ pub(crate) async fn core_loader_versions(
             .collect());
     }
     let kind = lcore::instance::LoaderKind::parse_or_err(loader)?;
-    Ok(core
-        .loader_versions(kind, mc)
-        .await?
-        .into_iter()
-        .map(|v| v.version)
-        .collect())
+    match core.loader_versions(kind, mc).await {
+        Ok(l) => Ok(l.into_iter().map(|v| v.version).collect()),
+        // The loader has nothing for that Minecraft: the picker says it with its own text.
+        Err(lcore::Error::VersionNotFound(_)) => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
 }
 
 /// Reloads the instance list of the main controller (Flutter's `refresh()` after
@@ -1148,8 +1191,15 @@ pub(crate) async fn reload_instances(core: &lcore::Core) {
     crate::backend::read_instances(core, false).await;
 }
 
-/// [`CreateActions`] against the core.
-pub struct CoreCreate(pub Backend);
+/// [`CreateActions`] against the core, with the download of the Horizon build of the instance
+/// being created (aborted on cancel).
+pub struct CoreCreate(Backend, Cell<Option<AbortHandle>>);
+
+impl CoreCreate {
+    pub fn new(backend: Backend) -> Self {
+        Self(backend, Cell::default())
+    }
+}
 
 impl CreateActions for CoreCreate {
     fn list_versions(&self, snapshots: bool, attempt: u64) {
@@ -1183,15 +1233,41 @@ impl CreateActions for CoreCreate {
 
     fn create(&self, new: &NewInstance, attempt: u64) {
         let core = self.0.core.clone();
-        let new = new.clone();
+        let mut new = new.clone();
+        // Only the download can be cancelled: once it ends, the instance is created at once and
+        // the list has to show it.
+        let download = (new.loader == HORIZON).then(|| {
+            let (core, build) = (core.clone(), new.loader_version.clone());
+            self.0.rt.spawn(async move {
+                let build = build.as_deref().unwrap_or("latest");
+                core.install_horizon_build(build, false).await
+            })
+        });
+        self.1.set(download.as_ref().map(JoinHandle::abort_handle));
         self.0.rt.spawn(async move {
-            let r = create_in_core(&core, new).await;
+            let r = match download {
+                None => create_in_core(&core, new).await,
+                Some(d) => match d.await {
+                    Ok(Ok(build)) => {
+                        new.loader_version = Some(build.tag);
+                        create_in_core(&core, new).await
+                    }
+                    Ok(Err(e)) => Err(e),
+                    Err(_) => return,
+                },
+            };
             if r.is_ok() {
                 reload_instances(&core).await;
             }
             let r = r.map(|i| (i.id, i.name));
             post(move |c| c.created(attempt, r.map_err(|e| Failure::new(&c.lang(), &e))));
         });
+    }
+
+    fn cancel_create(&self) {
+        if let Some(d) = self.1.take() {
+            d.abort();
+        }
     }
 
     fn horizon(&self) -> bool {
@@ -1777,6 +1853,55 @@ mod tests {
         );
         p.set_loader_versions("fabric", "1.21.5", Err(failure()));
         assert_eq!(p.view("es").lv_state, 4);
+    }
+
+    /// A loader without a build for that Minecraft says so: it is the loader that is missing, not
+    /// the Minecraft version. The lists come from the core's network cache, without a network.
+    #[test]
+    fn a_loader_without_versions_for_that_minecraft_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let core = rt
+            .block_on(lcore::Core::open(lcore::Options {
+                data_dir: Some(dir.path().join("data")),
+                offline: true,
+                secrets: Some(std::sync::Arc::new(lcore::secrets::MemoryStore::default())),
+                ..Default::default()
+            }))
+            .unwrap();
+        let cache = core.paths().http_cache_dir();
+        std::fs::create_dir_all(&cache).unwrap();
+        // An empty list for Fabric: its server really answers 400 with this body, which is for
+        // the core to read. The name is the SHA-256 of the URL.
+        std::fs::write(
+            cache.join("1514f8a95586efaec77cc0d9b4704afe.json"),
+            r#"{"url":"https://meta.fabricmc.net/v2/versions/loader/1.8.9","etag":null,"last_modified":null,"fetched_at":0,"body":"[]"}"#,
+        )
+        .unwrap();
+        // NeoForge's list has every version; none is for 1.16.5.
+        std::fs::write(
+            cache.join("8ed5814c6345f9057d9057f888d6e327.xml"),
+            "<metadata><versioning><versions><version>21.1.77</version></versions></versioning></metadata>",
+        )
+        .unwrap();
+        // The copies are the ones the core reads.
+        let ok = rt.block_on(core_loader_versions(&core, "neoforge", "1.21.1"));
+        assert_eq!(ok.unwrap(), ["21.1.77"]);
+
+        let shown = [("fabric", "1.8.9"), ("neoforge", "1.16.5")].map(|(loader, mc)| {
+            let r = rt.block_on(core_loader_versions(&core, loader, mc));
+            let mut p = Picker::new(Some(mc.into()), loader, None);
+            p.set_loader_versions(loader, mc, r.map_err(|e| Failure::new("en", &e)));
+            let v = p.view("en");
+            (v.lv_state, format!("{}{}", v.lv_empty, v.lv_error))
+        });
+        assert_eq!(
+            shown,
+            [
+                (3, "There are no Fabric versions for 1.8.9.".to_owned()),
+                (3, "There are no NeoForge versions for 1.16.5.".to_owned()),
+            ]
+        );
     }
 
     #[test]

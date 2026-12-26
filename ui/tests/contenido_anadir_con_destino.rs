@@ -184,6 +184,51 @@ fn el_rail_abre_el_buscador_sin_destino() {
     assert!(by_id(&a.ui, "target").is_empty());
 }
 
+/// «Install» in Explore and back to the instance while it downloads: when the install ends,
+/// the tab that is in front reads its list again, as after adding a file.
+fn lo_instalado_al_volver_sale_en_la_lista() {
+    let lists = |a: &App| -> Vec<String> {
+        let asked = a.rec.take().into_iter();
+        asked.filter(|x| x.starts_with("content-list ")).collect()
+    };
+    let a = app();
+    anadir(&a);
+    a.content.installed_loaded(ID, fixtures::sample_installed());
+    answer(&a);
+    a.rec.take();
+    click(&by_id(&a.ui, "card-play")[3]);
+    assert_eq!(
+        a.rec.take(),
+        ["install survival-amigos entityculling None None"]
+    );
+    // Back with the download running: the tab reads the disk, still without the mod.
+    click(&by_id(&a.ui, "back-to-instance")[0]);
+    assert_eq!(a.inst.id().as_deref(), Some(ID));
+    assert_eq!(lists(&a), [format!("content-list {ID}")]);
+    fx::deliver(&a.inst, ID);
+    settle();
+    a.rec.take();
+    // The answer of the core to that install.
+    let req = shard_ui::content::InstallRequest {
+        edition: a.content.filters().edition,
+        instance_id: ID.into(),
+        source: "modrinth".into(),
+        project: "entityculling".into(),
+        project_title: "Entity Culling".into(),
+        version: None,
+        replaces: None,
+        world: None,
+    };
+    a.content.install_done(&req, Ok(Default::default()));
+    settle();
+    assert!(a.ui.get_toast_message().contains("Entity Culling"));
+    assert_eq!(
+        lists(&a),
+        [format!("content-list {ID}")],
+        "the install ended with its Content tab in view: the list is read again"
+    );
+}
+
 #[test]
 fn anadir_con_destino() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -196,4 +241,5 @@ fn anadir_con_destino() {
     .unwrap();
     anadir_abre_el_buscador_para_la_instancia();
     el_rail_abre_el_buscador_sin_destino();
+    lo_instalado_al_volver_sale_en_la_lista();
 }

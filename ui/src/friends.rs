@@ -166,7 +166,10 @@ impl Friends {
         on!(me, st, on_setup, |f| f.setup());
         on!(me, st, on_play, |f| {
             if let Some(id) = f.id() {
-                f.detail.controller().play(&id);
+                // The button says «Jugar», also after an error: not «Reintentar».
+                let c = f.detail.controller();
+                c.model.borrow_mut().launches.dismiss(&id);
+                c.play(&id);
             }
         });
         on!(me, st, on_copy, |f| f.copy());
@@ -408,16 +411,15 @@ impl Friends {
     /// Result of [`FriendsActions::setup`]: e4mc ready, no build, or the failure.
     pub fn set_up(&self, instance: &str, result: Result<Check, Failure>) {
         self.busy.borrow_mut().remove(instance);
-        if self.id().as_deref() != Some(instance) {
-            return;
-        }
         match result {
+            // The notice belongs to the window: it is said with another instance in view too.
+            Err(f) => self.detail.controller().toast(&f.message, true),
+            Ok(_) if self.id().as_deref() != Some(instance) => return,
             Ok(c) => {
                 *self.check.borrow_mut() = Some(c);
                 // The loader may have switched to Fabric: header and labels up to date.
                 self.detail.reload();
             }
-            Err(f) => self.detail.controller().toast(&f.message, true),
         }
         self.render();
     }
@@ -425,16 +427,15 @@ impl Friends {
     /// Resultado de [`FriendsActions::turn_off`].
     pub fn turned_off(&self, instance: &str, result: Result<Check, Failure>) {
         self.busy.borrow_mut().remove(instance);
-        if self.id().as_deref() != Some(instance) {
-            return;
-        }
         match result {
+            // The notice belongs to the window: it is said with another instance in view too.
+            Err(f) => self.detail.controller().toast(&f.message, true),
+            Ok(_) if self.id().as_deref() != Some(instance) => return,
             Ok(c) => {
                 *self.check.borrow_mut() = Some(c);
                 let msg = i18n::text(&self.lang(), "friendsTurnedOff");
                 self.detail.controller().toast(&msg, false);
             }
-            Err(f) => self.detail.controller().toast(&f.message, true),
         }
         self.render();
     }

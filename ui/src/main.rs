@@ -271,10 +271,10 @@ fn main() {
         Box<dyn shard_ui::skins::SkinActions>,
     ) = match &backend {
         Some(b) => (
-            Box::new(CoreAccounts::new(b.clone(), lang)),
+            Box::new(CoreAccounts::new(b.clone(), ctl.shared_lang())),
             Box::new(CoreSkins {
                 backend: b.clone(),
-                lang: lang.to_owned(),
+                lang: ctl.shared_lang(),
             }),
         ),
         None => (Box::new(NoCore), Box::new(NoCore)),
@@ -350,7 +350,7 @@ fn main() {
         Box<dyn shard_ui::trash::TrashActions>,
     ) = match &backend {
         Some(b) => (
-            Box::new(shard_ui::create_instance::CoreCreate(b.clone())),
+            Box::new(shard_ui::create_instance::CoreCreate::new(b.clone())),
             Box::new(shard_ui::change_version::CoreChangeVersion(b.clone())),
             Box::new(shard_ui::trash::CoreTrash(b.clone())),
         ),
@@ -365,7 +365,7 @@ fn main() {
     let key_actions: Box<dyn shard_ui::curseforge::KeyActions> = match &backend {
         Some(b) => Box::new(CoreKeys {
             backend: b.clone(),
-            lang: lang.to_owned(),
+            lang: ctl.shared_lang(),
         }),
         None => Box::new(NoKeys),
     };
@@ -374,7 +374,7 @@ fn main() {
     let content_actions: Box<dyn shard_ui::content::ContentActions> = match &backend {
         Some(b) => Box::new(CoreContent {
             backend: b.clone(),
-            lang: lang.to_owned(),
+            lang: ctl.shared_lang(),
         }),
         None => Box::new(NoCore),
     };
@@ -400,7 +400,7 @@ fn main() {
     let server_actions: Box<dyn shard_ui::servers::ServerActions> = match &backend {
         Some(b) => Box::new(CoreServers {
             backend: b.clone(),
-            lang: lang.to_owned(),
+            lang: ctl.shared_lang(),
         }),
         None => Box::new(NoCore),
     };
@@ -435,7 +435,7 @@ fn main() {
         .unwrap_or_default();
     let settings_actions: Box<dyn shard_ui::settings::SettingsActions> =
         match (&backend, &open_failure) {
-            (Some(b), _) => Box::new(CoreSettings::new(b.clone(), lang)),
+            (Some(b), _) => Box::new(CoreSettings::new(b.clone(), ctl.shared_lang())),
             (None, f) => Box::new(NoCoreSettings(shard_ui::errors::Failure::without_core(
                 f.as_ref(),
                 lang,
@@ -447,7 +447,7 @@ fn main() {
             ctl.clone(),
             Box::new(shard_ui::doctor::CoreDoctor {
                 backend: b.clone(),
-                lang: lang.to_owned(),
+                lang: ctl.shared_lang(),
             }),
         )
     });
@@ -507,7 +507,7 @@ fn main() {
             ctl.clone(),
             Box::new(shard_ui::first_run::CoreFirstRun {
                 backend: b.clone(),
-                lang: lang.to_owned(),
+                lang: ctl.shared_lang(),
             }),
             settings.language.clone(),
         );

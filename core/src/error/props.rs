@@ -329,7 +329,7 @@ proptest! {
     /// host if there is a cause) and the detail is "HTTP <status> en <url>".
     #[test]
     fn estados_http(
-        status in prop_oneof![any::<u16>(), 400u16..600, prop::sample::select(&[401u16, 403, 404, 429, 499, 500, 503, 599, 600][..])],
+        status in prop_oneof![any::<u16>(), 400u16..600, prop::sample::select(&[401u16, 403, 404, 410, 429, 499, 500, 503, 599, 600][..])],
         host in "[a-z]{1,8}\\.(com|net|org)",
         ruta in "[a-z0-9/]{0,10}",
         valida in any::<bool>(),
@@ -340,7 +340,7 @@ proptest! {
             500..=599 => Some("server_error"),
             429 => Some("rate_limited"),
             401 | 403 => Some("forbidden"),
-            404 => Some("not_found"),
+            404 | 410 => Some("not_found"),
             _ => None,
         };
         prop_assert_eq!(e.cause(), esperada);
@@ -550,7 +550,7 @@ fn las_causas_son_las_documentadas() {
     .map(|c| par("network", c.as_str()))
     .collect();
     for status in 0..=u16::MAX {
-        if let Some(c) = http_cause(status) {
+        if let Some(c) = http_cause(status, "") {
             en_codigo.insert(par("http_status", c));
         }
     }

@@ -843,6 +843,30 @@ fn fallo_al_lanzar_y_cerrar_el_aviso() {
     assert_eq!(f.tech, "network/dns: dns error");
 }
 
+/// Servers has no note for a failed launch: Join says why in a toast. Home has the note.
+fn a_failed_join_says_why_in_servers() {
+    let a = home_app("en");
+    for (route, toast) in [(Route::Home, false), (Route::Servers, true)] {
+        a.ui.set_route(route);
+        a.ctl.join("s1");
+        a.ctl.launch_done(
+            "survival-amigos",
+            Err(Failure::Launch {
+                kind: "game_already_running".into(),
+                cause: None,
+                message: String::new(),
+            }),
+        );
+        settle();
+        assert_eq!(a.ui.get_toast_shown(), toast, "{route:?}");
+    }
+    assert!(a.ui.get_toast_error());
+    assert_eq!(
+        a.ui.get_toast_message(),
+        "A game is already running. Turn on “Allow multiple games” in Settings to open another."
+    );
+}
+
 /// Where the hero and what is always in it are: position and size.
 fn sitio_del_hero(ui: &MainWindow) -> [[f32; 4]; 4] {
     ["hero", "txt-hero-name", "hero-play-btn", "hero-picker-btn"].map(|id| {
@@ -2048,6 +2072,7 @@ fn interacciones() {
     jugar_con_progreso_hasta_en_juego();
     iniciando_pasa_a_en_juego_a_los_20_s();
     fallo_al_lanzar_y_cerrar_el_aviso();
+    a_failed_join_says_why_in_servers();
     el_fallo_no_mueve_el_hero();
     el_aviso_de_descarga_no_mueve_el_hero();
     el_mismo_fallo_en_otra_instancia_llega_cerrado();

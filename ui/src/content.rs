@@ -759,7 +759,8 @@ pub trait ContentActions {
     fn load_installed(&self, instance_id: &str);
     /// Mundos (carpeta, nombre) → [`Content::worlds_loaded`].
     fn load_worlds(&self, instance_id: &str);
-    /// Versiones de Minecraft (releases) → [`Content::releases_loaded`].
+    /// Versiones de Minecraft (releases) → [`Content::releases_loaded`] or
+    /// [`Content::releases_failed`].
     fn load_releases(&self);
     /// Icon already scaled to the window scale `scale` → [`Content::icon_scaled`] (or,
     /// unscaled, [`Content::icon_loaded`]).
@@ -1195,9 +1196,7 @@ impl Content {
     /// The page was opened: first search and Minecraft versions. The first time, without a
     /// target, it browses the edition that was chosen last time.
     pub fn shown(&self) {
-        if !self.releases_asked.replace(true) {
-            self.actions.load_releases();
-        }
+        self.ask_releases();
         if self.editions
             && !self.edition_restored.replace(true)
             && self.target.borrow().is_none()
@@ -1216,6 +1215,7 @@ impl Content {
         if let Some(g) = generation {
             self.fetch(g, 0);
         }
+        self.forget_failed_icons();
         self.refresh();
     }
 
@@ -1313,7 +1313,15 @@ impl Content {
         self.search.borrow().clone()
     }
 
+    /// Minecraft versions, unless they arrived or are on their way.
+    fn ask_releases(&self) {
+        if !self.releases_asked.replace(true) {
+            self.actions.load_releases();
+        }
+    }
+
     fn retry(&self) {
+        self.ask_releases();
         let g = self.search.borrow_mut().reload();
         self.fetch(g, 0);
         self.refresh();
@@ -1345,6 +1353,7 @@ impl Content {
             result.as_ref().map_or(0, |p| p.items.len())
         );
         if self.search.borrow_mut().page(generation, result) {
+            self.forget_failed_icons();
             self.request_icons();
             // All the icons were already in memory: there is nothing to wait for.
             if crate::timing::enabled() && self.icons_pending() == 0 {
@@ -1357,6 +1366,11 @@ impl Content {
     pub fn releases_loaded(&self, list: Vec<String>) {
         *self.releases.borrow_mut() = Some(list);
         self.refresh();
+    }
+
+    /// They did not arrive: «Reintentar» ("Retry") or opening the page asks for them again.
+    pub fn releases_failed(&self) {
+        self.releases_asked.set(false);
     }
 
     // --- Target (from an instance) ---
@@ -1591,6 +1605,10 @@ impl Content {
         self.busy
             .borrow_mut()
             .remove(&(req.instance_id.clone(), req.project.clone()));
+        // The Content tab of that instance may be in view. Also on error: a change of version puts
+        // its dependencies first.
+        crate::inst_content::with(|c| c.changed_outside(&req.instance_id));
+        crate::bedrock_content::with(|c| c.changed_outside(&req.instance_id));
         let lang = self.lang();
         let ok = result.is_ok();
         let name = self
@@ -1719,9 +1737,10 @@ impl Content {
             Edition::Bedrock => Some(ask(None, None, None)),
             // Horizon offers what the instance's build loads.
             Edition::Horizon => record.map(|r| ask(None, None, Some(r.id))),
-            Edition::Java => {
-                record.map(|r| ask(Some(r.mc), kind_uses_loader(kind).then_some(r.loader), None))
-            }
+            // A mod has no version for an instance that does not load mods.
+            Edition::Java => record
+                .filter(|r| kind != "mod" || loads_mods(r))
+                .map(|r| ask(Some(r.mc), kind_uses_loader(kind).then_some(r.loader), None)),
         }
     }
 
@@ -2144,6 +2163,14 @@ impl Content {
         }
         urls.retain(|u| !u.is_empty());
         urls
+    }
+
+    /// The icons that could not be downloaded are asked for again when a page of results arrives
+    /// or the screen is opened, not on every refresh.
+    fn forget_failed_icons(&self) {
+        self.icons
+            .borrow_mut()
+            .retain(|_, i| i.loading || i.scaled.is_some());
     }
 
     /// Requests the icons that are shown and are missing, or were made at another scale

@@ -10,6 +10,7 @@
 //! results with [`post`].
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -103,6 +104,8 @@ pub struct InstanceDetail {
     /// BedrockOnLinux's `login` is running. It is the engine's, not the instance's: it is
     /// not reset when another instance opens, so a second one cannot start.
     xbox_signing_in: Cell<bool>,
+    /// Instances whose loader is being updated: until it ends, it is not offered again.
+    updating_loader: RefCell<HashSet<String>>,
 }
 
 impl InstanceDetail {
@@ -122,6 +125,7 @@ impl InstanceDetail {
             art_timer: slint::Timer::default(),
             listeners: RefCell::default(),
             xbox_signing_in: Cell::new(false),
+            updating_loader: RefCell::default(),
         });
         DETAIL.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<InstanceState>();
@@ -267,31 +271,37 @@ impl InstanceDetail {
             Some(InstanceTab::Friends) if !crate::friends::available(&loader) => None,
             t => t,
         };
-        self.tab.set(tab.unwrap_or(InstanceTab::Settings));
+        let tab = tab.unwrap_or(InstanceTab::Settings);
+        let again = self.tab.replace(tab) == tab && same && ui.get_route() == Route::Instances;
         let st = ui.global::<InstanceState>();
         st.set_confirm_delete(false);
         st.set_id(id.into());
-        st.set_tab(self.tab.get());
+        st.set_tab(tab);
         if ui.get_route() != Route::Instances {
             ui.set_route(Route::Instances);
             ui.invoke_route_changed(Route::Instances);
         }
         self.refresh();
         self.refresh_art();
-        self.emit(&DetailEvent::Shown {
-            id,
-            tab: self.tab.get(),
-        });
+        self.tab_shown(id, tab, again);
     }
 
     pub fn select_tab(&self, tab: InstanceTab) {
         let Some(id) = self.id() else { return };
         crate::stamp!("pestana", "tab={}", tab_name(tab));
-        self.tab.set(tab);
+        let again = self.tab.replace(tab) == tab;
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<InstanceState>().set_tab(tab);
         }
-        self.emit(&DetailEvent::Shown { id: &id, tab });
+        self.tab_shown(&id, tab, again);
+    }
+
+    /// `again` = it was already in view: the other tabs read their data again, but the Settings
+    /// form stays as it is, with what was typed.
+    fn tab_shown(&self, id: &str, tab: InstanceTab, again: bool) {
+        if !(again && tab == InstanceTab::Settings) {
+            self.emit(&DetailEvent::Shown { id, tab });
+        }
     }
 
     /// Vuelve a la lista de Instancias.
@@ -352,6 +362,7 @@ impl InstanceDetail {
     /// «Actualizar loader» ("Update loader") appears in the menu.
     pub fn loader_checked(&self, id: &str, to: &str) {
         if self.id().as_deref() == Some(id)
+            && !self.updating_loader.borrow().contains(id)
             && let Some(ui) = self.ui.upgrade()
         {
             ui.global::<InstanceState>().set_loader_update(to.into());
@@ -372,11 +383,14 @@ impl InstanceDetail {
         let label = fill(&i18n::text(&lang, "changeVersionBackupLabel"), &old);
         // Out of the menu while it updates: it is not requested twice.
         ui.global::<InstanceState>().set_loader_update("".into());
-        self.actions.update_loader(&d.instance.id, &label);
+        let id = &d.instance.id;
+        self.updating_loader.borrow_mut().insert(id.clone());
+        self.actions.update_loader(id, &label);
     }
 
     /// Result of [`InstanceActions::update_loader`]: the new version or the failure.
     pub fn loader_updated(&self, id: &str, result: Result<String, Failure>) {
+        self.updating_loader.borrow_mut().remove(id);
         match result {
             Ok(to) => {
                 let msg = fill(&i18n::text(&self.lang(), "instanceLoaderUpdated"), &to);
@@ -385,7 +399,13 @@ impl InstanceDetail {
                     self.reload();
                 }
             }
-            Err(f) => self.ctl.toast(&f.message, true),
+            Err(f) => {
+                self.ctl.toast(&f.message, true);
+                // Read again, it goes back into the menu.
+                if self.id().as_deref() == Some(id) {
+                    self.reload();
+                }
+            }
         }
     }
 

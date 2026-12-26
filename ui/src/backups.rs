@@ -403,6 +403,13 @@ impl Backups {
         }
     }
 
+    /// Doctor made a backup of `id` or restored one.
+    pub(crate) fn changed_outside(&self, id: &str) {
+        if self.is_current(id) {
+            self.request_list(id);
+        }
+    }
+
     /// Resultado de [`BackupActions::create`].
     pub fn created(&self, instance: &str, result: Result<BackupEntry, Failure>) {
         self.create_busy.set(false);

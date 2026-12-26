@@ -141,7 +141,7 @@ impl Keys {
 /// [`KeyActions`] against the core (system keyring).
 pub struct CoreKeys {
     pub backend: crate::backend::Backend,
-    pub lang: String,
+    pub lang: i18n::Lang,
 }
 
 impl KeyActions for CoreKeys {
@@ -165,7 +165,7 @@ impl KeyActions for CoreKeys {
             let r = core
                 .set_curseforge_key(&key)
                 .await
-                .map_err(|e| Failure::new(&lang, &e));
+                .map_err(|e| Failure::new(&lang.get(), &e));
             post(move |k| k.saved(r));
         });
     }
@@ -176,7 +176,7 @@ impl KeyActions for CoreKeys {
             let r = core
                 .clear_curseforge_key()
                 .await
-                .map_err(|e| Failure::new(&lang, &e));
+                .map_err(|e| Failure::new(&lang.get(), &e));
             post(move |k| k.cleared(r));
         });
     }

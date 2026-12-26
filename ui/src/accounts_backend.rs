@@ -10,19 +10,20 @@ use tokio::task::AbortHandle;
 use crate::accounts::{self, Account, AccountActions, DeviceCode};
 use crate::backend::Backend;
 use crate::errors::Failure;
+use crate::i18n::Lang;
 use crate::media;
 use crate::skin::{SkinTexture, secure_texture_url};
 use crate::skins::{self, Apply, Profile, SkinActions};
 
-/// Language of the error texts (the UI's at startup).
-fn fail(lang: &str, e: &lcore::Error) -> Failure {
-    Failure::new(lang, e)
+/// The error in the UI's language of that moment.
+fn fail(lang: &Lang, e: &lcore::Error) -> Failure {
+    Failure::new(&lang.get(), e)
 }
 
 #[derive(Clone)]
 pub struct CoreAccounts {
     pub backend: Backend,
-    pub lang: String,
+    pub lang: Lang,
     /// Login in progress (aborted on cancel).
     login: Arc<Mutex<Option<AbortHandle>>>,
     /// List reads go one at a time: this way they reach the UI in the order they were
@@ -31,10 +32,10 @@ pub struct CoreAccounts {
 }
 
 impl CoreAccounts {
-    pub fn new(backend: Backend, lang: &str) -> Self {
+    pub fn new(backend: Backend, lang: impl Into<Lang>) -> Self {
         Self {
             backend,
-            lang: lang.to_owned(),
+            lang: lang.into(),
             login: Arc::default(),
             loads: Arc::default(),
         }
@@ -159,7 +160,7 @@ impl AccountActions for CoreAccounts {
 #[derive(Clone)]
 pub struct CoreSkins {
     pub backend: Backend,
-    pub lang: String,
+    pub lang: Lang,
 }
 
 fn variant(slim: bool) -> SkinVariant {

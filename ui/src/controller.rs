@@ -90,9 +90,27 @@ const NO_INSTANCE_ART: &str = "shard-170";
 /// Cap on server favicons (64×64 = 16 KiB each).
 const FAVICON_BYTES: usize = 8 << 20;
 
+/// Where «Entrar» takes an instance.
+struct Join {
+    /// Id of the saved server, if it is one.
+    server: Option<String>,
+    address: String,
+    account: Option<String>,
+}
+
+impl Join {
+    fn to(s: &Server) -> Self {
+        Self {
+            server: Some(s.id.clone()),
+            address: s.address.clone(),
+            account: s.account_id.clone(),
+        }
+    }
+}
+
 pub struct Controller {
     ui: slint::Weak<MainWindow>,
-    lang: RefCell<String>,
+    lang: i18n::Lang,
     pub model: RefCell<instances::Model>,
     /// Current time in Unix seconds (fixed in the parity scenes).
     now: Box<dyn Fn() -> i64>,
@@ -123,6 +141,8 @@ pub struct Controller {
     hero_timer: slint::Timer,
     /// Landscapes actually painted (cached ones do not count).
     painted: Cell<usize>,
+    /// Address and account of the last «Entrar» of each instance, for its «Reintentar».
+    joins: RefCell<HashMap<String, Join>>,
     /// Temporizadores de «Iniciando» por instancia.
     starting: RefCell<HashMap<String, slint::Timer>>,
     pub update: RefCell<Update>,
@@ -217,7 +237,7 @@ impl Controller {
         i18n::select(lang);
         let ctl = Rc::new(Self {
             ui: ui.as_weak(),
-            lang: RefCell::new(lang.to_owned()),
+            lang: lang.into(),
             model: RefCell::new(instances::Model {
                 grid: true,
                 ..Default::default()
@@ -243,6 +263,7 @@ impl Controller {
             hero_size: Cell::new((0.0, 0.0)),
             hero_timer: slint::Timer::default(),
             painted: Cell::new(0),
+            joins: RefCell::default(),
             starting: RefCell::default(),
             update: RefCell::default(),
             update_progress: Cell::new(-1.0),
@@ -510,13 +531,39 @@ impl Controller {
         id
     }
 
-    /// Launches an instance («Jugar» button or tray menu).
+    /// Launches an instance («Jugar» button or tray menu). After a launch that failed, the button
+    /// is «Reintentar»: if it was entering a server, it enters it again.
     pub fn play(&self, id: &str) {
+        let failure = self.model.borrow().launches.state(id).failure;
         let begun = self.model.borrow_mut().launches.begin(id);
-        if begun {
-            self.refresh();
-            self.actions.play(id);
+        if !begun {
+            return;
         }
+        self.refresh();
+        let join = self.joins.borrow_mut().remove(id);
+        match join.filter(|_| matches!(failure, Some(Failure::Launch { .. }))) {
+            Some(join) => match self.join_again(join) {
+                Some(join) => self.join_server(id, join),
+                None => self.actions.play(id),
+            },
+            None => self.actions.play(id),
+        }
+    }
+
+    /// The Join to repeat: a saved server, as it is now (it may have been edited because of the
+    /// failure). `None` if it is no longer saved.
+    fn join_again(&self, join: Join) -> Option<Join> {
+        let Some(id) = &join.server else {
+            return Some(join);
+        };
+        let servers = self.servers.borrow();
+        servers.iter().flatten().find(|s| s.id == *id).map(Join::to)
+    }
+
+    fn join_server(&self, id: &str, join: Join) {
+        self.actions
+            .join_server(id, &join.address, join.account.as_deref());
+        self.joins.borrow_mut().insert(id.to_owned(), join);
     }
 
     /// Any Stop button: opens the question.
@@ -592,19 +639,33 @@ impl Controller {
         let Some(id) = s.instance_id.clone() else {
             return;
         };
-        self.enter(&id, &s.address, s.account_id.as_deref());
+        self.begin_join(&id, Join::to(&s));
     }
 
-    /// Opens the game of an instance in that address. `false`: the instance is not there, or it
-    /// is already open or opening.
+    /// Opens the game of an instance in that address. `false`: the instance is not there or
+    /// cannot enter a server, or it is already open or opening.
     pub fn enter(&self, instance: &str, address: &str, account: Option<&str>) -> bool {
-        if self.model.borrow().by_id(instance).is_none() {
+        let join = Join {
+            server: None,
+            address: address.to_owned(),
+            account: account.map(str::to_owned),
+        };
+        self.begin_join(instance, join)
+    }
+
+    fn begin_join(&self, instance: &str, join: Join) -> bool {
+        let can_enter = self
+            .model
+            .borrow()
+            .by_id(instance)
+            .is_some_and(Record::enters_servers);
+        if !can_enter {
             return false;
         }
         let begun = self.model.borrow_mut().launches.begin(instance);
         if begun {
             self.refresh();
-            self.actions.join_server(instance, address, account);
+            self.join_server(instance, join);
         }
         begun
     }
@@ -614,6 +675,16 @@ impl Controller {
         let timers = match result {
             Ok(game) => self.model.borrow_mut().launches.launched(id, game),
             Err(f) => {
+                // The instance and Home's big one have a note for it; Servers and the rest of Home
+                // do not.
+                let no_note = |ui: MainWindow| match ui.get_route() {
+                    Route::Servers => true,
+                    Route::Home => ui.global::<HomeState>().get_hero().id != id,
+                    _ => false,
+                };
+                if self.ui.upgrade().is_some_and(no_note) {
+                    self.toast(&self.failure(Some(&f), "").detail, true);
+                }
                 self.model.borrow_mut().launches.failed(id, f);
                 vec![]
             }
@@ -723,7 +794,12 @@ impl Controller {
     }
 
     pub fn lang(&self) -> String {
-        self.lang.borrow().clone()
+        self.lang.get()
+    }
+
+    /// The language as it is at each moment, for the actions against the core.
+    pub fn shared_lang(&self) -> i18n::Lang {
+        self.lang.clone()
     }
 
     /// "Now" in Unix seconds (fixed in the scenes and the tests).
@@ -732,7 +808,7 @@ impl Controller {
     }
 
     pub fn set_language(&self, lang: &str) {
-        *self.lang.borrow_mut() = lang.to_owned();
+        self.lang.set(lang);
         i18n::select(lang);
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<Fmt>().set_decimal(i18n::decimal(lang).into());
@@ -1170,6 +1246,10 @@ impl Controller {
         let running = ls.phase == Phase::Running;
         let tooltip = match instance {
             None => i18n::text(&lang, "serverNoInstance"),
+            Some(r) if !r.enters_servers() => fill(
+                i18n::text(&lang, "serverBedrockInstance"),
+                &[("instance", &r.name)],
+            ),
             Some(r) if running => fill(
                 i18n::text(&lang, "serverAlreadyRunning"),
                 &[("instance", &r.name)],
@@ -1187,7 +1267,7 @@ impl Controller {
             name: s.name.as_str().into(),
             status: home::status_line(&lang, st).into(),
             icon: favicon.unwrap_or_else(|| self.instance_icon(&s.address, 40.0)),
-            can_join: instance.is_some() && !ls.busy() && !running,
+            can_join: instance.is_some_and(Record::enters_servers) && !ls.busy() && !running,
             busy: ls.busy(),
             running,
             tooltip: tooltip.into(),

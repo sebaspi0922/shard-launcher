@@ -82,7 +82,7 @@ fn dialogos_con_el_nucleo_real() {
     backend::install(ctl.clone());
     ctl.set_instances(vec![]);
     let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(CoreInstance(b.clone())));
-    let create = CreateInstance::new(&ui, ctl.clone(), Box::new(CoreCreate(b.clone())));
+    let create = CreateInstance::new(&ui, ctl.clone(), Box::new(CoreCreate::new(b.clone())));
     let trash = Trash::new(
         &ui,
         ctl.clone(),

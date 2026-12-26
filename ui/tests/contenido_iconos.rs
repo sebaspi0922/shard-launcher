@@ -320,6 +320,34 @@ fn relectura_fallida_conserva_el_icono() {
     assert!(a.rec.take().iter().all(|x| !x.starts_with("icon ")));
 }
 
+/// An icon that could not be downloaded (the connection dropped for a moment) is asked for again
+/// by the next search that shows it and on coming back to the page, not on every refresh.
+fn a_failed_icon_is_asked_for_again() {
+    let a = app();
+    buscar(&a, 1);
+    pedidos(&a.rec);
+    for i in 0..PAGE {
+        // Only the first one arrives; the others fail.
+        a.content
+            .icon_loaded(&url(1, i), (i == 0).then(|| icono(96, 96, 1)));
+    }
+    assert!(!filas(&a)[1].has_icon);
+    a.content.refresh();
+    assert!(pedidos(&a.rec).is_empty(), "not on every refresh");
+    // The connection is back: another search, and the first one again.
+    buscar(&a, 2);
+    pedidos(&a.rec);
+    buscar(&a, 1);
+    assert_eq!(
+        pedidos(&a.rec),
+        (1..PAGE).map(|i| url(1, i)).collect::<Vec<_>>(),
+        "only the ones that failed"
+    );
+    a.content.icon_loaded(&url(1, 1), None);
+    a.content.shown();
+    assert_eq!(pedidos(&a.rec), [url(1, 1)], "the rest are on their way");
+}
+
 fn llega_con_escala_vieja() {
     let a = app();
     buscar(&a, 0);
@@ -358,7 +386,7 @@ fn iconos_de_contenido() {
     )))
     .unwrap();
     // Each check separately: if one fails, all the ones that fail are seen.
-    let pruebas: [(&str, fn()); 9] = [
+    let pruebas: [(&str, fn()); 10] = [
         ("llega_a_su_fila", llega_a_su_fila),
         ("no_rehace_la_pantalla", no_rehace_la_pantalla),
         ("mismo_icono_en_dos_filas", mismo_icono_en_dos_filas),
@@ -369,6 +397,10 @@ fn iconos_de_contenido() {
         (
             "relectura_fallida_conserva_el_icono",
             relectura_fallida_conserva_el_icono,
+        ),
+        (
+            "a_failed_icon_is_asked_for_again",
+            a_failed_icon_is_asked_for_again,
         ),
         ("llega_con_escala_vieja", llega_con_escala_vieja),
     ];

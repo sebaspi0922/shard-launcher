@@ -323,6 +323,8 @@ impl Shell {
             crate::backend::with_controller(|c| {
                 let first = c.model.borrow().all.first().map(|r| r.id.clone());
                 if let Some(id) = first {
+                    // The menu says «Jugar», also after an error: not «Reintentar».
+                    c.model.borrow_mut().launches.dismiss(&id);
                     c.play(&id);
                 }
             });

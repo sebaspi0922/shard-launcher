@@ -488,6 +488,64 @@ fn cambiar_version_con_y_sin_copia() {
     );
 }
 
+/// The official list has answered that the loader has nothing for that Minecraft: no instance is
+/// made, or changed, that can never open. Without a network it is not known, so it does not block.
+fn a_loader_without_versions_is_not_created_nor_changed_to() {
+    let a = app("es");
+    let st = a.ui.global::<CreateInstanceState>();
+    click(&by_id(&a.ui, "new")[0]);
+    a.create.versions_loaded(false, Ok(sample_versions(false)));
+    settle();
+    st.invoke_select_version("1.20.4".into());
+    click(&by_label(&a.ui, "Fabric"));
+    let answer = |r| {
+        a.create.loader_versions_loaded("fabric", "1.20.4", r);
+        settle();
+        st.get_can_create()
+    };
+    assert!(answer(Err(failure())), "without a network it is not known");
+    let creates = answer(Ok(vec![]));
+    assert_eq!(
+        st.get_picker().lv_state,
+        3,
+        "the dialog says there are none"
+    );
+    click(&by_label(&a.ui, "Vanilla"));
+    assert!(st.get_can_create(), "another loader can be created");
+    click(&by_label(&a.ui, "Fabric"));
+    a.rec.take();
+    click(&by_label(&a.ui, "Crear"));
+    let asked = a.rec.take();
+    a.create.close();
+
+    let ch = a.ui.global::<ChangeVersionState>();
+    a.detail
+        .open("survival-amigos", Some(InstanceTab::Settings));
+    a.detail.loaded(
+        "survival-amigos",
+        Ok(fixtures::detail::sample_detail("survival-amigos").unwrap()),
+    );
+    settle();
+    click(&by_label(&a.ui, "Más opciones"));
+    click(&by_label(&a.ui, "Cambiar versión"));
+    a.change.versions_loaded(false, Ok(sample_versions(false)));
+    settle();
+    click(&by_label(&a.ui, "NeoForge"));
+    let answer = |r| {
+        a.change.loader_versions_loaded("neoforge", "1.21.4", r);
+        settle();
+        (ch.get_can_apply(), a.change.pending().is_some())
+    };
+    assert_eq!(answer(Err(failure())), (true, true));
+    let applies = answer(Ok(vec![]));
+    a.change.close();
+    assert_eq!(
+        (creates, asked, applies),
+        (false, vec![], (false, false)),
+        "(Create enabled, what it asked for, Change enabled and what it would ask for)"
+    );
+}
+
 fn hay(ui: &MainWindow, label: &str) -> bool {
     ElementHandle::find_by_accessible_label(ui, label)
         .next()
@@ -525,6 +583,8 @@ fn actualizar_loader_desde_el_menu() {
         a.rec.take(),
         ["update-loader survival-amigos|Antes de cambiar desde 1.21.4 · Fabric 0.16.10"]
     );
+    // The page can be read again meanwhile (the end of another game, a change from the CLI).
+    a.detail.loader_checked("survival-amigos", "0.17.0");
     click(&by_label(&a.ui, "Más opciones"));
     assert!(
         !hay(&a.ui, "Actualizar loader a 0.17.0"),
@@ -537,6 +597,8 @@ fn actualizar_loader_desde_el_menu() {
     settle();
     assert_eq!(toast(&a.ui), "Sin conexión");
     assert!(a.ui.get_toast_error());
+    // The detail is read again, which offers it again: it can be retried.
+    assert_eq!(a.rec.take(), ["load-instance survival-amigos"]);
 
     // It works: notice, and the detail is reloaded.
     a.detail
@@ -786,6 +848,7 @@ fn dialogos_de_instancias() {
     crear_descarta_respuestas_de_un_dialogo_cerrado();
     cambiar_version_avisa_solo_si_aplica();
     cambiar_version_con_y_sin_copia();
+    a_loader_without_versions_is_not_created_nor_changed_to();
     actualizar_loader_desde_el_menu();
     papelera_recuperar_borrar_y_vaciar();
     papelera_de_las_tres_ediciones();

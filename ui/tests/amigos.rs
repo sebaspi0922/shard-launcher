@@ -464,6 +464,40 @@ fn juego_de_otro_proceso() {
     a.ui.hide().unwrap();
 }
 
+/// Preparing or turning e4mc off fails while another instance is in view: the notice, which
+/// belongs to the window, says it anyway.
+fn a_failure_is_said_with_another_instance_in_view() {
+    let a = App::new("es", fixtures::sample_instances());
+    let mut seen = Vec::new();
+    for on in [false, true] {
+        a.open(FABRIC);
+        let check = if on { Check::Enabled } else { Check::Missing };
+        a.friends.checked(FABRIC, Ok(check));
+        settle();
+        a.rec.take();
+        let failure = Err(fail("network", "Sin conexión"));
+        let st = a.ui.global::<FriendsState>();
+        if on {
+            st.invoke_turn_off();
+        } else {
+            st.invoke_setup();
+        }
+        assert_eq!(a.rec.take().len(), 1);
+        a.open(VANILLA);
+        a.ui.set_toast_message("".into());
+        a.ui.set_toast_error(false);
+        if on {
+            a.friends.turned_off(FABRIC, failure);
+        } else {
+            a.friends.set_up(FABRIC, failure);
+        }
+        settle();
+        seen.push((a.toast().contains("Sin conexión"), a.ui.get_toast_error()));
+    }
+    assert_eq!(seen, [(true, true), (true, true)]);
+    a.ui.hide().unwrap();
+}
+
 /// Vanilla: the dialog says it switches to Fabric with a copy, with the privacy notice, and
 /// requests the change.
 fn vanilla(lang: &'static str) {
@@ -565,5 +599,6 @@ fn pestana_amigos() {
         sin_build(lang);
     }
     juego_de_otro_proceso();
+    a_failure_is_said_with_another_instance_in_view();
     sin_pestana();
 }
