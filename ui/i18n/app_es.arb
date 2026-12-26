@@ -758,6 +758,13 @@
       "name": {}
     }
   },
+  "worldNotDeleted": "El mundo «{name}» no se borró. {reason}",
+  "@worldNotDeleted": {
+    "placeholders": {
+      "name": {},
+      "reason": {}
+    }
+  },
   "datapacksAdd": "Añadir datapacks",
   "datapacksEmpty": "Este mundo no tiene datapacks.",
   "datapackRemoveBody": "Se borra el datapack de este mundo.",

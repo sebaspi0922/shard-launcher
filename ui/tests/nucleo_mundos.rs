@@ -127,6 +127,48 @@ fn deleting_a_screenshot_that_is_gone_takes_it_off_the_list(
     );
 }
 
+/// The instance goes to the trash while the deletion of one of its worlds waits for a backup: the
+/// person has already deleted all of it, so there is nothing to say about the world.
+fn a_world_of_an_instance_already_deleted_is_not_an_error(
+    ui: &MainWindow,
+    core: &Core,
+    game: &Path,
+    worlds: &Worlds,
+) {
+    let world = game.join("saves/Suelto");
+    std::fs::create_dir_all(&world).unwrap();
+    std::fs::write(world.join("level.dat"), level_dat("Suelto")).unwrap();
+    worlds.load();
+    let w = ui.as_weak();
+    wait("the world", move || {
+        w.unwrap().global::<WorldsState>().get_items().row_count() == 1
+    });
+    // A backup of this instance is being made.
+    let locks = core.paths().root().join("locks");
+    std::fs::create_dir_all(&locks).unwrap();
+    let turn = std::fs::File::create(locks.join(format!("backup-{ID}.lock"))).unwrap();
+    turn.lock().unwrap();
+    ui.global::<WorldsState>().invoke_delete();
+    ui.global::<shard_ui::InstanceState>().invoke_delete();
+    let w = ui.as_weak();
+    wait("the instance in the trash", move || {
+        w.unwrap().get_toast_message().contains("papelera")
+    });
+    let said = ui.get_toast_message();
+    drop(turn);
+    let (w, n) = (ui.as_weak(), std::cell::Cell::new(0));
+    let first = said.clone();
+    wait("the answer of the world", move || {
+        n.set(n.get() + 1);
+        n.get() > 200 || w.unwrap().get_toast_message() != first
+    });
+    assert_eq!(
+        (ui.get_toast_message(), ui.get_toast_error()),
+        (said, false),
+        "the notice after deleting the instance"
+    );
+}
+
 #[test]
 fn mundos_y_capturas_con_el_nucleo_real() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -368,4 +410,5 @@ fn mundos_y_capturas_con_el_nucleo_real() {
     deleting_a_screenshot_that_is_gone_takes_it_off_the_list(&ui, &game, &shots);
     detail.select_tab(InstanceTab::Worlds);
     deleting_a_world_that_is_gone_takes_it_off_the_list(&ui, &game, &worlds);
+    a_world_of_an_instance_already_deleted_is_not_an_error(&ui, &core, &game, &worlds);
 }

@@ -15,7 +15,7 @@ use lcore::world::{DatapackInfo, Difficulty, GameMode, WorldInfo, WorldPatch};
 use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
 
 use crate::backend::Backend;
-use crate::controller::sync;
+use crate::controller::{fill, sync};
 use crate::core_notice;
 use crate::errors::Failure;
 use crate::instance::{DetailEvent, InstanceDetail};
@@ -518,11 +518,11 @@ impl Worlds {
         self.deleting
             .borrow_mut()
             .remove(&(instance.to_owned(), folder.to_owned()));
-        if let Err(f) = &result {
-            // Also on another page: it may have waited for minutes.
-            self.detail.controller().toast(&f.message, true);
-        }
         if self.instance.borrow().as_deref() != Some(instance) {
+            // It may have waited for minutes: a failure is also said on another page.
+            if let Err(f) = result {
+                self.not_deleted_elsewhere(name, &f);
+            }
             return;
         }
         match result {
@@ -534,12 +534,28 @@ impl Worlds {
                 self.refresh(true);
                 self.discard_read_under_way(instance);
             }
-            Err(_) => {
+            Err(f) => {
+                self.detail.controller().toast(&f.message, true);
                 self.refresh(false);
                 // Its folder may be gone (deleted in the file manager).
                 self.load();
             }
         }
+    }
+
+    /// The world `name` was not deleted, and its instance is not the one in view.
+    fn not_deleted_elsewhere(&self, name: &str, f: &Failure) {
+        let lang = self.lang();
+        let reason = match f.kind.as_str() {
+            // The world went to the trash with its instance.
+            "instance_not_found" => return,
+            // The usual text says "this instance".
+            "instance_running" => i18n::text(&lang, "worldLockedRunning"),
+            _ => f.message.clone(),
+        };
+        let msg = i18n::text(&lang, "worldNotDeleted");
+        let msg = fill(msg, &[("reason", &reason), ("name", name)]);
+        self.detail.controller().toast(&msg, true);
     }
 
     /// Resultado de [`WorldActions::list_datapacks`].

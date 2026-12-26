@@ -375,27 +375,45 @@ fn a_world_being_deleted_says_so_and_is_deleted_once() {
 }
 
 /// Deleting a world can wait for a backup, and by then the person may be on another page: a failure
-/// is said there too.
+/// is said there too, with the world it is about.
 fn a_world_that_was_not_deleted_is_said_on_any_page() {
-    for on_another in [false, true] {
-        let a = app();
-        worlds_loaded(&a);
-        click(&by_id(&a.ui, "delete-world")[0]);
-        click(&button(&a.ui, "Borrar para siempre"));
-        a.detail.close();
-        if on_another {
-            a.detail.open("vanilla-puro", Some(InstanceTab::Worlds));
+    let disk = lcore::Error::Io {
+        path: "x".into(),
+        source: std::io::Error::other("x"),
+    };
+    let running = lcore::Error::InstanceRunning(ID.into());
+    let cases = [
+        (&disk, "No se pudo leer o escribir en el disco."),
+        // Not "this instance": it is not the one in view.
+        (
+            &running,
+            "El juego está abierto: ciérralo para editar el mundo.",
+        ),
+    ];
+    for (error, reason) in cases {
+        for on_another in [false, true] {
+            let a = app();
+            worlds_loaded(&a);
+            click(&by_id(&a.ui, "delete-world")[0]);
+            click(&button(&a.ui, "Borrar para siempre"));
+            a.detail.close();
+            if on_another {
+                a.detail.open("vanilla-puro", Some(InstanceTab::Worlds));
+            }
+            settle();
+            let failure = Err(Failure::new("es", error));
+            a.worlds
+                .deleted(ID, "Mundo de verano", "Mundo de verano", failure);
+            settle();
+            assert_eq!(
+                (toast(&a.ui), a.ui.get_toast_error()),
+                (
+                    format!("El mundo «Mundo de verano» no se borró. {reason}"),
+                    true
+                ),
+                "another instance: {on_another}"
+            );
         }
-        settle();
-        let failure = Err(fail("io", "Error de disco"));
-        a.worlds
-            .deleted(ID, "Mundo de verano", "Mundo de verano", failure);
-        settle();
-        assert!(
-            toast(&a.ui).contains("Error de disco") && a.ui.get_toast_error(),
-            "nobody says that the world was not deleted (another instance: {on_another}): {:?}",
-            toast(&a.ui)
-        );
     }
 }
 

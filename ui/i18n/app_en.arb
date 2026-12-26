@@ -366,6 +366,7 @@
   "worldDeleteBody": "The world is deleted forever and cannot be recovered. If you want to keep it, create a backup first in the Backups tab.",
   "worldDeleteAction": "Delete forever",
   "worldDeleted": "World “{name}” deleted",
+  "worldNotDeleted": "World “{name}” was not deleted. {reason}",
   "datapacksAdd": "Add datapacks",
   "datapacksEmpty": "This world has no datapacks.",
   "datapackRemoveBody": "The datapack is deleted from this world.",
