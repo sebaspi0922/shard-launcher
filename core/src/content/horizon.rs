@@ -980,7 +980,7 @@ impl Content {
                     true
                 }
                 Some(path) => {
-                    return Err(Error::InvalidInput(format!(
+                    return Err(Error::AlreadyExists(format!(
                         "{} already exists and is a different file; remove it first (`shard content remove`)",
                         path.display()
                     )));

@@ -199,6 +199,7 @@ pub struct FirstRun {
     sources: RefCell<Option<Sources>>,
     roxy: RefCell<Option<Result<RoxyPlan, Failure>>>,
     minecraft: RefCell<Option<Result<MinecraftPlan, Failure>>>,
+    import_error: RefCell<Option<Failure>>,
     /// 0 eligiendo, 1 importando, 2 hecho.
     phase: Cell<i32>,
     /// Source being imported now.
@@ -228,6 +229,7 @@ impl FirstRun {
             sources: RefCell::default(),
             roxy: RefCell::default(),
             minecraft: RefCell::default(),
+            import_error: RefCell::default(),
             phase: Cell::new(0),
             current: Cell::new(None),
             done: RefCell::default(),
@@ -391,7 +393,7 @@ impl FirstRun {
             .retain(|f| !(roxy && *f == "roxy" || minecraft && *f == "minecraft"));
         st.set_import_done(0);
         st.set_import_total(0);
-        st.set_import_error("".into());
+        *self.import_error.borrow_mut() = None;
         self.refresh();
         self.actions.import(roxy, minecraft);
     }
@@ -425,14 +427,8 @@ impl FirstRun {
         self.set_state(|st| {
             // With what an earlier try brought.
             st.set_import_count(st.get_import_count() + count as i32);
-            match &error {
-                Some(f) => {
-                    st.set_import_error(f.message.as_str().into());
-                    st.set_import_error_detail(f.detail.as_str().into());
-                }
-                None => st.set_import_error("".into()),
-            }
         });
+        *self.import_error.borrow_mut() = error.clone();
         self.actions.reload();
         self.refresh();
         // With everything in, closing the app on the next steps does not bring the wizard back.
@@ -443,9 +439,10 @@ impl FirstRun {
             Some(f) if skipped => {
                 // Another window may have been told that it was done.
                 self.set_done(false);
-                let text = i18n::text(&self.shell.lang(), "firstRunImportCut");
+                let lang = self.shell.lang();
+                let text = i18n::text(&lang, "firstRunImportCut");
                 self.shell
-                    .toast(&text.replace("{reason}", &f.message), true);
+                    .toast(&text.replace("{reason}", &f.text(&lang)), true);
             }
             _ => {}
         }
@@ -509,11 +506,18 @@ impl FirstRun {
         };
         st.set_roxy_status(status("roxy"));
         st.set_minecraft_status(status("minecraft"));
+        match self.import_error.borrow().as_ref() {
+            Some(f) => {
+                st.set_import_error(f.text(&lang).into());
+                st.set_import_error_detail(f.detail.as_str().into());
+            }
+            None => st.set_import_error("".into()),
+        }
 
         match self.roxy.borrow().as_ref() {
             None => st.set_roxy_plan_state(LoadState::Loading),
             Some(Err(f)) => {
-                st.set_roxy_plan_error(f.message.as_str().into());
+                st.set_roxy_plan_error(f.text(&lang).into());
                 st.set_roxy_plan_state(LoadState::Failed);
             }
             Some(Ok(p)) => {
@@ -556,7 +560,7 @@ impl FirstRun {
         match self.minecraft.borrow().as_ref() {
             None => st.set_minecraft_plan_state(LoadState::Loading),
             Some(Err(f)) => {
-                st.set_minecraft_plan_error(f.message.as_str().into());
+                st.set_minecraft_plan_error(f.text(&lang).into());
                 st.set_minecraft_plan_state(LoadState::Failed);
             }
             Some(Ok(p)) => {
@@ -723,6 +727,7 @@ impl FirstRunActions for CoreFirstRun {
             let _saving = saving;
             if let Err(e) = core.update_settings(|s| s.language = language).await {
                 tracing::warn!(error = %e, "no se pudo guardar el idioma");
+                crate::backend::post(Controller::settings_not_saved);
             }
         });
     }
@@ -731,6 +736,7 @@ impl FirstRunActions for CoreFirstRun {
         // On the UI thread, like Settings: no crossed writes.
         if let Err(e) = crate::prefs::save_first_run(self.backend.core.paths().root(), prefs) {
             tracing::warn!(error = %e, "no se pudo guardar ui.json");
+            crate::backend::post(Controller::settings_not_saved);
         }
     }
 
