@@ -169,7 +169,7 @@ Root `<data>`: `~/.local/share/<app-id>` (Linux), `%APPDATA%\<app-id>` (Windows)
   .import.lock             locked while an import from another launcher runs
   locks/                   empty files that order the work of several Shard processes (`core/src/file_lock.rs`)
   cache/http/              JSON responses with cache metadata
-  cache/java-probe.json    version of each Java already probed, with the fingerprint of its files
+  cache/java-probe.json    version of each Java already probed, with the fingerprint of its files and the processor
   versions/<id>/<id>.json  version JSON as is (Mojang, loader profiles, installers)
   versions/<id>/<id>.jar   client
   libraries/               Maven layout (compatible with Roxy's and Mojang's)

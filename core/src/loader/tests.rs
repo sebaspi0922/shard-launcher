@@ -479,6 +479,25 @@ async fn forge_se_comprueba_contra_la_lista_en_cache() {
     assert!(err.to_string().contains("47.1.0"), "{err}");
     assert!(core.list_instances().await.unwrap().is_empty());
 
+    // Nor for a Minecraft whose builds, all listed, have no installer.
+    super::forge::sembrar_cache(
+        &core,
+        &[
+            "1.4.7-6.6.2.534",
+            "1.20.1-47.1.0",
+            "1.20.1-47.4.10",
+            "1.21.4-54.0.0",
+        ],
+    )
+    .await;
+    for v in ["47.1.0", "6.6.2.534"] {
+        let created = core.create_instance(nueva("1.4.7", v)).await;
+        assert!(
+            matches!(created, Err(Error::InvalidInput(_))),
+            "{created:?}"
+        );
+    }
+
     let i = core
         .create_instance(nueva("1.21.4", "54.0.0"))
         .await
@@ -1162,6 +1181,50 @@ mod loader_fijo {
         assert!(core.list_backups(&vanilla.id).await.unwrap().is_empty());
     }
 
+    /// The person moves the instance to Quilt while "Update loader" waits for its backup: the
+    /// version of Fabric is not written on Quilt.
+    #[tokio::test]
+    async fn updating_does_not_pin_the_old_loader_version_on_a_new_loader() {
+        let server = MockServer::start().await;
+        base_de_prueba(&format!("{}/v2", server.uri()));
+        manifiesto(&server, Flavor::Fabric, &["0.17.0", "0.16.10"]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = abrir_con_red(dir.path()).await;
+        let id = crear(&core, "Race", juego(MC, LoaderKind::Fabric, "0.16.10")).await;
+
+        // Another backup of the instance is running: the one of the update waits for it.
+        let turn = crate::file_lock::take_turn(core.paths().root(), &format!("backup-{id}"), None)
+            .await
+            .unwrap();
+        assert!(turn.is_some());
+        let update = core.update_loader(&id, false, None);
+        let change = async {
+            // When it asks for the list, the update has already read the instance.
+            while server.received_requests().await.unwrap().is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            let quilt = GameVersion {
+                mc: MC.into(),
+                loader: LoaderKind::Quilt,
+                loader_version: None,
+                extra: Default::default(),
+            };
+            core.change_instance_version(&id, quilt, None)
+                .await
+                .unwrap();
+            drop(turn);
+        };
+        let (updated, ()) = tokio::join!(update, change);
+
+        let game = core.get_instance(&id).await.unwrap().game;
+        assert_eq!(
+            (game.loader, game.loader_version.as_deref()),
+            (LoaderKind::Quilt, None),
+            "{updated:?}"
+        );
+        assert_eq!(updated.unwrap_err().kind(), "invalid_input");
+    }
+
     /// A cut loader profile is downloaded again, like a missing one.
     #[tokio::test]
     async fn a_cut_loader_profile_is_downloaded_again() {
@@ -1350,5 +1413,161 @@ mod quilt_unordered_list {
                 Some(if updated { "0.30.2" } else { from })
             );
         }
+    }
+}
+
+/// Snapshots from before 2019-06 have spaces in their id ("1.14.2 Pre-Release 4").
+mod mc_id_with_spaces {
+    use super::*;
+    use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+    use super::super::fabric::base_de_prueba;
+
+    const MC: &str = "1.14.2 Pre-Release 4";
+    const LOADER: &str = "0.16.10";
+
+    /// The path as a server reads it: only `%XX` is decoded. In a path, `+` is a plus sign
+    /// (RFC 3986), and Fabric's documentation asks for `1.14%20Pre-Release%205`.
+    fn decoded(req: &Request) -> String {
+        req.url
+            .path_segments()
+            .unwrap()
+            .map(|s| s.replace("%20", " "))
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
+    #[tokio::test]
+    async fn its_fabric_list_and_profile_arrive() {
+        let server = MockServer::start().await;
+        base_de_prueba(&format!("{}/v2", server.uri()));
+        Mock::given(|_: &Request| true)
+            .respond_with(|req: &Request| {
+                let asked = decoded(req);
+                if asked == format!("v2/versions/loader/{MC}") {
+                    ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                        {"loader": {"version": LOADER, "stable": true}}
+                    ]))
+                } else if asked == format!("v2/versions/loader/{MC}/{LOADER}/profile/json") {
+                    ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                        "id": format!("fabric-loader-{LOADER}-{MC}"), "inheritsFrom": MC,
+                    }))
+                } else {
+                    // A game version it does not know.
+                    ResponseTemplate::new(400)
+                }
+            })
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = abrir_con_red(dir.path()).await;
+
+        let list = core.loader_versions(LoaderKind::Fabric, MC).await;
+        let profile = core
+            .prepare_loader(&GameVersion {
+                mc: MC.into(),
+                loader: LoaderKind::Fabric,
+                loader_version: Some(LOADER.into()),
+                extra: Default::default(),
+            })
+            .await;
+        let asked: Vec<String> = (server.received_requests().await.unwrap().iter())
+            .map(|r| r.url.path().to_owned())
+            .collect();
+        assert!(
+            list.is_ok() && profile.is_ok(),
+            "list: {list:?}\nprofile: {profile:?}\nasked: {asked:#?}"
+        );
+        assert_eq!(list.unwrap()[0].version, LOADER);
+        assert_eq!(profile.unwrap(), format!("fabric-loader-{LOADER}-{MC}"));
+    }
+}
+
+/// With a Minecraft that they do not support, Fabric answers 400 and Quilt 404, not an empty list.
+#[tokio::test]
+async fn a_minecraft_without_fabric_or_quilt_is_a_version_not_found() {
+    use super::fabric::base_de_prueba;
+    use wiremock::matchers::path;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    base_de_prueba(&server.uri());
+    for (mc, status, body) in [
+        ("1.8.9", 400, "[]"),
+        ("1.12.2", 404, r#"{"message":"not found"}"#),
+        ("1.21.1", 403, "[]"),
+    ] {
+        Mock::given(path(format!("/versions/loader/{mc}")))
+            .respond_with(ResponseTemplate::new(status).set_body_string(body))
+            .mount(&server)
+            .await;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let core = abrir_con_red(dir.path()).await;
+    for (loader, mc, kind) in [
+        (LoaderKind::Fabric, "1.8.9", "version_not_found"),
+        (LoaderKind::Quilt, "1.12.2", "version_not_found"),
+        // Any other answer says nothing about the version.
+        (LoaderKind::Fabric, "1.21.1", "http_status"),
+    ] {
+        let err = core.loader_versions(loader, mc).await.unwrap_err();
+        assert_eq!(err.kind(), kind, "{mc}: {err}");
+    }
+}
+
+/// Without the promotions (their server is not the one of the build list) nobody knows which Forge
+/// is the stable one: "Update loader" does not move an instance to the newest build. The first launch
+/// does use it, and pins it: the next ones do not change the build, nor wait for that server.
+#[tokio::test]
+async fn without_promotions_the_newest_forge_is_not_the_stable_one() {
+    const PROMOTIONS: &str =
+        "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json";
+    for with_promotions in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let core = abrir(dir.path()).await;
+        super::forge::sembrar_cache(&core, &["1.20.1-47.3.0", "1.20.1-47.4.9"]).await;
+        if with_promotions {
+            let promotions =
+                r#"{"promos":{"1.20.1-recommended":"47.3.0","1.20.1-latest":"47.4.9"}}"#;
+            core.http().seed_cache(PROMOTIONS, promotions).await;
+        }
+        let new = |loader_version: Option<&str>| NewInstance {
+            name: "pack".into(),
+            game: GameVersion {
+                loader_version: loader_version.map(str::to_owned),
+                ..forge("1.20.1", "")
+            },
+        };
+        let saved = async |id: &str| core.get_instance(id).await.unwrap().game.loader_version;
+
+        let i = core.create_instance(new(Some("47.3.0"))).await.unwrap();
+        let update = core.update_loader(&i.id, false, None).await;
+        match update {
+            Ok(u) => assert!(with_promotions && !u.updated, "{u:?}"),
+            Err(e) => assert!(!with_promotions && e.kind() == "offline", "{e}"),
+        }
+        assert_eq!(saved(&i.id).await.as_deref(), Some("47.3.0"));
+
+        // Both builds are installed.
+        for v in ["47.3.0", "47.4.9"] {
+            let json = format!(r#"{{"id":"forge-{v}","inheritsFrom":"1.20.1","libraries":[]}}"#);
+            core.save_version_json(json.as_bytes()).await.unwrap();
+            let installers = core.paths().installers_dir();
+            std::fs::create_dir_all(&installers).unwrap();
+            let jar = crate::testutil::zip_bytes(&[("version.json", json.as_bytes())]);
+            std::fs::write(
+                installers.join(format!("forge-1.20.1-{v}-installer.jar")),
+                jar,
+            )
+            .unwrap();
+        }
+        let mut i = core.create_instance(new(None)).await.unwrap();
+        let launched = core.prepare_instance_loader(&mut i).await.unwrap();
+        let expected = if with_promotions {
+            ("forge-47.3.0", Some("47.3.0"))
+        } else {
+            ("forge-47.4.9", Some("47.4.9"))
+        };
+        assert_eq!((launched.as_str(), saved(&i.id).await.as_deref()), expected);
     }
 }

@@ -348,8 +348,8 @@ impl Core {
         let url = format!(
             "{}/versions/loader/{}/{}/server/json",
             fabric_meta.trim_end_matches('/'),
-            urlencode(&server.mc),
-            urlencode(&loader)
+            crate::loader::fabric::urlencode(&server.mc),
+            crate::loader::fabric::urlencode(&loader)
         );
         if self.http().is_offline() {
             return Err(Error::Offline { url });
@@ -456,10 +456,6 @@ pub(crate) fn java_launch(
         program: java.to_owned(),
         args,
     })
-}
-
-fn urlencode(s: &str) -> String {
-    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
 }
 
 fn port_is_free(port: u16) -> bool {

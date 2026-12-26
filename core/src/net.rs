@@ -226,7 +226,7 @@ impl Http {
         &self,
         build: impl Fn(&reqwest::Client) -> RequestBuilder,
     ) -> Result<Response> {
-        self.send_with(build, false).await
+        self.send_with(build, false, self.retry.max_attempts).await
     }
 
     /// Like [`Http::send`], for a request whose body carries credentials (a password or a
@@ -236,13 +236,14 @@ impl Http {
         &self,
         build: impl Fn(&reqwest::Client) -> RequestBuilder,
     ) -> Result<Response> {
-        self.send_with(build, true).await
+        self.send_with(build, true, self.retry.max_attempts).await
     }
 
     async fn send_with(
         &self,
         build: impl Fn(&reqwest::Client) -> RequestBuilder,
         secret: bool,
+        max_attempts: u32,
     ) -> Result<Response> {
         let client = self.client()?;
         if self.offline {
@@ -255,7 +256,7 @@ impl Http {
         let mut attempt = 0;
         loop {
             attempt += 1;
-            let last = attempt >= self.retry.max_attempts;
+            let last = attempt >= max_attempts;
             let enviada = match build(client).build() {
                 Ok(req) if secret || lleva_credenciales(&req) => {
                     self.client_credenciales()?.execute(req).await
@@ -293,8 +294,8 @@ impl Http {
     /// GET of a JSON with a disk cache. If the copy is younger than `ttl`, it is not
     /// requested; otherwise it is revalidated. Without a network, if the server fails
     /// transiently (408, 429 or 5xx) or its body cannot be read, the copy is used even if
-    /// it is old. A copy that no
-    /// longer fits `T` is treated as if it did not exist.
+    /// it is old, after a single attempt: retrying would keep an installed game waiting. A copy
+    /// that no longer fits `T` is treated as if it did not exist.
     pub async fn get_json_cached<T: DeserializeOwned>(
         &self,
         url: &str,
@@ -318,20 +319,24 @@ impl Http {
             return Err(Error::Offline { url: url.into() });
         }
 
-        let result = self
-            .send(|c| {
-                let mut req = c.get(url);
-                if let Some((entry, _)) = &cached {
-                    if let Some(etag) = &entry.etag {
-                        req = req.header(header::IF_NONE_MATCH, etag);
-                    }
-                    if let Some(lm) = &entry.last_modified {
-                        req = req.header(header::IF_MODIFIED_SINCE, lm);
-                    }
+        let attempts = if cached.is_some() {
+            1
+        } else {
+            self.retry.max_attempts
+        };
+        let build = |c: &reqwest::Client| {
+            let mut req = c.get(url);
+            if let Some((entry, _)) = &cached {
+                if let Some(etag) = &entry.etag {
+                    req = req.header(header::IF_NONE_MATCH, etag);
                 }
-                req
-            })
-            .await;
+                if let Some(lm) = &entry.last_modified {
+                    req = req.header(header::IF_MODIFIED_SINCE, lm);
+                }
+            }
+            req
+        };
+        let result = self.send_with(build, false, attempts).await;
 
         let resp = match result {
             Ok(resp) => resp,
@@ -1235,5 +1240,138 @@ mod tests {
         assert_eq!(v["a"], 1);
         http.esperar_escrituras().await;
         assert_eq!(std::fs::read(&ocupado).unwrap(), b"x");
+    }
+
+    /// How the network is down when Play is pressed.
+    #[derive(Clone, Copy)]
+    enum Down {
+        /// Names fail at once (no connection at all).
+        NoDns,
+        /// Nobody answers (Wi-Fi without a way out).
+        Hangs,
+    }
+
+    struct DownResolver(Down, Arc<AtomicUsize>);
+
+    impl reqwest::dns::Resolve for DownResolver {
+        fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
+            self.1.fetch_add(1, Ordering::SeqCst);
+            match self.0 {
+                Down::NoDns => Box::pin(async { Err("no network".into()) }),
+                Down::Hangs => Box::pin(std::future::pending()),
+            }
+        }
+    }
+
+    /// Prepares the launch of a Fabric instance that has everything on disk, with a manifest
+    /// saved an hour ago and the network down: how long it takes, and how many attempts.
+    async fn launch_with_the_network_down(down: Down) -> (Duration, usize) {
+        use crate::instance::{GameVersion, LoaderKind, NewInstance};
+        use crate::launcher::{Core, Options};
+        use crate::testutil::sha1_hex;
+
+        const MC: &str = "1.21.1";
+        const FABRIC: &str = "fabric-loader-0.16.10-1.21.1";
+        let dir = tempfile::tempdir().unwrap();
+        let open = |offline| {
+            Core::open(Options {
+                data_dir: Some(dir.path().to_path_buf()),
+                secrets: Some(Arc::new(crate::secrets::MemoryStore::default())),
+                offline,
+                ..Options::default()
+            })
+        };
+
+        // Everything installed.
+        let core = open(true).await.unwrap();
+        let write = |path: PathBuf, data: &[u8]| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, data).unwrap();
+        };
+        let (jar, index) = (b"client", br#"{"objects":{}}"#);
+        let versions = core.paths().versions_dir();
+        write(core.paths().assets_dir().join("indexes/empty.json"), index);
+        write(versions.join(format!("{MC}/{MC}.jar")), jar);
+        let vanilla = serde_json::json!({
+            "id": MC,
+            "mainClass": "net.minecraft.client.main.Main",
+            "minecraftArguments": "--username ${auth_player_name} --version ${version_name}",
+            "downloads": {"client": {
+                "url": "https://down.invalid/c.jar", "sha1": sha1_hex(jar), "size": jar.len(),
+            }},
+            "assetIndex": {
+                "id": "empty", "url": "https://down.invalid/empty.json",
+                "sha1": sha1_hex(index), "size": index.len(),
+            },
+            "libraries": [],
+        })
+        .to_string();
+        core.save_version_json(vanilla.as_bytes()).await.unwrap();
+        let profile = serde_json::json!({"id": FABRIC, "inheritsFrom": MC}).to_string();
+        core.save_version_json(profile.as_bytes()).await.unwrap();
+        let manifest = serde_json::json!({
+            "latest": {"release": MC, "snapshot": MC},
+            "versions": [{
+                "id": MC, "type": "release", "url": "https://down.invalid/v.json",
+                "sha1": sha1_hex(vanilla.as_bytes()),
+            }],
+        });
+        let entry = CacheEntry {
+            url: crate::meta::MANIFEST_URL.into(),
+            etag: None,
+            last_modified: None,
+            fetched_at: now_secs() - 3600,
+            body: manifest.to_string(),
+        };
+        let cached = core.http().cache_path(crate::meta::MANIFEST_URL);
+        write(cached, &serde_json::to_vec(&entry).unwrap());
+
+        // Shard as the player opens it, without --offline.
+        let core = open(false).await.unwrap();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(15))
+            .read_timeout(Duration::from_secs(60))
+            .dns_resolver(DownResolver(down, attempts.clone()))
+            .build()
+            .unwrap();
+        assert!(core.http().client.cliente.set(client).is_ok());
+        core.add_offline_account("Steve").await.unwrap();
+        let instance = core
+            .create_instance(NewInstance {
+                name: "Fabric".into(),
+                game: GameVersion {
+                    mc: MC.into(),
+                    loader: LoaderKind::Fabric,
+                    loader_version: Some("0.16.10".into()),
+                    extra: Default::default(),
+                },
+            })
+            .await
+            .unwrap();
+        core.update_instance(&instance.id, |i| i.java.path = Some("test-java".into()))
+            .await
+            .unwrap();
+
+        attempts.store(0, Ordering::SeqCst);
+        let start = tokio::time::Instant::now();
+        core.prepare_launch(&instance.id, &crate::launch::LaunchOptions::default())
+            .await
+            .unwrap();
+        (start.elapsed(), attempts.load(Ordering::SeqCst))
+    }
+
+    /// The clock is tokio's: it jumps over the waits.
+    #[tokio::test(start_paused = true)]
+    async fn an_installed_game_does_not_wait_for_a_network_that_is_down() {
+        let (no_dns, tries) = launch_with_the_network_down(Down::NoDns).await;
+        let (hangs, tries_hanging) = launch_with_the_network_down(Down::Hangs).await;
+        // At most one failed connection (its timeout is 15 s) before using the saved copy.
+        assert!(
+            no_dns < Duration::from_secs(2) && hangs < Duration::from_secs(20),
+            "no DNS: {no_dns:?} and {tries} attempts; \
+             nobody answers: {hangs:?} and {tries_hanging} attempts"
+        );
     }
 }

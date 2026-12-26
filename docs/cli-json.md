@@ -87,7 +87,7 @@ login`. With `--json` nothing changes; `engines status` carries the state
 | `network` | `dns` | the server was not found |
 | `network` | `timeout` | the server took too long |
 | `network` | `connect` | the connection failed (refused, network or host unreachable) |
-| `network` | `interrupted` | the response was cut off halfway |
+| `network` | `interrupted` | the response was cut off halfway, or the Forge/NeoForge installer lost the connection |
 | `http_status` | `server_error` | 5xx |
 | `http_status` | `rate_limited` | 429 |
 | `http_status` | `forbidden` | 401 or 403 |
@@ -441,7 +441,9 @@ create`.
 `game.loader_version` as `null` means "the latest" only until the first
 launch: Fabric, Quilt, Forge and NeoForge store there the version that launch
 resolved and use it from then on (an older `instance.json`, without the field,
-is pinned the same way the next time it is launched). A new stable version
+is pinned the same way the next time it is launched). If the Forge file that
+says which build is the stable one does not arrive, that launch uses and stores
+the newest build. A new stable version
 does not arrive on its own: it arrives with `instance update-loader`.
 
 ### `instance update-loader <inst> [--dry-run]`
@@ -450,10 +452,14 @@ Moves the instance's loader to its latest stable for the same Minecraft
 version. Like a version change, it first checks that it is compatible
 (`invalid_input` if not) and makes a backup before saving (`backup`, only if
 something changes); with the game open it fails with `instance_running` (7)
-without touching anything. If it is already on it, or on a newer one chosen by
-hand, `updated` is `false`. `from` is `null` if the instance had not been
-launched yet. Vanilla, Horizon (use `horizon update`) and imported versions
-taken as they are give `invalid_input`.
+without touching anything. If the version or loader of the instance changes
+while the backup is made, that change stays and it fails with `invalid_input`.
+If it is already on it, or on a newer one chosen by hand, `updated` is
+`false`. `from` is `null` if the instance had not been launched yet. If the
+Forge file that says which build is the stable one does not arrive, it gives that
+error (`offline`, `network`…) and changes nothing. Vanilla,
+Horizon (use `horizon update`) and imported versions taken as they are give
+`invalid_input`.
 
 ```json
 {"instance_id": "mi-pack", "dry_run": false, "from": "0.16.10", "to": "0.17.0",

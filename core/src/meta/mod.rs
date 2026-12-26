@@ -101,24 +101,34 @@ impl Core {
     /// JSON of a Mojang version: from disk if the SHA-1 of the manifest matches (or if
     /// there is no network), otherwise it is downloaded.
     pub async fn vanilla_version(&self, id: &str) -> Result<VersionInfo> {
+        self.vanilla_version_with(id, &mut None).await
+    }
+
+    /// Like [`Self::vanilla_version`], with the answer to the manifest request in `manifest`: it
+    /// is only asked for if it is not there yet.
+    async fn vanilla_version_with(
+        &self,
+        id: &str,
+        manifest: &mut Option<Result<Manifest>>,
+    ) -> Result<VersionInfo> {
         let path = self.version_json_path(id)?;
         let local_exists = tokio::fs::try_exists(&path).await.unwrap_or(false);
 
-        let manifest = match self.version_manifest().await {
-            Ok(m) => Some(m),
-            Err(e) if local_exists => {
-                tracing::warn!(error = %e, "no manifest; using the local JSON of {id}");
-                None
-            }
-            Err(e) => return Err(e),
+        let answer = match manifest.take() {
+            Some(answer) => answer,
+            None => self.version_manifest().await,
         };
-        let entry = match &manifest {
-            Some(m) => Some(
+        let entry = match manifest.insert(answer) {
+            Ok(m) => Some(
                 m.find(id)
                     .ok_or_else(|| Error::VersionNotFound(id.to_owned()))?
                     .clone(),
             ),
-            None => None,
+            Err(e) if local_exists => {
+                tracing::warn!(error = %e, "no manifest; using the local JSON of {id}");
+                None
+            }
+            Err(_) => return Err(manifest.take().and_then(Result::err).expect("just seen")),
         };
 
         // In offline mode the local one is valid even if the cached manifest has another
@@ -191,6 +201,8 @@ impl Core {
     pub async fn resolve_version(&self, id: &str) -> Result<VersionInfo> {
         let mut chain = Vec::new();
         let mut current = id.to_owned();
+        // One request for the whole chain: without a network each one is a wait.
+        let mut manifest = None;
         loop {
             if chain.len() > 8 {
                 return Err(Error::InvalidInput(format!(
@@ -200,18 +212,20 @@ impl Core {
             // Mojang ones are validated against the manifest; loader profiles and imported
             // versions are used as they are.
             let info = match self.installed_version_json(&current).await {
-                Ok(Some(info)) => match self.vanilla_version(&current).await {
+                Ok(Some(info)) => match self.vanilla_version_with(&current, &mut manifest).await {
                     Ok(v) => v,
                     Err(Error::VersionNotFound(_)) => info,
                     Err(e) => return Err(e),
                 },
-                Ok(None) => self.vanilla_version(&current).await?,
+                Ok(None) => self.vanilla_version_with(&current, &mut manifest).await?,
                 // Damaged: Mojang's are downloaded again. An imported one cannot be, and its
                 // error is the one that says what is wrong.
-                Err(damaged @ Error::Json { .. }) => match self.vanilla_version(&current).await {
-                    Err(Error::VersionNotFound(_)) => return Err(damaged),
-                    r => r?,
-                },
+                Err(damaged @ Error::Json { .. }) => {
+                    match self.vanilla_version_with(&current, &mut manifest).await {
+                        Err(Error::VersionNotFound(_)) => return Err(damaged),
+                        r => r?,
+                    }
+                }
                 Err(e) => return Err(e),
             };
             let parent = info.inherits_from.clone();
