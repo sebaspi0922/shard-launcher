@@ -2714,6 +2714,27 @@ fn tab_does_not_go_behind_an_open_dropdown() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// The list of «Cambiar instancia» does not stay on top of «Close Shard?», nor takes the first click
+/// on its buttons.
+fn the_close_question_closes_the_list_of_instances_of_home() {
+    let a = app(Route::Home);
+    click(&by_id(&a.ui, "hero-picker-btn")[0]);
+    let listed = || by_id(&a.ui, "picker-item").len();
+    assert_eq!(listed(), 5);
+    a.ui.set_close_dialog_open(true);
+    settle();
+    let left = listed();
+    let cancel = comun::edges(&comun::boton_del_dialogo(&a.ui, "Cancelar"));
+    let point = ((cancel[0] + cancel[2]) / 2.0, (cancel[1] + cancel[3]) / 2.0);
+    comun::click_at(&a.ui, point);
+    settle();
+    let open = a.ui.get_close_dialog_open();
+    assert!(
+        left == 0 && !open,
+        "{left} instances listed on top of the question; still open after «Cancelar»: {open}"
+    );
+}
+
 /// The second click of a double click does not press what a page or a dialog leaves under the
 /// pointer when it changes or closes.
 fn a_double_click_does_not_press_what_the_next_page_has_there() {
@@ -3197,6 +3218,7 @@ fn recorridos_con_tab() {
     quick_clicks_open_close_and_open_a_menu();
     the_close_question_closes_an_open_dropdown();
     tab_does_not_go_behind_an_open_dropdown();
+    the_close_question_closes_the_list_of_instances_of_home();
     a_double_click_does_not_press_what_the_next_page_has_there();
     the_close_question_over_the_plan_of_the_doctor();
     a_click_on_the_edge_of_the_jvm_arguments_puts_the_cursor_in_them();
