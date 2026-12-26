@@ -197,6 +197,32 @@ async fn descarga_la_ultima_build_firmada_y_la_registra() {
     descarga_y_registra(ARCHIVE).await;
 }
 
+/// What the window offers to update to: never an older build, although its list is not of now, and
+/// nothing if which one is newer is not known. The list of a moment ago is used again.
+#[tokio::test]
+async fn only_a_newer_build_is_offered_and_the_list_is_asked_once() {
+    let Some(archive) = release::platform_archive() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), false).await;
+    let server = release_server(archive, b"", None).await;
+    point_to(&core, &server).await;
+    let published = "nightly-2026-12-04-abc1234";
+    for (tag, offered) in [
+        ("nightly-2026-11-13-9f42064", Some(published)),
+        (published, None),
+        ("nightly-2026-12-13-7ec3f5b", None),
+        ("launcher@0.2.110", None),
+        ("my-build", None),
+    ] {
+        let newer = core.newer_horizon_build(tag).await.unwrap();
+        assert_eq!(newer.as_deref(), offered, "{tag}");
+        core.http().esperar_escrituras().await;
+    }
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
 /// The package of macOS: `horizon-client --launch-api` only runs if the zip gives back the
 /// executable bit (issue #544).
 #[tokio::test]

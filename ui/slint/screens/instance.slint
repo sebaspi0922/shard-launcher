@@ -442,6 +442,27 @@ export component InstancePage inherits Rectangle {
     }
 }
 
+// The entries that the menu of a Horizon instance always has.
+component HorizonEntries inherits VerticalLayout {
+    MenuEntry {
+        icon: Icons.stethoscope;
+        text: @tr("doctorDiagnose");
+        activated => { InstanceState.menu-open = false; InstanceState.diagnose(); }
+    }
+    MenuEntry {
+        icon: Icons.folder-open;
+        text: @tr("instanceOpenFolder");
+        activated => { InstanceState.menu-open = false; InstanceState.open-folder(); }
+    }
+    MenuDivider { }
+    MenuEntry {
+        icon: Icons.delete;
+        text: @tr("instanceDelete");
+        danger: true;
+        activated => { InstanceState.menu-open = false; InstanceState.confirm-delete = true; }
+    }
+}
+
 // "Más opciones" menu (_MoreMenu, MenuAnchor with alignmentOffset (0, 6)) and
 // detail dialogs, above the whole window (MainWindow). The menu
 // goes in this layer and not in a PopupWindow so that it closes with a click outside
@@ -450,7 +471,7 @@ export component InstanceLayer inherits Rectangle {
     if InstanceState.menu-open: ModalScope {
         dismissed => { InstanceState.menu-open = false; }
         TouchArea { clicked => { InstanceState.menu-open = false; } }
-        if InstanceState.item.loader != "bedrock": MenuPanel {
+        if InstanceState.item.loader != "bedrock" && InstanceState.item.loader != "horizon": MenuPanel {
             x: InstanceState.menu-x;
             y: InstanceState.menu-y + 6px;
             accessible-id: "menu";
@@ -481,6 +502,26 @@ export component InstanceLayer inherits Rectangle {
                 danger: true;
                 activated => { InstanceState.menu-open = false; InstanceState.confirm-delete = true; }
             }
+        }
+        // Horizon: the build brings the Minecraft version, so it is updated and not chosen from the
+        // Java ones. Two menus for the same reason as below.
+        if InstanceState.item.loader == "horizon" && InstanceState.loader-update != "": MenuPanel {
+            // The entry with the build widens it.
+            x: min(InstanceState.menu-x, parent.width - self.width - 8px);
+            y: InstanceState.menu-y + 6px;
+            accessible-id: "menu";
+            MenuEntry {
+                icon: Icons.upgrade;
+                text: @tr("instanceUpdateLoader", InstanceState.loader-update);
+                activated => { InstanceState.menu-open = false; InstanceState.update-loader(); }
+            }
+            HorizonEntries { }
+        }
+        if InstanceState.item.loader == "horizon" && InstanceState.loader-update == "": MenuPanel {
+            x: InstanceState.menu-x;
+            y: InstanceState.menu-y + 6px;
+            accessible-id: "menu";
+            HorizonEntries { }
         }
         // Bedrock: without change version or Doctor (separate entries: the ↑/↓ order comes
         // from the creation order and a conditional entry breaks it).

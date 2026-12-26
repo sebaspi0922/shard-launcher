@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use lcore::content::types::loader_names;
-use lcore::instance::LoaderKind;
+use lcore::instance::{Edition, LoaderKind};
 use slint::ComponentHandle;
 
 use crate::accounts::fill;
@@ -178,7 +178,11 @@ impl ChangeVersion {
         CHANGE.with(|c| *c.borrow_mut() = Some(me.clone()));
         let weak = Rc::downgrade(&me);
         detail.on(move |e| {
-            if let (Some(c), DetailEvent::ChangeVersion(d)) = (weak.upgrade(), e) {
+            // Bedrock and Horizon bring their own Minecraft and none of these loaders is theirs: the
+            // dialog would open with Vanilla chosen and turn them into Java instances.
+            if let (Some(c), DetailEvent::ChangeVersion(d)) = (weak.upgrade(), e)
+                && d.instance.game.loader.edition() == Edition::Java
+            {
                 c.open(Current::from_detail(d));
             }
         });
