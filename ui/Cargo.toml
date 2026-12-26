@@ -17,7 +17,7 @@ bench = false
 
 [dependencies]
 lcore = { path = "../core", default-features = false }
-slint = { version = "=1.19.0", default-features = false, features = [
+slint = { version = "=1.19.1", default-features = false, features = [
     "std",
     "compat-1-2",
     "backend-winit",
@@ -76,7 +76,7 @@ zbus = { version = "5.19.0", default-features = false, features = ["async-io", "
 # fontconfig through dlopen and not as NEEDED: without libfontconfig the loader
 # aborted before main; now it starts with the built-in fonts.
 # Same version as slint.
-i-slint-common = { version = "=1.19.0", features = ["fontconfig-dlopen"] }
+i-slint-common = { version = "=1.19.1", features = ["fontconfig-dlopen"] }
 # dlopen to check X11/Wayland before opening the window (libs_linux).
 libc = "0.2.190"
 # The same as above on X11 (`_NET_WORKAREA`) and on Wayland (bounds of the compositor).
@@ -87,10 +87,10 @@ smithay-client-toolkit = { version = "0.19.2", default-features = false }
 [dev-dependencies]
 # Pure CPU benches (`cargo bench -p shard-ui`); no graphics or rayon.
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
-i-slint-backend-testing = { version = "=1.19.0", features = ["renderer-software"] }
+i-slint-backend-testing = { version = "=1.19.1", features = ["renderer-software"] }
 # Read the focus in keyboard tests (`WindowInner::focus_item`). Same
 # version as slint.
-i-slint-core = "=1.19.0"
+i-slint-core = "=1.19.1"
 # Property tests (same version as lcore).
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 tempfile = "3.27.0"
@@ -130,5 +130,5 @@ name = "progreso"
 harness = false
 
 [build-dependencies]
-slint-build = "=1.19.0"
+slint-build = "=1.19.1"
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
