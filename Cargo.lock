@@ -3570,6 +3570,7 @@ dependencies = [
  "hex",
  "hickory-resolver",
  "keyring",
+ "keyring-core",
  "libc",
  "md-5",
  "memchr",
@@ -3597,6 +3598,7 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "wiremock",
+ "zbus-secret-service-keyring-store",
  "zip",
 ]
 

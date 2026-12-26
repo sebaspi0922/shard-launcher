@@ -2570,3 +2570,147 @@ fn hosted_servers_go_through_run_command_and_wait_for_the_eula() {
     assert!(!err, "{r}");
     assert_eq!(run("host list", json!({})).1, json!([]));
 }
+
+/// The system keyring can start after Shard (KeePassXC, a session without a desktop): a Shard that
+/// is already open looks for it again, instead of keeping its first failure until it is quit.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_keyring_that_starts_later_is_found_without_restarting_shard() {
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("bus");
+    let address = format!("unix:path={}", socket.display());
+    let mut s = Servidor::con_entorno(
+        &dir.path().join("data"),
+        &[(
+            "DBUS_SESSION_BUS_ADDRESS",
+            std::path::Path::new(address.as_str()),
+        )],
+    );
+    // It needs the CurseForge key, which is in the keyring.
+    let search = json!({"query": "x", "edition": "bedrock"});
+    let (err, b) = s.herramienta("search_content", search.clone());
+    assert!(err && b["error"] == "secrets", "{b}");
+
+    let bus = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    bus.set_nonblocking(true).unwrap();
+    let (found, was_found) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(20) {
+            // Only whether it comes matters: the connection is closed at once.
+            if bus.accept().is_ok() {
+                let _ = found.send(());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    });
+    let (err, b) = s.herramienta("search_content", search);
+    assert!(err, "{b}");
+    assert!(
+        was_found.recv_timeout(Duration::from_secs(1)).is_ok(),
+        "the second try did not look for the keyring: {b}"
+    );
+}
+
+/// The keyring restarts while Shard is open: the session Shard had with it is gone, and it opens
+/// another one. With a real gnome-keyring on a bus of its own; it needs `dbus-daemon` and
+/// `gnome-keyring-daemon`, which the CI does not have: `cargo test -- --ignored keyring`.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs dbus-daemon and gnome-keyring-daemon"]
+fn a_keyring_that_restarts_is_used_again() {
+    use std::time::{Duration, Instant};
+    struct Program(std::process::Child);
+    impl Drop for Program {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (home, data) = (dir.path().join("home"), dir.path().join("data"));
+    let address = format!("unix:path={}", dir.path().join("bus").display());
+    std::fs::create_dir_all(home.join("run")).unwrap();
+    // A bus that starts nothing by itself.
+    let config = dir.path().join("bus.conf");
+    comun::write(
+        &config,
+        format!(
+            "<busconfig><type>session</type><listen>{address}</listen>\
+             <policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/>\
+             <allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>"
+        ),
+    );
+    let _bus = Program(
+        Command::new("dbus-daemon")
+            .arg(format!("--config-file={}", config.display()))
+            .arg("--nofork")
+            .spawn()
+            .unwrap(),
+    );
+    let with_home = |program: &str| {
+        let mut c = Command::new(program);
+        c.env("HOME", &home)
+            .env("XDG_DATA_HOME", home.join("data"))
+            .env("XDG_RUNTIME_DIR", home.join("run"))
+            .env("DBUS_SESSION_BUS_ADDRESS", &address)
+            .env("RUST_LOG", "off")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        c
+    };
+    let give = |child: &mut std::process::Child, text: &str| {
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+    };
+    let shard = |args: &[&str], stdin: &str| {
+        let mut child = with_home(env!("CARGO_BIN_EXE_shard"))
+            .arg("--data-dir")
+            .arg(&data)
+            .args(args)
+            .spawn()
+            .unwrap();
+        give(&mut child, stdin);
+        child.wait().unwrap().success()
+    };
+    let keyring = || {
+        let mut child = with_home("gnome-keyring-daemon")
+            .args(["--foreground", "--components=secrets", "--unlock"])
+            .spawn()
+            .unwrap();
+        give(&mut child, "sample");
+        let program = Program(child);
+        let start = Instant::now();
+        while !shard(
+            &["settings", "set-curseforge-key"],
+            "sample-key-not-a-real-one\n",
+        ) {
+            assert!(start.elapsed() < Duration::from_secs(20), "no keyring");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        program
+    };
+
+    let first = keyring();
+    let mut s = Servidor::con_entorno(
+        &data,
+        &[(
+            "DBUS_SESSION_BUS_ADDRESS",
+            std::path::Path::new(address.as_str()),
+        )],
+    );
+    // With the key read, what fails is the network.
+    let search = json!({"query": "x", "edition": "bedrock"});
+    let (_, b) = s.herramienta("search_content", search.clone());
+    assert_eq!(b["error"], "offline", "{b}");
+    drop(first);
+    let _second = keyring();
+    let (_, b) = s.herramienta("search_content", search);
+    assert_eq!(b["error"], "offline", "after the keyring restarts: {b}");
+}

@@ -3,9 +3,15 @@
 
 use std::collections::HashMap;
 use std::fmt;
+#[cfg(target_os = "linux")]
+use std::sync::Arc;
 use std::sync::Mutex;
 
+#[cfg(target_os = "linux")]
+use keyring_core::api::CredentialStoreApi;
 use sha2::{Digest, Sha256};
+#[cfg(target_os = "linux")]
+use zbus_secret_service_keyring_store::Store;
 
 use crate::{Error, Result};
 
@@ -23,7 +29,10 @@ pub struct KeyringStore;
 /// The Credential Manager takes 2560 bytes per entry and `keyring` saves the text in UTF-16. On the
 /// other systems a secret is always one entry.
 static KEYRING: Split<Entries> = Split {
-    entries: Entries,
+    entries: Entries {
+        #[cfg(target_os = "linux")]
+        store: Mutex::new(None),
+    },
     max: if cfg!(windows) { Some(1280) } else { None },
 };
 
@@ -43,11 +52,74 @@ impl SecretStore for KeyringStore {
 
 /// The entries of the system keyring, one per secret.
 #[derive(Debug)]
-struct Entries;
+struct Entries {
+    /// On Linux the keyring is another program, which can start or restart while Shard is open.
+    /// `keyring` connects only once per process, so the connection is kept here.
+    #[cfg(target_os = "linux")]
+    store: Mutex<Option<Arc<Store>>>,
+}
+
+#[cfg(target_os = "linux")]
+impl Entries {
+    /// Does `work` on the entry, and once more on a new connection if the one that was open no
+    /// longer works.
+    fn with<T>(
+        &self,
+        service: &str,
+        user: &str,
+        work: impl Fn(&keyring::Entry) -> keyring::Result<T>,
+    ) -> Result<keyring::Result<T>> {
+        let on = |store: &Store| {
+            let inner = store.build(service, user, None)?;
+            work(&keyring::Entry { inner })
+        };
+        let open = self.store.lock().unwrap().clone();
+        if let Some(store) = &open {
+            match on(store) {
+                Err(e) if connection_failed(&e) => {}
+                done => return Ok(done),
+            }
+        }
+        Ok(on(&*self.connect(open)?))
+    }
+
+    /// A connection that is not `failed`: a new one, unless another thread has already made it.
+    fn connect(&self, failed: Option<Arc<Store>>) -> Result<Arc<Store>> {
+        let mut store = self.store.lock().unwrap();
+        if let Some(open) = &*store
+            && !failed.is_some_and(|failed| Arc::ptr_eq(open, &failed))
+        {
+            return Ok(open.clone());
+        }
+        *store = None;
+        let new = Store::new().map_err(|e| Error::Secrets(e.to_string()))?;
+        *store = Some(new.clone());
+        Ok(new)
+    }
+}
+
+/// D-Bus failed. When the person closes the question of the keyring the error can also be a
+/// `PlatformFailure`, but with no source: they are not asked again.
+#[cfg(target_os = "linux")]
+fn connection_failed(error: &keyring::Error) -> bool {
+    matches!(error, keyring::Error::PlatformFailure(e) if e.source().is_some())
+}
+
+#[cfg(not(target_os = "linux"))]
+impl Entries {
+    fn with<T>(
+        &self,
+        service: &str,
+        user: &str,
+        work: impl Fn(&keyring::Entry) -> keyring::Result<T>,
+    ) -> Result<keyring::Result<T>> {
+        Ok(keyring::Entry::new(service, user).and_then(|entry| work(&entry)))
+    }
+}
 
 impl SecretStore for Entries {
     fn get(&self, service: &str, user: &str) -> Result<Option<String>> {
-        match entry(service, user)?.get_password() {
+        match self.with(service, user, |entry| entry.get_password())? {
             Ok(v) => Ok(Some(v)),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(e) => Err(Error::Secrets(e.to_string())),
@@ -55,13 +127,12 @@ impl SecretStore for Entries {
     }
 
     fn set(&self, service: &str, user: &str, secret: &str) -> Result<()> {
-        entry(service, user)?
-            .set_password(secret)
+        self.with(service, user, |entry| entry.set_password(secret))?
             .map_err(|e| Error::Secrets(e.to_string()))
     }
 
     fn delete(&self, service: &str, user: &str) -> Result<()> {
-        match entry(service, user)?.delete_credential() {
+        match self.with(service, user, |entry| entry.delete_credential())? {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(Error::Secrets(e.to_string())),
         }
@@ -208,10 +279,6 @@ fn cut(secret: &str, max: usize) -> Vec<&str> {
     }
     pieces.push(&secret[start..]);
     pieces
-}
-
-fn entry(service: &str, user: &str) -> Result<keyring::Entry> {
-    keyring::Entry::new(service, user).map_err(|e| Error::Secrets(e.to_string()))
 }
 
 /// In-memory store for tests.
