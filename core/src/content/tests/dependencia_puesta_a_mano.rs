@@ -236,6 +236,7 @@ fn mod_meta(file: &str, id: &str, version: &str, depends: Vec<Rule>) -> ModMeta 
         depends,
         breaks: Vec::new(),
         conflicts: Vec::new(),
+        nested: Vec::new(),
     }
 }
 
