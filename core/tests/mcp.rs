@@ -885,6 +885,62 @@ fn install_de_un_mod_ya_presente_lo_registra() {
     assert!(content.contains("sodium.jar"), "{content}");
 }
 
+/// A datapack goes to the world that `world` names: search_content offers it for install_content.
+#[test]
+fn install_content_puts_a_datapack_in_its_world() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let mut c = Client::start(data);
+    c.call(
+        1,
+        "initialize",
+        json!({"protocolVersion": "2025-06-18", "capabilities": {},
+               "clientInfo": {"name": "prueba", "version": "0"}}),
+    );
+    c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    let (err, inst) = c.tool(
+        2,
+        "create_instance",
+        json!({"name": "Humo", "mc": "1.21.1", "loader": "fabric"}),
+    );
+    assert!(!err, "{inst}");
+    std::fs::create_dir_all(data.join("instances/humo/game/saves/Mundo")).unwrap();
+    let api = "https://api.modrinth.com/v2";
+    let project = json!({"id": "DP", "slug": "villages", "project_type": "datapack",
+                         "title": "Villages"});
+    let versions = json!([{
+        "id": "v1", "project_id": "DP", "name": "Villages 1.0", "version_number": "1.0.0",
+        "game_versions": ["1.21.1"], "loaders": ["datapack"], "version_type": "release",
+        "date_published": "2026-01-01T00:00:00Z",
+        "files": [{"hashes": {"sha1": sha1_hex(b"zip")},
+                   "url": "https://cdn.modrinth.com/villages.zip",
+                   "filename": "villages.zip", "primary": true, "size": 3}],
+        "dependencies": [],
+    }]);
+    for id in ["villages", "DP"] {
+        seed_http(data, &format!("{api}/project/{id}"), &project);
+    }
+    // With and without the loader «datapack» in the query.
+    for loaders in ["", "&loaders=%5B%22datapack%22%5D"] {
+        seed_http(
+            data,
+            &format!(
+                "{api}/project/DP/version?include_changelog=false{loaders}\
+                 &game_versions=%5B%221.21.1%22%5D"
+            ),
+            &versions,
+        );
+    }
+    let (err, plan) = c.tool(
+        3,
+        "install_content",
+        json!({"instance": "humo", "projects": ["villages"], "world": "Mundo", "dry_run": true}),
+    );
+    assert!(!err, "{plan}");
+    assert_eq!(plan["installed"][0]["kind"], "datapack", "{plan}");
+    assert_eq!(plan["installed"][0]["file"], "Mundo/villages.zip", "{plan}");
+}
+
 // --- Propiedades ---------------------------------------------------------------------------
 
 /// Each case launches a server: fixed seed (deterministic CI) and few cases.

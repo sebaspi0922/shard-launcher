@@ -38,8 +38,9 @@ export component Switch inherits Rectangle {
         width: root.track-w;
         height: root.track-h;
         border-radius: root.track-h / 2;
-        background: !root.checked ? Palette.surface2 : !root.enabled ? Palette.text-disabled
-            : root.quiet ? Palette.text-secondary.with-alpha(0.45) : Palette.accent;
+        background: !root.checked ? Palette.surface2
+            : root.quiet ? Palette.text-secondary.with-alpha(root.enabled ? 0.45 : 0.2)
+            : root.enabled ? Palette.accent : Palette.text-disabled;
         // Quiet, the edge is what reaches 3:1; the fill alone does not. Off it is all there is.
         border-width: root.quiet ? (root.checked ? Theme.hairline : max(1.5px, Theme.hairline)) : root.checked ? 0px : 2px;
         border-color: root.enabled ? Palette.border-strong : Palette.border;
@@ -50,8 +51,8 @@ export component Switch inherits Rectangle {
             x: (root.checked ? parent.width - root.track-h / 2 : root.track-h / 2) - self.width / 2;
             y: (parent.height - self.height) / 2;
             border-radius: self.width / 2;
-            background: root.checked ? (!root.enabled ? Palette.background : root.quiet ? Palette.text : Palette.on-accent)
-                : root.enabled ? Palette.text-secondary : Palette.text-disabled;
+            background: root.checked && !root.quiet ? (root.enabled ? Palette.on-accent : Palette.background)
+                : !root.enabled ? Palette.text-disabled : root.checked ? Palette.text : Palette.text-secondary;
             animate x, width, height { duration: Theme.motion ? Theme.fast : 0ms; easing: ease-out; }
         }
     }
