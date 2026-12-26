@@ -508,9 +508,11 @@ impl Controller {
         }
     }
 
-    /// Another instance may take the id of a deleted one: neither its launch, its error nor its
-    /// unexpected-exit notice are for it.
+    /// Another instance may take the id of a deleted one: neither its launch, its error, its
+    /// console, its content under way nor its unexpected-exit notice are for it.
     pub fn instance_deleted(&self, id: &str) {
+        crate::content::with(|c| c.instance_deleted(id));
+        crate::console::with(|c| c.instance_deleted(id));
         self.created.borrow_mut().remove(id);
         self.model.borrow_mut().launches.forget(id);
         let mut crashes = self.crashes.borrow_mut();

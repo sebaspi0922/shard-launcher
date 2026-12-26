@@ -491,8 +491,6 @@ impl InstanceDetail {
 
     /// The id of a deleted instance is free: nothing of it is left for the next one.
     fn forget(&self, id: &str) {
-        crate::content::with(|c| c.instance_deleted(id));
-        crate::console::with(|c| c.instance_deleted(id));
         self.ctl.instance_deleted(id);
     }
 
