@@ -139,6 +139,8 @@ export component MainWindow inherits Window {
     in-out property <bool> first-run;
     // "¿Cerrar Shard?" dialog (close_behavior = ask).
     in-out property <bool> close-dialog-open <=> CloseQuestion.open;
+    // Under its buttons there is the page.
+    changed close-dialog-open => { if !self.close-dialog-open { DoubleClick.hold(); } }
     // Aviso breve.
     in property <string> toast-message;
     in property <bool> toast-error;

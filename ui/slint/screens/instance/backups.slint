@@ -9,7 +9,7 @@
 import { Palette, Theme, Type, TextStyle } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
 import { Fmt } from "../../fmt.slint";
-import { FocusRing, FocusRings } from "../../components/focus.slint";
+import { FocusRing, FocusRings, DoubleClick } from "../../components/focus.slint";
 import { GroupItem } from "../../components/group.slint";
 import { ListCell } from "../../components/list.slint";
 import { Txt, Icon, Spinner, InterMetrics } from "../../components/base.slint";
@@ -774,6 +774,9 @@ component RenameBackupDialog inherits FormDialog {
 
 // Menú ⋮ y diálogos de la pestaña, por encima de toda la ventana.
 export component BackupsLayer inherits Rectangle {
+    // Under their buttons there are those of the rows.
+    property <bool> shown: BackupsState.create-open || BackupsState.restore-open || BackupsState.rename-open || BackupsState.delete-open;
+    changed shown => { if !self.shown { DoubleClick.hold(); } }
     if BackupsState.menu-open: ModalScope {
         dismissed => { BackupsState.menu-open = false; }
         Veil { clicked => { BackupsState.menu-open = false; } }

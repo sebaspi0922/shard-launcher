@@ -785,5 +785,8 @@ component CreateInstanceDialog inherits FormDialog {
 }
 
 export component CreateInstanceLayer inherits Rectangle {
+    // Under its buttons there are instances.
+    property <bool> shown: CreateInstanceState.open;
+    changed shown => { if !self.shown { DoubleClick.hold(); } }
     if CreateInstanceState.open: CreateInstanceDialog { }
 }

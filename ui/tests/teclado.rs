@@ -3237,6 +3237,81 @@ fn removing_the_last_row_does_not_send_the_keyboard_to_the_rail() {
     assert!(lost.is_empty(), "the place is lost: {lost:#?}");
 }
 
+/// The second click of a double click on a button that closes a dialog does not press what was under
+/// it: another instance opened, or a backup was pinned or not without knowing it.
+fn a_double_click_on_a_dialog_does_not_press_what_is_under_it() {
+    use shard_ui::BackupsState;
+    let id = "survival-amigos";
+    let mut wrong = vec![];
+    let mut check = |a: &App, dialog: &str, across: f32| {
+        let button = comun::boton_del_dialogo(&a.ui, "Cancelar");
+        let b = comun::edges(&button);
+        let point = (b[0] + (b[2] - b[0]) * across, (b[1] + b[3]) / 2.0);
+        comun::click_at(&a.ui, point);
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(160);
+        assert!(
+            by_id(&a.ui, "dialog").is_empty(),
+            "{dialog}: one click closes it"
+        );
+        a.rec.take();
+        comun::click_at(&a.ui, point);
+        settle();
+        let second = a.rec.take();
+        let menu = a.ui.global::<BackupsState>().get_menu_open();
+        if !second.is_empty() || menu {
+            wrong.push(format!("{dialog}: {second:?}, menu {menu}"));
+        }
+    };
+    let small = || {
+        let a = app(Route::Instances);
+        a.ui.window()
+            .set_size(slint::LogicalSize::new(960.0, 600.0));
+        // Enough to fill the grid.
+        let mut list = fixtures::sample_instances();
+        for i in 0..9 {
+            let mut more = list[0].clone();
+            more.id = format!("more-{i}");
+            list.push(more);
+        }
+        a.ctl.set_instances(list);
+        settle();
+        a
+    };
+
+    let a = small();
+    click(&comun::by_label(&a.ui, "Nueva instancia"));
+    check(&a, "New instance", 0.5);
+    let a = small();
+    a.ui.set_close_dialog_open(true);
+    settle();
+    check(&a, "Close Shard?", 0.5);
+
+    for (dialog, across) in [
+        ("create-play", 0.5),
+        ("restore", 0.5),
+        ("Eliminar", 0.5),
+        ("Cambiar etiqueta", 0.12),
+    ] {
+        let a = small();
+        let backups =
+            shard_ui::backups::Backups::new(&a.ui, a.detail.clone(), Box::new(a.rec.clone()));
+        a.detail.open(id, Some(InstanceTab::Backups));
+        a.detail
+            .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+        backups.listed(id, Ok(fixtures::backups::sample_backups()));
+        settle();
+        match by_id(&a.ui, dialog).first() {
+            Some(opens) => click(opens),
+            None => {
+                click(&by_id(&a.ui, "dots")[1]);
+                click(&comun::all_by_label(&a.ui, dialog).pop().unwrap());
+            }
+        }
+        check(&a, dialog, across);
+    }
+    assert!(wrong.is_empty(), "the second click: {wrong:#?}");
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -3307,4 +3382,5 @@ fn recorridos_con_tab() {
     closing_a_dialog_of_a_row_gives_the_focus_back();
     a_button_waits_for_the_last_layer_to_take_the_focus_back();
     removing_the_last_row_does_not_send_the_keyboard_to_the_rail();
+    a_double_click_on_a_dialog_does_not_press_what_is_under_it();
 }
