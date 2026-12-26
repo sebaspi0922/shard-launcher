@@ -3700,11 +3700,6 @@ async fn two_updates_at_once_leave_every_mod_in_both_backups() {
 async fn what_is_switched_during_the_backup_is_in_it() {
     let env = env().await;
     let inst = instancia_con_dos_actualizaciones(&env).await;
-    // What a pack has before `mods/`: the copy takes a while to get to them.
-    let config = game_dir(&env, &inst).join("config");
-    for i in 0..60u8 {
-        std::fs::write(config.join(format!("{i}.bin")), vec![i; 1 << 20]).unwrap();
-    }
     let packs = game_dir(&env, &inst).join("saves/World/datapacks");
     for pack in ["folder/data", ".disabled/back/data"] {
         std::fs::create_dir_all(packs.join(pack)).unwrap();
@@ -3712,26 +3707,26 @@ async fn what_is_switched_during_the_backup_is_in_it() {
     }
     std::fs::write(packs.join("dp.zip"), "zip").unwrap();
     let backups = env.dir.path().join("backups").join(&inst.id);
+    let (listed, go_on) = crate::backup::tests::pause_at(&backups);
     let switch = async {
-        // With something written, the files to copy are already listed. The size is asked of the
-        // file: on Windows the one of the folder entry stays at 0 until the zip is closed.
-        while !std::fs::read_dir(&backups).is_ok_and(|d| {
-            d.flatten()
-                .any(|e| std::fs::metadata(e.path()).is_ok_and(|m| m.is_file() && m.len() > 0))
-        }) {
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
+        // The backup stops with the files to copy already listed and none of them copied.
+        tokio::task::spawn_blocking(move || listed.recv())
+            .await
+            .unwrap()
+            .unwrap();
         for (file, enabled) in [
             ("b-1.jar", false),
             ("World/dp.zip", false),
             ("World/folder", false),
             ("World/back", true),
         ] {
-            env.content
-                .set_enabled(&inst.id, file, enabled)
+            let switched = env.content.set_enabled(&inst.id, file, enabled);
+            tokio::time::timeout(Duration::from_secs(30), switched)
                 .await
+                .expect("it waits for the backup")
                 .unwrap();
         }
+        go_on.send(()).unwrap();
     };
     let (updated, ()) = tokio::join!(env.content.update(&inst.id, "a-1.jar"), switch);
     updated.unwrap().expect("there was an update");

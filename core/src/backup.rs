@@ -1345,6 +1345,8 @@ impl ZipJob {
             kind: ItemKind::Dir,
         });
         collect_game_items(&self.game_dir, &mut items)?;
+        #[cfg(test)]
+        tests::pause(self.part.parent().unwrap());
 
         let file = fs::File::create(&self.part).map_err(|e| Error::io(&self.part, e))?;
         let mut zip = zip::ZipWriter::new(io::BufWriter::new(file));
@@ -2454,7 +2456,7 @@ fn write_atomic_std(path: &Path, bytes: &[u8]) -> Result<()> {
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::instance::{GameVersion, LoaderKind, NewInstance};
     use crate::launch::GameInfo;
@@ -2505,16 +2507,18 @@ mod tests {
     )>;
     static PAUSES: std::sync::Mutex<Pauses> = std::sync::Mutex::new(Vec::new());
 
-    /// The next [`pause`] of a restore in `dir` stops there. It returns what tells that it
-    /// arrived and what lets it go on (also when dropped).
-    fn pause_at(dir: &Path) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+    /// The next [`pause`] in `dir` stops there. It returns what tells that it arrived
+    /// and what lets it go on (also when dropped).
+    pub(crate) fn pause_at(
+        dir: &Path,
+    ) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
         let (arrived, wait_arrival) = std::sync::mpsc::channel();
         let (go_on, wait) = std::sync::mpsc::channel();
         PAUSES.lock().unwrap().push((dir.to_owned(), arrived, wait));
         (wait_arrival, go_on)
     }
 
-    /// Test pause in the blocking part of a restore.
+    /// Test pause in the blocking part of a restore, or of a backup (`dir` is where its zip goes).
     pub(super) fn pause(dir: &Path) {
         let found = {
             let mut pauses = PAUSES.lock().unwrap();
