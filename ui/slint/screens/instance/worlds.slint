@@ -110,7 +110,7 @@ component WorldIcon inherits Rectangle {
         width: parent.width - 2px;
         height: parent.height - 2px;
         border-radius: root.border-radius - 1px;
-        clip: Theme.can-clip(self.absolute-position.y);
+        clip: true;
         Image { width: parent.width; height: parent.height; source: root.source; image-fit: cover; }
     }
     Rectangle {

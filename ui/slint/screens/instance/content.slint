@@ -234,7 +234,7 @@ component RowIcon inherits Rectangle {
     if root.item.has-icon: Rectangle {
         border-radius: 40px * 0.26;
         background: Palette.surface2;
-        clip: Theme.can-clip(self.absolute-position.y);
+        clip: true;
         Image { width: parent.width; height: parent.height; source: root.item.icon; image-fit: cover; accessible-role: none; }
     }
     if !root.item.has-icon: KindTile { glyph: InstContentState.kind-icon(root.item.kind); }

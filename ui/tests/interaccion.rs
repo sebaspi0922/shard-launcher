@@ -2020,8 +2020,8 @@ fn resize_physical(ui: &MainWindow, w: f32, h: f32) {
     settle();
 }
 
-/// The software renderer cannot place a rounded clip past 32,767 physical pixels, not even one out
-/// of view, and it closed the app: lists of hundreds of rows with an image open and scroll.
+/// The software renderer of Slint 1.19.0 closed the app with a rounded clip past 32,767 physical
+/// pixels, even out of view: lists of hundreds of rows with an image open and scroll.
 fn a_long_list_with_images_opens_and_scrolls() {
     const ROWS: usize = 1200;
     fn rows<T: Clone + 'static>(row: T) -> slint::ModelRc<T> {
