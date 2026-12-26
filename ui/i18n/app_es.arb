@@ -617,7 +617,7 @@
     }
   },
   "errCurseforgeKey": "Falta la clave de API de CurseForge. Añádela en Ajustes › Integraciones.",
-  "errSecrets": "No se pudo usar el almacén de claves del sistema. En Linux, instala o abre uno, como GNOME Keyring, KWallet o KeePassXC. Si ya hay uno abierto, desbloquéalo o crea en él un almacén predeterminado.",
+  "errSecrets": "No se pudo usar el almacén de claves del sistema. En Linux, instala o abre uno, como GNOME Keyring, KWallet o KeePassXC, y vuelve a abrir Shard.",
   "kindMods": "Mods",
   "kindResourcepacks": "Paquetes de recursos",
   "kindShaders": "Shaders",

@@ -3,17 +3,9 @@
 
 use std::collections::HashMap;
 use std::fmt;
-#[cfg(target_os = "linux")]
-use std::sync::Arc;
 use std::sync::Mutex;
 
-#[cfg(target_os = "linux")]
-use keyring_core::api::CredentialStoreApi;
-#[cfg(target_os = "linux")]
-use secret_service::{EncryptionType, blocking::SecretService};
 use sha2::{Digest, Sha256};
-#[cfg(target_os = "linux")]
-use zbus_secret_service_keyring_store::Store;
 
 use crate::{Error, Result};
 
@@ -22,10 +14,6 @@ pub trait SecretStore: Send + Sync + fmt::Debug {
     fn set(&self, service: &str, user: &str, secret: &str) -> Result<()>;
     /// Deletes the secret; it is not an error if it did not exist.
     fn delete(&self, service: &str, user: &str) -> Result<()>;
-    /// An error if a new secret could not be saved now. The system may ask to unlock the keyring.
-    fn can_save(&self) -> Result<()> {
-        Ok(())
-    }
 }
 
 /// System keyring: Secret Service, Credential Manager or Keychain.
@@ -35,10 +23,7 @@ pub struct KeyringStore;
 /// The Credential Manager takes 2560 bytes per entry and `keyring` saves the text in UTF-16. On the
 /// other systems a secret is always one entry.
 static KEYRING: Split<Entries> = Split {
-    entries: Entries {
-        #[cfg(target_os = "linux")]
-        store: Mutex::new(None),
-    },
+    entries: Entries,
     max: if cfg!(windows) { Some(1280) } else { None },
 };
 
@@ -54,132 +39,31 @@ impl SecretStore for KeyringStore {
     fn delete(&self, service: &str, user: &str) -> Result<()> {
         KEYRING.delete(service, user)
     }
-
-    /// The first step of a save. Saving a test entry is not an option: KeePassXC asks the person
-    /// before deleting it.
-    #[cfg(target_os = "linux")]
-    fn can_save(&self) -> Result<()> {
-        let unlock = || {
-            let service = SecretService::connect(EncryptionType::Dh)?;
-            let keyring = service.get_default_collection()?;
-            if keyring.is_locked()? {
-                keyring.unlock()?;
-            }
-            Ok(())
-        };
-        unlock().map_err(|e: secret_service::Error| no_access(&e))
-    }
-}
-
-/// On Linux: the keyring answers, but it stays locked or has no default one to save in.
-fn no_access(e: &dyn std::error::Error) -> Error {
-    tracing::debug!(error = %e, "the keyring gives no access");
-    Error::Secrets(
-        "the system keyring is open but cannot be used: unlock it, or create a default keyring if \
-         it has none"
-            .into(),
-    )
-}
-
-fn failed(e: keyring::Error) -> Error {
-    match e {
-        keyring::Error::NoStorageAccess(_) if cfg!(target_os = "linux") => no_access(&e),
-        _ => Error::Secrets(e.to_string()),
-    }
 }
 
 /// The entries of the system keyring, one per secret.
 #[derive(Debug)]
-struct Entries {
-    /// On Linux the keyring is another program, which can start or restart while Shard is open.
-    /// `keyring` connects only once per process, so the connection is kept here.
-    #[cfg(target_os = "linux")]
-    store: Mutex<Option<Arc<Store>>>,
-}
-
-#[cfg(target_os = "linux")]
-impl Entries {
-    /// Does `work` on the entry, and once more on a new connection if the one that was open no
-    /// longer works.
-    fn with<T>(
-        &self,
-        service: &str,
-        user: &str,
-        work: impl Fn(&keyring::Entry) -> keyring::Result<T>,
-    ) -> Result<keyring::Result<T>> {
-        let on = |store: &Store| {
-            let inner = store.build(service, user, None)?;
-            work(&keyring::Entry { inner })
-        };
-        let open = self.store.lock().unwrap().clone();
-        if let Some(store) = &open {
-            match on(store) {
-                Err(e) if connection_failed(&e) => {}
-                done => return Ok(done),
-            }
-        }
-        Ok(on(&*self.connect(open)?))
-    }
-
-    /// A connection that is not `failed`: a new one, unless another thread has already made it.
-    fn connect(&self, failed: Option<Arc<Store>>) -> Result<Arc<Store>> {
-        let mut store = self.store.lock().unwrap();
-        if let Some(open) = &*store
-            && !failed.is_some_and(|failed| Arc::ptr_eq(open, &failed))
-        {
-            return Ok(open.clone());
-        }
-        *store = None;
-        let new = Store::new().map_err(|e| {
-            tracing::debug!(error = %e, "no connection with the keyring");
-            Error::Secrets(
-                "no system keyring answers; install or open one, such as GNOME Keyring, KWallet \
-                 or KeePassXC"
-                    .into(),
-            )
-        })?;
-        *store = Some(new.clone());
-        Ok(new)
-    }
-}
-
-/// D-Bus failed. When the person closes the question of the keyring the error can also be a
-/// `PlatformFailure`, but with no source: they are not asked again.
-#[cfg(target_os = "linux")]
-fn connection_failed(error: &keyring::Error) -> bool {
-    matches!(error, keyring::Error::PlatformFailure(e) if e.source().is_some())
-}
-
-#[cfg(not(target_os = "linux"))]
-impl Entries {
-    fn with<T>(
-        &self,
-        service: &str,
-        user: &str,
-        work: impl Fn(&keyring::Entry) -> keyring::Result<T>,
-    ) -> Result<keyring::Result<T>> {
-        Ok(keyring::Entry::new(service, user).and_then(|entry| work(&entry)))
-    }
-}
+struct Entries;
 
 impl SecretStore for Entries {
     fn get(&self, service: &str, user: &str) -> Result<Option<String>> {
-        match self.with(service, user, |entry| entry.get_password())? {
+        match entry(service, user)?.get_password() {
             Ok(v) => Ok(Some(v)),
             Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(failed(e)),
+            Err(e) => Err(Error::Secrets(e.to_string())),
         }
     }
 
     fn set(&self, service: &str, user: &str, secret: &str) -> Result<()> {
-        self.with(service, user, |entry| entry.set_password(secret))?
-            .map_err(failed)
+        entry(service, user)?
+            .set_password(secret)
+            .map_err(|e| Error::Secrets(e.to_string()))
     }
 
     fn delete(&self, service: &str, user: &str) -> Result<()> {
-        match self.with(service, user, |entry| entry.delete_credential())? {
+        match entry(service, user)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(failed(e)),
+            Err(e) => Err(Error::Secrets(e.to_string())),
         }
     }
 }
@@ -324,6 +208,18 @@ fn cut(secret: &str, max: usize) -> Vec<&str> {
     }
     pieces.push(&secret[start..]);
     pieces
+}
+
+fn entry(service: &str, user: &str) -> Result<keyring::Entry> {
+    keyring::Entry::new(service, user).map_err(|e| match e {
+        // `keyring` looks for the keyring only once per process.
+        keyring::Error::NoDefaultStore => Error::Secrets(
+            "no system keyring answers; install or open one, such as GNOME Keyring, KWallet or \
+             KeePassXC, and open Shard again"
+                .into(),
+        ),
+        e => Error::Secrets(e.to_string()),
+    })
 }
 
 /// In-memory store for tests.

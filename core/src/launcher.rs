@@ -217,12 +217,6 @@ impl Core {
         blocking(move || store.get(&service, &user)).await
     }
 
-    /// An error if the keyring could not save a new secret now.
-    pub(crate) async fn secret_can_save(&self) -> Result<()> {
-        let store = self.inner.secrets.clone();
-        blocking(move || store.can_save()).await
-    }
-
     pub(crate) async fn secret_set(
         &self,
         service: String,

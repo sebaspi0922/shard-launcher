@@ -65,13 +65,6 @@ zip = "9.9.0"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.190"
 
-# To connect again when the keyring restarts and to know if it can save (all already come with
-# keyring).
-[target.'cfg(target_os = "linux")'.dependencies]
-keyring-core = "1.0.0"
-secret-service = "5.2.0"
-zbus-secret-service-keyring-store = "1.0.1"
-
 # File identifier on Windows (the stamp of the SHA-1 cache) and
 [target.'cfg(windows)'.dependencies]
 # `ShellExecuteW`: abrir Minecraft Bedrock de la Store (`minecraft:`).
