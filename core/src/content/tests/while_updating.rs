@@ -89,6 +89,49 @@ async fn update_all_stops_when_the_game_opens() {
     assert_eq!(mod_names(&env, &inst), ["a-2.jar", "b-1.jar"]);
 }
 
+/// The person goes back to the backup during «Update all»: the restore is the last thing they
+/// asked for, and the instance stays like the backup. The app updates file by file with a single
+/// backup (`one_by_one`); the CLI and the MCP, all in one call.
+#[tokio::test]
+async fn a_backup_restored_meanwhile_stays_restored() {
+    for one_by_one in [false, true] {
+        let env = env().await;
+        let inst = instancia_con_dos_actualizaciones(&env).await;
+        slow_download(&env, "a-2.jar").await;
+        let mods = mods_con_bytes(&env, &inst);
+        let index = index_of(&env, &inst).await.files;
+
+        let update = async {
+            let mut backup = None;
+            if !one_by_one {
+                let report = env.content.apply_updates(&inst.id, false, &mut backup);
+                return report.await.is_err();
+            }
+            let mut failed = false;
+            for key in ["mod/a-1.jar", "mod/b-1.jar"] {
+                let updated = env.content.update_with_backup(&inst.id, key, &mut backup);
+                failed |= updated.await.is_err();
+            }
+            failed
+        };
+        let (failed, ()) = tokio::join!(update, async {
+            downloading(&env, "a-2.jar").await;
+            let backup = env.core.list_backups(&inst.id).await.unwrap().remove(0);
+            env.core
+                .restore_backup(&inst.id, &backup.id, crate::backup::RestoreMode::Full)
+                .await
+                .unwrap();
+            assert_eq!(mods_con_bytes(&env, &inst), mods, "restored");
+        });
+
+        let names: Vec<_> = mods.keys().cloned().collect();
+        assert_eq!(mod_names(&env, &inst), names, "one by one: {one_by_one}");
+        assert_eq!(mods_con_bytes(&env, &inst), mods);
+        assert_eq!(index_of(&env, &inst).await.files, index);
+        assert!(failed, "the update has to say that it stopped");
+    }
+}
+
 /// Instance with the pack `tex-1.zip`, which has a new version `tex-2.zip`, and `options.txt`.
 async fn with_a_pack(env: &Env, options: &str) -> Instance {
     let inst = instance(env, "1.21.1", LoaderKind::Fabric).await;

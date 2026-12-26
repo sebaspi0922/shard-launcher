@@ -1173,18 +1173,49 @@ impl Content {
 
     /// Leaves in `backup` the one from before touching the instance: it makes it if there is
     /// none and, if it is already made (it is reused), it only checks that the game is still
-    /// closed, because `create_backup` is what checks that. It fails without anything touched.
+    /// closed, because `create_backup` is what checks that, and that no backup was restored
+    /// since. It fails without anything touched.
     pub(crate) async fn backup_once(
         &self,
         instance_id: &str,
         label: &str,
         backup: &mut Option<BackupEntry>,
     ) -> Result<()> {
-        if backup.is_some() {
-            return self.core.ensure_instance_stopped(instance_id).await;
+        if let Some(made) = backup {
+            self.core.ensure_instance_stopped(instance_id).await?;
+            let key = (instance_id.to_owned(), made.id.clone());
+            let before = {
+                let restores = self.core.inner.restores.lock().unwrap();
+                restores.at_backup.get(&key).copied()
+            };
+            return match before {
+                Some(before) => self.ensure_not_restored(instance_id, before),
+                None => Ok(()),
+            };
         }
-        *backup = Some(self.backup_before(instance_id, label).await?);
+        let before = self.restores(instance_id);
+        let made = self.backup_before(instance_id, label).await?;
+        let key = (instance_id.to_owned(), made.id.clone());
+        let mut restores = self.core.inner.restores.lock().unwrap();
+        restores.at_backup.insert(key, before);
+        *backup = Some(made);
         Ok(())
+    }
+
+    fn restores(&self, instance_id: &str) -> u64 {
+        let restores = self.core.inner.restores.lock().unwrap();
+        restores.count.get(instance_id).copied().unwrap_or(0)
+    }
+
+    /// Going back to a backup is the last thing the person asked for: what was being updated
+    /// does not change it.
+    fn ensure_not_restored(&self, instance_id: &str, before: u64) -> Result<()> {
+        if self.restores(instance_id) == before {
+            return Ok(());
+        }
+        Err(Error::InvalidInput(
+            "a backup was restored during the update: the rest was not updated".into(),
+        ))
     }
 
     /// Applies all the instance's updates with a backup first (fails without touching anything
@@ -1215,16 +1246,14 @@ impl Content {
         for u in &report.updates {
             check_update(self, &game_dir, u).await?;
         }
-        let made = backup.insert(
-            self.backup_before(&inst.id, "antes de actualizar contenido")
-                .await?,
-        );
-        report.backup = Some(made.clone());
+        *backup = None;
         for u in &report.updates {
-            // The one before can take minutes to download: the game may have opened.
-            self.core.ensure_instance_stopped(&inst.id).await?;
+            // Each time: the one before can take minutes to download, and the game may have opened.
+            self.backup_once(&inst.id, "antes de actualizar contenido", backup)
+                .await?;
             report.applied.push(self.apply_update(&inst.id, u).await?);
         }
+        report.backup = backup.clone();
         Ok(report)
     }
 
@@ -1237,6 +1266,7 @@ impl Content {
         update: &UpdateAvailable,
     ) -> Result<UpdatedContent> {
         let inst = self.core.find_instance(instance).await?;
+        let restores = self.restores(&inst.id);
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let UpdatePlan {
             new_file,
@@ -1261,8 +1291,8 @@ impl Content {
             };
             download_one(self.core.http(), &task).await
         };
-        // The download can take minutes: if the person removed the file or turned it on or off
-        // meanwhile, that is not undone.
+        // The download can take minutes: if the person removed the file, turned it on or off or
+        // restored a backup meanwhile, that is not undone.
         let ready = match downloaded {
             Err(e) => Err(e),
             Ok(_) if tokio::fs::symlink_metadata(&old_disk).await.is_err() => {
@@ -1271,7 +1301,7 @@ impl Content {
                     update.file
                 )))
             }
-            Ok(_) => Ok(()),
+            Ok(_) => self.ensure_not_restored(&inst.id, restores),
         };
         if let Err(e) = ready {
             let _ = tokio::fs::remove_file(&tmp).await;

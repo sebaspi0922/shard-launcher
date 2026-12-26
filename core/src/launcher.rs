@@ -60,6 +60,9 @@ pub(crate) struct Inner {
     pub stopped: std::sync::Mutex<HashSet<u64>>,
     /// Instances with a bisection running in this process.
     pub bisecting: std::sync::Mutex<HashSet<String>>,
+    /// Restores done in this process, so that an update under way does not change what one of
+    /// them put back.
+    pub restores: std::sync::Mutex<Restores>,
     /// Highest version that the updater left in each AppImage since this process
     /// started: until a restart, `current` is still the old one.
     pub instaladas: std::sync::Mutex<BTreeMap<PathBuf, crate::update::Version>>,
@@ -76,6 +79,14 @@ pub(crate) struct Inner {
     pub turnos_modrinth: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>,
     /// Last `index.json` of the Horizon registry that was read (in memory only).
     pub horizon_index: std::sync::Mutex<Option<crate::content::horizon::IndexCache>>,
+}
+
+#[derive(Default)]
+pub(crate) struct Restores {
+    /// How many times the files of each instance were replaced.
+    pub count: HashMap<String, u64>,
+    /// That number when the backup before some updates was made, by instance and backup.
+    pub at_backup: HashMap<(String, String), u64>,
 }
 
 /// How long a save waits for the one of another process. They are short: after this, that process
@@ -118,6 +129,7 @@ impl Core {
                 sessions_lock: Mutex::new(()),
                 stopped: std::sync::Mutex::new(HashSet::new()),
                 bisecting: std::sync::Mutex::new(HashSet::new()),
+                restores: Default::default(),
                 instaladas: std::sync::Mutex::new(BTreeMap::new()),
                 instalando: Mutex::new(()),
                 candados_instalacion: Default::default(),
