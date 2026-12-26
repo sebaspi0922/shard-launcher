@@ -457,6 +457,7 @@ impl InstSettings {
         let st = ui.global::<InstSettingsState>();
         st.set_dirty(self.is_dirty());
         st.set_saving(self.saving.get());
+        st.set_can_save(self.form.borrow().as_ref().is_none_or(Form::can_save));
     }
 }
 
