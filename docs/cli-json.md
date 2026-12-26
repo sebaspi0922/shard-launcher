@@ -315,7 +315,9 @@ not open. `--dry-run` does not look at these last three.
 
 A datapack needs `--world`. A Modrinth project can be both a mod and a datapack:
 with `--world` its datapack is installed (skipped if the mod is there), and
-without it, the mod. With `--version`, what that version is. A datapack that is
+without it, the mod. With `--version`, what that version is. A datapack is always
+the `.zip` of its version: one that only has a `.jar` is passed over, also by the
+updates, and is an error with `--version`. A datapack that is
 only in another world is not skipped: it is installed in the one asked for. On
 CurseForge the mod and the datapack are two projects that can share a slug, and
 `--world` chooses the datapack too.

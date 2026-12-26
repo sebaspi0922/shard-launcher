@@ -293,6 +293,19 @@ impl ContentVersion {
             .or_else(|| self.files.first())
     }
 
+    /// The file to install as `kind`. For a datapack it is the `.zip`, the only one that the game
+    /// loads: the primary file of a version that is also a mod is its `.jar`. Horizon's registry
+    /// gives a single file, with its own names.
+    pub fn file_for(&self, kind: ContentKind) -> Option<&VersionFile> {
+        if kind != ContentKind::Datapack || self.source == Source::Horizon {
+            return self.primary_file();
+        }
+        let is_zip = |f: &&VersionFile| f.filename.to_ascii_lowercase().ends_with(".zip");
+        self.primary_file()
+            .filter(is_zip)
+            .or_else(|| self.files.iter().find(is_zip))
+    }
+
     pub fn required_dependencies(&self) -> impl Iterator<Item = &Dependency> {
         self.dependencies
             .iter()

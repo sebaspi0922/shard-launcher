@@ -82,10 +82,17 @@ fn curseforge_page(url: String) -> Option<String> {
 }
 
 /// Modrinth gives the versions of a project's mod and of its datapack together: for a datapack,
-/// only its own.
+/// only its own, each with the file that the core installs (a version without it is not offered).
 fn of_datapack(q: &VersionsQuery, mut versions: Vec<ContentVersion>) -> Vec<ContentVersion> {
     if q.loader.as_deref() == Some("datapack") && source(&q.source) == Source::Modrinth {
-        versions.retain(|v| v.loaders.iter().any(|l| l == "datapack"));
+        versions.retain_mut(|v| {
+            v.files = v
+                .file_for(ContentKind::Datapack)
+                .cloned()
+                .into_iter()
+                .collect();
+            !v.files.is_empty() && v.loaders.iter().any(|l| l == "datapack")
+        });
     }
     versions
 }
@@ -416,6 +423,7 @@ fn bedrock_outcome<'a>(reports: impl Iterator<Item = &'a ImportReport>) -> Outco
 #[cfg(test)]
 mod tests {
     use lcore::bedrock::content::Skipped;
+    use lcore::content::VersionFile;
 
     use super::*;
 
@@ -519,9 +527,18 @@ mod tests {
 
     #[test]
     fn the_page_of_a_datapack_does_not_offer_the_mod_of_its_project() {
-        let version = |loader: &str| ContentVersion {
+        let file = |name: &str, primary: bool| VersionFile {
+            filename: name.into(),
+            url: String::new(),
+            sha1: None,
+            sha256: None,
+            size: 1,
+            primary,
+            fallback_url: false,
+        };
+        let version = |id: &str, loader: &str, files: Vec<VersionFile>| ContentVersion {
             source: Source::Modrinth,
-            id: loader.into(),
+            id: id.into(),
             project_id: "BOTH".into(),
             name: String::new(),
             version_number: String::new(),
@@ -529,10 +546,10 @@ mod tests {
             loaders: vec![loader.into()],
             release: lcore::content::ReleaseType::Release,
             date_published: String::new(),
-            files: Vec::new(),
+            files,
             dependencies: Vec::new(),
         };
-        let shown = |loader: &str| -> Vec<String> {
+        let shown = |loader: &str| -> Vec<(String, String)> {
             let q = VersionsQuery {
                 edition: Edition::Java,
                 source: "modrinth".into(),
@@ -541,13 +558,26 @@ mod tests {
                 loader: Some(loader.into()),
                 instance: None,
             };
-            let all = vec![version("fabric"), version("datapack")];
-            of_datapack(&q, all).into_iter().map(|v| v.id).collect()
+            let all = vec![
+                version("mod", "fabric", vec![file("m.jar", true)]),
+                version("jar", "datapack", vec![file("j.jar", true)]),
+                version(
+                    "both",
+                    "datapack",
+                    vec![file("b.jar", true), file("b.zip", false)],
+                ),
+            ];
+            of_datapack(&q, all)
+                .into_iter()
+                .map(|v| (v.id.clone(), v.primary_file().unwrap().filename.clone()))
+                .collect()
         };
-        assert_eq!(shown("datapack"), ["datapack"]);
+        let is = |id: &str, file: &str| (id.to_owned(), file.to_owned());
+        // Without a `.zip` there is no datapack to install.
+        assert_eq!(shown("datapack"), [is("both", "b.zip")]);
         assert_eq!(
             shown("fabric"),
-            ["fabric", "datapack"],
+            [is("mod", "m.jar"), is("jar", "j.jar"), is("both", "b.jar")],
             "filtered by the core"
         );
     }

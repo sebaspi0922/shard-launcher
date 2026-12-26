@@ -618,9 +618,17 @@ async fn check_update(
 ) -> Result<UpdatePlan> {
     let mut new_file = update
         .latest
-        .primary_file()
+        .file_for(update.kind)
         .cloned()
-        .ok_or_else(|| Error::InvalidInput("the new version has no files".into()))?;
+        .ok_or_else(|| {
+            Error::InvalidInput(match update.kind {
+                ContentKind::Datapack => format!(
+                    "cannot update {}: the new version has no datapack (.zip)",
+                    update.file
+                ),
+                _ => "the new version has no files".into(),
+            })
+        })?;
     if update.latest.source == Source::Horizon {
         // The Horizon registry gives SHA-256 (and signature); the on-disk name of a mod is
         // `<id>.hmod`.
@@ -701,7 +709,7 @@ fn renamed_entry(update: &UpdateAvailable, name: &str) -> String {
 /// keeps the other one to be able to go back. With both in the same state, it is an update that was
 /// cut (see `check_update`).
 async fn kept_beside(game_dir: &Path, update: &UpdateAvailable) -> bool {
-    let Some(file) = update.latest.primary_file() else {
+    let Some(file) = update.latest.file_for(update.kind) else {
         return false;
     };
     let entry_file = renamed_entry(update, &file.filename);
@@ -1350,13 +1358,29 @@ impl Content {
             }
             None => None,
         };
+        // A version of a datapack may only have the `.jar` of its mod: another one is looked for,
+        // unless it is the one asked for.
+        let no_zip =
+            |v: &ContentVersion| kind == ContentKind::Datapack && v.file_for(kind).is_none();
+        let version = version.filter(|v| root || !no_zip(v));
         let version = match version {
             Some(v) => v,
             None => {
                 let mut all = self.versions(source, &project.id, Some(mc), loader).await?;
                 all.retain(|v| is_compatible(v, None, &loaders));
+                let only_jars = !all.is_empty() && all.iter().all(no_zip);
+                all.retain(|v| !no_zip(v));
                 match pick_best(all) {
                     Some(v) => v,
+                    None if only_jars => {
+                        return plan.soft(
+                            root,
+                            format!(
+                                "'{}' has no datapack (.zip) for Minecraft {mc}",
+                                project.title
+                            ),
+                        );
+                    }
                     None => {
                         let loader_txt = loader
                             .map(|l| format!(" and {}", l.as_str()))
@@ -1373,8 +1397,13 @@ impl Content {
             }
         };
 
-        let Some(file) = version.primary_file().cloned() else {
-            return plan.soft(root, format!("'{}' has no files", project.title));
+        let Some(file) = version.file_for(kind).cloned() else {
+            let what = if no_zip(&version) {
+                format!("version {} has no datapack (.zip)", version.version_number)
+            } else {
+                "has no files".into()
+            };
+            return plan.soft(root, format!("'{}' {what}", project.title));
         };
         if let Err(e) = validate_filename(&file.filename) {
             return plan.soft(root, format!("'{}': {e}", project.title));
@@ -1486,7 +1515,7 @@ impl Content {
         // Of several copies of a project, only one can take the name of the new version: the one
         // turned on. The others are kept to go back.
         let place = |u: &UpdateAvailable| {
-            let file = u.latest.primary_file()?;
+            let file = u.latest.file_for(u.kind)?;
             Some((u.kind, renamed_entry(u, &file.filename)))
         };
         let in_use: Vec<_> = updates.iter().filter(|u| u.enabled).map(place).collect();
@@ -1566,11 +1595,20 @@ impl Content {
             (mods, de_mods?, &mod_loaders),
             (others, de_otros?, &other_loaders),
         ] {
-            // Only if the "latest" is beta or alpha is the installed channel needed.
-            let menos_estables: Vec<String> = latest
+            // The version of a datapack may only have the `.jar` of its mod.
+            let has_file = |item: &InstalledContent, v: &ContentVersion| {
+                item.kind != ContentKind::Datapack || v.file_for(item.kind).is_some()
+            };
+            // Only if the "latest" is beta or alpha, or does not have the file, is the installed
+            // version needed.
+            let menos_estables: Vec<String> = group
                 .iter()
-                .filter(|(_, v)| v.release != ReleaseType::Release)
-                .map(|(h, _)| h.clone())
+                .filter(|(item, h)| {
+                    latest
+                        .get(h)
+                        .is_some_and(|v| v.release != ReleaseType::Release || !has_file(item, v))
+                })
+                .map(|(_, h)| h.clone())
                 .collect();
             let instaladas = self.modrinth.versions_by_hashes(&menos_estables).await?;
             for (item, hash) in group {
@@ -1578,16 +1616,28 @@ impl Content {
                     continue;
                 };
                 let Some(instalada) = instaladas.get(&hash) else {
-                    found.push((item, hash, ultima.clone()));
+                    if has_file(&item, ultima) {
+                        found.push((item, hash, ultima.clone()));
+                    }
                     continue;
                 };
-                if ultima.release.rank() < instalada.release.rank() {
-                    let todas = self
+                if ultima.release.rank() < instalada.release.rank() || !has_file(&item, ultima) {
+                    let mut todas = self
                         .modrinth
                         .project_versions(&ultima.project_id, Some(&inst.game.mc), loaders)
                         .await?;
+                    todas.retain(|v| has_file(&item, v));
                     let fits = is_compatible(instalada, Some(&inst.game.mc), loaders);
-                    if let Some(v) = elegir_actualizacion(instalada, fits, ultima.clone(), todas) {
+                    // Without its file, the newest is the next one that has it.
+                    let ultima = if has_file(&item, ultima) {
+                        Some(ultima)
+                    } else {
+                        todas.iter().max_by_key(|v| &v.date_published)
+                    };
+                    let Some(ultima) = ultima.cloned() else {
+                        continue;
+                    };
+                    if let Some(v) = elegir_actualizacion(instalada, fits, ultima, todas) {
                         found.push((item, hash, v));
                     }
                 } else {

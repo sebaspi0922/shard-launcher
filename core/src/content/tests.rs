@@ -4610,6 +4610,7 @@ mod curseforge_projects;
 mod cut_install;
 mod datapack_as_mod;
 mod datapack_two_worlds;
+mod datapack_zip;
 mod dependencia_puesta_a_mano;
 mod disabled_dependency;
 mod disabled_ida_y_vuelta;
