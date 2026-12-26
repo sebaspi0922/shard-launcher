@@ -331,7 +331,7 @@ Compatibility of the dependencies with GPLv3 (reviewed in F5 with
 | Background blur | certain | low | there is no blur filter: image blurred in Rust when the background/sigma changes (`image`/`fast_image_resize`), cached |
 | Implicit animations and `Hero` | certain | low | `animate` covers almost everything; `Hero` → fade + scale; capture transitions at 0/50/100 % if needed |
 | Tray without an SNI host | low | low | without a watcher (Bash, GNOME without an extension) `SystemTrayIcon` fails: Shard logs it and, like Flutter, only minimizes; `tools/slint/sni-watcher.py` to measure without a panel |
-| Slint dependency (version changes) | low | medium | pinned version (`=1.19.0`); bump the version in its own PR with the harness green |
+| Slint dependency (version changes) | low | medium | pinned version (`=1.19.1`); bump the version in its own PR with the harness green |
 
 ---
 

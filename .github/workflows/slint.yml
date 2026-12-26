@@ -207,15 +207,16 @@ jobs:
         run: cargo build -p shard-ui --locked
       # The unit tests and the UI tests that touch the system: a real lcore on disk
       # (rename, replace or delete a file, upper and lower case in names), the window and
-      # the tray, autostart, sockets and child processes. Also `interaccion`, which once
-      # failed only on Windows. The rest drive the UI with fixtures and run on Windows in
-      # main-pesado.yml.
+      # the tray, autostart, sockets, child processes and the trace of a panic. Also
+      # `interaccion`, which once failed only on Windows. The rest drive the UI with fixtures
+      # and run on Windows in main-pesado.yml.
       - name: Tests (unidad y los que dependen del sistema)
         shell: bash
         run: >-
           cargo nextest run -p shard-ui --locked --profile ci --lib
           --test ajustes_externos --test ajustes_instancia_externos --test capturas_miniaturas
-          --test diagnosticos --test fondo --test instancia_ajustes --test interaccion
+          --test crash_log --test diagnosticos --test fondo --test instancia_ajustes
+          --test interaccion
           --test mantenimiento_al_abrir --test nucleo_contenido --test nucleo_copias
           --test nucleo_cuentas --test nucleo_dialogos --test nucleo_fase5
           --test nucleo_ids_mayusculas --test nucleo_mundos --test nucleo_servidores
