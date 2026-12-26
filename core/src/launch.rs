@@ -15,8 +15,10 @@ use crate::events::{Event, LogStream};
 use crate::install::{Installed, next_task_id};
 use crate::instance::Instance;
 use crate::launcher::Core;
+use crate::meta::VersionInfo;
 use crate::meta::rules::{Features, Platform};
 use crate::meta::version::ArgEntry;
+use crate::servers::{DEFAULT_PORT, ascii_host, display_endpoint, resolve_endpoint, split_address};
 use crate::{Error, Result};
 
 pub const LAUNCHER_NAME: &str = "shard";
@@ -152,8 +154,19 @@ pub struct ArgsInput<'a> {
     pub libraries_dir: &'a Path,
     pub memory_mb: u32,
     pub jvm_args: Vec<String>,
+    /// For `--server` and `--port`, in the versions without quick play.
     pub server: Option<(String, u16)>,
+    /// The same server for quick play: [`quick_play_address`].
+    pub quick_play: Option<String>,
     pub platform: &'a Platform,
+}
+
+/// Whether the version takes the server in `--quickPlayMultiplayer`.
+fn has_quick_play(v: &VersionInfo) -> bool {
+    v.arguments.as_ref().is_some_and(|a| {
+        a.game.iter().any(|e| matches!(e, ArgEntry::Conditional { rules, .. }
+            if rules.iter().any(|r| r.features.as_ref().is_some_and(|f| f.contains_key("is_quick_play_multiplayer")))))
+    })
 }
 
 /// Builds the argument list (without the Java executable).
@@ -165,13 +178,7 @@ pub fn build_args(input: &ArgsInput) -> Vec<String> {
     let has_resolution = window.width.is_some() && window.height.is_some();
     features.insert("has_custom_resolution".into(), has_resolution);
 
-    let modern = v.arguments.is_some();
-    let quick_play = modern
-        && input.server.is_some()
-        && v.arguments.as_ref().is_some_and(|a| {
-            a.game.iter().any(|e| matches!(e, ArgEntry::Conditional { rules, .. }
-                if rules.iter().any(|r| r.features.as_ref().is_some_and(|f| f.contains_key("is_quick_play_multiplayer")))))
-        });
+    let quick_play = input.quick_play.is_some() && has_quick_play(v);
     if quick_play {
         features.insert("is_quick_play_multiplayer".into(), true);
     }
@@ -232,8 +239,8 @@ pub fn build_args(input: &ArgsInput) -> Vec<String> {
         vars.insert("resolution_width", w.to_string());
         vars.insert("resolution_height", h.to_string());
     }
-    if let Some((host, port)) = &input.server {
-        vars.insert("quickPlayMultiplayer", format!("{host}:{port}"));
+    if let Some(address) = &input.quick_play {
+        vars.insert("quickPlayMultiplayer", address.clone());
     }
     let subst = |arg: &str| substitute(arg, &vars);
 
@@ -250,9 +257,6 @@ pub fn build_args(input: &ArgsInput) -> Vec<String> {
             }
         }
         _ => {
-            if platform.os == crate::meta::rules::Os::Osx {
-                out.push("-XstartOnFirstThread".into());
-            }
             out.push(subst("-Djava.library.path=${natives_directory}"));
             out.push(subst("-Dminecraft.launcher.brand=${launcher_name}"));
             out.push(subst("-Dminecraft.launcher.version=${launcher_version}"));
@@ -353,6 +357,21 @@ pub fn parse_server(s: &str) -> Result<(String, u16)> {
     }
 }
 
+/// The address for `--quickPlayMultiplayer`. The game looks for it in its own server list by the
+/// exact text and uses the name and the resource pack choice saved there. With another text it is
+/// a new server: a port that was not written is not added.
+pub(crate) fn quick_play_address(address: &str) -> Result<String> {
+    let (host, port) = parse_server(address)?;
+    let written = address.trim();
+    // The game only takes brackets around an IPv6 address.
+    let without_port = written == host || (host.contains(':') && written == format!("[{host}]"));
+    Ok(if without_port {
+        written.to_owned()
+    } else {
+        display_endpoint(&host, port)
+    })
+}
+
 impl Core {
     /// Installs what is missing and returns the launch command. It does not touch
     /// `accounts.json` (except for a new Mojang name): marking the account as used is up to
@@ -405,17 +424,45 @@ impl Core {
         self.map_assets_to_resources_with(&installed.assets, &game_dir, verify)
             .await?;
 
-        let major = installed.version.java_major();
+        let asked = installed.version.java_major();
+        let own = match &instance.java.path {
+            Some(p) => self.own_java_major(p).await,
+            None => None,
+        };
+        let missing = match &instance.java.path {
+            // A Java of Shard's own from when the instance had an older Minecraft: this one cannot
+            // open with it.
+            Some(_) if own.is_some_and(|major| major < asked) => Some(asked),
+            // One that is gone, because the data folder is not where it was or it was deleted: the
+            // same version is looked for as if it had no path.
+            Some(p) if !tokio::fs::try_exists(p).await.unwrap_or(false) => own,
+            _ => None,
+        };
         let java = match &instance.java.path {
-            Some(p) => p.clone(),
-            None => {
+            Some(p) if missing.is_none() => p.clone(),
+            _ => {
+                let major = missing.unwrap_or(asked);
                 self.java_for_game(instance.game.loader, major, Some(&instance.id))
                     .await?
                     .path
             }
         };
 
-        let server = opts.server.as_deref().map(parse_server).transpose()?;
+        let mut server = opts.server.as_deref().map(parse_server).transpose()?;
+        let quick_play = opts.server.as_deref().map(quick_play_address).transpose()?;
+        // Up to 1.16.5 the game connects to `--server` and `--port` as they are, without looking up
+        // the SRV record: it gets the place where the ping goes.
+        if let Some(address) = &opts.server
+            && !has_quick_play(&installed.version)
+            && let Ok((host, port)) = split_address(address)
+        {
+            let host = ascii_host(host);
+            server = Some(if self.http().is_offline() {
+                (host, port.unwrap_or(DEFAULT_PORT))
+            } else {
+                resolve_endpoint(&host, port).await
+            });
+        }
         let mut jvm_args = instance
             .java
             .jvm_args
@@ -441,6 +488,7 @@ impl Core {
             memory_mb: instance.memory_mb(settings.default_memory_mb),
             jvm_args,
             server,
+            quick_play,
             platform: &platform,
         });
         Ok(Prepared::Command(
@@ -547,7 +595,7 @@ impl Core {
             .await?;
         let game_dir = self.create_game_dir(&instance.id).await?;
         let prepared = self.horizon_prepared_dir(&build.tag)?;
-        let server = opts.server.as_deref().map(parse_server).transpose()?;
+        let server = opts.server.as_deref().map(quick_play_address).transpose()?;
         let args = api::client_args(&api::ClientArgs {
             info: &build.info,
             prepared: &prepared,
@@ -637,13 +685,14 @@ impl Core {
             run_setup(&cmd.program, setup, &cmd.cwd).await?;
         }
         // Preparing can take minutes (session, downloads, Java): another process or this same one
-        // could have opened the instance in the meantime, or deleted it. It is checked again with
-        // the turn, which is kept until the `.last_launch.json` below: of two launches that arrive
-        // here at the same time, the second one sees the game of the first. If another Shard hangs
-        // with the turn, the game opens all the same.
+        // could have opened the instance in the meantime, or deleted it, or this one could have
+        // opened another game without multiple games allowed. It is checked again with the turn,
+        // which is kept until the `.last_launch.json` below: of two launches that arrive here at
+        // the same time, the second one sees the game of the first. If another Shard hangs with
+        // the turn, the game opens all the same.
         let turn = self.sessions_turn().await;
         let now = self.get_instance(&instance.id).await?.game;
-        self.ensure_instance_stopped(&instance.id).await?;
+        self.check_instance_free(&instance.id).await?;
         // Nor with another version: restoring a backup may have just brought back both the worlds
         // and the older Minecraft they are from, and this one would convert them for good.
         if (&now.mc, now.loader) != (&instance.game.mc, instance.game.loader) {
@@ -1085,21 +1134,20 @@ pub(crate) fn spawn_reader<R>(
                 if line.last() == Some(&b'\r') {
                     line.pop();
                 }
-            } else if !fin
-                && let Err(e) = std::str::from_utf8(&line)
+            } else if let Err(e) = std::str::from_utf8(&line)
                 && e.error_len().is_none()
             {
                 // Cut in the middle of a character: it moves on to the next line. At the end of the
-                // input there is no next line: it stays non-UTF-8.
+                // input there is no next line: the piece is ignored.
+                if fin {
+                    break;
+                }
                 tail = line.split_off(e.valid_up_to());
             }
-            // Non-UTF-8 bytes: the line is ignored.
-            if let Ok(text) = String::from_utf8(std::mem::take(&mut line))
-                && tx.send((stream, text)).await.is_err()
-            {
-                break;
-            }
-            if fin {
+            // On Windows, Java 17 or older writes in the system's encoding: the letters that are
+            // not UTF-8 arrive as U+FFFD, and the rest of the line can be read.
+            let text = String::from_utf8_lossy(&line).into_owned();
+            if tx.send((stream, text)).await.is_err() || fin {
                 break;
             }
             line = tail;
@@ -1261,7 +1309,36 @@ pub(crate) fn detach(command: &mut Command) {
     {
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+        keep_own_output();
     }
+}
+
+/// On Windows a child gets a copy of every inheritable handle, and the stdin, stdout and stderr
+/// that Shard received are: whoever reads its output would not see the end until the game closes.
+/// A child that is told to use them still can, `Command` makes it its own copy.
+#[cfg(windows)]
+fn keep_own_output() {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    for handle in [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ] {
+        // SAFETY: it only changes a flag of the handle; a null one (no output) just fails.
+        unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+    }
+}
+
+/// For a helper program Shard waits for: on Windows it opens no window over the app. Only
+/// without a console of our own: from the CLI, it shares that one and Ctrl+C reaches both.
+pub(crate) fn hide_console(command: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    // SAFETY: it takes no arguments; 0 means that this process has no console.
+    if unsafe { windows_sys::Win32::System::Console::GetConsoleCP() } == 0 {
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
 }
 
 /// `(segundo, sufijo)` of a `launch-<dígitos>[-<dígitos>].log`; `None` if the name does not
@@ -1315,6 +1392,30 @@ async fn open_new_log(dir: &Path) -> Result<Option<tokio::fs::File>> {
         let _ = tokio::fs::remove_file(old.remove(0).1).await;
     }
     Ok(tokio::fs::File::create(&latest).await.ok())
+}
+
+impl Core {
+    /// The version of `java` if Shard installed it. One of another program can be in a folder with
+    /// the same shape (`~/.local/share/mise/installs/java/21/bin/java`): it was chosen by hand. If
+    /// it is gone, the path is all there is.
+    pub(crate) async fn own_java_major(&self, java: &Path) -> Option<u32> {
+        let major = own_java_major(java)?;
+        let Ok(java) = tokio::fs::canonicalize(java).await else {
+            return Some(major);
+        };
+        let ours = tokio::fs::canonicalize(self.paths().java_dir()).await;
+        ours.is_ok_and(|dir| java.starts_with(dir)).then_some(major)
+    }
+}
+
+/// The version of a Java that Shard installed, from its path: `<data>/java/<major>/…/bin/java`, with
+/// whatever that system puts in between. The data folder may be an old one.
+fn own_java_major(java: &Path) -> Option<u32> {
+    let bin = java.parent().filter(|d| d.ends_with("bin"))?;
+    bin.ancestors().find_map(|home| {
+        let major = home.file_name()?.to_str()?.parse().ok()?;
+        home.parent()?.ends_with("java").then_some(major)
+    })
 }
 
 #[cfg(test)]
@@ -1397,7 +1498,7 @@ mod tests {
     fn args_for(
         version: VersionInfo,
         inst: &Instance,
-        server: Option<(String, u16)>,
+        server: Option<&str>,
         os: Os,
     ) -> Vec<String> {
         let inst_val = installed(version, false);
@@ -1410,7 +1511,8 @@ mod tests {
             libraries_dir: Path::new("/d/libraries"),
             memory_mb: 8192,
             jvm_args: vec!["-XX:+UseG1GC".into()],
-            server,
+            server: server.map(|s| parse_server(s).unwrap()),
+            quick_play: server.map(|s| quick_play_address(s).unwrap()),
             platform: &platform,
         })
     }
@@ -1421,7 +1523,7 @@ mod tests {
         let mut inst = instance();
         inst.window.width = Some(1600);
         inst.window.height = Some(900);
-        let args = args_for(v, &inst, Some(("mc.example.org".into(), 25565)), Os::Linux);
+        let args = args_for(v, &inst, Some("mc.example.org:25565"), Os::Linux);
         let joined = args.join(" ");
         assert_eq!(&args[..2], ["-Xmx8192M", "-Xms512M"]);
         assert!(joined.contains(
@@ -1459,6 +1561,7 @@ mod tests {
             memory_mb: 8192,
             jvm_args: vec![agent.into(), prefetched.into()],
             server: None,
+            quick_play: None,
             platform: &Platform::new(Os::Linux, Arch::X86_64),
         });
         let main = args
@@ -1483,12 +1586,7 @@ mod tests {
     fn legacy_1_8_9_windows() {
         let v = load("mojang/1.8.9.json");
         let inst = instance();
-        let args = args_for(
-            v,
-            &inst,
-            Some(("play.example.org".into(), 25570)),
-            Os::Windows,
-        );
+        let args = args_for(v, &inst, Some("play.example.org:25570"), Os::Windows);
         let joined = args.join(" ");
         assert!(joined.contains("-Djava.library.path=/d/natives/1.8.9"));
         assert!(joined.contains("/d/libraries/a.jar;/d/libraries/b.jar;/d/versions/x/x.jar"));
@@ -1500,9 +1598,286 @@ mod tests {
     }
 
     #[test]
+    fn the_java_of_shard_is_known_by_its_path() {
+        for (path, major) in [
+            ("/home/ana/shard/java/21/bin/java", Some(21)),
+            ("D:/Shard/java/8/bin/java.exe", Some(8)),
+            ("/d/java/21/Contents/Home/bin/java", Some(21)),
+            ("/d/java/21/zulu-21.jre/Contents/Home/bin/java", Some(21)),
+            ("/usr/lib/jvm/java-21-openjdk/bin/java", None),
+            ("/opt/java/openjdk/bin/java", None),
+            ("/opt/21/bin/java", None),
+            ("/d/java/21/java", None),
+            ("java", None),
+        ] {
+            assert_eq!(own_java_major(Path::new(path)), major, "{path}");
+        }
+    }
+
+    /// Leaves on the disk each `(Minecraft, Java it asks for)` and the Javas of Shard: opening them
+    /// needs no network.
+    #[cfg(unix)]
+    async fn seed_versions(core: &Core, versions: &[(&str, u32)], javas: &[u32]) {
+        use crate::testutil::sha1_hex;
+        const URL: &str = "http://127.0.0.1:9/nothing";
+        let write = |path: PathBuf, text: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let file = |t: &str| serde_json::json!({"url": URL, "sha1": sha1_hex(t.as_bytes()), "size": t.len()});
+        let index = r#"{"objects": {}}"#;
+        write(core.paths().assets_dir().join("indexes/i.json"), index);
+        let mut assets = file(index);
+        assets["id"] = "i".into();
+        let mut listed = Vec::new();
+        for (mc, java) in versions {
+            let version = serde_json::json!({
+                "id": mc, "type": "release", "mainClass": "x", "libraries": [],
+                "arguments": {"game": [], "jvm": []},
+                "assetIndex": assets, "downloads": {"client": file("client")},
+                "javaVersion": {"component": "java-runtime", "majorVersion": java},
+            })
+            .to_string();
+            listed.push(serde_json::json!({"id": mc, "type": "release", "url": URL, "sha1": sha1_hex(version.as_bytes())}));
+            let dir = core.paths().versions_dir().join(mc);
+            write(dir.join(format!("{mc}.json")), &version);
+            write(dir.join(format!("{mc}.jar")), "client");
+        }
+        let latest = versions[0].0;
+        let manifest = serde_json::json!({
+            "latest": {"release": latest, "snapshot": latest}, "versions": listed,
+        });
+        core.http()
+            .seed_cache(crate::meta::MANIFEST_URL, &manifest.to_string())
+            .await;
+        for major in javas.iter().map(u32::to_string) {
+            // Written by another process: a program that this one still has open to write, or a
+            // child of another test, cannot be run.
+            let made = std::process::Command::new("sh")
+                .args(["-c", r#"mkdir -p "$1" && cd "$1" && printf '#!/bin/sh\necho java.version = %s.0.1 >&2\n' "$2" > java && chmod +x java"#, "sh"])
+                .arg(core.paths().java_dir().join(&major).join("bin"))
+                .arg(&major)
+                .status()
+                .unwrap();
+            assert!(made.success());
+        }
+    }
+
+    /// Another computer, user name or drive letter: the data folder is somewhere else, with its
+    /// Java inside. The instance keeps the old path of the one that Doctor gave it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_java_of_shard_is_found_after_the_data_folder_moves() {
+        use crate::testutil::core_un_intento;
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("old"), dir.path().join("new"));
+
+        // A Minecraft that asks for Java 17 and the Java 17 and 21 of Shard, all on the disk.
+        let core = core_un_intento(&old, true).await;
+        seed_versions(&core, &[("1.20.4", 17)], &[17, 21]).await;
+        core.add_offline_account("Steve").await.unwrap();
+        let id = crate::testutil::instance(&core, "Mods").await;
+        let java_21 = core.paths().java_dir().join("21/bin/java");
+        core.update_instance(&id, |i| {
+            i.game.mc = "1.20.4".into();
+            i.java.path = Some(java_21.clone());
+        })
+        .await
+        .unwrap();
+        let program = async |core: &Core| {
+            let opts = LaunchOptions::default();
+            core.prepare_launch(&id, &opts).await.unwrap().1.program
+        };
+        assert_eq!(program(&core).await, java_21);
+        drop(core);
+
+        std::fs::rename(&old, &new).unwrap();
+        let core = core_un_intento(&new, true).await;
+        let java_21 = core.paths().java_dir().join("21/bin/java");
+        assert_eq!(program(&core).await, java_21);
+
+        // One that is not in a `java/<version>/` folder is never changed for another.
+        let chosen = dir.path().join("jdk-21/bin/java");
+        core.update_instance(&id, |i| i.java.path = Some(chosen.clone()))
+            .await
+            .unwrap();
+        assert_eq!(program(&core).await, chosen);
+    }
+
+    /// A mod of 1.20.4 asked for Java 21 and Doctor gave it to the instance: a newer Minecraft that
+    /// asks for Java 25 cannot open with it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_java_of_shard_older_than_the_new_version_needs_is_not_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core_un_intento(dir.path(), true).await;
+        seed_versions(&core, &[("1.20.4", 17), ("26.1", 25)], &[17, 21, 25]).await;
+        core.add_offline_account("Steve").await.unwrap();
+        let id = crate::testutil::instance(&core, "Mods").await;
+        let game = |mc: &str| GameVersion {
+            mc: mc.into(),
+            loader: LoaderKind::Vanilla,
+            loader_version: None,
+            extra: Default::default(),
+        };
+        let program = async || {
+            let opts = LaunchOptions::default();
+            core.prepare_launch(&id, &opts).await.unwrap().1.program
+        };
+        let java = |major: &str| core.paths().java_dir().join(major).join("bin/java");
+        core.change_instance_version(&id, game("1.20.4"), None)
+            .await
+            .unwrap();
+        let fix = crate::doctor::FixAction::InstallJava { major: 21 };
+        core.apply_fix(&id, &fix).await.unwrap();
+        assert_eq!(program().await, java("21"));
+
+        core.change_instance_version(&id, game("26.1"), None)
+            .await
+            .unwrap();
+        assert_eq!(program().await, java("25"));
+
+        // One that is not in a `java/<version>/` folder is never changed for another. Neither is one
+        // of another program in a folder with that shape, as the ones of mise.
+        let chosen = dir.path().join("jdk-21/bin/java");
+        let of_mise = dir.path().join("mise/installs/java/21/bin/java");
+        std::fs::create_dir_all(of_mise.parent().unwrap()).unwrap();
+        std::fs::write(&of_mise, "").unwrap();
+        for chosen in [chosen, of_mise] {
+            core.update_instance(&id, |i| i.java.path = Some(chosen.clone()))
+                .await
+                .unwrap();
+            assert_eq!(program().await, chosen);
+        }
+    }
+
+    /// Leaves Forge `build` of `mc` installed, as its installer does: its jar in `installers/` and
+    /// its version, which inherits the Java from Minecraft.
+    #[cfg(unix)]
+    fn seed_forge(core: &Core, mc: &str, build: &str) {
+        use std::io::Write;
+        let id = format!("{mc}-forge-{build}");
+        let version = serde_json::json!({
+            "id": id, "inheritsFrom": mc, "type": "release", "mainClass": "y", "libraries": [],
+            "arguments": {"game": [], "jvm": []},
+        })
+        .to_string();
+        let dir = core.paths().versions_dir().join(&id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{id}.json")), &version).unwrap();
+        let installers = core.paths().installers_dir();
+        std::fs::create_dir_all(&installers).unwrap();
+        let jar = installers.join(format!("forge-{mc}-{build}-installer.jar"));
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(jar).unwrap());
+        for name in ["install_profile.json", "version.json"] {
+            let options = zip::write::SimpleFileOptions::default();
+            zip.start_file(name, options).unwrap();
+            zip.write_all(version.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    /// A mod of 1.20.1 asked for Java 21 and Doctor gave it to the instance: the Forge of an older
+    /// Minecraft does not start with it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_java_given_for_a_mod_is_not_used_with_the_forge_of_an_older_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core_un_intento(dir.path(), true).await;
+        let versions = [("1.20.1", 17), ("1.20.4", 17), ("1.16.5", 8)];
+        seed_versions(&core, &versions, &[8, 17, 21]).await;
+        core.add_offline_account("Steve").await.unwrap();
+        let forge = |mc: &str, build: &str| {
+            seed_forge(&core, mc, build);
+            GameVersion {
+                mc: mc.into(),
+                loader: LoaderKind::Forge,
+                loader_version: Some(build.into()),
+                extra: Default::default(),
+            }
+        };
+        let (new, old) = (forge("1.20.1", "47.4.0"), forge("1.16.5", "36.2.42"));
+        let program = async |id: &str| {
+            let opts = LaunchOptions::default();
+            core.prepare_launch(id, &opts).await.unwrap().1.program
+        };
+        let java = |major: &str| core.paths().java_dir().join(major).join("bin/java");
+
+        // One that was always of 1.16.5.
+        let other = crate::testutil::instance(&core, "Old").await;
+        core.change_instance_version(&other, old.clone(), None)
+            .await
+            .unwrap();
+        assert_eq!(program(&other).await, java("8"));
+
+        let id = crate::testutil::instance(&core, "Mods").await;
+        core.change_instance_version(&id, new, None).await.unwrap();
+        assert_eq!(program(&id).await, java("17"));
+        let fix = crate::doctor::FixAction::InstallJava { major: 21 };
+        core.apply_fix(&id, &fix).await.unwrap();
+        assert_eq!(program(&id).await, java("21"));
+
+        // The mods of a version that asks for the same Java may still need it.
+        let same = forge("1.20.4", "49.2.0");
+        core.change_instance_version(&id, same.clone(), None)
+            .await
+            .unwrap();
+        assert_eq!(program(&id).await, java("21"));
+
+        core.change_instance_version(&id, old.clone(), None)
+            .await
+            .unwrap();
+        assert_eq!(program(&id).await, java("8"));
+
+        // One that is not in a `java/<version>/` folder stays.
+        core.change_instance_version(&id, same, None).await.unwrap();
+        let chosen = dir.path().join("jdk-21/bin/java");
+        core.update_instance(&id, |i| i.java.path = Some(chosen.clone()))
+            .await
+            .unwrap();
+        core.change_instance_version(&id, old, None).await.unwrap();
+        assert_eq!(program(&id).await, chosen);
+    }
+
+    #[test]
     fn mac_pone_xstartonfirstthread() {
         let args = args_for(load("mojang/1.20.1.json"), &instance(), None, Os::Osx);
         assert!(args.contains(&"-XstartOnFirstThread".to_owned()));
+    }
+
+    /// Up to 1.12.2 the game uses LWJGL 2, which needs the AWT event loop on the first thread.
+    /// Only LWJGL 3 wants the game there, and its versions ask for it in their JSON.
+    #[test]
+    fn mac_does_not_start_lwjgl_2_on_the_first_thread() {
+        for version in ["1.8.9", "1.12.2"] {
+            let args = args_for(
+                load(&format!("mojang/{version}.json")),
+                &instance(),
+                None,
+                Os::Osx,
+            );
+            assert!(
+                !args.contains(&"-XstartOnFirstThread".to_owned()),
+                "{version}: {args:?}"
+            );
+        }
+    }
+
+    /// The game reads `--quickPlayMultiplayer` as `host:port`: an IPv6 address needs its brackets,
+    /// or the port is taken as part of the address.
+    #[test]
+    fn quick_play_keeps_the_brackets_of_an_ipv6_server() {
+        let args = args_for(
+            load("mojang/1.20.1.json"),
+            &instance(),
+            Some("[2001:db8::1]:25565"),
+            Os::Linux,
+        );
+        let at = args
+            .iter()
+            .position(|a| a == "--quickPlayMultiplayer")
+            .unwrap();
+        assert_eq!(args[at + 1], "[2001:db8::1]:25565");
     }
 
     #[test]
@@ -1515,6 +1890,26 @@ mod tests {
         assert_eq!(parse_server("[::1]:7").unwrap(), ("::1".into(), 7));
         assert!(parse_server("mc.org:x").is_err());
         assert!(parse_server("").is_err());
+    }
+
+    #[test]
+    fn quick_play_gets_the_address_as_it_was_written() {
+        for (written, expected) in [
+            ("mc.example.org", "mc.example.org"),
+            (" mc.example.org ", "mc.example.org"),
+            ("mc.example.org:25565", "mc.example.org:25565"),
+            ("mc.example.org:25570", "mc.example.org:25570"),
+            ("müller.example", "müller.example"),
+            ("2001:db8::1", "2001:db8::1"),
+            ("[2001:db8::1]", "[2001:db8::1]"),
+            ("[2001:db8::1]:25565", "[2001:db8::1]:25565"),
+            // The game does not take these as they are written.
+            ("[mc.example.org]", "mc.example.org:25565"),
+            ("mc.example.org:+25570", "mc.example.org:25570"),
+        ] {
+            assert_eq!(quick_play_address(written).unwrap(), expected, "{written}");
+        }
+        assert!(quick_play_address("mc.example.org:x").is_err());
     }
 
     #[test]

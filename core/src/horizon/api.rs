@@ -212,7 +212,8 @@ pub struct ClientArgs<'a> {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub fullscreen: bool,
-    pub server: Option<(String, u16)>,
+    /// As `launch::quick_play_address` gives it.
+    pub server: Option<String>,
 }
 
 /// `horizon-client` arguments. Only those the build lists; the session always goes
@@ -241,10 +242,10 @@ pub fn client_args(a: &ClientArgs) -> Vec<String> {
     if a.fullscreen && a.info.client_takes("--fullscreen") {
         out.push("--fullscreen".into());
     }
-    if let Some((host, port)) = &a.server
+    if let Some(server) = &a.server
         && a.info.client_takes("--quickPlayMultiplayer")
     {
-        out.extend(["--quickPlayMultiplayer".into(), format!("{host}:{port}")]);
+        out.extend(["--quickPlayMultiplayer".into(), server.clone()]);
     }
     out.push("--session-stdin".into());
     out
@@ -442,19 +443,38 @@ mod tests {
             width: Some(1280),
             height: Some(720),
             fullscreen: true,
-            server: Some(("mc.example.org".into(), 25565)),
+            server: Some("mc.example.org".into()),
         });
         assert!(args.iter().all(|a| !a.contains("eyJ")));
         assert_eq!(args.last().unwrap(), "--session-stdin");
         assert!(
             args.windows(2)
-                .any(|w| w == ["--quickPlayMultiplayer", "mc.example.org:25565"])
+                .any(|w| w == ["--quickPlayMultiplayer", "mc.example.org"])
         );
         assert!(args.windows(2).any(|w| w == ["--width", "1280"]));
         let json: serde_json::Value =
             serde_json::from_str(&session_json(&session(UserType::Msa)).unwrap()).unwrap();
         assert_eq!(json["access_token"], "eyJ.token.secreto");
         assert_eq!(json["user_type"], "msa");
+    }
+
+    #[test]
+    fn quick_play_keeps_the_brackets_of_an_ipv6_server() {
+        let info = BuildInfo::from_replies(CLIENT, PREPARE).unwrap();
+        let args = client_args(&ClientArgs {
+            info: &info,
+            prepared: Path::new("p"),
+            game_dir: Path::new("g"),
+            width: None,
+            height: None,
+            fullscreen: false,
+            server: Some(crate::launch::quick_play_address("[2001:db8::1]:25565").unwrap()),
+        });
+        let at = args
+            .iter()
+            .position(|a| a == "--quickPlayMultiplayer")
+            .unwrap();
+        assert_eq!(args[at + 1], "[2001:db8::1]:25565");
     }
 
     #[test]

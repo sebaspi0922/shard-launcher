@@ -41,6 +41,7 @@ pub use rules::Evidence;
 
 use crate::instance::LoaderKind;
 use crate::launcher::Core;
+use crate::logs::latest_log;
 use crate::sessions::Ending;
 use crate::{Error, Result};
 
@@ -636,15 +637,9 @@ impl Core {
         };
         let mut log_tail = None;
         let mut mods_changed = false;
-        for candidate in [
-            instance_dir.join("logs").join("latest.log"),
-            game_dir.join("logs").join("latest.log"),
-        ] {
-            if tokio::fs::try_exists(&candidate).await.unwrap_or(false) {
-                log_tail = Some(without_specs(read_tail(&candidate, LOG_TAIL_BYTES).await?));
-                mods_changed = is_newer(&game_dir.join("mods"), &candidate).await;
-                break;
-            }
+        if let Some(log) = latest_log(&instance_dir, &game_dir).await {
+            log_tail = Some(without_specs(read_tail(&log, LOG_TAIL_BYTES).await?));
+            mods_changed = is_newer(&game_dir.join("mods"), &log).await;
         }
 
         let mods = list_mods(&game_dir.join("mods")).await?;

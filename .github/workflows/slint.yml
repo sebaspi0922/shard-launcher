@@ -223,7 +223,7 @@ jobs:
           --test prop_ajustes_nucleo --test propiedades_arranque --test propiedades_bandeja
           --test propiedades_cuentas --test propiedades_lanzamiento
           --test propiedades_puerta_actualizador --test propiedades_textos
-          --test servidores_offline --test supervisor_servidor
+          --test servidores_offline --test supervisor_servidor --test windows_no_console
 
   windows-lcore:
     name: Windows · lcore

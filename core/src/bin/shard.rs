@@ -32,6 +32,42 @@ use lcore::world::{Difficulty, GameMode, WorldInfo, WorldPatch};
 use lcore::{Core, Error, Options, Result};
 use serde::Serialize;
 
+// The ones of `std` panic when the reader of the output is gone (`shard … | head`); these end
+// quietly. Restoring SIGPIPE instead would also kill the process on a connection that is reset.
+macro_rules! print {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        crate::printed(write!(std::io::stdout(), $($arg)*))
+    }};
+}
+macro_rules! println {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        crate::printed(writeln!(std::io::stdout(), $($arg)*))
+    }};
+}
+macro_rules! eprint {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        crate::printed(write!(std::io::stderr(), $($arg)*))
+    }};
+}
+macro_rules! eprintln {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        crate::printed(writeln!(std::io::stderr(), $($arg)*))
+    }};
+}
+
+fn printed(result: std::io::Result<()>) {
+    match result {
+        Ok(()) => {}
+        // The code that shells give to a program ended by SIGPIPE.
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => std::process::exit(141),
+        Err(e) => panic!("failed printing: {e}"),
+    }
+}
+
 #[path = "shard/catalog.rs"]
 mod catalog;
 #[path = "shard/mcp.rs"]
@@ -1056,9 +1092,10 @@ struct LaunchArgs {
     /// java, bedrock or horizon.
     #[arg(long)]
     edition: Option<String>,
+    /// Account to play with instead of the usual one (not with Bedrock).
     #[arg(long)]
     account: Option<String>,
-    /// Join a server directly (host[:port]).
+    /// Join a server directly (host[:port]; not with Bedrock).
     #[arg(long)]
     server: Option<String>,
     /// Check the hash of every file before launching.
@@ -1175,12 +1212,6 @@ enum CapeCmd {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    // Make `shard … | head` end silently instead of aborting.
-    #[cfg(unix)]
-    // SAFETY: the default action for SIGPIPE is restored before any I/O threads are created.
-    unsafe {
-        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
-    }
     // Hidden modes that the core itself starts: the log relay of `launch --detach`
     // and the supervisor of an own server.
     let mut argv = std::env::args_os().skip(1);
@@ -1336,6 +1367,8 @@ fn init_tracing(verbose: u8) {
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
+        // It would say it on the same stderr, and panic if nobody reads it any more.
+        .log_internal_errors(false)
         .init();
 }
 
@@ -1439,7 +1472,7 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
             let kind = LoaderKind::parse_or_err(&loader)?;
             let list = core.loader_versions(kind, &mc).await?;
             out.value(&list, || {
-                for v in list.iter().take(30) {
+                for v in &list {
                     let mark = if v.stable { "" } else { " (unstable)" };
                     println!("{}{mark}", v.version);
                 }
@@ -2363,7 +2396,7 @@ async fn version(core: &Core, out: &Out, cmd: VersionCmd) -> Result<()> {
                     "Latest: {} (snapshot {})",
                     m.latest.release, m.latest.snapshot
                 );
-                for v in list.iter().take(40) {
+                for v in &list {
                     println!("{:<24} {}", v.id, v.kind);
                 }
             });
@@ -2597,6 +2630,12 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
             value,
         } => {
             let i = core.find_instance(&instance).await?;
+            if matches!(key, InstanceKey::Loader) && i.game.loader == LoaderKind::Bedrock {
+                return Err(Error::InvalidInput(format!(
+                    "{} is a Bedrock instance: it takes no loader",
+                    i.id
+                )));
+            }
             let apply = parse_instance_setting(key, &value)?;
             let mc = value.trim();
             let other_mc = matches!(key, InstanceKey::Mc) && mc != i.game.mc;
@@ -3418,6 +3457,16 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
         // clap requires one of the two.
         (None, None) => return Err(Error::InvalidInput("the instance is missing".into())),
     };
+    if instance.game.loader == LoaderKind::Bedrock {
+        for (option, given) in [("--server", &args.server), ("--account", &args.account)] {
+            if given.is_some() {
+                return Err(Error::InvalidInput(format!(
+                    "{} is a Bedrock instance: {option} does not work with it",
+                    instance.id
+                )));
+            }
+        }
+    }
     let opts = LaunchOptions {
         account: args.account,
         server: args.server,
@@ -3451,7 +3500,7 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
         );
         return Ok(());
     }
-    let mut events = core.subscribe();
+    let mut events = spawn_event_queue(core);
     let started = core.launch(&instance.id, opts).await;
     progress.abort();
     let info = started?;
@@ -3469,28 +3518,24 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
     loop {
         tokio::select! {
             ev = events.recv() => match ev {
-                Ok(Event::GameLog { game_id, line, .. }) if game_id == info.game_id => {
+                Some(Event::GameLog { game_id, line, .. }) if game_id == info.game_id => {
                     if !out.json { println!("{line}"); }
                 }
-                Ok(Event::BedrockSignIn { game_id, needed: true, .. }) if game_id == info.game_id => {
+                Some(Event::BedrockSignIn { game_id, needed: true, .. }) if game_id == info.game_id => {
                     if !out.json {
                         eprintln!("note: {XBOX_SIGNED_OUT_NOTE}");
                     }
                 }
-                Ok(Event::GameExited { game_id, code, seconds_played, .. }) if game_id == info.game_id => {
+                Some(Event::GameExited { game_id, code, seconds_played, .. }) if game_id == info.game_id => {
                     let summary = serde_json::json!({ "code": code, "seconds_played": seconds_played });
                     out.value(&summary, || {
                         eprintln!("Game closed (code {}, {} min).", code.map_or("?".into(), |c| c.to_string()), seconds_played / 60)
                     });
                     return Ok(());
                 }
-                Ok(_) => {}
-                // It includes the install progress accumulated before the launch.
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                    tracing::debug!(n, "events skipped");
-                }
+                Some(_) => {}
                 // Unreachable: the Core keeps the emitter for as long as the command runs.
-                Err(_) => return Ok(()),
+                None => return Ok(()),
             },
             _ = tokio::signal::ctrl_c() => {
                 eprintln!("The CLI is closing; the game stays open.");
@@ -3499,6 +3544,28 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
             }
         }
     }
+}
+
+/// The events from now on, in a queue without a limit. The Core drops the oldest ones for whoever
+/// falls behind, and printing the game's log waits for its reader (`| less`).
+fn spawn_event_queue(core: &Core) -> tokio::sync::mpsc::UnboundedReceiver<Event> {
+    use tokio::sync::broadcast::error::RecvError;
+    let mut events = core.subscribe();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        loop {
+            match events.recv().await {
+                Ok(event) => {
+                    if tx.send(event).is_err() {
+                        break;
+                    }
+                }
+                Err(RecvError::Lagged(n)) => tracing::debug!(n, "events skipped"),
+                Err(RecvError::Closed) => break,
+            }
+        }
+    });
+    rx
 }
 
 /// The stderr line of an `Event::Notice` (other events have none): with `--json`, the event
@@ -4246,7 +4313,7 @@ fn find_server<'a>(list: &'a [Server], query: &str) -> Result<&'a Server> {
     }
     let mut found: Vec<_> = list
         .iter()
-        .filter(|s| s.name.eq_ignore_ascii_case(query))
+        .filter(|s| s.name.to_lowercase() == query.to_lowercase())
         .collect();
     if found.is_empty() {
         found = list.iter().filter(|s| s.id.starts_with(query)).collect();
@@ -5676,7 +5743,7 @@ mod tests {
                     let prefijos = lista.iter().filter(|x| x.id.starts_with(&q)).count();
                     prop_assert!(
                         q == s.id
-                            || s.name.eq_ignore_ascii_case(&q)
+                            || s.name.to_lowercase() == q.to_lowercase()
                             || (s.id.starts_with(&q) && prefijos == 1),
                         "consulta {:?} resolvió {:?}", q, s.id
                     );

@@ -20,8 +20,9 @@ use crate::content::{
     Content, ContentKind, ContentVersion, InstallOutcome, InstalledContent, Source, is_compatible,
     pick_best,
 };
+use crate::doctor::read_tail;
 use crate::instance::{GameVersion, Instance, LoaderKind};
-use crate::logs::{LogSource, strip_ansi};
+use crate::logs::{LogSource, READ_LOG_MAX_BYTES, strip_ansi};
 use crate::{Core, Error, Result};
 
 mod join;
@@ -524,7 +525,17 @@ impl Core {
             return Ok(None);
         }
         let log = self.read_log(&inst.id, LogSource::Latest, 0).await?;
-        Ok(link_in(log.lines.iter().map(String::as_str)))
+        // The game starts its own log again at midnight: if that is the one read, the domain may
+        // be only in Shard's copy, which stopped before.
+        let copy = self.instance_dir(&inst.id)?.join("logs/latest.log");
+        let before = match &log.path {
+            Some(own) if *own != copy => read_tail(&copy, READ_LOG_MAX_BYTES)
+                .await
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
+        let lines = log.lines.iter().map(String::as_str);
+        Ok(link_in(before.lines().chain(lines)))
     }
 
     /// The e4mc link of the open game ([`Core::lan_domain`]) and what the friend receives.

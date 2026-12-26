@@ -356,6 +356,90 @@ fn instance_set_mc_y_loader_sueltan_la_version_del_loader() {
     }
 }
 
+/// In text, `version list` and `loader versions` print everything they have, also the oldest.
+#[test]
+fn the_version_lists_reach_the_oldest_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let mut versions: Vec<Value> = (0..60)
+        .map(|n| json!({"id": format!("1.{}", 99 - n), "type": "release", "url": "https://example.invalid/v.json"}))
+        .collect();
+    versions
+        .push(json!({"id": "b1.7.3", "type": "old_beta", "url": "https://example.invalid/v.json"}));
+    seed_http(
+        data,
+        "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
+        &json!({"latest": {"release": "1.99", "snapshot": "1.99"}, "versions": versions}),
+    );
+    let builds: Vec<Value> = (0..60)
+        .map(|n| json!({"loader": {"version": format!("0.{}.0", 99 - n)}}))
+        .collect();
+    seed_http(
+        data,
+        "https://meta.fabricmc.net/v2/versions/loader/1.99",
+        &json!(builds),
+    );
+    for (args, oldest) in [
+        (&["version", "list"][..], "1.40"),
+        (&["version", "list", "--all"], "b1.7.3"),
+        (&["loader", "versions", "fabric", "1.99"], "0.40.0"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_shard"))
+            .arg("--data-dir")
+            .arg(data)
+            .arg("--offline")
+            .args(args)
+            .env_remove("SHARD_DATA_DIR")
+            .env("RUST_LOG", "off")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        let last = text.lines().last().unwrap_or_default();
+        assert_eq!(last.split(' ').next(), Some(oldest), "{args:?}: {text}");
+    }
+}
+
+/// A Bedrock instance takes no Java loader: it has no Minecraft Java version, and it would lose its
+/// engine. Nothing is saved.
+#[test]
+fn a_bedrock_instance_takes_no_java_loader() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let create = ["instance", "create", "Roca", "--bedrock", "windows_store"];
+    let r = shard(data, &create);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    for loader in ["fabric", "vanilla"] {
+        let r = shard(data, &["instance", "set", "roca", "loader", loader]);
+        assert_eq!(r.code, 2, "{loader}: {}", r.json);
+        assert_eq!(r.json["error"], "invalid_input");
+        assert_eq!(
+            shard(data, &["instance", "show", "roca"]).json["game"],
+            json!({"mc": "latest", "loader": "bedrock", "loader_version": "windows_store"})
+        );
+    }
+}
+
+/// Instances and servers are found by their name in any case, also with letters outside English.
+#[test]
+fn a_name_is_found_in_any_case_in_any_alphabet() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    for (name, query) in [("ÉPICO", "épico"), ("Выживание", "выживание")] {
+        let r = shard(data, &["instance", "create", name, "--mc", "1.21.1"]);
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        let r = shard(data, &["instance", "show", query]);
+        assert_eq!(r.code, 0, "{query}: {}", r.json);
+        assert_eq!(r.json["name"], name);
+
+        let add = ["servers", "add", "play.example.org", "--name", name];
+        let r = shard(data, &add);
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        let r = shard(data, &["servers", "remove", query]);
+        assert_eq!(r.code, 0, "{query}: {}", r.json);
+    }
+}
+
 /// The import warnings are still a list of texts in `warnings` and, next to it,
 /// `warning_details` carries the `kind` and the parameters of each one.
 #[test]
@@ -916,6 +1000,55 @@ fn lanzar_por_edicion() {
     assert_eq!(igual.code, 0, "{}", igual.stderr);
 }
 
+/// Bedrock takes neither a server nor an account from Shard: asking for one is an error, not a
+/// game that opens as if nothing had been asked.
+#[cfg(target_os = "linux")]
+#[test]
+fn launching_bedrock_rejects_server_and_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let create = [
+        "instance",
+        "create",
+        "Roca",
+        "--bedrock",
+        "bedrock_on_linux",
+    ];
+    let r = shard(data, &create);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    for option in [["--server", "play.example.org"], ["--account", "nobody"]] {
+        let r = shard_con_motor(data, &["launch", "roca", "--print", option[0], option[1]]);
+        assert_eq!(r.code, 2, "{option:?}: {}", r.json);
+        assert_eq!(r.json["error"], "invalid_input");
+        assert!(
+            r.json["detail"].to_string().contains(option[0]),
+            "{}",
+            r.json
+        );
+    }
+}
+
+/// A game that ended with no Shard watching it (opened with `--detach`) counts as the last one
+/// played.
+#[cfg(target_os = "linux")]
+#[test]
+fn launching_by_edition_counts_a_detached_game() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    for name in ["Before", "Detached"] {
+        let create = ["instance", "create", name, "--bedrock", "bedrock_on_linux"];
+        let r = shard(data, &create);
+        assert_eq!(r.code, 0, "{}", r.stderr);
+    }
+    jugada(data, "before", 100);
+    std::fs::write(
+        data.join("instances/detached/.last_launch.json"),
+        json!({"started_at": 200, "running": true}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(elegida(data, &["--edition", "bedrock"]), "detached");
+}
+
 /// `launch --print` with a fake `bedrock-on-linux` in the PATH: the folder (`cwd`) of the
 /// instance it would open.
 fn elegida(data: &Path, flags: &[&str]) -> String {
@@ -1413,6 +1546,52 @@ fn the_jvm_args_example_of_the_help_works() {
     assert_eq!(set(&["name", "--", "-rf"]).json["name"], "-rf");
     // A hyphen alone is not a flag.
     assert_eq!(set(&["name", "-"]).json["name"], "-");
+}
+
+/// `shard` with a stdout or a stderr that nobody reads any more, like `shard … | head`.
+fn with_closed_output(data: &Path, args: &[&str], stderr: bool) -> std::process::Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_shard"));
+    cmd.arg("--data-dir")
+        .arg(data)
+        .arg("--offline")
+        .args(args)
+        .env_remove("SHARD_DATA_DIR")
+        .env("RUST_LOG", "warn")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    if stderr {
+        cmd.stderr(writer);
+    } else {
+        cmd.stdout(writer);
+    }
+    cmd.spawn().unwrap().wait_with_output().unwrap()
+}
+
+#[test]
+fn a_reader_that_leaves_ends_the_command_quietly() {
+    let dir = tempfile::tempdir().unwrap();
+    for args in [
+        &["paths"][..],
+        &["--json", "paths"],
+        &["skill", "show"],
+        &["--json", "instance", "show", "none"],
+    ] {
+        let out = with_closed_output(dir.path(), args, false);
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{args:?}");
+        assert_eq!(out.status.code(), Some(141), "{args:?}: {}", out.status);
+    }
+}
+
+#[test]
+fn a_log_that_nobody_reads_does_not_cut_the_command() {
+    let dir = tempfile::tempdir().unwrap();
+    // It is skipped with a line in the log.
+    write(dir.path().join("instances/broken/instance.json"), "{");
+    let out = with_closed_output(dir.path(), &["--json", "instance", "list"], true);
+    assert!(out.status.success(), "{}", out.status);
+    serde_json::from_slice::<Value>(&out.stdout).expect("the result");
 }
 
 /// `shard lan` with `--json`, offline: status and off read the disk, link has nothing with

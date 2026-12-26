@@ -368,7 +368,7 @@ pub const TABLE: &[Entry] = &[
     read("engines status", r#"{"edition": "bedrock"}"#).or("engines_status"),
     write(
         "engines install",
-        r#"{"engine": "bedrock_on_linux", "dry_run": true}"#,
+        r#"{"engine": "horizon", "dry_run": true}"#,
     )
     .or("install_engine"),
     read("bedrock engines", "{}").or("engines_status"),

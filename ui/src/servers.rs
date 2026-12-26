@@ -161,7 +161,7 @@ impl Servers {
     // --- Acciones ---
 
     /// The page was opened: if the list or any status is missing, it is queried (the core
-    /// keeps each ping for 30 s).
+    /// keeps each answer for 30 s).
     pub fn shown(&self) {
         let missing = match self.shell.servers() {
             None => true,

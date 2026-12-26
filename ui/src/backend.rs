@@ -204,7 +204,7 @@ impl Backend {
     }
 
     /// Saved servers and, afterwards, their status (ping in parallel; the core keeps the
-    /// result for 30 s).
+    /// answers for 30 s).
     pub fn load_servers(&self) {
         let core = self.core.clone();
         self.rt.spawn(async move {

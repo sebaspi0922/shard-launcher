@@ -32,7 +32,8 @@ the most recently played one of that edition (`last_played`; if none was
 played, the most recently created). With none, `instance_not_found` (3) with
 «No <edition> instances. Create one with `shard instance create <name>
 --edition <edition>`.». With an instance and an edition that is not its own,
-`invalid_input`.
+`invalid_input`. With a Bedrock instance, `--server` and `--account` are
+`invalid_input` too: neither reaches the game.
 
 With BedrockOnLinux, when the game's first lines say it starts signed out of
 Xbox Live, `launch` in text mode adds one line to stderr: `note:
@@ -388,9 +389,11 @@ none.
 
 The end of `latest.log` (200 lines by default; `--tail 0` = all, up to
 4 MiB) or, with `--crash`, the most recent crash report. A missing file is not
-an error: `path` is `null` and there is a warning. The session tokens the game
-writes to its log (Minecraft 1.7 prints `Session ID is token:…`; also
-`--accessToken …`, `accessToken: …` and Microsoft JWTs) come out as `***`.
+an error: `path` is `null` and there is a warning. `latest.log` is Shard's copy
+of what the game writes, or the game's own if the game went on after Shard
+closed; `path` says which. The session tokens the game writes to its log
+(Minecraft 1.7 prints `Session ID is token:…`; also `--accessToken …`,
+`accessToken: …` and Microsoft JWTs) come out as `***`.
 
 ```json
 {
@@ -434,9 +437,14 @@ loader version is dropped (it becomes "the latest", as with the app's version
 change; `instance set loader` also drops it). Pin one again with `instance set
 loader-version`. Like `instance create`, it checks that the version exists
 (`version_not_found`). A relative path in `instance set java-path` is taken from
-the current folder. `instance set
+the current folder. If the path is inside a `java/<version>/` folder, as Shard's
+own Java is, and it is no longer there, `launch` finds or downloads that
+version. If that version is older than the one the Minecraft asks for, `launch`
+uses the one the Minecraft asks for, and the saved path does not change. The app's
+version change to a Minecraft that asks for an older Java forgets such a path;
+`instance set mc` keeps it. `instance set
 loader horizon` is rejected (the build fixes the version): use `horizon
-create`.
+create`. So is `instance set loader` on a Bedrock instance.
 
 `game.loader_version` as `null` means "the latest" only until the first
 launch: Fabric, Quilt, Forge and NeoForge store there the version that launch
@@ -1096,7 +1104,7 @@ extension get the same guidance from the tools and `shard://skill/SKILL.md`.
 |---|---|---|
 | `list_instances` | instances, each with its `edition`; with `edition`, only those of that edition | read-only |
 | `instance_details` | settings, content and backups of an instance. On Bedrock, `content` is the engine's packs, worlds and templates (what `content list` gives); if they cannot be read, `content` is empty and the error is in `content_error`. The same with `backups` and `backups_error` | read-only |
-| `diagnose` | doctor + last crash report + end of `latest.log`; if a bisection was left half-done, it undoes it first | destructive |
+| `diagnose` | doctor + last crash report + end of `latest.log` (`log_lines`, 150 by default, up to 2000); if a bisection was left half-done, it undoes it first | destructive |
 | `search_content` | searches Modrinth by version and loader (or those of an instance); `source: "horizon"` searches the Horizon mod registry, the default source with a Horizon instance; with `edition: "bedrock"` or a Bedrock instance, add-ons, textures or worlds on CurseForge | read-only, network |
 | `check_updates` | available updates | read-only, network |
 | `create_instance` | creates an empty instance (validates the version). `edition` (`java`, `bedrock`, `horizon`), `engine` (Bedrock) and `build` (Bedrock, Horizon); `bedrock` still works as an alias of `edition: "bedrock"` with that engine, but no longer appears in the schema. With `horizon` it downloads the build if missing and adds `build` to the result | writes, not destructive |
