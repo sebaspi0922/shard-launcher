@@ -29,7 +29,7 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 runs=3
-slint="$root/target/release-ui/shard-ui"
+slint="$root/target/release/shard-ui"
 apps="slint"
 modes="anim quieto"
 out="$PWD/medicion-$(date +%Y%m%d-%H%M%S)"
@@ -46,7 +46,7 @@ while [ $# -gt 0 ]; do
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
-[ -x "$slint" ] || { echo "missing $slint (cargo build -p shard-ui --profile release-ui)" >&2; exit 2; }
+[ -x "$slint" ] || { echo "missing $slint (cargo build --release -p shard-ui)" >&2; exit 2; }
 mkdir -p "$out"
 tray="$root/tools/slint/tray.sh"
 hz=$(getconf CLK_TCK)
