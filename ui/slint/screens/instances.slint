@@ -118,6 +118,7 @@ export component InstanceIcon inherits Rectangle {
 // Tarjeta de la rejilla (InstanceCard).
 component InstanceCard inherits ListCell {
     activate => { root.open(); }
+    subject: item.id;
     in property <InstanceItem> item;
     callback open;
     callback play;
@@ -173,6 +174,7 @@ component InstanceCard inherits ListCell {
             y: 12px;
             state: root.item.launch;
             label: Fmt.launch-label(root.item.launch);
+            subject: "play " + root.item.id;
             opacity: root.hovered || self.has-focus || root.item.launch.phase != LaunchPhase.idle ? 1 : 0;
             animate opacity { duration: Theme.fast; }
             accessible-id: "card-play";
@@ -208,6 +210,7 @@ global ListColumns {
 // Row of the list (InstanceRow): flat, on the panel `InstancesPage` paints behind each column.
 component InstanceRow inherits ListCell {
     activate => { root.open(); }
+    subject: item.id;
     in property <InstanceItem> item;
     // Line on top (all but the first row of the panel).
     in property <bool> divider;
@@ -269,6 +272,7 @@ component InstanceRow inherits ListCell {
                 y: (parent.height - self.height) / 2;
                 state: root.item.launch;
                 label: Fmt.launch-label(root.item.launch);
+                subject: "play " + root.item.id;
                 accessible-id: "row-play";
                 clicked => { root.play(); }
                 stop => { StopState.ask(root.item.id); }

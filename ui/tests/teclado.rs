@@ -2910,6 +2910,81 @@ fn a_click_on_the_edge_of_the_jvm_arguments_puts_the_cursor_in_them() {
     assert_ne!(before, field.accessible_value().unwrap(), "typing is lost");
 }
 
+/// The instance that has just been played goes first in the list. The focus goes with it: another
+/// Enter on Play opens the same game, not the one that is now in that place.
+fn the_focus_follows_the_instance_that_was_played() {
+    let mut wrong = vec![];
+    // `away`: the window of the game has the keyboard meanwhile.
+    for (route, cell, away) in [
+        (Route::Instances, "card", false),
+        (Route::Instances, "card", true),
+        (Route::Instances, "row", true),
+        (Route::Home, "recent", false),
+        (Route::Home, "recent", true),
+    ] {
+        let a = app(route);
+        let ui = &a.ui;
+        if cell == "row" {
+            tab_hasta(ui, 80, |f| f.id == "view-toggle").unwrap();
+            teclado::derecha(ui, &[]);
+        }
+        tab_hasta(ui, 80, |f| f.id == cell).unwrap_or_else(|| panic!("Tab reaches {cell}"));
+        teclado::pulsar(ui, &[], slint::platform::Key::End);
+        teclado::pulsar(ui, &[], slint::platform::Key::Home);
+        teclado::abajo(ui, &[]);
+        if cell == "card" {
+            teclado::arriba(ui, &[]);
+            teclado::derecha(ui, &[]);
+        }
+        teclado::tab(ui);
+        assert_eq!(nombre_foco(ui), "Jugar", "{cell}");
+        a.rec.take();
+        teclado::enter(ui);
+        let played = a.rec.take();
+        assert_eq!(played.len(), 1, "{cell}: {played:?}");
+        let id = played[0].strip_prefix("play ").unwrap().to_owned();
+
+        // The game opens and closes, and the list is read again.
+        let active = |v| {
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(v));
+            settle();
+        };
+        if away {
+            active(false);
+        }
+        a.ctl.set_phase(&id, Phase::Running);
+        settle();
+        a.ctl.set_phase(&id, Phase::Idle);
+        let mut list = fixtures::sample_instances();
+        let game = list.iter_mut().find(|r| r.id == id).unwrap();
+        game.last_played = Some(fixtures::NOW);
+        a.ctl.set_instances(list.clone());
+        settle();
+        if away {
+            active(true);
+        }
+        assert_eq!(anillos(ui), 1, "{cell}: the ring is seen");
+
+        teclado::enter(ui);
+        let again = a.rec.take();
+        if again != played {
+            wrong.push(format!("{cell}: {played:?}, and then {again:?}"));
+        }
+
+        // Without that instance, Enter does not act on the one that takes its place.
+        list.retain(|r| r.id != id);
+        a.ctl.set_instances(list);
+        settle();
+        teclado::enter(ui);
+        let gone = a.rec.take();
+        if !gone.is_empty() {
+            wrong.push(format!("{cell}: {id} is gone, and Enter does {gone:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "Enter opens another game: {wrong:#?}");
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2975,4 +3050,5 @@ fn recorridos_con_tab() {
     a_double_click_does_not_press_what_the_next_page_has_there();
     the_close_question_over_the_plan_of_the_doctor();
     a_click_on_the_edge_of_the_jvm_arguments_puts_the_cursor_in_them();
+    the_focus_follows_the_instance_that_was_played();
 }

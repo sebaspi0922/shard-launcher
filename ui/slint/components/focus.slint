@@ -19,6 +19,8 @@ import { Palette, Theme } from "../theme.slint";
 // (`changed has-focus`), or the next click on a button would take it away.
 export global FocusRings {
     in-out property <bool> focused;
+    // `subject` of the ring that had the focus and that now shows another one.
+    in-out property <string> moved;
 }
 
 // Where the last click on a control was. It can put something else under the pointer, such as a
@@ -90,6 +92,20 @@ export component FocusRing inherits FocusScope {
     callback activated;
     // Other keys (arrows...); `reject` passes them to the parent.
     callback other-key(KeyEvent) -> EventResult;
+    // What it acts on, in a list that changes its order under the focus: the focus goes with it to
+    // its new place. If it has none, or without a ring, nobody has it: Enter would act on another.
+    in property <string> subject;
+    property <string> was;
+    property <string> moved: FocusRings.moved;
+    init => { was = subject; }
+    changed subject => {
+        if self.focus-visible || self.keep { FocusRings.moved = root.was; }
+        self.clear-focus();
+        root.was = root.subject;
+    }
+    changed moved => {
+        if root.moved != "" && root.moved == root.subject && root.enabled { root.grab(); }
+    }
     focus-on-click: false;
     key-pressed(e) => {
         // Slint delivers keys to a disabled FocusScope that already
@@ -105,7 +121,9 @@ export component FocusRing inherits FocusScope {
     property <bool> keep;
     focus-gained(reason) => {
         FocusRings.focused = true;
-        self.focus-visible = reason == FocusReason.window-activation ? self.keep : reason == FocusReason.tab-navigation;
+        FocusRings.moved = "";
+        // `focus-visible`: it took the focus while the window did not have it.
+        self.focus-visible = reason == FocusReason.window-activation ? self.keep || self.focus-visible : reason == FocusReason.tab-navigation;
     }
     focus-lost(reason) => {
         FocusRings.focused = false;

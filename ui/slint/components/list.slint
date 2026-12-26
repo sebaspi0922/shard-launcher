@@ -14,6 +14,8 @@ export component ListCell inherits Rectangle {
     // The row's own TouchArea has the pointer.
     in property <bool> hovered;
     in property <bool> selected;
+    // As in `FocusRing`.
+    in property <string> subject;
     border-radius: card ? Theme.radius-card : 0px;
     background: hovered || selected ? Palette.card(Palette.surface2) : card ? Palette.card(Palette.surface1) : transparent;
     border-width: selected ? 2px : card ? Theme.card-edge : 0px;
@@ -35,6 +37,7 @@ export component ListCell inherits Rectangle {
     }
     ring := FocusRing {
         enabled: root.available;
+        subject: root.subject;
         // Covers and lists clip at the card's edge.
         ring-x: root.ring-in;
         ring-y: root.ring-in;

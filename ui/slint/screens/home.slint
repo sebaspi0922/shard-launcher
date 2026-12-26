@@ -82,6 +82,7 @@ component SectionHeader inherits HorizontalLayout {
 // A recent instance: its data and what it is doing, and a small button to play it or stop it.
 component RecentRow inherits ListCell {
     activate => { root.open(); }
+    subject: item.id;
     in property <InstanceItem> item;
     callback open;
     callback play;
@@ -133,6 +134,7 @@ component RecentRow inherits ListCell {
                 // Under it is the button of the next row.
                 tip-side: TipSide.left;
                 enabled: !root.busy && !root.item.launch.stopping;
+                subject: "play " + root.item.id;
                 busy: root.busy || root.item.launch.stopping;
                 running: root.running;
                 stop: root.running;
@@ -337,6 +339,7 @@ component HeroCard inherits HeroFrame {
                 large: true;
                 state: root.item.launch;
                 label: Fmt.launch-label(root.item.launch);
+                subject: "play " + root.item.id;
                 accessible-id: "hero-play-btn";
                 clicked => { HomeState.play(root.item.id); }
                 stop => { StopState.ask(root.item.id); }

@@ -298,6 +298,8 @@ export component PlayButton inherits Rectangle {
     in property <string> label;
     in property <bool> large;
     in property <bool> medium;
+    // The instance it plays (see `FocusRing`).
+    in property <string> subject;
     // Play and retry.
     callback clicked;
     // The game is running and its Stop was pressed.
@@ -390,6 +392,7 @@ export component PlayButton inherits Rectangle {
     }
     fr := FocusRing {
         enabled: root.live;
+        subject: root.subject;
         ring-radius: root.border-radius;
         activated => { root.press(); }
     }
