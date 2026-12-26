@@ -2,7 +2,8 @@
 """Minimal StatusNotifierWatcher (what a panel like waybar/KDE provides).
 
 ksni (Slint's tray on Linux) requires a watcher to register; in Bash there is
-no panel. This stub only accepts the registrations and exposes the properties.
+no panel. This stub accepts the registrations, exposes the properties and reads those of
+every item once, its icon among them, as a panel does to show it.
 """
 from gi.repository import Gio, GLib
 
@@ -25,6 +26,8 @@ def call(conn, sender, path, iface, method, params, inv):
         svc = params.unpack()[0]
         items.append(svc if svc.startswith(":") or "." in svc else sender)
         conn.emit_signal(None, path, iface, "StatusNotifierItemRegistered", GLib.Variant("(s)", (svc,)))
+        conn.call(sender, "/StatusNotifierItem", "org.freedesktop.DBus.Properties", "GetAll",
+                  GLib.Variant("(s)", ("org.kde.StatusNotifierItem",)), None, 0, -1, None, None)
     inv.return_value(None)
 
 
