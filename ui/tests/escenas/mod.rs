@@ -32,7 +32,7 @@ use shard_ui::skins::Skins;
 use shard_ui::theme::Style;
 use shard_ui::{AccountsState, Backdrop, HomeState, InstContentState, InstanceTab, InstancesState};
 use shard_ui::{MainWindow, Route, Theme};
-use shard_ui::{change_version, create_instance, trash};
+use shard_ui::{Chrome, change_version, create_instance, trash};
 use slint::ComponentHandle;
 use slint::platform::{PointerEventButton, WindowEvent};
 
@@ -1391,6 +1391,11 @@ pub fn asentar(ui: &MainWindow) {
     // skeletons) is painted at its still frame instead of wherever the clock left it.
     // After the setup, which may apply preferences that turn it back on.
     ui.global::<Theme>().set_motion(false);
+    // `PARIDAD_MACOS=1`: Shard's side of the native macOS frame (no window buttons of its
+    // own, room for the traffic lights, which macOS draws). Not parity: no reference has it.
+    if std::env::var_os("PARIDAD_MACOS").is_some() {
+        ui.global::<Chrome>().set_native(true);
+    }
     // Let the transitions (150–260 ms) finish before capturing.
     i_slint_backend_testing::testing_backend::mock_elapsed_time(1000);
     // Another turn: the landscapes are painted in a 0 ms Timer that is armed with the last

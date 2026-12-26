@@ -110,6 +110,16 @@ export global Palette {
     }
 }
 
+// Window chrome. On macOS the window keeps the native frame with a transparent title bar:
+// the traffic lights sit over the top-left corner of the content and the system draws,
+// resizes and fullscreens the window. `native` is set from Rust before the window shows.
+export global Chrome {
+    in-out property <bool> native: false;
+    // Room the content leaves free for the traffic lights: to their right and below them.
+    out property <length> inset-left: native ? 80px : 0px;
+    out property <length> inset-top: native ? 28px : 0px;
+}
+
 // Radios, movimiento y tipografía.
 export global Theme {
     // Radii of the active style (Shard: 8 / 10 / 12).

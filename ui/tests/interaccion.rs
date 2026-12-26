@@ -13,6 +13,7 @@ use std::rc::Rc;
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use lcore::events::{Event, LogStream, ProgressUnit};
 use lcore::settings::CloseBehavior;
+use shard_ui::Chrome;
 use shard_ui::controller::{Actions, Controller};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Phase;
@@ -1795,8 +1796,15 @@ fn el_rail_lleva_nombres_que_caben() {
 
 fn el_rail_cabe_en_600_de_alto() {
     let a = home_app("es");
-    // 1200 × 600 logical (names) and 960 × 600 (only icons).
-    for (w, rail_width) in [(960.0, 76.0), (768.0, 60.0)] {
+    // 1200 × 600 logical (names) and 960 × 600 (only icons), with Shard's frame and with the
+    // native one of macOS, which pushes the entries down.
+    for (w, rail_width, native) in [
+        (960.0, 76.0, false),
+        (768.0, 60.0, false),
+        (960.0, 76.0, true),
+        (768.0, 60.0, true),
+    ] {
+        a.ui.global::<Chrome>().set_native(native);
         resize_physical(&a.ui, w, 480.0);
         let rail = by_id(&a.ui, "rail")[0].size();
         assert!((rail.height - 600.0).abs() < 0.01, "alto {}", rail.height);

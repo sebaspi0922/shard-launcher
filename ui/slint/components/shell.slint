@@ -2,7 +2,7 @@
 // fondo, raíl de navegación, barra de título y marca.
 
 import { GroupItem } from "group.slint";
-import { Palette, Theme, Type } from "../theme.slint";
+import { Palette, Theme, Type, Chrome } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Txt, Icon, Spinner } from "base.slint";
 import { LaunchPhase } from "buttons.slint";
@@ -207,15 +207,16 @@ export component NavRail inherits Rectangle {
     VerticalLayout {
         alignment: start;
         width: root.width;
+        // On macOS the traffic lights take the top strip; the mark goes below them.
         Rectangle {
-            height: 72px;
+            height: 72px + Chrome.inset-top;
             WindowMoveArea {
                 TouchArea { double-clicked => { root.toggle-max(); } }
             }
-            BrandMark { size: 30px; }
+            BrandMark { y: Chrome.inset-top + (72px - 30px) / 2; size: 30px; }
             TipArea {
                 x: (parent.width - 30px) / 2;
-                y: (parent.height - 30px) / 2;
+                y: Chrome.inset-top + (72px - 30px) / 2;
                 width: 30px;
                 height: 30px;
                 tip: "Shard";
@@ -420,7 +421,8 @@ export component TitleBar inherits Rectangle {
     accessible-role: groupbox;
     drag := WindowMoveArea {
         x: 0;
-        width: parent.width - 3 * 44px - 4px;
+        // With the native frame the system draws the window buttons.
+        width: Chrome.native ? parent.width : parent.width - 3 * 44px - 4px;
         TouchArea { double-clicked => { root.toggle-max(); } }
     }
     // Only text: the window is dragged through it.
@@ -526,7 +528,7 @@ export component TitleBar inherits Rectangle {
             }
         }
     }
-    HorizontalLayout {
+    if !Chrome.native: HorizontalLayout {
         x: parent.width - 3 * 44px - 4px;
         width: 3 * 44px + 4px;
         padding-top: 7px;
