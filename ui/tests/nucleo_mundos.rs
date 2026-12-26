@@ -156,11 +156,10 @@ fn a_world_of_an_instance_already_deleted_is_not_an_error(
     });
     let said = ui.get_toast_message();
     drop(turn);
-    let (w, n) = (ui.as_weak(), std::cell::Cell::new(0));
-    let first = said.clone();
+    let (w, first) = (ui.as_weak(), said.clone());
+    let later = std::time::Instant::now() + std::time::Duration::from_secs(2);
     wait("the answer of the world", move || {
-        n.set(n.get() + 1);
-        n.get() > 200 || w.unwrap().get_toast_message() != first
+        std::time::Instant::now() > later || w.unwrap().get_toast_message() != first
     });
     assert_eq!(
         (ui.get_toast_message(), ui.get_toast_error()),
