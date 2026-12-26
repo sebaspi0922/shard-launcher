@@ -4,18 +4,19 @@
 // deletes it with the core; the key never comes back to the UI.
 //
 //   CurseforgeKey.open-dialog()   opens the dialog
-//   CurseforgeKey.clear()         deletes the key (without confirming: the caller
-//                                 confirms first)
+//   CurseforgeKey.confirm-remove  true: asks before deleting the key
+//   CurseforgeKey.clear()         deletes the key (without confirming)
 //   CurseforgeKey.has-key         there is a stored key
 
 import { Palette, Theme, Type } from "../theme.slint";
 import { FilledButton, TextButton } from "buttons.slint";
 import { LabeledField } from "inputs.slint";
-import { FormDialog, DialogActions } from "feedback.slint";
+import { FormDialog, DialogActions, ConfirmDialog } from "feedback.slint";
 
 export global CurseforgeKey {
     in property <bool> has-key;
     in-out property <bool> dialog-open;
+    in-out property <bool> confirm-remove;
     callback open-dialog();
     callback save(string);
     callback clear();
@@ -48,6 +49,19 @@ export component CurseforgeKeyLayer inherits Rectangle {
                 accessible-id: "filled";
                 clicked => { CurseforgeKey.save(field.text); }
             }
+        }
+    }
+    // Here and not in Settings, to cover the whole window like the other questions.
+    if CurseforgeKey.confirm-remove: ConfirmDialog {
+        title: @tr("cfKeyRemoveTitle");
+        body: @tr("cfKeyRemoveBody");
+        action: @tr("remove");
+        cancel-label: @tr("cancel");
+        danger: true;
+        dismissed => { CurseforgeKey.confirm-remove = false; }
+        accepted => {
+            CurseforgeKey.confirm-remove = false;
+            CurseforgeKey.clear();
         }
     }
 }

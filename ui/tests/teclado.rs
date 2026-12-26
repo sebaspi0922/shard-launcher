@@ -2375,6 +2375,46 @@ fn the_close_question_is_above_the_curseforge_key() {
     assert!(!key_open(), "the keyboard does not go back to the key");
 }
 
+/// «¿Quitar la clave de CurseForge?» covers the whole window, like the other questions: what is
+/// outside the page does not answer, and nothing opens on top that takes the keyboard from it.
+fn the_question_to_remove_the_curseforge_key_covers_the_window() {
+    let title = shard_ui::i18n::text("es", "cfKeyRemoveTitle");
+    let mut wrong = vec![];
+    for account in [false, true] {
+        let a = app(Route::Settings);
+        cargar_ajustes(&a);
+        let label = match account {
+            true => a.ui.get_account().name.to_string(),
+            false => "Instancias".to_owned(),
+        };
+        let b = comun::edges(&comun::by_label(&a.ui, &label));
+        let point = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
+        let entry = ElementHandle::find_by_accessible_label(&a.ui, "Integraciones")
+            .find(|e| e.accessible_role() == Some(AccessibleRole::Tab));
+        click(&entry.unwrap());
+        click(&comun::by_label(&a.ui, "Quitar"));
+        // Far from a double click.
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(600);
+        assert!(!comun::all_by_label(&a.ui, &title).is_empty());
+        comun::click_at(&a.ui, point);
+        settle();
+        if a.ui.get_route() != Route::Settings {
+            wrong.push(format!("{label}: it goes to {:?}", a.ui.get_route()));
+        }
+        if a.ui.global::<AccountsState>().get_panel_open() {
+            wrong.push(format!("{label}: the accounts open on top"));
+            teclado::esc(&a.ui);
+            settle();
+        }
+        teclado::esc(&a.ui);
+        settle();
+        if !comun::all_by_label(&a.ui, &title).is_empty() {
+            wrong.push(format!("{label}: Esc no longer closes the question"));
+        }
+    }
+    assert!(wrong.is_empty(), "behind the question: {wrong:#?}");
+}
+
 /// «Nueva instancia» with the versions loaded.
 fn new_instance_form() -> App {
     let a = app(Route::Instances);
@@ -3396,6 +3436,7 @@ fn recorridos_con_tab() {
     the_menu_with_a_long_loader_version_is_inside_the_window();
     menu_arrows_with_a_newer_loader();
     the_close_question_is_above_the_curseforge_key();
+    the_question_to_remove_the_curseforge_key_covers_the_window();
     propiedades::todas();
     a_double_click_does_not_close_what_it_opens();
     quick_clicks_open_close_and_open_a_menu();
