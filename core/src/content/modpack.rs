@@ -275,6 +275,56 @@ fn nombra_un_archivo(path: &str) -> bool {
     !matches!(path.rsplit('/').next(), None | Some("" | "."))
 }
 
+/// The path of a file of the index, always with `/`. Some tools of Windows write `\`, and Prism
+/// reads it like this too. The drives are refused on every system.
+fn index_path(path: &str) -> Result<String> {
+    let path = path.replace('\\', "/");
+    let drive = |s: &str| matches!(s.as_bytes(), [d, b':', ..] if d.is_ascii_alphabetic());
+    if safe_join(Path::new("/"), &path).is_err() || path.split('/').any(drive) {
+        return Err(Error::InvalidPath(format!(
+            "the modpack has an unsafe path: {path:?}"
+        )));
+    }
+    if !nombra_un_archivo(&path) {
+        return Err(Error::InvalidPath(format!(
+            "the modpack has a path that is not a file: {path:?}"
+        )));
+    }
+    let names: Vec<_> = path
+        .split('/')
+        .filter(|s| !matches!(*s, "" | "."))
+        .collect();
+    Ok(names.join("/"))
+}
+
+/// The files of the index that the client uses, once each: some packs list the same one twice. Two
+/// different ones for one path are refused, because only one would stay.
+fn index_files(files: Vec<MrFile>) -> Result<Vec<MrFile>> {
+    let mut out: Vec<MrFile> = Vec::with_capacity(files.len());
+    let mut places: HashMap<String, usize> = HashMap::new();
+    for mut f in files {
+        f.path = index_path(&f.path)?;
+        let client = f.env.as_ref().and_then(|e| e.client.as_deref());
+        if client == Some("unsupported") {
+            continue;
+        }
+        match places.get(&f.path) {
+            Some(&i) if out[i].hashes == f.hashes => out[i].downloads.append(&mut f.downloads),
+            Some(_) => {
+                return Err(Error::InvalidInput(format!(
+                    "the modpack has two different files for the path {:?}",
+                    f.path
+                )));
+            }
+            None => {
+                places.insert(f.path.clone(), out.len());
+                out.push(f);
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Game path -> (type, name in `content.json`, active). An empty name (or world), `.` or one
 /// with separators belongs to nobody: `None`.
 fn classify_path(path: &str) -> Option<(ContentKind, String, bool)> {
@@ -851,30 +901,7 @@ impl Content {
         // Everything is validated before creating anything.
         let mut warnings = Warnings::default();
         let mut planned: Vec<(String, MrFile, String)> = Vec::new();
-        let mut seen_paths = HashSet::new();
-        for f in index.files {
-            safe_join(Path::new("/"), &f.path).map_err(|_| {
-                Error::InvalidPath(format!("the modpack has an unsafe path: {:?}", f.path))
-            })?;
-            if !nombra_un_archivo(&f.path) {
-                return Err(Error::InvalidPath(format!(
-                    "the modpack has a path that is not a file: {:?}",
-                    f.path
-                )));
-            }
-            if !seen_paths.insert(f.path.clone()) {
-                return Err(Error::InvalidInput(format!(
-                    "the modpack repeats the path {:?}",
-                    f.path
-                )));
-            }
-            if f.env
-                .as_ref()
-                .and_then(|e| e.client.as_deref())
-                .is_some_and(|c| c == "unsupported")
-            {
-                continue;
-            }
+        for f in index_files(index.files)? {
             if !f.hashes.contains_key("sha1") {
                 return Err(Error::InvalidInput(format!(
                     "{}: the modpack has no SHA-1",
@@ -1130,7 +1157,18 @@ pub(crate) fn mrpack_para_fuzz(bytes: &[u8]) {
         }
         Err(e) => acotado(&e.to_string(), bytes, "mrpack"),
     }
-    for f in &index.files {
+    let Ok(files) = index_files(index.files) else {
+        return;
+    };
+    let mut places = HashSet::new();
+    for f in &files {
+        assert!(safe_join(Path::new("/"), &f.path).is_ok(), "{:?}", f.path);
+        assert!(
+            !f.path.contains('\\') && f.path.split('/').all(|s| !matches!(s, "" | "." | "..")),
+            "{:?}",
+            f.path
+        );
+        assert!(places.insert(&f.path), "{:?} is there twice", f.path);
         unida_en_base(Path::new("/"), &f.path);
         comprobar_entrada(&f.path);
         for u in &f.downloads {
@@ -1193,6 +1231,25 @@ fn comprobar_entrada(path: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    proptest::proptest! {
+        #![proptest_config(crate::proptest_util::config(512))]
+
+        /// Whatever the separators, what is accepted stays inside the folder, is written in one way
+        /// only and is the same file that `safe_join` gives.
+        #[test]
+        fn a_path_of_the_index_stays_inside(path in crate::proptest_util::tricky_path()) {
+            if let Ok(clean) = index_path(&path) {
+                assert!(!clean.contains('\\'), "{path:?} -> {clean:?}");
+                assert!(clean.split('/').all(|s| !matches!(s, "" | "." | "..")), "{path:?} -> {clean:?}");
+                assert_eq!(index_path(&clean).unwrap(), clean);
+                let base = Path::new("/base");
+                let joined = safe_join(base, &clean).unwrap();
+                assert!(joined.starts_with(base) && joined != base);
+                assert_eq!(joined, safe_join(base, &path.replace('\\', "/")).unwrap());
+            }
+        }
+    }
 
     #[test]
     fn ids_de_modrinth_desde_la_url_del_cdn() {
