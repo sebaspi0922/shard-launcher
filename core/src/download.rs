@@ -187,7 +187,7 @@ async fn stream_to_part<D: Digest>(
     let part = part_path(dest);
     // No garbage whether the download fails or is aborted halfway (`download_all` aborts
     // the others after the first error).
-    let _guard = crate::fsutil::BorraAlSoltar(part.clone());
+    let guard = crate::fsutil::BorraAlSoltar(part.clone());
 
     let resp = within(idle, url, http.send(|c| c.get(url))).await?;
     let mut resp = check_status(resp)?;
@@ -239,9 +239,7 @@ async fn stream_to_part<D: Digest>(
         {
             return Err(tamano_distinto(url, size, written));
         }
-        tokio::fs::rename(&part, dest)
-            .await
-            .map_err(|e| Error::io(dest, e))
+        crate::fsutil::rename_guarded(guard, dest).await
     }
     .await
 }
@@ -1478,5 +1476,45 @@ mod tests {
         );
         assert_eq!(parts(&out), Vec::<String>::new());
         assert!(!out.join("a-lento.jar").exists());
+    }
+
+    /// Dropped while its `rename` waits for a thread, the download still ends, with the new
+    /// content: nobody deletes the `.part` under it.
+    #[test]
+    fn a_download_dropped_while_it_renames_still_lands() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(async {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(b"new"))
+                .mount(&server)
+                .await;
+            server
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("out/x.jar");
+        std::fs::create_dir(dest.parent().unwrap()).unwrap();
+        std::fs::write(&dest, b"old").unwrap();
+        let url = server.uri();
+        let file = Sha256File {
+            url: &url,
+            sha256: &hex::encode(sha2::Sha256::digest(b"new")),
+            size: Some(3),
+        };
+        // Everything is on the disk at the last notice: the `rename` is the only wait left.
+        let written = std::cell::Cell::new(0);
+        let ended = crate::testutil::drop_before_the_pool_starts(
+            download_sha256_once(
+                &http_sin_reintentos(dir.path()),
+                &file,
+                &dest,
+                None,
+                |done, _| written.set(done),
+            ),
+            || written.get() == 3,
+        );
+        assert!(ended.is_none(), "{ended:?}");
+        assert_eq!(parts(dest.parent().unwrap()), Vec::<String>::new());
+        assert_eq!(std::fs::read(&dest).unwrap(), b"new");
     }
 }
