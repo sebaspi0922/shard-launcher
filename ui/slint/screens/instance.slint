@@ -309,7 +309,13 @@ component TabBar inherits Rectangle {
             inset: 4px;
             text: t.text;
             selected: InstanceState.tab == t.tab;
-            clicked => { InstanceState.select-tab(t.tab); }
+            // The open one is read again, except the two that would lose something: the filter of
+            // Content, but not the text in its search box, and what is not saved in Settings.
+            clicked => {
+                if InstanceState.tab != t.tab || (t.tab != InstanceTab.content && t.tab != InstanceTab.settings) {
+                    InstanceState.select-tab(t.tab);
+                }
+            }
         }
     }
     Rectangle { y: parent.height - Theme.hairline; height: Theme.hairline; background: Palette.border; }

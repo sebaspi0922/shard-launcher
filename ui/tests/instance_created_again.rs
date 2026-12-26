@@ -81,11 +81,65 @@ fn an_instance_created_again_starts_clean() {
 
     let phase = ctl.model.borrow().phase(&id);
     let failure = ctl.launch_failure(&id).title.to_string();
-    let console = console.buffer(&id).map_or(0, |b| b.len());
+    let lines = console.buffer(&id).map_or(0, |b| b.len());
     let notice = ui.global::<Notices>().get_crash_shown();
     assert_eq!(
-        (phase, failure.as_str(), console, notice),
+        (phase, failure.as_str(), lines, notice),
         (Phase::Idle, "", 0, false),
         "(phase, failure, console lines, crash notice) of an instance never opened"
+    );
+
+    replaced_from_outside(&rt, &core, &b, &ctl, &console, &id);
+}
+
+/// Deleted and created again by a command or an agent, with Shard open: the console does not have
+/// the lines of the previous one either.
+fn replaced_from_outside(
+    rt: &tokio::runtime::Runtime,
+    core: &lcore::Core,
+    b: &shard_ui::backend::Backend,
+    ctl: &std::rc::Rc<shard_ui::controller::Controller>,
+    console: &shard_ui::console::Console,
+    id: &str,
+) {
+    use lcore::events::Event;
+    use lcore::instance::{LoaderKind, NewInstance};
+    use shard_ui::console::RawLine;
+
+    ctl.on_event(&Event::GameStarted {
+        game_id: 8,
+        instance_id: id.to_owned(),
+        pid: None,
+    });
+    console.started(8, id);
+    console.lines(8, vec![RawLine::new("the old game", false)]);
+    ctl.on_event(&Event::GameExited {
+        game_id: 8,
+        instance_id: id.to_owned(),
+        code: Some(0),
+        seconds_played: 5,
+    });
+    assert_eq!(console.buffer(id).map_or(0, |b| b.len()), 1);
+
+    let before = rt.block_on(core.get_instance(id)).unwrap().created_at;
+    rt.block_on(core.delete_instance(id)).unwrap();
+    // The date of creation, in seconds, is what tells one from the other.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let again = rt.block_on(core.create_instance(NewInstance {
+        name: "Survival".into(),
+        game: comun::game(LoaderKind::Vanilla, "1.21.5", None),
+    }));
+    let again = again.unwrap();
+    assert_eq!(again.id, id);
+    assert_ne!(again.created_at, before);
+    b.load();
+    let (c, i) = (ctl.clone(), id.to_owned());
+    comun::wait("the replacement", move || {
+        c.model.borrow().by_id(&i).map(|r| r.created_at) == Some(again.created_at)
+    });
+    assert_eq!(
+        console.buffer(id).map_or(0, |b| b.len()),
+        0,
+        "console lines of an instance never opened"
     );
 }

@@ -51,6 +51,8 @@ export global DoctorState {
     in property <bool> has-report;
     // Hay un arreglo aplicándose (los demás botones esperan).
     in property <bool> applying;
+    // It is the plan of this instance: true also if the dialog was opened again meanwhile.
+    in property <bool> applying-plan;
     // The instance is Bedrock: nothing is read, and the dialog says so.
     in property <bool> unsupported;
     // A problem (not a note) has a fix: the primary button has something to propose.
@@ -266,9 +268,9 @@ export component DoctorLayer inherits Rectangle {
     property <bool> primary: root.ready && (root.stage == 2 || (root.stage == 3 && !DoctorState.undoing) ? DoctorState.plan-runnable > 0
         : root.stage != 3 && DoctorState.can-fix && !DoctorState.play-again);
     property <bool> primary-focused;
-    property <bool> busy: root.stage == 1 || root.stage == 3 || DoctorState.rechecking;
+    property <bool> busy: root.stage == 1 || root.stage == 3 || DoctorState.applying-plan || DoctorState.rechecking;
     property <string> status: DoctorState.rechecking ? @tr("doctorAnalyzing") : DoctorState.undoing ? @tr("doctorUndoing") : root.stage == 1 ? @tr("doctorAutoPlanning")
-        : root.stage == 3 ? @tr("doctorAutoApplying") : root.stage == 2 ? (root.has-plan ? @tr("doctorAutoPlanTitle") : @tr("doctorAutoNothing")) : root.summary;
+        : root.stage == 3 || DoctorState.applying-plan ? @tr("doctorAutoApplying") : root.stage == 2 ? (root.has-plan ? @tr("doctorAutoPlanTitle") : @tr("doctorAutoNothing")) : root.summary;
     if DoctorState.open: FormDialog {
         title: @tr("doctorTitle", DoctorState.instance-name);
         panel-width: 720px;

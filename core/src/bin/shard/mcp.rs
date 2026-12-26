@@ -711,10 +711,14 @@ impl Shard {
         };
         // The list does not change shape: the warnings go in another block, like the
         // `{"warnings": [...]}` line that the CLI writes on stderr.
-        let warnings: Vec<String> = lcore::instance::case_conflicts(&list)
+        let mut warnings: Vec<String> = lcore::instance::case_conflicts(&list)
             .iter()
             .map(|ids| lcore::instance::case_conflict_warning(ids))
             .collect();
+        match self.core.unreadable_instances().await {
+            Ok(l) => warnings.extend(l.iter().map(ToString::to_string)),
+            Err(e) => return fail(e.into()),
+        }
         if let Some(e) = edition {
             list.retain(|i| i.game.loader.edition() == e);
         }

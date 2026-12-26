@@ -9,6 +9,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use lcore::instance::Edition;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::accounts::{Accounts, active};
@@ -16,6 +17,7 @@ use crate::content::{instance_badge, instance_option, plain_option};
 use crate::controller::{Controller, fill, sync};
 use crate::errors::Failure;
 use crate::home::{self, Server, Status};
+use crate::instances::{Model, Record};
 use crate::{MainWindow, ServerCard, ServerMenu, ServersState, i18n};
 
 /// `host`, `host:puerto` or a name with dots and hyphens (`_addressRe`).
@@ -60,6 +62,19 @@ thread_local! {
 /// Runs `f` on the UI thread with the Servers controller.
 pub fn post(f: impl FnOnce(&Servers) + Send + 'static) {
     crate::slot::post_to(&SERVERS, move |x| f(x));
+}
+
+/// No Bedrock engine opens the game on a server, and these are Java ones.
+fn takes_servers(r: &Record) -> bool {
+    r.edition != Edition::Bedrock.as_str()
+}
+
+/// The instance that joins `s`, if it is still there.
+pub fn joins_with<'a>(m: &'a Model, s: &Server) -> Option<&'a Record> {
+    s.instance_id
+        .as_deref()
+        .and_then(|id| m.by_id(id))
+        .filter(|r| takes_servers(r))
 }
 
 /// Open dialog.
@@ -160,17 +175,19 @@ impl Servers {
 
     // --- Acciones ---
 
-    /// The page was opened: if the list or any status is missing, it is queried (the core
-    /// keeps each ping for 30 s).
+    /// The page was opened: the list is read again, since another Shard process may have changed
+    /// it (the core keeps each ping for 30 s).
     pub fn shown(&self) {
+        if self.pinging.get() {
+            return;
+        }
         let missing = match self.shell.servers() {
             None => true,
             Some(l) => l.iter().any(|s| self.shell.status(&s.address).is_none()),
         };
-        if missing && !self.pinging.replace(true) {
-            self.actions.reload();
-            self.refresh();
-        }
+        self.pinging.set(missing);
+        self.actions.reload();
+        self.refresh();
     }
 
     /// «Actualizar estado»: forgets the statuses and queries again.
@@ -212,10 +229,11 @@ impl Servers {
     }
 
     pub fn removed(&self, result: Result<(), Failure>) {
-        match result {
-            Ok(()) => self.actions.reload(),
-            Err(f) => self.shell.toast(&f.message, true),
+        if let Err(f) = result {
+            self.shell.toast(&f.message, true);
         }
+        // Also if it failed: another process may have removed it before.
+        self.actions.reload();
     }
 
     fn import(&self, instance_id: &str) {
@@ -291,6 +309,10 @@ impl Servers {
             Some(s) => (s.instance_id.clone(), s.account_id.clone()),
             None => (self.shell.home_instance_id(), None),
         };
+        let instance = instance.filter(|id| {
+            let m = self.shell.model.borrow();
+            m.by_id(id).is_none_or(takes_servers)
+        });
         *self.dialog.borrow_mut() = Dialog {
             open: true,
             editing: server.as_ref().map(|s| s.id.clone()),
@@ -307,9 +329,11 @@ impl Servers {
                     .unwrap_or_default()
                     .into(),
             );
+            // Without a name the core keeps the address as its name: it is not one the person chose.
             st.set_dialog_name(
                 server
                     .as_ref()
+                    .filter(|s| s.name != s.address)
                     .map(|s| s.name.clone())
                     .unwrap_or_default()
                     .into(),
@@ -386,7 +410,7 @@ impl Servers {
     fn card(&self, lang: &str, s: &Server, st: Option<&Status>) -> ServerCard {
         let t = |k: &str| i18n::text(lang, k);
         let m = self.shell.model.borrow();
-        let instance = s.instance_id.as_deref().and_then(|id| m.by_id(id));
+        let instance = joins_with(&m, s);
         let ls = instance
             .map(|r| m.launches.state(&r.id))
             .unwrap_or_default();
@@ -479,6 +503,7 @@ impl Servers {
         let imports: Vec<ServerMenu> = m
             .all
             .iter()
+            .filter(|r| takes_servers(r))
             .map(|r| ServerMenu {
                 value: r.id.as_str().into(),
                 label: r.name.as_str().into(),
@@ -506,12 +531,24 @@ impl Servers {
             .into(),
         );
         let mut iopts = vec![plain_option("", &t("serverInstanceNone"))];
-        iopts.extend(m.all.iter().map(|r| crate::SelectOption {
-            lead_image: self.shell.instance_icon(&r.id, 20.0),
-            ..instance_option(&lang, r)
-        }));
+        iopts.extend(
+            m.all
+                .iter()
+                .filter(|r| takes_servers(r))
+                .map(|r| crate::SelectOption {
+                    lead_image: self.shell.instance_icon(&r.id, 20.0),
+                    ..instance_option(&lang, r)
+                }),
+        );
+        // An instance or an account that is gone is not in its list: what applies then is the first
+        // option. The server keeps it, since an instance can come back from the trash.
+        let chosen = |options: &[crate::SelectOption], id: &Option<String>| {
+            let id = id.as_deref().unwrap_or_default();
+            let there = options.iter().any(|o| o.value == id);
+            slint::SharedString::from(if there { id } else { "" })
+        };
+        st.set_dialog_instance(chosen(&iopts, &d.instance));
         st.set_dialog_instance_options(ModelRc::from(Rc::new(VecModel::from(iopts))));
-        st.set_dialog_instance(d.instance.clone().unwrap_or_default().into());
         let accounts = self.accounts.accounts();
         // This option stores no account in the server: the name is the one active now, and the
         // subtitle says that it follows it.
@@ -536,8 +573,8 @@ impl Servers {
                 lead_image: self.accounts.face(a),
             }
         }));
+        st.set_dialog_account(chosen(&aopts, &d.account));
         st.set_dialog_account_options(ModelRc::from(Rc::new(VecModel::from(aopts))));
-        st.set_dialog_account(d.account.clone().unwrap_or_default().into());
         st.set_dialog_has_error(d.error.is_some());
         if let Some(e) = &d.error {
             st.set_dialog_error_message(e.message.as_str().into());

@@ -1771,6 +1771,20 @@ fn ids_que_solo_cambian_en_mayusculas() {
         json!({"name": "list_instances", "arguments": {}}),
     );
     assert_eq!(r["content"].as_array().unwrap().len(), 1, "sin aviso: {r}");
+
+    // One that cannot be read is not in the list, and a warning says why.
+    let broken = dir.path().join("instances/rota/instance.json");
+    std::fs::create_dir(broken.parent().unwrap()).unwrap();
+    std::fs::write(&broken, "{").unwrap();
+    let r = c.call(
+        5,
+        "tools/call",
+        json!({"name": "list_instances", "arguments": {}}),
+    );
+    let warnings = r["content"][1]["text"].as_str().unwrap_or_default();
+    assert!(warnings.contains("rota"), "{r}");
+    std::fs::remove_file(&broken).unwrap();
+
     if !instancia_a_mano(dir.path(), "mundo") {
         return; // Case-insensitive disk: the two do not fit.
     }

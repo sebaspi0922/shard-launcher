@@ -1156,6 +1156,9 @@ impl Core {
             }
             r => r?,
         }
+        let mut deletions = self.inner.deletions.lock().unwrap();
+        *deletions.entry(instance.id.clone()).or_default() += 1;
+        drop(deletions);
         Ok(TrashedInstance {
             trash_id,
             instance,
