@@ -517,13 +517,28 @@ impl Core {
         let dir = self.paths().instances_dir();
         // A single jump to the blocking pool: with hundreds of instances, one `tokio::fs` `await`
         // per file costs more than reading it.
-        let mut out = blocking(move || leer_instancias(&dir)).await?;
+        let mut out = blocking(move || {
+            leer_instancias(&dir, |e| tracing::warn!(error = %e, "unreadable instance"))
+        })
+        .await?;
         out.sort_by(|a, b| {
             b.last_played
                 .cmp(&a.last_played)
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
         Ok(out)
+    }
+
+    /// Why each instance that `list_instances` leaves out cannot be read. The CLI and the MCP warn
+    /// about it, or it would seem that it no longer exists.
+    pub async fn unreadable_instances(&self) -> Result<Vec<Error>> {
+        let dir = self.paths().instances_dir();
+        blocking(move || {
+            let mut out = Vec::new();
+            leer_instancias(&dir, |e| out.push(e))?;
+            Ok(out)
+        })
+        .await
     }
 
     /// The instance id is the real name of its folder, not the one its `instance.json` says.
@@ -1452,7 +1467,14 @@ impl Core {
         // here or from another Shard, and if this is cut it is not shown as if it were whole.
         let guard = self.inner.instances_lock.lock().await;
         let (from, to) = (dir.clone(), hidden.clone());
-        blocking(move || rename_waiting(&from, &to).map_err(|e| Error::io(&from, e))).await?;
+        let gone = Error::InstanceNotFound(trash_id.to_owned());
+        blocking(move || {
+            rename_waiting(&from, &to).map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => gone,
+                _ => Error::io(&from, e),
+            })
+        })
+        .await?;
         drop(guard);
         tokio::fs::remove_dir_all(&hidden)
             .await
@@ -1495,8 +1517,8 @@ impl Core {
 
 /// Reads the `instance.json` of each folder in `dir`, in disk order, with the folder id.
 /// Without a folder or without `instance.json`, it is skipped, and so is the one an import or a
-/// modpack is still building; an unreadable one is warned about and skipped.
-fn leer_instancias(dir: &Path) -> Result<Vec<Instance>> {
+/// modpack is still building; an unreadable one is told to `unreadable` and skipped.
+fn leer_instancias(dir: &Path, mut unreadable: impl FnMut(Error)) -> Result<Vec<Instance>> {
     let mut out = Vec::new();
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
@@ -1530,13 +1552,12 @@ fn leer_instancias(dir: &Path) -> Result<Vec<Instance>> {
                     i.id = carpeta;
                     out.push(i);
                 }
-                Err(e) => {
-                    let e = Error::json(path.display().to_string(), e);
-                    tracing::warn!(error = %e, "unreadable instance");
-                }
+                Err(e) => unreadable(Error::json(path.display().to_string(), e)),
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => tracing::warn!(error = %Error::io(&path, e), "unreadable instance"),
+            // A loose file, such as the `.DS_Store` of macOS.
+            Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => {}
+            Err(e) => unreadable(Error::io(&path, e)),
         }
     }
     Ok(out)

@@ -363,3 +363,82 @@ fn curseforge_de_bedrock_sin_clave_y_con_opciones_de_java() {
         assert_eq!(r.json["error"], "invalid_input", "{args:?}");
     }
 }
+
+/// A Bedrock instance with one world in the engine's folder.
+fn bedrock_with_a_world() -> Env {
+    let env = Env {
+        dir: tempfile::tempdir().unwrap(),
+    };
+    let create = env.shard(&["instance", "create", "Bedrock", "--edition", "bedrock"]);
+    assert_eq!(create.code, 0, "{}", create.stderr);
+    let account = env.root().join("Users/4242/games/com.mojang");
+    std::fs::create_dir_all(account.join("minecraftpe")).unwrap();
+    std::fs::write(account.join("minecraftpe/options.txt"), "x").unwrap();
+    let world = account.join("minecraftWorlds/Ab12Cd34Ef56");
+    std::fs::create_dir_all(world.join("db")).unwrap();
+    std::fs::write(world.join("level.dat"), "nbt").unwrap();
+    std::fs::write(world.join("levelname.txt"), "Survival").unwrap();
+    let list = env.shard(&["content", "list", "bedrock"]);
+    assert_eq!(list.json[0]["name"], "Survival", "{}", list.stderr);
+    env
+}
+
+/// The backups are only for Java: on Bedrock they would save nothing, so they are refused.
+#[test]
+fn a_bedrock_backup_is_refused() {
+    let env = bedrock_with_a_world();
+    let r = env.shard(&["backup", "create", "bedrock"]);
+    assert_eq!(r.json["error"], "invalid_input", "{}", r.json);
+    assert_eq!(r.code, 2, "{}", r.stderr);
+    let list = env.shard(&["backup", "list", "bedrock"]);
+    assert_eq!(list.json, json!([]));
+}
+
+/// Nor can automatic backups be turned on there.
+#[test]
+fn bedrock_automatic_backups_are_refused() {
+    let env = bedrock_with_a_world();
+    let r = env.shard(&["backup", "auto", "bedrock", "--enable"]);
+    assert_eq!(r.json["error"], "invalid_input", "{}", r.json);
+    assert_eq!(r.code, 2, "{}", r.stderr);
+    // Whoever turned them on before can turn them off.
+    let r = env.shard(&["backup", "auto", "bedrock", "--disable"]);
+    assert_eq!(r.json["auto"], false, "{}", r.stderr);
+}
+
+/// `world` only knows Java worlds: it does not say that Bedrock has none.
+#[test]
+fn world_list_does_not_say_that_bedrock_has_no_worlds() {
+    let env = bedrock_with_a_world();
+    let r = env.shard(&["world", "list", "bedrock"]);
+    assert_eq!(r.json["error"], "invalid_input", "{}", r.json);
+}
+
+/// The Doctor does not check Bedrock (the app says so): it does not call it healthy.
+#[test]
+fn the_doctor_does_not_call_bedrock_healthy() {
+    let env = bedrock_with_a_world();
+    for args in [&["doctor", "bedrock"][..], &["doctor", "bedrock", "--auto"]] {
+        let r = env.shard(args);
+        assert_eq!(r.json["error"], "invalid_input", "{args:?}: {}", r.json);
+    }
+}
+
+/// `content updates` never looks at Bedrock content: it does not say that it is up to date.
+#[test]
+fn content_updates_does_not_call_bedrock_up_to_date() {
+    let env = bedrock_with_a_world();
+    let out = Command::new(env!("CARGO_BIN_EXE_shard"))
+        .arg("--data-dir")
+        .arg(env.data())
+        .args(["--offline", "content", "updates", "bedrock"])
+        .env_remove("SHARD_DATA_DIR")
+        .env("HOME", env.home())
+        .env("XDG_DATA_HOME", env.home().join(".local/share"))
+        .env("PATH", env.dir.path().join("sin-programas"))
+        .env("RUST_LOG", "off")
+        .output()
+        .expect("runs shard");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(stdout, "Bedrock content is not checked for updates.\n");
+}

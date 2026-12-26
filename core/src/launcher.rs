@@ -94,10 +94,13 @@ impl Core {
             .await
             .map_err(|e| Error::io(&root, e))?;
         let paths = Paths::new(root);
-        let settings = read_json::<Settings>(&paths.settings_file())
-            .await?
-            .unwrap_or_default()
-            .normalizado();
+        let settings = match read_json::<Settings>(&paths.settings_file()).await {
+            Ok(settings) => settings.unwrap_or_default().normalizado(),
+            // A typo in it must not lock the instances. The file stays as it is:
+            // `update_settings` does not write over it, and `damaged_settings` tells.
+            Err(Error::Json { .. }) => Settings::default(),
+            Err(e) => return Err(e),
+        };
         let mut http = Http::new(paths.http_cache_dir(), opts.offline);
         if let Some(retry) = opts.retry {
             http = http.with_retry(retry);
@@ -153,6 +156,15 @@ impl Core {
         match read_json::<Settings>(&self.inner.paths.settings_file()).await {
             Ok(disk) => disk.unwrap_or_default().normalizado(),
             Err(_) => cached.clone(),
+        }
+    }
+
+    /// What is wrong in `settings.json` if it is damaged: its settings are not in use and no
+    /// change can be saved until the person fixes or deletes it. Whoever opens the core says so.
+    pub async fn damaged_settings(&self) -> Option<Error> {
+        match read_json::<Settings>(&self.inner.paths.settings_file()).await {
+            Err(e @ Error::Json { .. }) => Some(e),
+            _ => None,
         }
     }
 
@@ -325,6 +337,42 @@ mod tests {
                 Ok(())
             })?;
         }
+    }
+
+    /// `docs/horizon.md` tells people to edit `settings.json`. A comma missing there must not take
+    /// their instances away, nor what they wrote.
+    #[test]
+    fn a_damaged_settings_file_does_not_lock_the_instances() {
+        run(async {
+            let dir = tempfile::tempdir().unwrap();
+            let core = abrir(dir.path()).await;
+            core.create_instance(crate::instance::NewInstance {
+                name: "Survival".into(),
+                game: crate::instance::GameVersion {
+                    mc: "1.21.1".into(),
+                    loader: crate::instance::LoaderKind::Vanilla,
+                    loader_version: None,
+                    extra: Default::default(),
+                },
+            })
+            .await
+            .unwrap();
+            assert!(core.damaged_settings().await.is_none());
+            let file = dir.path().join("settings.json");
+            let damaged = r#"{"language": "es" "default_memory_mb": 6144}"#;
+            std::fs::write(&file, damaged).unwrap();
+
+            let core = abrir(dir.path()).await;
+            assert_eq!(core.list_instances().await.unwrap().len(), 1);
+            assert!(core.damaged_settings().await.is_some());
+            // Nothing is saved over what they wrote, and once fixed it counts again.
+            let saved = core.update_settings(|s| s.check_updates = false).await;
+            assert!(matches!(saved, Err(Error::Json { .. })), "{saved:?}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), damaged);
+            std::fs::write(&file, damaged.replace("\"es\"", "\"es\",")).unwrap();
+            assert!(core.damaged_settings().await.is_none());
+            assert_eq!(core.settings().await.default_memory_mb, 6144);
+        });
     }
 
     #[test]

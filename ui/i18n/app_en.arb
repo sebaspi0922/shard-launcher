@@ -281,6 +281,7 @@
   "settingsAboutCredits": "UI built with Slint",
   "settingsDataDir": "Data folder",
   "settingsSaveFailed": "Couldn’t save settings",
+  "settingsDamaged": "Shard can’t read settings.json, so it uses the default settings. Fix or delete that file in the data folder.",
   "memoryGb": "{value} GB",
   "openFolder": "Open folder",
   "previous": "Previous",

@@ -31,8 +31,9 @@ returns the game's record (the same as `--detach`: `game_id`, `instance_id`,
 the most recently played one of that edition (`last_played`; if none was
 played, the most recently created). With none, `instance_not_found` (3) with
 «No <edition> instances. Create one with `shard instance create <name>
---edition <edition>`.». With an instance and an edition that is not its own,
-`invalid_input`.
+--edition <edition>`.»; for Java the command also carries the version:
+`shard instance create <name> --edition java --mc <version>`. With an instance
+and an edition that is not its own, `invalid_input`.
 
 With BedrockOnLinux, when the game's first lines say it starts signed out of
 Xbox Live, `launch` in text mode adds one line to stderr: `note:
@@ -206,9 +207,19 @@ strings:
   not change shape and the warnings go to stderr as a line
   `{"warnings": [...]}`.
 
+A `settings.json` with invalid JSON does not stop the commands: they work with
+the default settings and `warnings` says so. Shard does not write over that
+file, so `settings set` fails with `json` (1) until the person fixes or deletes
+it. The tools of `shard mcp` say it in a block of their own,
+`{"warnings": [...]}`; if the file is damaged while the server is open, it keeps
+the settings it had.
+
 `import roxy` brings what it can and then fails with the first error if
 something did not come in. With `--json`, the `warnings` of the error say what
 was left out and why, and which instances did come in (`imported: …`).
+`backup run-scheduler` does the same when a backup fails: the `warnings` say how
+each instance went. They also name an instance that cannot be read, and if the
+folder of the instances cannot be read, the command fails.
 Only one import at a time works in a data folder: the second one fails with
 `import_running` (7).
 
@@ -436,7 +447,7 @@ loader-version`. Like `instance create`, it checks that the version exists
 (`version_not_found`). A relative path in `instance set java-path` is taken from
 the current folder. `instance set
 loader horizon` is rejected (the build fixes the version): use `horizon
-create`.
+create`. On a Bedrock instance `instance set loader` is always `invalid_input`.
 
 `game.loader_version` as `null` means "the latest" only until the first
 launch: Fabric, Quilt, Forge and NeoForge store there the version that launch
@@ -515,7 +526,7 @@ each player could see the other's IP address.
   fits. On a ready instance it changes nothing (`changed: false`). A Vanilla instance
   fails with `invalid_input` unless `--switch-to-fabric`, which moves it to Fabric after a
   backup. No build for that loader and version: `lan_unsupported` (7). It needs Modrinth:
-  offline, `offline`.
+  offline, `offline`. If the new files cannot be installed, the old ones stay.
 - `lan status <inst>`: whether e4mc is in `mods/` (`installed`) and would work
   (`enabled`). `compatible` says whether Modrinth lists the active build for the
   instance's loader and Minecraft version; with `false`, `enabled` is `false` too. It is
@@ -571,14 +582,18 @@ between versions without notice.
   and Java, writes Shard's keys in `server.properties` (`online-mode=true`, the
   allowlist on, `server-ip=127.0.0.1`, the port) and returns the state as soon as the
   process is open; `host status` says `ready`. A taken port moves to the next free one.
+- `host status <server>`: if the server closed by itself, `state` is `stopped` and
+  `ended_at` says when, with its `exit_code` if it had one; `host logs` shows why. Both are
+  `null` while it is on and after `host stop`.
 - `host stop <server>` sends `stop` and closes it by force after 60 s (`forced`).
 - `host invite <server> <player>` adds the player to the allowlist of the running server
   (`server_not_running` when off); `added` is `false` if they were already there.
+  `address` is `null`: for now only this computer can reach the server (127.0.0.1).
 - `host remove <server>` moves the folder to `hosting/.trash/`.
 
 ```json
 {"server_id": "con-amigos", "state": "running", "ready": true, "pid": 4242,
- "started_at": 1766250000, "supervised": true,
+ "started_at": 1766250000, "supervised": true, "ended_at": null, "exit_code": null,
  "players": {"online": 1, "max": 20, "names": ["Ana"]}}
 ```
 
@@ -818,6 +833,13 @@ check that the engine is installed: `launch` does that, and it gives
 `GameStarted` and `GameExited` (code 0, 0 s) one after the other and `launch
 --print` gives `invalid_input` (there is no command).
 
+### Commands that do not work on Bedrock
+
+`backup create`, `backup auto` (except `--disable`), `world *` and `doctor` give
+`invalid_input` with a Bedrock instance: they only look at the instance's `game/`
+folder, and Bedrock keeps its worlds and packs in the engine's folder. The worlds
+are in `content list`.
+
 ### `content import|list|enable|disable|remove` on Bedrock
 
 With a Bedrock instance (`game.loader: "bedrock"`), `content` uses the Bedrock
@@ -934,11 +956,16 @@ Microsoft account (`microsoft_required`, 6) unless it is already up to date.
 
 ### `horizon update <inst> [--dry-run]`
 
-Moves the instance to the latest release; the previous build stays on disk.
+Moves the instance to the latest release; the previous build stays on disk. The new
+build can be for another Minecraft (`mc_from`, `mc_to`), so it makes a backup before
+changing anything (`backup`, only if something changes); with the game open it fails
+with `instance_running` (7) and the instance stays as it was. `mc_to` is `null` when it
+is not known yet: with `--dry-run` and a build that is not downloaded.
 
 ```json
-{"instance_id": "rust-ms", "dry_run": true, "from": "nightly-2026-11-13-9f42064",
- "to": "nightly-2026-12-13-7ec3f5b", "updated": true}
+{"instance_id": "rust-ms", "dry_run": false, "from": "nightly-2026-11-13-9f42064",
+ "to": "nightly-2026-12-13-7ec3f5b", "mc_from": "26.3", "mc_to": "26.4", "updated": true,
+ "backup": {"id": "…", "label": "antes de actualizar Horizon desde nightly-2026-11-13-9f42064", "...": "..."}}
 ```
 
 ### Horizon mod registry
@@ -1025,7 +1052,8 @@ user's key ([bedrock.md](bedrock.md#from-curseforge)). Without a key:
 `curseforge_key_missing` before the network. `--mc`, `--loader` and `--source
 modrinth` give `invalid_input`, as does a Java `--type` (`mod`…) on Bedrock or
 a Bedrock one (`addon`, `texture`, `world`) on Java, and an `--edition` that
-does not match the one of `--instance`.
+does not match the one of `--instance`. `--edition horizon` also gives it
+without `--source horizon` or a Horizon `--instance`.
 
 `content search <texto> --edition bedrock [--type addon|texture|world]` (`addon`
 by default): the same page as on Java, with `kind: null` and two more fields
@@ -1096,7 +1124,7 @@ extension get the same guidance from the tools and `shard://skill/SKILL.md`.
 |---|---|---|
 | `list_instances` | instances, each with its `edition`; with `edition`, only those of that edition | read-only |
 | `instance_details` | settings, content and backups of an instance. On Bedrock, `content` is the engine's packs, worlds and templates (what `content list` gives); if they cannot be read, `content` is empty and the error is in `content_error`. The same with `backups` and `backups_error` | read-only |
-| `diagnose` | doctor + last crash report + end of `latest.log`; if a bisection was left half-done, it undoes it first | destructive |
+| `diagnose` | doctor + the crash report of the last run, if any + end of `latest.log`; if a bisection was left half-done, it undoes it first. On Bedrock, which the doctor does not check, `doctor` is `null` | destructive |
 | `search_content` | searches Modrinth by version and loader (or those of an instance); `source: "horizon"` searches the Horizon mod registry, the default source with a Horizon instance; with `edition: "bedrock"` or a Bedrock instance, add-ons, textures or worlds on CurseForge | read-only, network |
 | `check_updates` | available updates | read-only, network |
 | `create_instance` | creates an empty instance (validates the version). `edition` (`java`, `bedrock`, `horizon`), `engine` (Bedrock) and `build` (Bedrock, Horizon); `bedrock` still works as an alias of `edition: "bedrock"` with that engine, but no longer appears in the schema. With `horizon` it downloads the build if missing and adds `build` to the result | writes, not destructive |
@@ -1110,10 +1138,12 @@ extension get the same guidance from the tools and `shard://skill/SKILL.md`.
 | `set_content_enabled` | enables or disables a file (Bedrock: a pack in the `world` world) | backup first if something changes (not on Bedrock), destructive |
 | `remove_content` | deletes a content file (on Bedrock, packs and templates); asks for `confirm: true` | backup first (not on Bedrock), destructive |
 | `apply_fix` | applies the fix of a diagnosis; asks for `confirm: true` | backup first if it touches files, destructive |
-| `create_backup` | manual backup of an instance (optional `label`), like `backup create` | writes, not destructive |
+| `create_backup` | manual backup of an instance (optional `label`), like `backup create`; `invalid_input` on Bedrock | writes, not destructive |
 | `restore_backup` | goes back to a backup; asks for `confirm: true` | saves the current state first, destructive |
 | `read_logs` | end of `latest.log` of the running game or the last one (`lines`, 200 by default, up to 2000) or, with `crash`, of the most recent crash report; the same as `logs` (session tokens as `***`), without following the file | read-only |
 | `stop_instance` | closes the running game of an instance, whoever opened it (BedrockOnLinux: only if this server did; the other Bedrock engines: never); the same as `instance stop`; it can take 65 s (almost two minutes with BedrockOnLinux) and goes on even if the client times out; asks for `confirm: true` | destructive |
+| `lan_setup` | leaves an instance ready to play with friends (e4mc), like `lan setup`; with `switch_to_fabric`, and without `dry_run`, it asks for `confirm: true` | backup first if it moves the instance to Fabric, destructive, network |
+| `lan_link` | the e4mc link of the running game, like `lan link`; `wait_seconds` (up to 120) keeps checking while the game runs | read-only |
 | `find_command` | searches the catalog of CLI commands that `run_command` runs (by text with `query` or a whole group with `group`; with neither, the groups) and returns each one's schema | read-only |
 | `run_command` | runs a command from the catalog in the process and returns its `--json` JSON; destructive ones ask for `confirm: true` | worst-case annotations: destructive, not idempotent, network |
 
@@ -1125,8 +1155,8 @@ something ask for it; the same operation through `run_command` asks for it
 just the same (a test compares each tool with its catalog command).
 `destructiveHint` is broader: it is also carried by the ones that change an
 instance in a reversible way (`set_content_enabled`, `diagnose`,
-`launch_instance`), which do not ask for `confirm`. With 22 tools, what has no
-tool of its own goes through `find_command` + `run_command`.
+`launch_instance`), which do not ask for `confirm`. What has no tool of its own
+goes through `find_command` + `run_command`.
 
 ### `find_command` and `run_command`
 
@@ -1170,15 +1200,22 @@ appears that is undecided.
 Destructive (they ask for `confirm: true`): `instance delete`, `instance purge`,
 `instance stop`, `backup restore`, `backup delete`, `world delete` (it sets the CLI's
 `--yes`), `datapack remove`, `content remove`, `content import`, `content install`
-(except `--dry-run`) and `servers remove`. They also ask for `confirm` depending on their
+(except `--dry-run`), `servers remove` and `host remove`. They also ask for `confirm` depending on their
 arguments (`confirm_when`): `doctor` with `--fix`, `--auto` or `--undo` (without them it
-diagnoses, like `diagnose`), `content updates --apply` (like `update_content`) and `instance set
-jvm-args` (JVM arguments can load code with `-javaagent`). Also
-`import prism` and `import roxy` (except `--dry-run`), with `confirm_required` and
-`confirm_reason`: they bring in, from a folder outside Shard, the instances' JVM
-arguments, and Roxy also its Javas (without `--no-link`), which `launch_instance` then
-runs. `launch`
-and `logs` do not go through `run_command`: they have `launch_instance` and `read_logs`.
+diagnoses, like `diagnose`), `content updates --apply` (like `update_content`), `lan setup
+--switch-to-fabric` (like `lan_setup`) and `instance set jvm-args` (JVM arguments can load
+code with `-javaagent`). Also, with `confirm_required` and `confirm_reason` (except
+`--dry-run`):
+
+- `import prism`, `import atlauncher` and `import roxy`: they bring in, from a folder
+  outside Shard, the instances' JVM arguments, and Roxy also its Javas (without
+  `--no-link`), which `launch_instance` then runs.
+- `lan join`: it opens the game and connects it to the address in the code.
+- `host start` (the server keeps running after Shard closes), `host stop` (it disconnects
+  the players), `host invite` (it lets that person in) and `host update-mods` (it replaces
+  the server's mods).
+
+`launch` and `logs` do not go through `run_command`: they have `launch_instance` and `read_logs`.
 
 `run_command` does not accept program paths: `instance set java-path` (the Java that
 `launch_instance` then runs) is listed in `excluded_values` and `horizon import` (a local
@@ -1199,8 +1236,10 @@ Left out on purpose, with the reason:
 | `backup run-scheduler` | one pass of the scheduler, for a system timer; for a backup now, `create_backup` |
 | `update --install` | installing a new version replaces the running program; checking is allowed |
 | `doctor --bisect` (and `--timeout`) | it launches the game over and over for minutes: run it in a terminal |
+| `host eula` | the person has to read and accept the Minecraft EULA in a terminal |
+| `lan link --wait` | it can block for as long as it is asked: `lan_link` has `wait_seconds`, up to 120 |
 | `horizon import` | the local build has no verified signature and becomes the program Horizon launches; `horizon install` downloads a signed one |
-| `instance set java-path` | it points the instance to a program that is later run: the user changes it in the app or in a terminal |
+| `instance set java-path` | it points the instance to a program that is later run: the user changes it in a terminal |
 
 Pending: `modpack export` (exporting a Java instance as `.mrpack`, with the
 Modrinth files by hash and URL in `modrinth.index.json` and the rest in

@@ -164,3 +164,77 @@ fn las_ordenes_sin_red_dan_un_solo_documento() {
     let doc = un_documento(data, &["instance", "show", "un"]);
     assert_eq!(doc["error"], "ambiguous_instance", "{doc}");
 }
+
+/// A system timer only sees the exit code: with 0, nobody learns that there are no new backups.
+#[test]
+fn a_scheduled_backup_that_fails_is_not_a_success() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    un_documento(data, &["instance", "create", "Uno", "--mc", "1.21.1"]);
+    un_documento(data, &["instance", "create", "Dos", "--mc", "1.21.1"]);
+    un_documento(data, &["backup", "auto", "uno", "--enable"]);
+    un_documento(data, &["backup", "auto", "dos", "--enable"]);
+    // A file where the folder of its backups goes: the backup cannot be written.
+    let backups = data.join("backups");
+    std::fs::create_dir_all(&backups).unwrap();
+    std::fs::write(backups.join("uno"), b"").unwrap();
+    // By hand, it is an error.
+    let by_hand = un_documento(data, &["backup", "create", "uno"]);
+    assert_eq!(by_hand["exit_code"], 1, "{by_hand}");
+
+    let out = shard(data, &["backup", "run-scheduler"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    let docs = documentos(&stdout);
+    assert_eq!(docs.len(), 1, "{stdout}");
+    // The backups that were made are not lost.
+    let made = un_documento(data, &["backup", "list", "dos"]);
+    let id = made[0]["id"].as_str().expect("the backup of the other one");
+    let warnings = docs[0]["warnings"].to_string();
+    assert!(
+        warnings.contains(&format!("dos: backup {id}")) && warnings.contains("uno: "),
+        "{warnings}"
+    );
+}
+
+/// A folder of instances that cannot be read is not one where no instance needs a backup.
+#[test]
+fn a_scheduled_pass_that_cannot_read_the_instances_is_not_nothing_to_do() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    un_documento(data, &["instance", "create", "Uno", "--mc", "1.21.1"]);
+    un_documento(data, &["backup", "auto", "uno", "--enable"]);
+
+    // One that cannot be read is told. A loose file is no instance.
+    let instances = data.join("instances");
+    let json = instances.join("uno/instance.json");
+    let good = std::fs::read(&json).unwrap();
+    std::fs::write(&json, b"{").unwrap();
+    std::fs::write(instances.join(".DS_Store"), b"x").unwrap();
+    let out = shard(data, &["backup", "run-scheduler"]);
+    let told = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        told.contains("warnings") && told.contains("instance.json"),
+        "{told:?}"
+    );
+    assert!(!told.contains(".DS_Store"), "{told:?}");
+    std::fs::write(&json, good).unwrap();
+
+    // The folder is a link to a disk that is not connected.
+    #[cfg(unix)]
+    {
+        let aside = data.join("aside");
+        std::fs::rename(&instances, &aside).unwrap();
+        std::os::unix::fs::symlink(data.join("unplugged"), &instances).unwrap();
+        for order in [&["instance", "list"], &["backup", "run-scheduler"]] {
+            let doc = un_documento(data, order);
+            assert_eq!(doc["error"], "io", "shard {}: {doc}", order.join(" "));
+        }
+        std::fs::remove_file(&instances).unwrap();
+        std::fs::rename(&aside, &instances).unwrap();
+    }
+
+    // With everything back, the pass makes the backup that was due all along.
+    let made = un_documento(data, &["backup", "run-scheduler"]);
+    assert_eq!(made[0]["instance"], "uno", "{made}");
+}

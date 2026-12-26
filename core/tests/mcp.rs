@@ -1924,6 +1924,23 @@ fn contenido_por_mcp_en_java_y_en_bedrock() {
     assert!(s.c_backups("bedrock").is_empty());
 }
 
+/// The app has no screen to accept a server's EULA: the instructions name the command that the
+/// person runs.
+#[test]
+fn the_instructions_say_where_the_eula_is_accepted() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = Client::start(dir.path());
+    let init = c.call(
+        1,
+        "initialize",
+        json!({"protocolVersion": "2025-06-18", "capabilities": {},
+               "clientInfo": {"name": "prueba", "version": "0"}}),
+    );
+    let text = init["instructions"].as_str().unwrap();
+    assert!(text.contains("EULA"), "{text}");
+    assert!(text.contains("shard host eula"), "{text}");
+}
+
 /// `find_command` and `run_command`: the rest of the CLI through the MCP, with the same JSON
 /// as `--json`, running nothing outside the catalog and asking for `confirm` on destructive
 /// ones.
@@ -2569,4 +2586,385 @@ fn hosted_servers_go_through_run_command_and_wait_for_the_eula() {
     let (err, r) = run("host remove", json!({"server": id, "confirm": true}));
     assert!(!err, "{r}");
     assert_eq!(run("host list", json!({})).1, json!([]));
+}
+
+/// The client goes away whole (its three pipes) with two backups running: writing the answer of
+/// the short one, or a line of the log, to nobody does not cut the long one.
+#[cfg(unix)]
+#[test]
+fn a_client_that_goes_away_does_not_cut_a_running_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_shard"))
+        .arg("--data-dir")
+        .arg(dir.path())
+        .args(["--offline", "mcp"])
+        .env_remove("SHARD_DATA_DIR")
+        .env("RUST_LOG", "warn")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stderr = child.stderr.take();
+    let mut c = Client {
+        stdin: child.stdin.take(),
+        stdout: BufReader::new(child.stdout.take().unwrap()),
+        child,
+    };
+    c.call(
+        1,
+        "initialize",
+        json!({"protocolVersion": "2025-06-18", "capabilities": {},
+               "clientInfo": {"name": "prueba", "version": "0"}}),
+    );
+    c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    for (id, name) in [(2, "Small"), (3, "Big")] {
+        let args = json!({"name": name, "mc": "1.21.1"});
+        let (err, inst) = c.tool(id, "create_instance", args);
+        assert!(!err, "{inst}");
+    }
+    let game = dir.path().join("instances/big/game");
+    std::fs::create_dir_all(&game).unwrap();
+    // It does not compress: it takes far longer than the small backup.
+    let noise: Vec<u8> = std::iter::repeat_with(|| fastrand::u8(..))
+        .take(20_000_000)
+        .collect();
+    std::fs::write(game.join("big.bin"), noise).unwrap();
+    // Left out of the backup, with a warning in the log.
+    std::os::unix::fs::symlink("/etc/hosts", game.join("outside")).unwrap();
+
+    for (id, instance) in [(900, "big"), (901, "small")] {
+        c.send(json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": "create_backup", "arguments": {"instance": instance}},
+        }));
+    }
+    let Client {
+        mut child,
+        stdin,
+        stdout,
+    } = c;
+    drop((stdout, stderr));
+    drop(stdin);
+
+    let status = child.wait().unwrap();
+    let index = std::fs::read_to_string(dir.path().join("backups/big/backups.json"));
+    assert!(index.is_ok(), "the big backup was cut: {status}");
+    let index: Value = serde_json::from_str(&index.unwrap()).unwrap();
+    assert_eq!(index["entries"].as_array().unwrap().len(), 1, "{index}");
+}
+
+/// The backups are only for Java: on Bedrock `create_backup` would save nothing, so it is
+/// refused.
+#[test]
+fn create_backup_is_refused_on_bedrock() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Servidor::nuevo(dir.path());
+    let (err, inst) = s.herramienta(
+        "create_instance",
+        json!({"name": "Bedrock", "edition": "bedrock"}),
+    );
+    assert!(!err, "{inst}");
+    let (err, r) = s.herramienta("create_backup", json!({"instance": "bedrock"}));
+    assert!(err, "{r}");
+    assert_eq!(r["error"], "invalid_input", "{r}");
+    assert!(s.c_backups("bedrock").is_empty());
+}
+
+/// The doctor does not check Bedrock: `diagnose` gives the logs without calling it healthy.
+#[test]
+fn diagnose_does_not_call_bedrock_healthy() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Servidor::nuevo(dir.path());
+    let args = json!({"name": "Bedrock", "edition": "bedrock"});
+    let (err, inst) = s.herramienta("create_instance", args);
+    assert!(!err, "{inst}");
+    let (err, r) = s.herramienta("diagnose", json!({"instance": "bedrock"}));
+    assert!(!err, "{r}");
+    assert_eq!(r["doctor"], Value::Null, "{r}");
+    assert!(r["latest_log"].is_object(), "{r}");
+}
+
+/// `diagnose` is about the last run: the crash report of a game before it is not an answer, as the
+/// doctor of the same answer already knows.
+#[test]
+fn diagnose_leaves_out_the_crash_report_of_an_earlier_game() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _) = Servidor::con_humo(dir.path());
+    let humo = dir.path().join("instances/humo");
+    std::fs::create_dir_all(humo.join("game/logs")).unwrap();
+    std::fs::write(humo.join("game/logs/latest.log"), "Stopping!\n").unwrap();
+    let now = std::time::SystemTime::now();
+    let started_at = now.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - 60;
+    std::fs::write(
+        humo.join(".last_launch.json"),
+        json!({"started_at": started_at, "pid": null, "running": false, "ended_at": started_at + 30})
+            .to_string(),
+    )
+    .unwrap();
+    let reports = humo.join("game/crash-reports");
+    std::fs::create_dir_all(&reports).unwrap();
+    let report = reports.join("crash-2026-10-01_10.00.00-client.txt");
+    let text = "---- Minecraft Crash Report ----\n\nDescription: Rendering overlay\n\n\
+                java.lang.IllegalStateException: from another day\n";
+    std::fs::write(&report, text).unwrap();
+    let dated = |time| {
+        let file = std::fs::File::options().write(true).open(&report).unwrap();
+        file.set_modified(time).unwrap();
+    };
+
+    // Of the last run: it comes, in both places.
+    dated(now);
+    let (err, r) = s.herramienta("diagnose", json!({"instance": "humo"}));
+    assert!(!err, "{r}");
+    assert!(r["doctor"]["crash_report_path"].is_string(), "{r}");
+    assert!(r["crash_report"]["path"].is_string(), "{r}");
+
+    dated(now - std::time::Duration::from_secs(24 * 3600));
+    let (err, r) = s.herramienta("diagnose", json!({"instance": "humo"}));
+    assert!(!err, "{r}");
+    assert_eq!(r["doctor"]["crash_report_path"], Value::Null, "{r}");
+    assert_eq!(r["crash_report"]["path"], Value::Null, "{r}");
+    assert_eq!(r["crash_report"]["lines"], json!([]), "{r}");
+    // `read_logs` promises the newest one, of any age.
+    let (err, r) = s.herramienta("read_logs", json!({"instance": "humo", "crash": true}));
+    assert!(!err, "{r}");
+    assert!(r["path"].is_string(), "{r}");
+}
+
+/// The play time of a game that ended with no Shard open, as `shard instance list` gives it.
+#[test]
+fn list_instances_and_details_count_a_game_that_ended_without_shard() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(Servidor::con_humo(dir.path()));
+    let humo = dir.path().join("instances/humo");
+    std::fs::create_dir_all(humo.join("game/logs")).unwrap();
+    std::fs::write(humo.join("game/logs/latest.log"), "Stopping!\n").unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    // Without a pid nobody can take the game as open.
+    std::fs::write(
+        humo.join(".last_launch.json"),
+        json!({"started_at": now - 600, "pid": null, "running": true, "ended_at": null})
+            .to_string(),
+    )
+    .unwrap();
+
+    let mut s = Servidor::nuevo(dir.path());
+    let (err, details) = s.herramienta("instance_details", json!({"instance": "humo"}));
+    assert!(!err, "{details}");
+    let (err, list) = s.herramienta("list_instances", json!({}));
+    assert!(!err, "{list}");
+    let (err, cli) = s.herramienta("run_command", json!({"command": "instance list"}));
+    assert!(!err, "{cli}");
+    assert!(cli[0]["playtime_seconds"].as_u64().unwrap() >= 600, "{cli}");
+    let time = |i: &Value| (i["playtime_seconds"].clone(), i["last_played"].clone());
+    assert_eq!(
+        [time(&list[0]), time(&details["instance"])],
+        [time(&cli[0]), time(&cli[0])]
+    );
+}
+
+/// The only entry of `find_command` whose path is `command`.
+fn in_catalog(s: &mut Servidor, command: &str) -> Value {
+    let (err, f) = s.herramienta("find_command", json!({"query": command}));
+    assert!(!err, "{f}");
+    f["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["command"] == command)
+        .unwrap_or_else(|| panic!("{command} is not in {f}"))
+        .clone()
+}
+
+/// Only Horizon takes `dry_run`: the schema says so, as `build` does.
+#[test]
+fn the_dry_run_of_engines_install_says_it_is_for_horizon() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Servidor::nuevo(dir.path());
+    let entry = in_catalog(&mut s, "engines install");
+    let help = entry["args"]["properties"]["dry_run"]["description"]
+        .as_str()
+        .unwrap();
+    assert!(help.contains("Horizon"), "{help}");
+}
+
+/// The app has no field for the Java of an instance: the reason sends the person to the
+/// terminal only.
+#[test]
+fn the_java_path_reason_does_not_send_to_the_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Servidor::nuevo(dir.path());
+    let set = in_catalog(&mut s, "instance set");
+    let java = &set["excluded_values"][0];
+    assert_eq!(java["value"], "java-path", "{set}");
+    let reason = java["reason"].as_str().unwrap();
+    assert!(reason.contains("terminal"), "{reason}");
+    assert!(!reason.contains("in the app"), "{reason}");
+}
+
+/// The server itself gives the download URL of a modpack found with `search_content`, and
+/// `install_modpack` takes it: what the agent reads names that way and does not send the person
+/// to look for the URL.
+#[test]
+fn the_texts_say_where_the_url_of_a_modpack_comes_from() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let url = "https://cdn.modrinth.com/data/COZY/versions/v1/cozy-1.0.0.mrpack";
+    let index = json!({
+        "formatVersion": 1, "game": "minecraft", "versionId": "1.0.0", "name": "Cozy",
+        "files": [], "dependencies": {"minecraft": "1.21.1"},
+    });
+    // The pack is already in the cache: the test has no network.
+    let packs = data.join("cache/modpacks");
+    std::fs::create_dir_all(&packs).unwrap();
+    let key = &sha1_hex(url.as_bytes())[..16];
+    let pack = packs.join(format!("{key}-cozy-1.0.0.mrpack"));
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&pack).unwrap());
+    zip.start_file(
+        "modrinth.index.json",
+        zip::write::SimpleFileOptions::default(),
+    )
+    .unwrap();
+    zip.write_all(index.to_string().as_bytes()).unwrap();
+    zip.finish().unwrap();
+    let sha1 = sha1_hex(&std::fs::read(&pack).unwrap());
+    seed_http(
+        data,
+        "https://api.modrinth.com/v2/project/cozy/version?include_changelog=false",
+        &json!([{
+            "id": "v1", "project_id": "COZY", "name": "Cozy 1.0.0", "version_number": "1.0.0",
+            "game_versions": ["1.21.1"], "loaders": ["fabric"], "version_type": "release",
+            "date_published": "2026-01-01T00:00:00Z",
+            "files": [{"hashes": {"sha1": sha1}, "url": url, "filename": "cozy-1.0.0.mrpack",
+                       "primary": true, "size": 1}],
+            "dependencies": [],
+        }]),
+    );
+
+    // The way exists over MCP, with nothing from the person.
+    let mut s = Servidor::nuevo(data);
+    let (err, versions) = s.herramienta(
+        "run_command",
+        json!({"command": "content versions", "args": {"project": "cozy"}}),
+    );
+    assert!(!err, "{versions}");
+    let source = &versions[0]["files"][0]["url"];
+    assert_eq!(source, url, "{versions}");
+    let (err, plan) = s.herramienta(
+        "install_modpack",
+        json!({"source": source, "dry_run": true}),
+    );
+    assert!(!err, "{plan}");
+    assert_eq!(plan["name"], "Cozy", "{plan}");
+
+    // And each text that speaks of a modpack found with `search_content` says so.
+    let tools = s.c.call(2, "tools/list", json!({}))["tools"].clone();
+    let search = tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "search_content")
+        .unwrap()["description"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut read = |id: u64, uri: &str| {
+        s.c.call(id, "resources/read", json!({"uri": uri}))["contents"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let skill = read(3, "shard://skill/SKILL.md");
+    let over_mcp = skill
+        .split("\n## ")
+        .find(|part| part.starts_with("Over MCP"))
+        .unwrap()
+        .to_owned();
+    let packs = read(4, "skill://mods-and-packs/SKILL.md");
+    let silent: Vec<&str> = [
+        ("search_content", search),
+        ("SKILL.md, Over MCP", over_mcp),
+        ("mods-and-packs", packs),
+    ]
+    .into_iter()
+    .filter(|(_, text)| !text.contains("content versions"))
+    .map(|(name, _)| name)
+    .collect();
+    assert!(
+        silent.is_empty(),
+        "they do not say that `content versions` gives the URL: {silent:?}"
+    );
+}
+
+/// The table of `docs/cli-json.md` has a row for each tool of the server.
+#[test]
+fn the_docs_list_every_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Servidor::nuevo(dir.path());
+    let tools = s.c.call(2, "tools/list", json!({}))["tools"].clone();
+    let doc = include_str!("../../docs/cli-json.md");
+    let missing: Vec<&str> = tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .filter(|name| !doc.contains(&format!("\n| `{name}` | ")))
+        .collect();
+    assert!(missing.is_empty(), "not in docs/cli-json.md: {missing:?}");
+}
+
+/// With a damaged `settings.json` the tools work without its settings: each one says so in a block
+/// of its own, and the result does not change shape.
+#[test]
+fn the_tools_say_that_settings_json_is_damaged() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    let good = r#"{"default_memory_mb": 6144}"#;
+    let damaged = r#"{"default_memory_mb": 6144 "check_updates": true}"#;
+    let blocks = |s: &mut Servidor, name: &str, args: Value| -> Vec<Value> {
+        s.siguiente += 1;
+        let params = json!({"name": name, "arguments": args});
+        let r = s.c.call(s.siguiente, "tools/call", params);
+        let blocks = r["content"].as_array().unwrap();
+        blocks
+            .iter()
+            .map(|b| serde_json::from_str(b["text"].as_str().unwrap()).unwrap())
+            .collect()
+    };
+    let said = |b: &Value| b["warnings"].to_string().contains("settings.json");
+    drop(Servidor::con_humo(dir.path()));
+
+    std::fs::write(&file, damaged).unwrap();
+    let mut s = Servidor::nuevo(dir.path());
+    let list = blocks(&mut s, "list_instances", json!({}));
+    assert_eq!(list[0][0]["id"], "humo", "{list:?}");
+    assert!(list.len() == 2 && said(&list[1]), "{list:?}");
+    let humo = json!({"instance": "humo"});
+    for (name, args) in [
+        ("instance_details", humo.clone()),
+        ("create_instance", json!({"name": "Otra", "mc": "1.21.1"})),
+        // Offline and without an account it fails, and says it too.
+        ("launch_instance", humo),
+    ] {
+        let b = blocks(&mut s, name, args);
+        assert!(b.len() == 2 && said(&b[1]), "{name}: {b:?}");
+    }
+    // `run_command` already says it, once.
+    let b = blocks(&mut s, "run_command", json!({"command": "settings show"}));
+    assert!(b.len() == 1 && said(&b[0]), "{b:?}");
+
+    // Damaged with the server open, the settings it had are still in use: the warning only
+    // speaks of what the file says now.
+    std::fs::write(&file, good).unwrap();
+    let mut s = Servidor::nuevo(dir.path());
+    assert_eq!(blocks(&mut s, "list_instances", json!({})).len(), 1);
+    std::fs::write(&file, damaged).unwrap();
+    let b = blocks(&mut s, "run_command", json!({"command": "settings show"}));
+    assert_eq!(b[0]["default_memory_mb"], 6144, "{b:?}");
+    let warning = b[0]["warnings"][0].as_str().unwrap();
+    assert!(warning.contains("what it says is not in use"), "{warning}");
 }

@@ -8,6 +8,7 @@
 //! it is disabled without deleting it and that domain is read from the log. The log text is
 //! data: it is never interpreted as a command or opened as a URL.
 
+use std::path::PathBuf;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -17,8 +18,8 @@ use serde::Serialize;
 use crate::backup::BackupEntry;
 use crate::content::types::{DependencyKind, loader_names};
 use crate::content::{
-    Content, ContentKind, ContentVersion, InstallOutcome, InstalledContent, Source, is_compatible,
-    pick_best,
+    Content, ContentFile, ContentKind, ContentVersion, InstallOutcome, InstalledContent, Source,
+    disk_path, is_compatible, load_index, pick_best, update_index,
 };
 use crate::instance::{GameVersion, Instance, LoaderKind};
 use crate::logs::{LogSource, strip_ansi};
@@ -143,6 +144,13 @@ fn is_e4mc(c: &InstalledContent) -> bool {
     c.kind == ContentKind::Mod
         && c.source == Source::Modrinth.as_str()
         && c.project_id.as_deref() == Some(E4MC_PROJECT)
+}
+
+/// A mod that `lan_setup` removes, to put it back if the new ones cannot be installed.
+struct KeptMod {
+    path: PathBuf,
+    bytes: Vec<u8>,
+    entry: Option<ContentFile>,
 }
 
 impl Content {
@@ -349,6 +357,7 @@ impl Content {
             return Ok(out);
         }
 
+        let old = self.keep_mods(&inst.id, &out.removed).await?;
         if switch {
             let game = GameVersion {
                 mc: mc.to_owned(),
@@ -369,6 +378,9 @@ impl Content {
         let install = match done {
             Ok(install) => install,
             Err(e) => {
+                if let Err(re) = self.put_back(&inst.id, old).await {
+                    tracing::warn!(error = %re, "could not put back the mods that were removed");
+                }
                 if switch {
                     let previous = inst.game.clone();
                     if let Err(re) = self
@@ -386,6 +398,45 @@ impl Content {
         let now = self.core.get_instance(&inst.id).await?;
         out.status = self.lan_status_of(&now).await?;
         Ok(out)
+    }
+
+    /// The mods `files` as they are now, with their entry in `content.json`, for `put_back`.
+    async fn keep_mods(&self, instance_id: &str, files: &[String]) -> Result<Vec<KeptMod>> {
+        let game_dir = self.core.instance_game_dir(instance_id)?;
+        let index = load_index(&self.index_path(instance_id)?).await?;
+        let mut kept = Vec::new();
+        for c in self.list_disk(instance_id).await? {
+            if c.kind != ContentKind::Mod || !files.contains(&c.file) {
+                continue;
+            }
+            let path = disk_path(&game_dir, c.kind, &c.file, c.enabled)?;
+            let bytes = tokio::fs::read(&path)
+                .await
+                .map_err(|e| Error::io(&path, e))?;
+            let entry = index.find(c.kind.as_str(), &c.file).cloned();
+            kept.push(KeptMod { path, bytes, entry });
+        }
+        Ok(kept)
+    }
+
+    /// Leaves again the mods that are no longer there.
+    async fn put_back(&self, instance_id: &str, kept: Vec<KeptMod>) -> Result<()> {
+        for m in kept {
+            if tokio::fs::try_exists(&m.path).await.unwrap_or(false) {
+                continue;
+            }
+            // Deleted meanwhile: writing would create its folder again.
+            self.core.get_instance(instance_id).await?;
+            crate::fsutil::write_atomic(&m.path, &m.bytes).await?;
+            if let Some(entry) = m.entry {
+                update_index(self, instance_id, |idx| {
+                    idx.upsert(entry);
+                    Ok(())
+                })
+                .await?;
+            }
+        }
+        Ok(())
     }
 
     /// Removes the e4mc and the dependencies that do not work and leaves the right e4mc

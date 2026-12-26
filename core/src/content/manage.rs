@@ -365,20 +365,25 @@ pub(crate) fn resolve_one<'a>(
             .filter(|c| c.file == q || format!("{}/{}", c.kind.as_str(), c.file) == q)
             .collect()
     };
-    let mut q = query;
-    let mut found = find(q);
+    let mut found = find(query);
     if let (true, Some(base)) = (found.is_empty(), query.strip_suffix(DISABLED_SUFFIX)) {
-        q = base;
-        found = find(q);
+        found = find(base);
     }
     match found.as_slice() {
         [one] => Ok(one),
         [] => Err(Error::InvalidInput(format!(
             "no content named '{query}' in the instance"
         ))),
-        _ => Err(Error::InvalidInput(format!(
-            "'{query}' is ambiguous: give the type (e.g. mod/{q})"
-        ))),
+        several => {
+            let names: Vec<_> = several
+                .iter()
+                .map(|c| format!("{}/{}", c.kind.as_str(), c.file))
+                .collect();
+            Err(Error::InvalidInput(format!(
+                "'{query}' is ambiguous: it could be {}",
+                names.join(", ")
+            )))
+        }
     }
 }
 
@@ -708,6 +713,11 @@ impl Content {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let (item, beside_active) = self.find_to_remove(&inst.id, file).await?;
+        // A datapack is in a world: as `Core::remove_datapack`, not while the game has it open.
+        if let Some(world) = &item.world {
+            let world = game_dir.join("saves").join(world);
+            self.core.ensure_worlds_free(&inst.id, &[world]).await?;
+        }
         if beside_active {
             let path = disk_path(&game_dir, item.kind, &item.file, false)?;
             let removed = if item.is_dir {
