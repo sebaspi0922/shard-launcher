@@ -1778,3 +1778,57 @@ fn a_server_name_wins_over_the_id_prefix_of_another() {
     let left = shard(data, &["servers", "list"]).json;
     assert_eq!(left[0]["name"], "Friends", "{left}");
 }
+
+/// Without a keyring a Microsoft account cannot be saved: it is said before sending the person to
+/// Microsoft's page, and with what is missing, not with a sentence of a library.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_sign_in_without_a_keyring_is_refused_before_going_to_microsoft() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let dir = tempfile::tempdir().unwrap();
+    // Every request of the sign-in would come here.
+    let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", proxy.local_addr().unwrap());
+    let requests = Arc::new(AtomicUsize::new(0));
+    let seen = requests.clone();
+    std::thread::spawn(move || {
+        for _connection in proxy.incoming() {
+            seen.fetch_add(1, SeqCst);
+        }
+    });
+    let bus = format!("unix:path={}", dir.path().join("no-bus").display());
+    let shard = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_shard"))
+            .arg("--data-dir")
+            .arg(dir.path())
+            .arg("--json")
+            .args(args)
+            .env_remove("SHARD_DATA_DIR")
+            .env("RUST_LOG", "off")
+            .env("DBUS_SESSION_BUS_ADDRESS", &bus)
+            .envs(["HTTPS_PROXY", "https_proxy"].map(|name| (name, &address)))
+            .envs(["NO_PROXY", "no_proxy"].map(|name| (name, "")))
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+        (out.status.code(), json)
+    };
+
+    let (code, error) = shard(&["account", "login"]);
+    assert_eq!(
+        (requests.load(SeqCst), code, &error["error"]),
+        (0, Some(6), &json!("secrets")),
+        "(requests to Microsoft, exit code, error): {error}"
+    );
+    let (_, clear) = shard(&["settings", "clear-curseforge-key"]);
+    for error in [error, clear] {
+        assert_eq!(error["error"], "secrets", "{error}");
+        let message = error["message"].as_str().unwrap();
+        assert!(
+            message.to_lowercase().contains("keyring") && !message.contains("default store"),
+            "it does not say what is missing: {message}"
+        );
+    }
+}

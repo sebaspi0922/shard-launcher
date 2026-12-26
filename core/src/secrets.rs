@@ -92,7 +92,14 @@ impl Entries {
             return Ok(open.clone());
         }
         *store = None;
-        let new = Store::new().map_err(|e| Error::Secrets(e.to_string()))?;
+        let new = Store::new().map_err(|e| {
+            tracing::debug!(error = %e, "no connection with the keyring");
+            Error::Secrets(
+                "no system keyring answers; install or open one, such as GNOME Keyring, KWallet \
+                 or KeePassXC"
+                    .into(),
+            )
+        })?;
         *store = Some(new.clone());
         Ok(new)
     }
