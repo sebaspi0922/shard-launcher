@@ -1060,7 +1060,8 @@ user's key ([bedrock.md](bedrock.md#from-curseforge)). Without a key:
 `curseforge_key_missing` before the network. `--mc`, `--loader` and `--source
 modrinth` give `invalid_input`, as does a Java `--type` (`mod`…) on Bedrock or
 a Bedrock one (`addon`, `texture`, `world`) on Java, and an `--edition` that
-does not match the one of `--instance`.
+does not match the one of `--instance`. `--edition horizon` also gives it
+without `--source horizon` or a Horizon `--instance`.
 
 `content search <texto> --edition bedrock [--type addon|texture|world]` (`addon`
 by default): the same page as on Java, with `kind: null` and two more fields

@@ -2492,3 +2492,106 @@ fn relaunching_an_open_bedrock_on_linux_game_keeps_the_time_of_the_first() {
         "the first game had 6 s: {played}"
     );
 }
+
+/// The same file in two folders: the message names the ones that work, as with an instance.
+#[test]
+fn a_file_in_two_folders_is_answered_with_the_ones_that_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let made = shard(data, &["instance", "create", "Packs", "--mc", "1.21.1"]);
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    let game = data.join("instances/packs/game");
+    for folder in ["resourcepacks", "shaderpacks"] {
+        std::fs::create_dir_all(game.join(folder)).unwrap();
+        std::fs::write(game.join(folder).join("x.zip"), b"zip").unwrap();
+    }
+
+    for action in ["disable", "enable", "remove"] {
+        let r = shard(data, &["content", action, "packs", "x.zip"]);
+        assert_eq!(r.json["error"], "invalid_input", "{action}: {}", r.json);
+        let message = r.json["message"].as_str().unwrap();
+        for works in ["resourcepack/x.zip", "shader/x.zip"] {
+            assert!(message.contains(works), "{action}: {message}");
+        }
+        assert!(!message.contains("mod/x.zip"), "{action}: {message}");
+    }
+    // Both are names that the command takes.
+    for works in ["resourcepack/x.zip", "shader/x.zip"] {
+        let r = shard(data, &["content", "disable", "packs", works]);
+        assert_eq!(r.code, 0, "{works}: {}", r.json);
+    }
+}
+
+/// `--edition horizon` does not answer with Java mods from Modrinth: it needs the Horizon registry
+/// or a Horizon instance. The MCP tool does not take that value either.
+#[cfg(unix)]
+#[test]
+fn content_of_edition_horizon_does_not_search_java_mods() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let made = shard(data, &["instance", "create", "Uno", "--mc", "1.21.1"]);
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    instalar_build_falsa(data, "v0.1.0");
+    let made = shard(data, &["horizon", "create", "Hz", "--build", "v0.1.0"]);
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+
+    // These do go to the Horizon registry.
+    for from in [&["--source", "horizon"][..], &["--instance", "hz"]] {
+        let args = [&["content", "search", "x", "--edition", "horizon"], from].concat();
+        let r = shard(data, &args);
+        assert_eq!(r.json["error"], "offline", "{args:?}: {}", r.json);
+        assert!(!r.json.to_string().contains("modrinth"), "{}", r.json);
+    }
+    // And a Horizon instance can still ask Modrinth, for its packs and shaders.
+    let args = "content search x --edition horizon --instance hz --source modrinth --type shader";
+    let r = shard(data, &args.split(' ').collect::<Vec<_>>());
+    assert_eq!(r.json["error"], "offline", "{}", r.json);
+
+    for command in ["search", "versions"] {
+        for from in [&[][..], &["--instance", "uno"]] {
+            let args = [&["content", command, "x", "--edition", "horizon"], from].concat();
+            let r = shard(data, &args);
+            assert_eq!(
+                (r.code, &r.json["error"]),
+                (2, &json!("invalid_input")),
+                "{args:?}: {}",
+                r.json
+            );
+        }
+    }
+}
+
+/// An account asked for with an empty name (a variable without a value in a script) is not "no
+/// account is selected": there is one, and adding another does not fix the command.
+#[test]
+fn an_empty_account_name_is_not_said_as_having_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    for args in [
+        &["instance", "create", "Uno", "--mc", "1.21.1"][..],
+        &["account", "add-offline", "Steve"],
+    ] {
+        let r = shard(data, args);
+        assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    }
+    let list = shard(data, &["account", "list"]).json;
+    assert!(list["active"].is_string(), "{list}");
+
+    for args in [
+        &["account", "use", ""][..],
+        &["account", "remove", ""],
+        &["account", "refresh", ""],
+        &["launch", "uno", "--account", ""],
+    ] {
+        let r = shard(data, args);
+        assert!(matches!(r.code, 2 | 3), "{args:?}: {}", r.json);
+        let message = r.json["message"].as_str().unwrap();
+        assert!(
+            !message.contains("no account is selected") && !message.contains("add-offline"),
+            "{args:?}: {message}"
+        );
+    }
+}

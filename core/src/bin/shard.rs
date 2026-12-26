@@ -1850,7 +1850,7 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             limit,
             offset,
         } => {
-            if content_edition(core, edition.as_deref(), instance.as_deref()).await?
+            if content_edition(core, edition.as_deref(), instance.as_deref(), source).await?
                 == Edition::Bedrock
             {
                 bedrock_only_curseforge(mc.is_some() || loader.is_some(), source)?;
@@ -1904,7 +1904,8 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             edition,
             source,
         } => {
-            let versions = if content_edition(core, edition.as_deref(), instance.as_deref()).await?
+            let versions = if content_edition(core, edition.as_deref(), instance.as_deref(), source)
+                .await?
                 == Edition::Bedrock
             {
                 bedrock_only_curseforge(mc.is_some() || loader.is_some(), source)?;
@@ -2164,11 +2165,13 @@ async fn nothing_to_update(
 }
 
 /// Edition of `content search|versions`: `--edition`, or that of `--instance`; Java if there
-/// is none. If the two disagree on whether it is Bedrock, `invalid_input`.
+/// is none. If the two disagree on whether it is Bedrock, `invalid_input`. Horizon also needs
+/// its registry or one of its instances: without them the search would go to Modrinth.
 async fn content_edition(
     core: &Core,
     edition: Option<&str>,
     instance: Option<&str>,
+    source: Option<SourceArg>,
 ) -> Result<Edition> {
     let explicit = edition.map(parse_edition).transpose()?;
     let of_instance = match instance {
@@ -2182,6 +2185,14 @@ async fn content_edition(
                 e.as_str(),
                 i.as_str()
             )))
+        }
+        (Some(Edition::Horizon), i)
+            if i != Some(Edition::Horizon) && !matches!(source, Some(SourceArg::Horizon)) =>
+        {
+            Err(Error::InvalidInput(
+                "--edition horizon needs --source horizon or the --instance of a Horizon instance."
+                    .into(),
+            ))
         }
         (Some(e), _) | (None, Some(e)) => Ok(e),
         (None, None) => Ok(Edition::Java),
