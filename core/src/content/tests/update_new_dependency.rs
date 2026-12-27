@@ -163,3 +163,193 @@ async fn a_library_that_the_old_jar_had_inside_is_kept() {
         "the required LIB is missing"
     );
 }
+
+/// A resource pack 1.0.0 whose update 2.0.0 lists the mod M as required.
+async fn with_pack_update(env: &Env, kind: &str) -> Instance {
+    let inst = instance(env, "1.21.1", LoaderKind::Fabric).await;
+    mount_simple(&env.server, "P", kind, "p-1.zip", b"old").await;
+    mount_simple(&env.server, "M", "mod", "m.jar", b"mod").await;
+    env.content
+        .install(&inst.id, Source::Modrinth, "P", None, None)
+        .await
+        .unwrap();
+    let mut new = Ver::new("v2", "P", "p-2.zip", b"new");
+    new.number = "2.0.0";
+    new.deps = vec![("M", "required")];
+    let new = new.json(&env.server);
+    let latest = json!({ sha1_hex(b"old"): new });
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(latest))
+        .mount(&env.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v2/version/v2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(new))
+        .mount(&env.server)
+        .await;
+    mount_file(&env.server, "p-2.zip", b"new").await;
+    inst
+}
+
+/// The pack already worked without the mods that its page asks for: updating it adds none.
+#[tokio::test]
+async fn updating_a_pack_or_a_shader_installs_no_mods() {
+    for (kind, folder) in [("resourcepack", "resourcepacks"), ("shader", "shaderpacks")] {
+        for all in [false, true] {
+            let env = env().await;
+            let inst = with_pack_update(&env, kind).await;
+            if all {
+                let done = env.content.apply_updates(&inst.id, false, &mut None).await;
+                assert!(done.unwrap().dependencies.is_empty());
+            } else {
+                env.content.update(&inst.id, "p-1.zip").await.unwrap();
+            }
+            let game = game_dir(&env, &inst);
+            assert!(game.join(folder).join("p-2.zip").is_file());
+            assert!(!game.join("mods/m.jar").exists(), "{kind}, all: {all}");
+        }
+    }
+}
+
+/// Whoever chooses the version of a pack gets what that version asks for, as when installing it.
+#[tokio::test]
+async fn choosing_the_version_of_a_pack_still_installs_its_mods() {
+    let env = env().await;
+    let inst = with_pack_update(&env, "resourcepack").await;
+    let changed = env.content.change_version(&inst.id, "p-1.zip", "v2").await;
+    assert_eq!(changed.unwrap().1[0].file, "m.jar");
+    assert!(game_dir(&env, &inst).join("mods/m.jar").is_file());
+}
+
+/// `mods/` after updating A in a Forge instance that has `by_hand` in `lib-old.jar`. The new A
+/// requires LIB, whose file is `lib-new.jar`.
+async fn update_on_forge(mc: &str, a: [&[u8]; 2], by_hand: &[u8], library: &[u8]) -> Vec<String> {
+    let env = env().await;
+    let inst = instance(&env, mc, LoaderKind::Forge).await;
+    let mut v1 = Ver::new("v1", "A", "a-1.jar", a[0]);
+    let mut v2 = Ver::new("v2", "A", "a-2.jar", a[1]);
+    let mut lib = Ver::new("v-LIB", "LIB", "lib-new.jar", library);
+    v2.deps = vec![("LIB", "required")];
+    for v in [&mut v1, &mut v2, &mut lib] {
+        (v.loader, v.game) = ("forge", mc);
+        mount_file(&env.server, v.file, v.data).await;
+    }
+    for v in [&v1, &lib] {
+        mount_project(&env.server, v.project, "mod").await;
+        mount_versions(&env.server, v.project, vec![v.json(&env.server)]).await;
+    }
+    let latest = json!({ sha1_hex(a[0]): v2.json(&env.server) });
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(latest))
+        .mount(&env.server)
+        .await;
+    env.content
+        .install(&inst.id, Source::Modrinth, "A", None, None)
+        .await
+        .unwrap();
+    let mods = game_dir(&env, &inst).join("mods");
+    std::fs::write(mods.join("lib-old.jar"), by_hand).unwrap();
+    env.content.update(&inst.id, "a-1.jar").await.unwrap();
+    let mut names: Vec<String> = std::fs::read_dir(&mods)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Forge up to 1.12.2 does not open with two copies of a mod, and its jars only say their id in
+/// `mcmod.info`, in any of its two forms.
+#[tokio::test]
+async fn updating_on_old_forge_keeps_the_library_put_by_hand() {
+    let jar = |info: Value| build_zip(&[("mcmod.info", info.to_string().as_bytes())]);
+    let one = |id: &str, version: &str| jar(json!([{"modid": id, "version": version}]));
+    let a = [&one("a", "1.0")[..], &one("a", "2.0")];
+    let library = one("lib", "12.8");
+    let list = json!({"modListVersion": 2, "modList": [{"modid": "lib", "version": "8.9"}]});
+    for by_hand in [one("lib", "8.9"), jar(list)] {
+        for mc in ["1.12.2", "1.7.10"] {
+            let mods = update_on_forge(mc, a, &by_hand, &library).await;
+            assert_eq!(mods, ["a-2.jar", "lib-old.jar"], "{mc}");
+        }
+    }
+    let both = ["a-2.jar", "lib-new.jar", "lib-old.jar"];
+    let mods = update_on_forge("1.12.2", a, &one("other", "1.0"), &library).await;
+    assert_eq!(mods, both, "another mod is no copy");
+    // Many authors left the id of the Forge template there.
+    let template = one("examplemod", "1.0");
+    let mods = update_on_forge("1.12.2", a, &template, &template).await;
+    assert_eq!(mods, both, "the id of the template says nothing");
+}
+
+/// `mods/` after updating A, on Quilt, to a version that asks for `needs` and requires Quilted
+/// Fabric API, with Fabric API already there.
+async fn update_next_to_fabric_api(needs: &str) -> Vec<String> {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Quilt).await;
+    let old = fabric_mod("a", "1.0.0", json!({}));
+    let new = fabric_mod("a", "2.0.0", json!({"depends": {needs: "*"}}));
+    mount_simple(&env.server, "A", "mod", "a-1.jar", &old).await;
+    env.content
+        .install(&inst.id, Source::Modrinth, "A", None, None)
+        .await
+        .unwrap();
+    let quilted = json!({"schema_version": 1, "quilt_loader": {
+        "id": "quilted_fabric_api", "version": "7.7.0",
+        "provides": [{"id": "fabric-api", "version": "0.92.2"}],
+        "depends": ["quilted_fabric_api_base"],
+        "jars": ["base.jar"],
+    }});
+    let base = json!({"schema_version": 1, "quilt_loader": {
+        "id": "quilted_fabric_api_base", "version": "7.7.0",
+        "provides": [{"id": "fabric-api-base", "version": "0.4.32"}],
+    }});
+    let base = build_zip(&[("quilt.mod.json", base.to_string().as_bytes())]);
+    let quilted = build_zip(&[
+        ("quilt.mod.json", quilted.to_string().as_bytes()),
+        ("base.jar", &base),
+    ]);
+    mount_simple(&env.server, "QFAPI", "mod", "qfapi.jar", &quilted).await;
+    let mut v2 = Ver::new("v2", "A", "a-2.jar", &new);
+    v2.deps = vec![("QFAPI", "required")];
+    let latest = json!({ sha1_hex(&old): v2.json(&env.server) });
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(latest))
+        .mount(&env.server)
+        .await;
+    mount_file(&env.server, "a-2.jar", &new).await;
+
+    let mods = game_dir(&env, &inst).join("mods");
+    let meta = json!({"schemaVersion": 1, "id": "fabric-api", "version": "0.92.13",
+        "jars": [{"file": "base.jar"}]});
+    let fabric_api = build_zip(&[
+        ("fabric.mod.json", meta.to_string().as_bytes()),
+        (
+            "base.jar",
+            &fabric_mod("fabric-api-base", "0.4.32", json!({})),
+        ),
+    ]);
+    std::fs::write(mods.join("fabric-api.jar"), fabric_api).unwrap();
+    env.content.update(&inst.id, "a-1.jar").await.unwrap();
+    let mut names: Vec<String> = std::fs::read_dir(&mods)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Quilt does not open with Fabric API next to Quilted Fabric API, which gives the same id. The
+/// one that is there is enough, unless the mod asks for something that only the other one has.
+#[tokio::test]
+async fn updating_does_not_add_a_replacement_of_a_library_that_is_there() {
+    for needs in ["fabric-api", "fabric-api-base"] {
+        let mods = update_next_to_fabric_api(needs).await;
+        assert_eq!(mods, ["a-2.jar", "fabric-api.jar"], "{needs}");
+    }
+    let mods = update_next_to_fabric_api("quilted_fabric_api").await;
+    assert_eq!(mods, ["a-2.jar", "fabric-api.jar", "qfapi.jar"]);
+}

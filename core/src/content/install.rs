@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use serde::Serialize;
 
-use super::dependencia_puesta::copia_puesta;
+use super::dependencia_puesta::{copia_puesta, replaced_by};
 use super::manage::{
     InstalledContent, content_path, disabled_paths, disk_path, existing_off, follow_pack_choice,
     follow_shader_options, resolve_one,
@@ -22,19 +22,23 @@ use super::{
 };
 use crate::backup::{BackupEntry, BackupRequest};
 use crate::doctor::metadata::{
-    JarMeta, ModMeta, Target, check, does_not_serve, is_present, only_loaded, own_provides,
+    JarMeta, ModMeta, Target, check, described_mods, does_not_serve, forge_ignores_toml,
+    is_present, only_loaded, own_provides,
 };
 use crate::doctor::{Diagnosis, ModFile, Severity, list_mods, read_jars, read_jars_for};
 use crate::download::{DownloadTask, Verify, download_all, download_one, part_path, sha1_file};
 use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::install::next_task_id;
-use crate::instance::Instance;
+use crate::instance::{Instance, LoaderKind};
 use crate::launcher::RestoreCount;
 use crate::paths::single_segment;
 use crate::{Error, Result};
 
 /// Levels of dependencies that are followed (the root is level 0).
 const MAX_DEPTH: u32 = 3;
+
+/// Fabric API in Modrinth.
+const FABRIC_API: &str = "P7dR8mSH";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct InstalledItem {
@@ -165,6 +169,8 @@ struct Plan {
     missing_dependencies: usize,
     /// A dependency could not be installed or is disabled.
     lacks: bool,
+    /// The same of Fabric API, on Forge or NeoForge: see `warn_fabric_api`.
+    lacks_fabric_api: Option<String>,
     /// Said by other updates of the run: `missing` does not repeat it.
     said: HashSet<String>,
     /// Dependencies that were already there, active: (name, file in `mods/`).
@@ -357,14 +363,23 @@ async fn quitar_puestas_a_mano(
             enabled: true,
         })
         .collect();
-    let (Ok(presentes), Ok(bajadas)) = (
-        read_jars_for(inst, &dir, presentes).await,
-        read_jars(&dir, bajadas).await,
+    let (Ok(present_jars), Ok(new_jars)) = (
+        read_jars_for(inst, &dir, presentes.clone()).await,
+        read_jars(&dir, bajadas.clone()).await,
     ) else {
         return;
     };
-    let mut presentes = only_loaded(mods_de(presentes).concat(), &target(inst));
-    let bajadas = mods_de(bajadas);
+    let ids_of = |files: &[ModFile], jars| {
+        let mut mods = mods_de(jars);
+        if forge_ignores_toml(&target(inst)) {
+            for (file, mods) in files.iter().zip(&mut mods).filter(|(_, m)| m.is_empty()) {
+                *mods = described_mods(&dir.join(&file.file_name), &file.file_name);
+            }
+        }
+        mods
+    };
+    let mut presentes = only_loaded(ids_of(&presentes, present_jars).concat(), &target(inst));
+    let bajadas = ids_of(&bajadas, new_jars);
     // A jar that stands for the dependency (Quilted Fabric API gives `fabric-api`) is a copy of it.
     let wanted = |id: &String| bajadas.iter().flatten().any(|m| m.id == *id);
     let mut stand_ins = Vec::new();
@@ -393,7 +408,16 @@ async fn quitar_puestas_a_mano(
         if !plan.planned[*i].dependency {
             continue;
         }
-        let Some(copia) = copia_puesta(mods, &presentes, &todos) else {
+        let replaced = || {
+            let loaded = only_loaded(mods.clone(), &target(inst));
+            let own: Vec<_> = (loaded.iter())
+                .flat_map(|m| own_provides(&dir.join(&m.file), m.format))
+                .collect();
+            let of_another = |m: &&ModMeta| mods.iter().all(|own| own.file != m.file);
+            let asking: Vec<_> = todos.iter().filter(of_another).collect();
+            replaced_by(mods, &own, &presentes, &asking)
+        };
+        let Some(copia) = copia_puesta(mods, &presentes, &todos).or_else(replaced) else {
             continue;
         };
         if tokio::fs::remove_file(&plan.planned[*i].dest).await.is_ok() {
@@ -472,6 +496,43 @@ async fn warn_unfit(
             let mut said = updating.run.unfit_said.lock().unwrap();
             said.extend(asking.iter().map(|m| (m.clone(), file.clone())));
         }
+    }
+}
+
+/// Fabric API has no version for Forge or NeoForge, and some projects list it as required for all
+/// their loaders. With the jars already downloaded: it is missing if one of the plan or of
+/// `updating` asks for it, or does not say what it asks for.
+async fn warn_fabric_api(
+    inst: &Instance,
+    game_dir: &Path,
+    updating: &Updating<'_>,
+    plan: &mut Plan,
+) {
+    let Some(msg) = plan.lacks_fabric_api.take() else {
+        return;
+    };
+    let files = (plan.planned.iter())
+        .map(|p| ModFile {
+            file_name: p.entry_file.clone(),
+            enabled: true,
+        })
+        .collect();
+    let mut jars = match read_jars_for(inst, &game_dir.join("mods"), files).await {
+        Ok(jars) => mods_de(jars),
+        Err(_) => vec![Vec::new()],
+    };
+    if !updating.file.is_empty() {
+        jars.push(updating.mods.clone());
+    }
+    let asks = |mods: Vec<ModMeta>| {
+        let mods = only_loaded(mods, &target(inst));
+        // `fabric_api`, or one of its modules.
+        let named = |m: &ModMeta| m.depends.iter().any(|d| d.id.starts_with("fabric"));
+        mods.is_empty() || mods.iter().any(named)
+    };
+    if jars.into_iter().any(asks) {
+        plan.lacks = true;
+        plan.missing(msg);
     }
 }
 
@@ -607,6 +668,12 @@ struct UpdatePlan {
     new_disk: PathBuf,
     /// The file changes name (and the old one must be deleted).
     renamed: bool,
+}
+
+/// Does updating this file also install what its new version requires? The game does not load a
+/// disabled one, and a resource pack or a shader worked without the mods that its page lists.
+fn brings_dependencies(update: &UpdateAvailable) -> bool {
+    update.enabled && !matches!(update.kind, ContentKind::ResourcePack | ContentKind::Shader)
 }
 
 /// Everything that can be checked about an update without touching anything: that the new
@@ -1017,10 +1084,6 @@ impl Content {
             )
             .await?;
         }
-        if plan.lacks {
-            let mut said = updating.run.lack_said.lock().unwrap();
-            said.extend(updating.mods.iter().cloned());
-        }
 
         // Repeated destinations with different content: two projects that bring the same name.
         let mut dests = HashSet::new();
@@ -1049,6 +1112,10 @@ impl Content {
             }
         }
         if dry_run {
+            // Without the jars it is not known whether they ask for it.
+            if let Some(msg) = plan.lacks_fabric_api.take() {
+                plan.missing(msg);
+            }
             return Ok(outcome(inst.id, true, plan));
         }
         let fresh: Vec<(PathBuf, ContentKind, String)> = plan
@@ -1106,6 +1173,11 @@ impl Content {
         if result.is_ok() {
             quitar_puestas_a_mano(&inst, &game_dir, updating, &mut plan).await;
             warn_unfit(&inst, &index, &game_dir, updating, &mut plan).await;
+            warn_fabric_api(&inst, &game_dir, updating, &mut plan).await;
+        }
+        if plan.lacks {
+            let mut said = updating.run.lack_said.lock().unwrap();
+            said.extend(updating.mods.iter().cloned());
         }
         let recorded = match result {
             Ok(_) => {
@@ -1392,13 +1464,18 @@ impl Content {
                         let loader_txt = loader
                             .map(|l| format!(" and {}", l.as_str()))
                             .unwrap_or_default();
-                        return plan.soft(
-                            root,
-                            format!(
-                                "'{}' has no version for Minecraft {mc}{loader_txt}",
-                                project.title
-                            ),
+                        let msg = format!(
+                            "'{}' has no version for Minecraft {mc}{loader_txt}",
+                            project.title
                         );
+                        if !root
+                            && project.id == FABRIC_API
+                            && matches!(loader, Some(LoaderKind::Forge | LoaderKind::NeoForge))
+                        {
+                            plan.lacks_fabric_api = Some(msg);
+                            return Ok(());
+                        }
+                        return plan.soft(root, msg);
                     }
                 }
             }
@@ -1678,7 +1755,7 @@ impl Content {
 
     /// Updates a file; `None` if it is already up to date or is neither from Modrinth nor from
     /// the Horizon registry. The required dependencies that the new version is missing are
-    /// installed first, unless the file is disabled.
+    /// installed first, unless the file is disabled, a resource pack or a shader.
     /// It first makes a backup (only if there is something to update) and fails without touching
     /// anything if it cannot, e.g. with the game open. If the update fails and changed nothing,
     /// the backup is deleted.
@@ -1781,8 +1858,8 @@ impl Content {
     ) -> Result<UpdatedContent> {
         self.backup_once_for(&inst.id, u.kind, "antes de actualizar contenido", backup)
             .await?;
-        // The game does not load a disabled file: it needs nothing yet.
-        let (done, _) = self.replace_file(inst, u, u.enabled.then_some(run)).await?;
+        let dependencies = brings_dependencies(u).then_some(run);
+        let (done, _) = self.replace_file(inst, u, dependencies).await?;
         Ok(done)
     }
 
@@ -2080,7 +2157,7 @@ impl Content {
             self.backup_once_for(&inst.id, u.kind, "antes de actualizar contenido", backup)
                 .await?;
             let (done, added) = self
-                .replace_file(&inst, u, u.enabled.then_some(&run))
+                .replace_file(&inst, u, brings_dependencies(u).then_some(&run))
                 .await?;
             if let Some(added) = added {
                 report.dependencies.extend(added.installed);

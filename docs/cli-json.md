@@ -365,7 +365,8 @@ is nothing to update there is no backup. If the backup cannot be made (for
 example, with the game open), nothing changes. If the game is opened later, it
 stops before the next one with `instance_running` (7). With `--dry-run` it only lists.
 The required dependencies that a new version needs and are missing are
-installed before it, unless the file is disabled; `dependencies` lists them
+installed before it, unless the file is disabled, a resource pack or a shader
+(those work without the mods that their page lists); `dependencies` lists them
 (with the shape of `installed` above) and `warnings` says which could not be
 installed, are disabled or do not fit, if a new version asks for a newer loader
 than the instance has, and which mods no longer accept the version of another
