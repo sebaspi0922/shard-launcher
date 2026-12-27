@@ -1428,6 +1428,52 @@ async fn modpack_con_loader_de_otro_minecraft_se_rechaza_sin_descargar_nada() {
     assert!(env.core.list_instances().await.unwrap().is_empty());
 }
 
+/// `install_modpack` rejects the pack: the preview gives the same error.
+async fn preview_fails_like_the_install(env: &Env, index: &Value, name: Option<&str>) {
+    let path = env.dir.path().join("refused.mrpack");
+    let index = serde_json::to_vec(index).unwrap();
+    std::fs::write(&path, build_zip(&[("modrinth.index.json", &index)])).unwrap();
+    let source = path.to_str().unwrap();
+    let real = env
+        .content
+        .install_modpack(source, name.map(str::to_owned))
+        .await
+        .unwrap_err();
+    let preview = env
+        .content
+        .preview_modpack(source, name.map(str::to_owned))
+        .await;
+    match preview {
+        Ok(p) => panic!("the preview says it would create {:?}: {real}", p.name),
+        Err(e) => assert_eq!(e.to_string(), real.to_string()),
+    }
+}
+
+#[tokio::test]
+async fn preview_rejects_a_loader_for_another_minecraft() {
+    let env = env().await;
+    let index = json!({
+        "formatVersion": 1, "game": "minecraft", "versionId": "1.0", "name": "Casa", "files": [],
+        "dependencies": {"minecraft": "1.21.1", "neoforge": "20.4.1"},
+    });
+    preview_fails_like_the_install(&env, &index, None).await;
+}
+
+#[tokio::test]
+async fn preview_rejects_an_empty_name() {
+    let env = env().await;
+    let index: Value = serde_json::from_slice(&mr_index(vec![])).unwrap();
+    preview_fails_like_the_install(&env, &index, Some("   ")).await;
+}
+
+#[tokio::test]
+async fn preview_rejects_an_id_that_differs_only_in_case() {
+    let env = env().await;
+    std::fs::create_dir_all(env.dir.path().join("instances/Casa")).unwrap();
+    let index: Value = serde_json::from_slice(&mr_index(vec![])).unwrap();
+    preview_fails_like_the_install(&env, &index, Some("casa")).await;
+}
+
 #[tokio::test]
 async fn curseforge_con_loader_de_otro_minecraft_se_rechaza_sin_crear_nada() {
     let env = env().await;
@@ -3937,6 +3983,53 @@ async fn con_el_juego_abierto_se_activa_y_se_desactiva_sin_backup() {
         .unwrap();
     assert!(game.join("mods/a-1.jar").is_file());
     sin_carpeta_de_backups(&env, &inst);
+}
+
+/// A datapack is in a world: while the game has it open it is not deleted, as in the Worlds tab
+/// (`Core::remove_datapack`). There is no backup or trash to get it back from.
+#[tokio::test]
+async fn a_datapack_of_an_open_world_is_not_deleted_from_content() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let packs = game_dir(&env, &inst).join("saves/w1/datapacks");
+    std::fs::create_dir_all(&packs).unwrap();
+    std::fs::write(packs.join("dp.zip"), b"pack").unwrap();
+    con_el_juego_abierto(&env, &inst);
+
+    let worlds = env.core.remove_datapack(&inst.id, "w1", "dp.zip").await;
+    assert_eq!(worlds.unwrap_err().kind(), "instance_running");
+    let content = env.content.remove(&inst.id, "w1/dp.zip").await;
+    assert_eq!(
+        content.err().map(|e| e.kind()),
+        Some("instance_running"),
+        "Worlds refuses it and Content deletes it"
+    );
+    assert_eq!(std::fs::read(packs.join("dp.zip")).unwrap(), b"pack");
+}
+
+/// The error for a modpack given to `content install` can be followed: `modpack install` reads the
+/// name of the project as a file and the URL of its page as the modpack, so it says which file and
+/// which URL it takes.
+#[tokio::test]
+async fn the_error_of_installing_a_modpack_as_content_says_what_modpack_install_takes() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    mount_simple(&env.server, "cozy", "modpack", "cozy-1.0.mrpack", b"pack").await;
+    let err = env
+        .content
+        .install(&inst.id, Source::Modrinth, "cozy", None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "invalid_input");
+    let said = err.to_string();
+    // What the person has at hand does not work there: the name and the page of the project.
+    env.content.preview_modpack("cozy", None).await.unwrap_err();
+    mount_file(&env.server, "cozy", b"<!DOCTYPE html><title>Cozy</title>").await;
+    let page = format!("{}/files/cozy", env.server.uri());
+    env.content.preview_modpack(&page, None).await.unwrap_err();
+    for what in [".mrpack", "download URL", "not its page"] {
+        assert!(said.contains(what), "{what}: {said:?}");
+    }
 }
 
 /// With the backup already made, the check that the game is closed is not skipped:

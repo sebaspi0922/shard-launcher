@@ -3,13 +3,13 @@
 //! interface cancels it.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use proptest::prelude::*;
 use serde_json::json;
 use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use super::*;
 use crate::Options;
@@ -35,7 +35,7 @@ fn write(path: &Path, data: &[u8]) {
 enum Caso {
     /// Everything goes well.
     Exito,
-    /// The server gives that error on the second library.
+    /// The server gives that error on the second library, once there has been progress.
     LibreriaFalla(u16),
     /// An asset is missing and there is no network: it fails in the assets stage.
     AssetSinRed,
@@ -124,9 +124,21 @@ fn instala(caso: Caso, verify: Verify) -> (Vec<Event>, Option<bool>) {
         if lenta {
             resp = resp.set_delay(Duration::from_secs(30));
         }
+        // With `Verify::Full` what is on disk is hashed while the library is requested: an early
+        // error would cut the install before its first progress. The limit is only for an install
+        // that never reports any: the test then fails instead of hanging.
+        let (progress_seen, wait_progress) = mpsc::channel();
+        let wait_progress = Mutex::new(Some(wait_progress));
         Mock::given(method("GET"))
             .and(path("/b-1.jar"))
-            .respond_with(resp)
+            .respond_with(move |_: &Request| {
+                if matches!(caso, Caso::LibreriaFalla(_))
+                    && let Some(seen) = wait_progress.lock().unwrap().take()
+                {
+                    let _ = seen.recv_timeout(Duration::from_secs(30));
+                }
+                resp.clone()
+            })
             .mount(&server)
             .await;
 
@@ -151,15 +163,20 @@ fn instala(caso: Caso, verify: Verify) -> (Vec<Event>, Option<bool>) {
 
         let mut rx = core.subscribe();
         let mut vigia = core.subscribe();
+        let primer_progreso = async move {
+            while !matches!(vigia.recv().await, Ok(Event::Progress { .. })) {}
+        };
         let resultado = match caso {
-            Caso::CancelaEnLaRed => {
-                let primer_progreso = async {
-                    while !matches!(vigia.recv().await, Ok(Event::Progress { .. })) {}
-                };
-                tokio::select! {
-                    r = core.install_version("base", verify) => Some(r.is_ok()),
-                    () = primer_progreso => None,
-                }
+            Caso::CancelaEnLaRed => tokio::select! {
+                r = core.install_version("base", verify) => Some(r.is_ok()),
+                () = primer_progreso => None,
+            },
+            Caso::LibreriaFalla(_) => {
+                tokio::spawn(async move {
+                    primer_progreso.await;
+                    let _ = progress_seen.send(());
+                });
+                Some(core.install_version("base", verify).await.is_ok())
             }
             Caso::CancelaTras(k) => hasta_k_consultas(core.install_version("base", verify), k)
                 .await

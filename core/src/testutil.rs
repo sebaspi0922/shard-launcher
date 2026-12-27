@@ -241,3 +241,38 @@ fn los_zips_de_prueba_no_dependen_de_la_hora() {
         Some(zip::DateTime::default())
     );
 }
+
+/// Runs `fut` until it ends or `stop`, asked after each poll that leaves it waiting, drops it.
+/// There is a single blocking thread and it is busy during each poll, so what `fut` was waiting
+/// for from it only starts after the drop. Returns once that work has ended too.
+pub(crate) fn drop_before_the_pool_starts<T>(
+    fut: impl Future<Output = T>,
+    mut stop: impl FnMut() -> bool,
+) -> Option<T> {
+    use std::task::Poll;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let mut fut = Some(Box::pin(fut));
+        let output = std::future::poll_fn(|cx| {
+            // The thread is let go when `_busy` is dropped, at the end of this poll.
+            let (_busy, wait) = std::sync::mpsc::channel::<()>();
+            tokio::task::spawn_blocking(move || wait.recv());
+            match fut.as_mut().unwrap().as_mut().poll(cx) {
+                Poll::Ready(output) => Poll::Ready(Some(output)),
+                Poll::Pending if stop() => {
+                    fut = None;
+                    Poll::Ready(None)
+                }
+                Poll::Pending => Poll::Pending,
+            }
+        })
+        .await;
+        // It runs in order: this is the last one.
+        tokio::task::spawn_blocking(|| ()).await.unwrap();
+        output
+    })
+}

@@ -12,6 +12,7 @@ use comun::{all_by_label as by_label, click_y_settle as click};
 
 use std::rc::Rc;
 
+use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use lcore::backup::BackupEntry;
 use lcore::instance::BackupSettings;
 use shard_ui::backups::{Backups, Step};
@@ -438,7 +439,8 @@ fn menu_cambiar_etiqueta_y_eliminar() {
     click(&by_id(&a.ui, "dots")[3]);
     click(&by_label(&a.ui, "Eliminar").into_iter().last().unwrap());
     assert!(st.get_delete_open());
-    assert!(!by_label(&a.ui, "Se borra «Base terminada» del disco.").is_empty());
+    let asks = format!("Se borra «Base terminada · {}» del disco.", a.item(3).date);
+    assert!(!by_label(&a.ui, &asks).is_empty());
     click(&by_label(&a.ui, "Cancelar").into_iter().last().unwrap());
     assert!(!st.get_delete_open());
     assert!(a.rec.take().is_empty());
@@ -647,6 +649,327 @@ fn la_fila_no_restaura_y_el_pin_aparece() {
     assert_eq!((shows(0), shows(1)), (true, true), "keyboard on it");
 }
 
+/// The last copy is where the list ends: its menu has no room below, and it is still whole.
+fn the_menu_of_the_last_copy_is_inside_the_window() {
+    let a = app("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    let mut list = Vec::new();
+    for i in 0..12 {
+        let mut e = fixtures::backups::sample_backups()[0].clone();
+        e.id = format!("many-{i}");
+        list.push(e);
+    }
+    a.b.listed(ID, Ok(list));
+    settle();
+    wheel(&a.ui, &by_id(&a.ui, "backup")[2], -5000.0);
+    let last = by_id(&a.ui, "dots").pop().unwrap();
+    assert_in_window(&a.ui, &last, "the button of the last copy");
+    click(&last);
+    assert_eq!(a.st().get_menu_item().id, a.item(11).id);
+    let menu = by_id(&a.ui, "backup-menu").remove(0);
+    assert_in_window(&a.ui, &menu, "the menu of the last copy");
+    click(
+        &menu
+            .query_descendants()
+            .match_accessible_label("Eliminar")
+            .find_first()
+            .unwrap(),
+    );
+    assert!(a.st().get_delete_open());
+}
+
+/// Seven backups in a window of 1280 × 720.
+fn seven_backups() -> App {
+    let a = app("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    let list = (0..7).map(|i| BackupEntry {
+        id: format!("b{i}"),
+        ..entry("backup-1", false, Some("Base"))
+    });
+    a.b.listed(ID, Ok(list.collect()));
+    settle();
+    a.rec.take();
+    a
+}
+
+/// The second click of a double click on «Restaurar» lands on «Restaurar todo»: it does not
+/// answer a dialog that nobody has read. A later click does.
+fn a_double_click_does_not_restore_a_backup() {
+    let a = seven_backups();
+    let rows: Vec<_> = by_id(&a.ui, "restore").iter().map(edges).collect();
+    click(&by_id(&a.ui, "restore")[0]);
+    let go = edges(&by_id(&a.ui, "filled-play")[0]);
+    click(&by_id(&a.ui, "cancel")[0]);
+    assert!(!a.st().get_restore_open());
+    let point = rows
+        .iter()
+        .find_map(|r| shared_point(*r, go))
+        .unwrap_or_else(|| panic!("no «Restaurar» under {go:?}: {rows:?}"));
+    double_click_at(&a.ui, point);
+    let asked = a.rec.take();
+    assert!(asked.is_empty(), "the second click restored it: {asked:?}");
+    assert!(a.st().get_restore_open(), "the dialog is still there");
+    click_at(&a.ui, point);
+    settle();
+    assert_eq!(a.rec.take().len(), 1, "a later click does restore it");
+}
+
+/// The same with «Eliminar» in the menu of a backup and the question it opens.
+fn a_double_click_does_not_delete_a_backup() {
+    let a = seven_backups();
+    let last = |label: &str| {
+        let mut all = by_label(&a.ui, label);
+        all.retain(|e| e.accessible_role() == Some(AccessibleRole::Button));
+        all.pop().unwrap()
+    };
+    let point = (0..3)
+        .find_map(|i| {
+            click(&by_id(&a.ui, "dots")[i]);
+            let entry = last("Eliminar");
+            let from = edges(&entry);
+            click(&entry);
+            assert!(a.st().get_delete_open());
+            let confirm = edges(&last("Eliminar"));
+            click(&last("Cancelar"));
+            assert!(!a.st().get_delete_open());
+            shared_point(from, confirm).map(|p| (i, p))
+        })
+        .expect("a menu whose «Eliminar» is under the button of the question");
+    assert!(a.rec.take().is_empty());
+    click(&by_id(&a.ui, "dots")[point.0]);
+    double_click_at(&a.ui, point.1);
+    let asked = a.rec.take();
+    assert!(asked.is_empty(), "the second click deleted it: {asked:?}");
+    assert!(a.st().get_delete_open(), "the question is still there");
+    click_at(&a.ui, point.1);
+    settle();
+    assert_eq!(a.rec.take().len(), 1, "a later click does delete it");
+}
+
+/// Presses Enter and holds it: the press and three repeats.
+fn hold_enter(ui: &MainWindow) {
+    let text: slint::SharedString = Key::Return.into();
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    settle();
+    for _ in 0..3 {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressRepeated { text: text.clone() });
+    }
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+    settle();
+}
+
+/// The Enter that opened «Crear copia», still held, does not accept it. Another Enter does.
+fn a_held_enter_does_not_create_the_backup() {
+    let a = app("es");
+    teclado::tab_hasta(&a.ui, 40, |f| f.id == "create-play").expect("Tab reaches it");
+    a.rec.take();
+    hold_enter(&a.ui);
+    assert!(a.st().get_create_open());
+    let asked = a.rec.take();
+    assert!(asked.is_empty(), "the held Enter made it: {asked:?}");
+    teclado::enter(&a.ui);
+    assert_eq!(a.rec.take().len(), 1, "a new Enter makes it");
+}
+
+/// The Enter that chose «Cambiar etiqueta» in the menu, still held, does not save the old name.
+fn a_held_enter_does_not_close_the_rename_dialog() {
+    let a = app("es");
+    click(&by_id(&a.ui, "dots")[1]);
+    teclado::tab(&a.ui);
+    let f = teclado::focused(&a.ui).unwrap();
+    assert_eq!(f.etiqueta, "Cambiar etiqueta");
+    a.rec.take();
+    hold_enter(&a.ui);
+    let asked = a.rec.take();
+    assert!(asked.is_empty(), "the held Enter saved it: {asked:?}");
+    assert!(a.st().get_rename_open());
+}
+
+/// «Restaurar copia» with the keyboard: Tab, the arrows and Enter choose «Solo los mundos».
+fn restore_only_worlds_with_keyboard() {
+    let a = app("es");
+    click(&by_id(&a.ui, "restore")[1]);
+    assert!(a.st().get_restore_open() && !a.st().get_restore_worlds());
+    teclado::tab_hasta(&a.ui, 10, |f| f.id == "mode").expect("Tab reaches the two options");
+    teclado::abajo(&a.ui, &[]);
+    teclado::enter(&a.ui);
+    assert_eq!(teclado::focused(&a.ui).unwrap().etiqueta, "Solo los mundos");
+    assert!(a.st().get_restore_worlds());
+    assert!(
+        a.st().get_restore_open(),
+        "Enter chooses, it does not restore"
+    );
+}
+
+/// A double click on ⋮ of the last copy in view does not choose an entry of the menu that opens
+/// over the button.
+fn a_double_click_on_the_dots_of_the_last_copy_chooses_nothing() {
+    let a = app("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    let list = (0..12).map(|i| BackupEntry {
+        id: format!("b{i}"),
+        ..entry("backup-1", false, Some("Base"))
+    });
+    a.b.listed(ID, Ok(list.collect()));
+    settle();
+    wheel(&a.ui, &by_id(&a.ui, "backup")[2], -5000.0);
+    let e = edges(&by_id(&a.ui, "dots").pop().unwrap());
+    double_click_at(&a.ui, ((e[0] + e[2]) / 2.0, (e[1] + e[3]) / 2.0));
+    let st = a.st();
+    assert!(!st.get_rename_open(), "the second click renames it");
+    assert!(!st.get_delete_open(), "the second click asks to delete it");
+}
+
+/// The same with the menu used quickly: 350 ms from ⋮ to «Eliminar», and a double click there. The
+/// second click does not end with the time that ⋮ started.
+fn a_double_click_soon_after_the_dots_does_not_delete_a_backup() {
+    let a = seven_backups();
+    let last = |label: &str| {
+        let mut all = by_label(&a.ui, label);
+        all.retain(|e| e.accessible_role() == Some(AccessibleRole::Button));
+        all.pop().unwrap()
+    };
+    let (i, point) = (0..3)
+        .find_map(|i| {
+            click(&by_id(&a.ui, "dots")[i]);
+            let entry = last("Eliminar");
+            let from = edges(&entry);
+            click(&entry);
+            let confirm = edges(&last("Eliminar"));
+            click(&last("Cancelar"));
+            shared_point(from, confirm).map(|p| (i, p))
+        })
+        .expect("a menu whose «Eliminar» is under the button of the question");
+    settle();
+    a.rec.take();
+    let e = edges(&by_id(&a.ui, "dots")[i]);
+    click_at(&a.ui, ((e[0] + e[2]) / 2.0, (e[1] + e[3]) / 2.0));
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(350);
+    double_click_at(&a.ui, point);
+    let asked = a.rec.take();
+    assert!(asked.is_empty(), "the second click deleted it: {asked:?}");
+    assert!(a.st().get_delete_open(), "the question is still there");
+}
+
+/// ⋮ takes a click at once when its menu or a dialog of it has been used and closed: that is not the
+/// second click of a double click.
+fn the_dots_open_again_soon_after_their_menu_closes() {
+    let a = app("es");
+    let press = |e: &ElementHandle| {
+        let e = edges(e);
+        click_at(&a.ui, ((e[0] + e[2]) / 2.0, (e[1] + e[3]) / 2.0));
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(20);
+    };
+    let label = |text: &str| by_label(&a.ui, text).pop().unwrap();
+    let again = |how: &str| {
+        assert!(!a.st().get_menu_open(), "{how}");
+        press(&by_id(&a.ui, "dots")[0]);
+        assert!(a.st().get_menu_open(), "{how}: ⋮ does nothing");
+    };
+    again("first");
+    let text: slint::SharedString = Key::Escape.into();
+    a.ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    a.ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(20);
+    again("after Escape");
+    click_at(&a.ui, (20.0, 700.0));
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(20);
+    again("after a click outside");
+    press(&label("Cambiar etiqueta"));
+    assert!(a.st().get_rename_open());
+    press(&by_id(&a.ui, "filled").pop().unwrap());
+    assert!(!a.st().get_rename_open());
+    again("after saving the label");
+    press(&label("Cambiar etiqueta"));
+    click_at(&a.ui, (20.0, 700.0));
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(20);
+    assert!(!a.st().get_rename_open());
+    again("after leaving the label with a click outside");
+}
+
+/// With the menu of a backup open, the wheel does not move the list behind: the menu would end up
+/// beside another backup, and «Eliminar» there is still for the first one.
+fn the_wheel_does_not_leave_the_menu_beside_another_backup() {
+    let a = app("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    let list = (0..12).map(|i| BackupEntry {
+        id: format!("b{i}"),
+        ..entry("backup-1", false, Some("Base"))
+    });
+    a.b.listed(ID, Ok(list.collect()));
+    settle();
+    let top = || by_id(&a.ui, "backup")[0].absolute_position().y;
+    let at = top();
+    wheel(&a.ui, &by_id(&a.ui, "backup")[2], -300.0);
+    assert!(top() < at, "with nothing open the wheel moves it");
+    wheel(&a.ui, &by_id(&a.ui, "backup")[2], 5000.0);
+    assert_eq!(top(), at);
+    click(&by_id(&a.ui, "dots")[0]);
+    assert!(a.st().get_menu_open());
+    wheel(&a.ui, &by_id(&a.ui, "backup")[2], -300.0);
+    assert!(
+        !a.st().get_menu_open() || top() == at,
+        "the menu is still open and its backup went from {at} to {}",
+        top()
+    );
+}
+
+/// Several backups can be called the same, without a label or with the one Shard gives to those it
+/// makes before restoring: the question to delete one says its date, as the one to restore it does.
+fn deleting_a_backup_says_which_one() {
+    for label in [None, Some("Antes de restaurar")] {
+        deleting_one_of_two_with_the_same_title(label);
+    }
+}
+
+fn deleting_one_of_two_with_the_same_title(label: Option<&str>) {
+    let a = app("es");
+    let entries: Vec<BackupEntry> = ["backup-4", "backup-1"]
+        .into_iter()
+        .map(|id| {
+            let mut e = entry(id, false, label);
+            e.automatic = label.is_none();
+            e
+        })
+        .collect();
+    a.b.listed(ID, Ok(entries));
+    settle();
+    let (first, second) = (a.item(0), a.item(1));
+    assert_eq!(first.title, second.title, "their titles say nothing");
+    assert_ne!(first.date, second.date);
+    let mut silent = Vec::new();
+    for (i, backup) in [first, second].iter().enumerate() {
+        click(&by_id(&a.ui, "dots")[i]);
+        click(&by_label(&a.ui, "Eliminar").into_iter().last().unwrap());
+        // The text of the question, not the row behind it.
+        let says = by_id(&a.ui, "confirm-delete-backup")[0]
+            .query_descendants()
+            .match_predicate(|e| {
+                e.accessible_label()
+                    .is_some_and(|l| l.starts_with("Se borra "))
+            })
+            .find_first()
+            .and_then(|e| e.accessible_label())
+            .expect("the text of the question");
+        if !says.contains(backup.date.as_str()) {
+            silent.push(format!("{}: {says}", backup.date));
+        }
+        key(&a.ui, Key::Escape.into());
+        settle();
+        assert!(!a.st().get_delete_open());
+    }
+    assert!(silent.is_empty(), "which one is deleted? {silent:#?}");
+}
+
 #[test]
 fn pestana_copias() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -668,4 +991,15 @@ fn pestana_copias() {
     en_ingles();
     los_ajustes_se_desplazan_en_la_ventana_minima();
     la_fila_no_restaura_y_el_pin_aparece();
+    restore_only_worlds_with_keyboard();
+    the_menu_of_the_last_copy_is_inside_the_window();
+    a_double_click_does_not_restore_a_backup();
+    a_double_click_does_not_delete_a_backup();
+    a_double_click_soon_after_the_dots_does_not_delete_a_backup();
+    a_double_click_on_the_dots_of_the_last_copy_chooses_nothing();
+    the_dots_open_again_soon_after_their_menu_closes();
+    a_held_enter_does_not_create_the_backup();
+    a_held_enter_does_not_close_the_rename_dialog();
+    the_wheel_does_not_leave_the_menu_beside_another_backup();
+    deleting_a_backup_says_which_one();
 }

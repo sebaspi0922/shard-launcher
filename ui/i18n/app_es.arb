@@ -571,6 +571,7 @@
   "settingsAboutCredits": "Interfaz con Slint",
   "settingsDataDir": "Carpeta de datos",
   "settingsSaveFailed": "No se pudieron guardar los ajustes",
+  "settingsDamaged": "Shard no puede leer settings.json y usa los ajustes por defecto. Arregla o borra ese archivo en la carpeta de datos.",
   "memoryGb": "{value} GB",
   "@memoryGb": {
     "placeholders": {
@@ -615,8 +616,6 @@
   "contentNotChecked": "No se buscan actualizaciones de estos archivos",
   "contentUpdatesFailed": "No se pudieron buscar actualizaciones",
   "contentFilterHint": "Filtrar…",
-  "contentEnable": "Activar",
-  "contentDisable": "Desactivar",
   "contentDisabled": "Desactivado",
   "contentEmptyTitle": "Sin contenido todavía",
   "contentEmptyBody": "Añade mods, paquetes de recursos o shaders desde Modrinth.",
@@ -932,6 +931,7 @@
       "instance": {}
     }
   },
+  "sortBy": "Ordenar por",
   "sortRelevance": "Relevancia",
   "sortDownloads": "Descargas",
   "sortFollows": "Seguidores",

@@ -32,7 +32,7 @@ use shard_ui::{MainWindow, Route, SettingsState};
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, LogicalSize};
 
-use comun::{NoActions, by_id, by_label, click, settle};
+use comun::{NoActions, by_id, by_label, click, drag, edges, settle};
 
 /// What the backend would deliver to the UI.
 enum Entrega {
@@ -817,6 +817,31 @@ fn los_deslizadores_arrastrados_siguen_al_valor() {
     assert_eq!(downloads(), (4, 4), "what is on disk after a failed save");
 }
 
+/// The hand drifts a little up or down: the slider still follows it, and the page stays.
+fn a_slider_follows_a_drag_that_drifts() {
+    let a = app();
+    a.ui.window().set_size(LogicalSize::new(1280.0, 720.0));
+    a.ui.set_route(Route::Settings);
+    a.mostrar();
+    a.settings.scroll_to(500.0);
+    settle();
+    let label = shard_ui::i18n::text("es", "settingsMemory");
+    let slider = || {
+        by_id(&a.ui, "slider")
+            .into_iter()
+            .find(|e| e.accessible_label().as_deref() == Some(label.as_str()))
+            .expect("the memory slider")
+    };
+    let value = || slider().accessible_value().unwrap().parse::<f32>().unwrap();
+    let [left, top, right, bottom] = edges(&slider());
+    assert!(top > 0.0 && bottom < 700.0, "out of view: {top}");
+    let y = (top + bottom) / 2.0;
+    let from = (left + (right - left) * 0.9, y);
+    drag(&a.ui, from, (left + 2.0, y + 14.0));
+    assert_eq!(value(), 1024.0, "the pointer ended at the left edge");
+    assert_eq!(edges(&slider())[1], top, "the page scrolled");
+}
+
 #[test]
 fn ajustes_externos() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -851,5 +876,6 @@ fn ajustes_externos() {
     abrir_con_guardado_en_curso_no_pisa();
     fallo_y_reabrir();
     los_deslizadores_arrastrados_siguen_al_valor();
+    a_slider_follows_a_drag_that_drifts();
     guardados_juntados();
 }

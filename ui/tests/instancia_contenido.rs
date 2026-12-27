@@ -392,7 +392,10 @@ fn activar_desactivar_con_vuelta_atras() {
     );
     let sw = &by_id(&a.ui, "content-switch")[0];
     assert_eq!(sw.accessible_checked(), Some(false));
+    // The switch is named like its mod, on or off: «Disable, on» would say the opposite.
+    assert_eq!(sw.accessible_label().unwrap(), row.name);
     click(sw);
+    assert_eq!(sw.accessible_label().unwrap(), row.name);
     let key = "mod/appleskin-fabric-mc1.21.4-3.0.6.jar";
     assert_eq!(a.rec.take(), [format!("content-enable {ID} {key} true")]);
     // Right away, without waiting for the core.
@@ -613,6 +616,53 @@ fn vacio_error_e_ingles() {
     a.content.updated_all(ID, 1, 0);
     settle();
     assert_eq!(toast(&a), "1 file updated");
+}
+
+/// A dialog gives the keyboard back when it closes: after «Cancel» to the button that opened it,
+/// and after removing the file, whose button is gone, to somewhere in the list. Without it the
+/// next Tab starts again at the rail.
+fn the_keyboard_goes_back_to_the_list_after_a_dialog() {
+    use comun::teclado;
+    let a = loaded("es");
+    let on_remove = |f: &teclado::Foco| f.etiqueta == "Quitar";
+    teclado::tab_hasta(&a.ui, 80, on_remove).expect("Tab reaches «Quitar» of a row");
+    let mut lost = Vec::new();
+
+    // The file whose button has the focus, to come back to the same one.
+    teclado::enter(&a.ui);
+    let name = st(&a).get_remove_name();
+    assert!(!name.is_empty(), "Enter asks before removing");
+    teclado::esc(&a.ui);
+    assert!(by_id(&a.ui, "confirm-remove").is_empty());
+    let after = teclado::focused(&a.ui);
+    if !after.as_ref().is_some_and(on_remove) {
+        lost.push(format!("cancelled: {after:?}"));
+        teclado::tab_hasta(&a.ui, 80, on_remove).expect("Tab reaches «Quitar» again");
+    }
+
+    teclado::enter(&a.ui);
+    assert_eq!(st(&a).get_remove_name(), name, "the same row");
+    let on_button =
+        |f: &teclado::Foco| f.rol == "Button" && f.etiqueta == "Quitar" && f.ancho > 60.0;
+    teclado::tab_hasta(&a.ui, 5, on_button).expect("Tab reaches «Quitar» of the dialog");
+    a.rec.take();
+    teclado::enter(&a.ui);
+    let asked = a.rec.take();
+    assert!(
+        asked.len() == 1 && asked[0].starts_with("content-remove "),
+        "{asked:?}"
+    );
+    a.content.removed(ID, &name, Ok(()));
+    let mut left = fx::sample_content();
+    left.retain(|c| !asked[0].contains(&c.file));
+    a.content.listed(ID, Ok(left));
+    settle();
+    teclado::tab(&a.ui);
+    let next = teclado::focused(&a.ui).expect("Tab goes somewhere");
+    if next.etiqueta == "Instancias" {
+        lost.push("removed: the next Tab starts at the rail".into());
+    }
+    assert!(lost.is_empty(), "the focus is lost: {lost:#?}");
 }
 
 /// What is being updated is not turned off or removed at the same time; the other rows are.
@@ -836,6 +886,7 @@ fn pestana_contenido() {
     actualizar_uno_y_todos();
     identificar_desconocidos();
     vacio_error_e_ingles();
+    the_keyboard_goes_back_to_the_list_after_a_dialog();
     a_file_being_updated_is_left_alone();
     update_all_skips_the_file_already_being_updated();
     update_all_is_not_offered_when_everything_is_being_updated();
