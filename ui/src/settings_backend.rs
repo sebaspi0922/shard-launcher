@@ -95,9 +95,13 @@ pub fn copy_background(src: &Path, dir: &Path) -> lcore::Result<PathBuf> {
     // Open before creating the copy: this way each error carries its path.
     let mut from = fs::File::open(src).map_err(io(src))?;
     let mut to = fs::File::create(&tmp).map_err(io(&tmp))?;
-    std::io::copy(&mut from, &mut to).map_err(io(&tmp))?;
+    let copied = std::io::copy(&mut from, &mut to).map_err(io(&tmp));
     drop(to);
-    fs::rename(&tmp, &dest).map_err(io(&dest))?;
+    copied
+        .and_then(|_| fs::rename(&tmp, &dest).map_err(io(&dest)))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&tmp);
+        })?;
     // The person's own photos stay. So does the background that `ui.json` names: the new path is
     // saved later, and if Shard dies before that, it is still the one in use.
     let in_use = dir
@@ -372,6 +376,23 @@ mod tests {
         save(&second);
         copy_background(&src, &out).unwrap();
         assert_eq!((first.exists(), second.exists()), (false, true));
+    }
+
+    /// Half a photo on a full disk takes the space that was left, and one more on each try.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_background_that_cannot_be_copied_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        // It opens like any file, and reading it fails: the copy breaks once it has started.
+        let src = dir.path().join("beach.png");
+        std::os::unix::fs::symlink("/proc/self/mem", &src).unwrap();
+        let out = dir.path().join("backgrounds");
+        assert_eq!(copy_background(&src, &out).unwrap_err().kind(), "io");
+        let left: Vec<_> = fs::read_dir(&out)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
     }
 
     /// Someone may keep their photos in that folder: only the copies are Shard's to delete.

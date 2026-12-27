@@ -211,7 +211,15 @@ fn cut(secret: &str, max: usize) -> Vec<&str> {
 }
 
 fn entry(service: &str, user: &str) -> Result<keyring::Entry> {
-    keyring::Entry::new(service, user).map_err(|e| Error::Secrets(e.to_string()))
+    keyring::Entry::new(service, user).map_err(|e| match e {
+        // `keyring` looks for the keyring only once per process.
+        keyring::Error::NoDefaultStore => Error::Secrets(
+            "no system keyring answers; install or open one, such as GNOME Keyring, KWallet or \
+             KeePassXC, and open Shard again"
+                .into(),
+        ),
+        e => Error::Secrets(e.to_string()),
+    })
 }
 
 /// In-memory store for tests.

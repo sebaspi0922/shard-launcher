@@ -115,6 +115,7 @@ fn muestras() -> Vec<Error> {
         Error::CurseForgeKeyMissing,
         Error::UpdateRejected("r".into()),
         Error::InvalidInput("i".into()),
+        Error::AlreadyExists("i".into()),
         Error::SignatureInvalid { what: "w".into() },
         Error::HorizonIncompatible("h".into()),
         Error::HorizonPrepareFailed("h".into()),
@@ -200,6 +201,7 @@ fn sin_variantes_olvidadas(e: &Error, a: &AuthError) {
         | Error::CurseForgeKeyMissing
         | Error::UpdateRejected(_)
         | Error::InvalidInput(_)
+        | Error::AlreadyExists(_)
         | Error::SignatureInvalid { .. }
         | Error::HorizonIncompatible(_)
         | Error::HorizonPrepareFailed(_)

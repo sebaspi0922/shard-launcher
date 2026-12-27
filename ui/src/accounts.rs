@@ -512,6 +512,7 @@ impl Accounts {
             self.shell.account_signed_in();
         }
         self.actions.load();
+        crate::skins::with(|s| s.signed_in());
     }
 
     pub fn login_failed(&self, attempt: u64, f: Failure) {
