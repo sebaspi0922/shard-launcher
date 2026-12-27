@@ -8,12 +8,11 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
 
-use comun::{abrir_con_instancia, write};
+use comun::{abrir_con_instancia, config, write};
 use lcore::Core;
 use lcore::backup::{BackupRequest, RestoreMode};
 use lcore::instance::BackupSettings;
 use proptest::prelude::*;
-use proptest::test_runner::{Config, RngSeed};
 
 type Arbol = BTreeMap<String, String>;
 
@@ -26,15 +25,6 @@ const RUTAS: [&str; 6] = [
     "saves/m/region/r.0.0.mca",
     "saves/n/level.dat",
 ];
-
-fn config(cases: u32) -> Config {
-    Config {
-        cases,
-        rng_seed: RngSeed::Fixed(0x53_4841_5244),
-        failure_persistence: None,
-        ..Config::default()
-    }
-}
 
 /// Leaves `game/` with exactly that tree.
 fn poner(game: &Path, arbol: &Arbol) {

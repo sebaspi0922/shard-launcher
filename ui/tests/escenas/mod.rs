@@ -1409,15 +1409,4 @@ pub fn write_png(path: &Path, buf: &slint::SharedPixelBuffer<slint::Rgba8Pixel>)
         .unwrap();
 }
 
-/// Test backend with the real software renderer (not the one with fake metrics), simulated
-/// time and no threads.
-pub fn iniciar_plataforma() {
-    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-        i_slint_backend_testing::TestingBackendOptions {
-            mock_time: true,
-            threading: false,
-            renderer_name: Some("software".into()),
-        },
-    )))
-    .expect("plataforma");
-}
+pub use crate::comun::plataforma as iniciar_plataforma;

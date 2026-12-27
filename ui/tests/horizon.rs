@@ -3,9 +3,9 @@
 //! `HORIZON_CAPTURAS`) for review.
 
 mod comun;
-use comun::{NoActions, by_label};
+use comun::{NoActions, by_label, snap};
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use shard_ui::controller::Controller;
 use shard_ui::create_instance::{self, CreateActions, NewInstance};
@@ -43,21 +43,6 @@ fn out_dir() -> PathBuf {
         });
     std::fs::create_dir_all(&dir).unwrap();
     dir
-}
-
-fn snap(ui: &MainWindow, path: &Path) {
-    i_slint_backend_testing::testing_backend::mock_elapsed_time(1000);
-    // Another turn for the deferred landscape (0 ms Timer).
-    i_slint_backend_testing::testing_backend::mock_elapsed_time(0);
-    let buf = ui.window().take_snapshot().expect("captura");
-    let file = std::fs::File::create(path).unwrap();
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), buf.width(), buf.height());
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    enc.write_header()
-        .unwrap()
-        .write_image_data(buf.as_bytes())
-        .unwrap();
 }
 
 fn instances() -> Vec<Record> {

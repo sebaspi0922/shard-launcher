@@ -696,21 +696,12 @@ mod tests {
 #[cfg(test)]
 mod propiedades {
     use super::*;
+    use crate::proptest_util::config;
     use proptest::prelude::*;
     use proptest::sample::{select, subsequence};
-    use proptest::test_runner::{Config, RngSeed};
     use std::collections::{HashMap, HashSet};
 
     const LIBWAYLAND: &str = "libwayland-client.so.0";
-
-    fn config(cases: u32) -> Config {
-        Config {
-            cases,
-            rng_seed: RngSeed::Fixed(0x53_4841_5244),
-            failure_persistence: None,
-            ..Config::default()
-        }
-    }
 
     /// X11 ∪ WAYLAND without repeats, in the order of the constants.
     fn todas() -> Vec<&'static str> {
