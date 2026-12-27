@@ -440,10 +440,10 @@ def keyboard(exe):
     app.kill()
 
 
-def repaint(exe, rounds=8):
+def repaint(exe, rounds=8, size=None):
     """Changes the language again and again: what is painted has to be the one chosen."""
     sources()
-    app = App(exe, "repaint", "en")
+    app = App(exe, "repaint", "en", size)  # with a size, Shard changes its own scale
 
     def it():
         at = {l: app.box(n) for l, n in (("es", "Español"), ("en", "English"))}
@@ -625,6 +625,8 @@ def macos(exe):
         time.sleep(2.5)
         host.shot(OUT / "mac-12-hidden-from-fullscreen.png")
         assert not app.window(), "still there"
+        with Image.open(OUT / "mac-12-hidden-from-fullscreen.png") as im:
+            assert max(im.convert("L").resize((64, 36)).tobytes()) > 40, "an empty black Space stays"
         subprocess.run(["open", "-a", str(exe / "Shard.app")], check=True)
         until("the window comes back", app.window, 8)
         time.sleep(2.5)
@@ -684,7 +686,8 @@ def main():
     runs |= {"es": lambda: whole(exe, "es"), "en": lambda: whole(exe, "en"),
              "small-es": lambda: whole(exe, "es", SMALL(), "-small"), "small-en": lambda: whole(exe, "en", SMALL(), "-small"),
              "fail": lambda: failing(exe), "skip": lambda: skip(exe), "cut": lambda: cut(exe),
-             "keys": lambda: keyboard(exe), "repaint": lambda: repaint(exe)}
+             "keys": lambda: keyboard(exe), "repaint": lambda: repaint(exe),
+             "repaint-big": lambda: repaint(exe, size=(1300, 820))}
     for name, run in runs.items():
         if not a.only or name in a.only.split(","):
             try:
