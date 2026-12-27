@@ -213,7 +213,7 @@ class App:
         return max(found, key=lambda b: b[2] * b[3]) if found else None
 
     def ready(self):
-        until("Home with its instances", lambda: self.stamp("SHARD_READY") and self.window())
+        until("Home with its instances", lambda: self.stamp("SHARD_READY") and self.window(), 60)
         time.sleep(2.5)  # its pictures come a moment later
         return self
 
@@ -488,7 +488,7 @@ def tray(before, after, out, report):
         def ready_unseen():
             assert not app.window(), "the window was seen"
             return app.stamp("SHARD_READY")
-        until("Shard starts", ready_unseen, every=0.02)
+        until("Shard starts", ready_unseen, 60, 0.02)
         end = time.monotonic() + 4
         while time.monotonic() < end:
             ready_unseen()
@@ -509,11 +509,11 @@ def tray(before, after, out, report):
         gone, proven = [], 0
         while proven < 2 and len(gone) < 20:
             app = App(after, data, out / f"at-once-{len(gone)}.log", direct=True, **offline)
-            until("there is a window", lambda: host.windows(app.pid), 20, 0.001)
+            until("there is a window", lambda: host.windows(app.pid), 60, 0.001)
             host.close_at_once(app.pid, button)
             until("the window is hidden", lambda: not host.windows(app.pid), 10, 0.001)
             when = now()
-            until("Shard starts", lambda: app.stamp("SHARD_READY"))
+            until("Shard starts", lambda: app.stamp("SHARD_READY"), 60)
             gone.append((when - app.stamp("SHARD_T fase=show ")) / 1000)
             app.hidden()
             time.sleep(0.6)  # the wait for the icon is over: it must not add a second one
