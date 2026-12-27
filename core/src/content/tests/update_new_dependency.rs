@@ -283,3 +283,73 @@ async fn updating_on_old_forge_keeps_the_library_put_by_hand() {
     let mods = update_on_forge("1.12.2", a, &template, &template).await;
     assert_eq!(mods, both, "the id of the template says nothing");
 }
+
+/// `mods/` after updating A, on Quilt, to a version that asks for `needs` and requires Quilted
+/// Fabric API, with Fabric API already there.
+async fn update_next_to_fabric_api(needs: &str) -> Vec<String> {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Quilt).await;
+    let old = fabric_mod("a", "1.0.0", json!({}));
+    let new = fabric_mod("a", "2.0.0", json!({"depends": {needs: "*"}}));
+    mount_simple(&env.server, "A", "mod", "a-1.jar", &old).await;
+    env.content
+        .install(&inst.id, Source::Modrinth, "A", None, None)
+        .await
+        .unwrap();
+    let quilted = json!({"schema_version": 1, "quilt_loader": {
+        "id": "quilted_fabric_api", "version": "7.7.0",
+        "provides": [{"id": "fabric-api", "version": "0.92.2"}],
+        "depends": ["quilted_fabric_api_base"],
+        "jars": ["base.jar"],
+    }});
+    let base = json!({"schema_version": 1, "quilt_loader": {
+        "id": "quilted_fabric_api_base", "version": "7.7.0",
+        "provides": [{"id": "fabric-api-base", "version": "0.4.32"}],
+    }});
+    let base = build_zip(&[("quilt.mod.json", base.to_string().as_bytes())]);
+    let quilted = build_zip(&[
+        ("quilt.mod.json", quilted.to_string().as_bytes()),
+        ("base.jar", &base),
+    ]);
+    mount_simple(&env.server, "QFAPI", "mod", "qfapi.jar", &quilted).await;
+    let mut v2 = Ver::new("v2", "A", "a-2.jar", &new);
+    v2.deps = vec![("QFAPI", "required")];
+    let latest = json!({ sha1_hex(&old): v2.json(&env.server) });
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(latest))
+        .mount(&env.server)
+        .await;
+    mount_file(&env.server, "a-2.jar", &new).await;
+
+    let mods = game_dir(&env, &inst).join("mods");
+    let meta = json!({"schemaVersion": 1, "id": "fabric-api", "version": "0.92.13",
+        "jars": [{"file": "base.jar"}]});
+    let fabric_api = build_zip(&[
+        ("fabric.mod.json", meta.to_string().as_bytes()),
+        (
+            "base.jar",
+            &fabric_mod("fabric-api-base", "0.4.32", json!({})),
+        ),
+    ]);
+    std::fs::write(mods.join("fabric-api.jar"), fabric_api).unwrap();
+    env.content.update(&inst.id, "a-1.jar").await.unwrap();
+    let mut names: Vec<String> = std::fs::read_dir(&mods)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Quilt does not open with Fabric API next to Quilted Fabric API, which gives the same id. The
+/// one that is there is enough, unless the mod asks for something that only the other one has.
+#[tokio::test]
+async fn updating_does_not_add_a_replacement_of_a_library_that_is_there() {
+    for needs in ["fabric-api", "fabric-api-base"] {
+        let mods = update_next_to_fabric_api(needs).await;
+        assert_eq!(mods, ["a-2.jar", "fabric-api.jar"], "{needs}");
+    }
+    let mods = update_next_to_fabric_api("quilted_fabric_api").await;
+    assert_eq!(mods, ["a-2.jar", "fabric-api.jar", "qfapi.jar"]);
+}

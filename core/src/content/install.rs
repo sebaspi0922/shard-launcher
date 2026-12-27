@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use serde::Serialize;
 
-use super::dependencia_puesta::copia_puesta;
+use super::dependencia_puesta::{copia_puesta, replaced_by};
 use super::manage::{
     InstalledContent, content_path, disabled_paths, disk_path, existing_off, follow_pack_choice,
     follow_shader_options, resolve_one,
@@ -403,7 +403,16 @@ async fn quitar_puestas_a_mano(
         if !plan.planned[*i].dependency {
             continue;
         }
-        let Some(copia) = copia_puesta(mods, &presentes, &todos) else {
+        let replaced = || {
+            let loaded = only_loaded(mods.clone(), &target(inst));
+            let own: Vec<_> = (loaded.iter())
+                .flat_map(|m| own_provides(&dir.join(&m.file), m.format))
+                .collect();
+            let of_another = |m: &&ModMeta| mods.iter().all(|own| own.file != m.file);
+            let asking: Vec<_> = todos.iter().filter(of_another).collect();
+            replaced_by(mods, &own, &presentes, &asking)
+        };
+        let Some(copia) = copia_puesta(mods, &presentes, &todos).or_else(replaced) else {
             continue;
         };
         if tokio::fs::remove_file(&plan.planned[*i].dest).await.is_ok() {
