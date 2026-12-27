@@ -624,11 +624,7 @@ async fn una_instantanea_vieja_solo_reactiva_los_mods() {
     let enabled: Vec<String> = ["a.jar", "b.jar", "malo.jar"].map(String::from).to_vec();
     core.take_bisect_snapshot(&id, &enabled).await.unwrap();
     as_if_owner_died(&core, &id);
-    let path = core.bisect_dir(&id).unwrap().join("state.json");
-    let mut v: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    v["created_at"] = (crate::fsutil::now_secs() - 3 * 24 * 3600).into();
-    std::fs::write(&path, v.to_string()).unwrap();
+    age_snapshot(&core, &id);
     std::fs::rename(game.join("mods/a.jar"), game.join("mods/a.jar.disabled")).unwrap();
     std::fs::write(game.join("options.txt"), "del usuario\n").unwrap();
     std::fs::write(game.join("config/a.json"), "{\"x\":2}").unwrap();
@@ -700,5 +696,80 @@ async fn si_no_se_pudo_restaurar_el_siguiente_intento_si_puede() {
         ["a.jar", "apagado.jar.disabled", "b.jar", "malo.jar"]
     );
     assert_eq!(std::fs::read_to_string(&opciones).unwrap(), "keys:modded\n");
+    assert!(!core.bisect_dir(&id).unwrap().exists());
+}
+
+/// Makes the snapshot as old as if its bisection had died three days ago.
+fn age_snapshot(core: &Core, id: &str) {
+    let path = core.bisect_dir(id).unwrap().join("state.json");
+    let mut v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    v["created_at"] = (crate::fsutil::now_secs() - 3 * 24 * 3600).into();
+    std::fs::write(&path, v.to_string()).unwrap();
+}
+
+/// Everything is back in its place and deleting the snapshot is cut halfway: what is left of it is
+/// never put over what the user has.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_half_deleted_snapshot_is_not_restored() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_tmp, core, id, game) = setup().await;
+    core.take_bisect_snapshot(&id, &["a.jar".into()])
+        .await
+        .unwrap();
+    // Folders that cannot be emptied stop the deletion, wherever in the list it is. There are
+    // several because each disk lists them in its own order.
+    let dir = core.bisect_dir(&id).unwrap();
+    let locked: Vec<PathBuf> = (0..40).map(|i| dir.join(format!("locked-{i}"))).collect();
+    let set_mode = |mode| {
+        for d in &locked {
+            std::fs::set_permissions(d, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+    };
+    for d in &locked {
+        std::fs::create_dir(d).unwrap();
+        std::fs::write(d.join("x"), "").unwrap();
+    }
+    set_mode(0o555);
+    let cut = core.restore_own_bisect(&id).await;
+    set_mode(0o755);
+    cut.unwrap_err();
+
+    std::fs::write(game.join("config/a.json"), "{\"x\":2}").unwrap();
+    assert_eq!(
+        core.restore_pending_bisect(&id).await.unwrap(),
+        PendingBisect::None
+    );
+    let config = std::fs::read_to_string(game.join("config/a.json")).unwrap();
+    assert_eq!(config, "{\"x\":2}");
+}
+
+/// A restore that is cut while it puts `config/` back is finished later, however late: the
+/// snapshot has the only whole copy.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_restore_cut_in_config_is_finished_days_later() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_tmp, core, id, game) = setup().await;
+    core.take_bisect_snapshot(&id, &["a.jar".into()])
+        .await
+        .unwrap();
+    let saved = core.bisect_dir(&id).unwrap().join("config/a.json");
+    let set_mode = |mode| {
+        std::fs::set_permissions(&saved, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set_mode(0o000);
+    core.restore_own_bisect(&id).await.unwrap_err();
+    set_mode(0o644);
+    assert!(!game.join("config/a.json").exists(), "it was not cut");
+
+    age_snapshot(&core, &id);
+    assert_eq!(
+        core.restore_pending_bisect(&id).await.unwrap(),
+        PendingBisect::Restored
+    );
+    let config = std::fs::read_to_string(game.join("config/a.json")).unwrap();
+    assert_eq!(config, "{\"x\":1}");
     assert!(!core.bisect_dir(&id).unwrap().exists());
 }
