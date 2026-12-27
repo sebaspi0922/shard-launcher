@@ -208,9 +208,6 @@ impl Shell {
                 }
             });
         }
-        if close == CloseBehavior::Tray {
-            shell.ensure_tray();
-        }
         shell
     }
 
@@ -258,9 +255,7 @@ impl Shell {
     /// Settings changed "on window close".
     pub fn set_close_behavior(&self, close: CloseBehavior) {
         self.close.set(close);
-        if close == CloseBehavior::Tray {
-            self.ensure_tray();
-        }
+        self.start_tray();
     }
 
     fn request_close(&self) {
@@ -326,7 +321,15 @@ impl Shell {
         notify(&self.shown, false);
     }
 
-    pub fn ensure_tray(&self) {
+    /// The icon goes in the tray if closing the window hides it there. `main` calls it after the
+    /// first frame.
+    pub fn start_tray(&self) {
+        if self.close.get() == CloseBehavior::Tray {
+            self.ensure_tray();
+        }
+    }
+
+    fn ensure_tray(&self) {
         if self.tray.borrow().is_some() {
             return;
         }
