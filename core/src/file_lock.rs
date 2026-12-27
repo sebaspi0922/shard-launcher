@@ -7,6 +7,7 @@
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;
+use std::process::Stdio;
 use std::time::Duration;
 
 /// How often a taken turn is tried again.
@@ -31,6 +32,7 @@ pub(crate) async fn take_turn(
     let path = dir.join(format!("{name}.lock"));
     let opened = std::fs::create_dir_all(&dir).and_then(|()| {
         OpenOptions::new()
+            .read(true)
             .write(true)
             .create(true)
             .truncate(false)
@@ -57,6 +59,18 @@ pub(crate) async fn take_turn(
             return Err(Busy);
         }
         tokio::time::sleep(RETRY).await;
+    }
+}
+
+/// The standard input for a program that Shard runs under `turn`: a copy of the lock, so that the
+/// turn stays taken until the program ends too, even if Shard is killed before. The file is empty,
+/// so reading it gives the same as `Stdio::null()`.
+///
+/// Not on Windows: there a lock belongs to the process that took it, whoever else has the file.
+pub(crate) fn stdin_with(turn: Option<&File>) -> Stdio {
+    match turn.filter(|_| cfg!(unix)).map(File::try_clone) {
+        Some(Ok(copy)) => copy.into(),
+        _ => Stdio::null(),
     }
 }
 

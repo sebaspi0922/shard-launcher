@@ -11,6 +11,7 @@
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -20,8 +21,8 @@ use serde::Serialize;
 use crate::backup::BackupEntry;
 use crate::content::types::{DependencyKind, loader_names};
 use crate::content::{
-    Content, ContentKind, ContentVersion, InstallOutcome, InstalledContent, Source, is_compatible,
-    pick_best,
+    Content, ContentFile, ContentKind, ContentVersion, InstallOutcome, InstalledContent, Source,
+    disk_path, is_compatible, load_index, pick_best, update_index,
 };
 use crate::doctor::metadata::{Target, has_dependencies, is_present};
 use crate::doctor::{JarMeta, ModFile, list_mods, read_jars};
@@ -156,6 +157,13 @@ fn is_e4mc(c: &InstalledContent) -> bool {
     c.kind == ContentKind::Mod
         && c.source == Source::Modrinth.as_str()
         && c.project_id.as_deref() == Some(E4MC_PROJECT)
+}
+
+/// A mod that `lan_setup` removes, to put it back if the new ones cannot be installed.
+struct KeptMod {
+    path: PathBuf,
+    bytes: Vec<u8>,
+    entry: Option<ContentFile>,
 }
 
 /// The game that the mods are for, whatever the loader version.
@@ -459,6 +467,7 @@ impl Content {
             return Ok(out);
         }
 
+        let old = self.keep_mods(&inst.id, &out.removed).await?;
         if switch {
             let game = GameVersion {
                 mc: mc.to_owned(),
@@ -479,6 +488,15 @@ impl Content {
         let install = match done {
             Ok(install) => install,
             Err(e) => {
+                if let Err(re) = self.put_back(&inst.id, old).await {
+                    tracing::warn!(error = %re, "could not put back the mods that were removed");
+                }
+                if let Some(c) = good.as_ref().filter(|c| !c.enabled) {
+                    let key = format!("mod/{}", c.file);
+                    if let Err(re) = self.set_enabled(&inst.id, &key, false).await {
+                        tracing::warn!(error = %re, "could not turn e4mc off again");
+                    }
+                }
                 if switch {
                     let previous = inst.game.clone();
                     if let Err(re) = self
@@ -496,6 +514,45 @@ impl Content {
         let now = self.core.get_instance(&inst.id).await?;
         out.status = self.lan_status_of(&now).await?;
         Ok(out)
+    }
+
+    /// The mods `files` as they are now, with their entry in `content.json`, for `put_back`.
+    async fn keep_mods(&self, instance_id: &str, files: &[String]) -> Result<Vec<KeptMod>> {
+        let game_dir = self.core.instance_game_dir(instance_id)?;
+        let index = load_index(&self.index_path(instance_id)?).await?;
+        let mut kept = Vec::new();
+        for c in self.list_disk(instance_id).await? {
+            if c.kind != ContentKind::Mod || !files.contains(&c.file) {
+                continue;
+            }
+            let path = disk_path(&game_dir, c.kind, &c.file, c.enabled)?;
+            let bytes = tokio::fs::read(&path)
+                .await
+                .map_err(|e| Error::io(&path, e))?;
+            let entry = index.find(c.kind.as_str(), &c.file).cloned();
+            kept.push(KeptMod { path, bytes, entry });
+        }
+        Ok(kept)
+    }
+
+    /// Leaves again the mods that are no longer there.
+    async fn put_back(&self, instance_id: &str, kept: Vec<KeptMod>) -> Result<()> {
+        for m in kept {
+            if tokio::fs::try_exists(&m.path).await.unwrap_or(false) {
+                continue;
+            }
+            // Deleted meanwhile: writing would create its folder again.
+            self.core.get_instance(instance_id).await?;
+            crate::fsutil::write_atomic(&m.path, &m.bytes).await?;
+            if let Some(entry) = m.entry {
+                update_index(self, instance_id, |idx| {
+                    idx.upsert(entry);
+                    Ok(())
+                })
+                .await?;
+            }
+        }
+        Ok(())
     }
 
     /// Removes the e4mc and the dependencies that do not work and leaves the right e4mc
@@ -729,10 +786,23 @@ impl Core {
             return Ok(None);
         }
         let log = self.read_log(&inst.id, LogSource::Latest, 0).await?;
+        // The game starts its own log again at midnight: if that is the one read, the domain may
+        // be only in Shard's copy, which stopped before.
+        let copy = self.instance_dir(&inst.id)?.join("logs/latest.log");
+        let before = match &log.path {
+            Some(own) if *own != copy => blocking(move || link_in_file(None, &copy))
+                .await
+                .unwrap_or_default(),
+            _ => None,
+        };
         match log.path {
             // e4mc writes the domain once: it can be before the part that `read_log` reads.
-            Some(path) if log.truncated => blocking(move || link_in_file(&path)).await,
-            _ => Ok(link_in(log.lines.iter().map(String::as_str))),
+            Some(path) if log.truncated => blocking(move || link_in_file(before, &path)).await,
+            _ => Ok(log
+                .lines
+                .iter()
+                .map(String::as_str)
+                .fold(before, link_after)),
         }
     }
 
@@ -901,10 +971,10 @@ pub fn link_in<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<String> {
     lines.into_iter().fold(None, link_after)
 }
 
-/// [`link_in`] for a whole log of any size: it is never in memory at once.
-fn link_in_file(path: &Path) -> Result<Option<String>> {
+/// The same for a whole log of any size, from the link that there was before it: it is never in
+/// memory at once.
+fn link_in_file(mut link: Option<String>, path: &Path) -> Result<Option<String>> {
     let error = |e| Error::io(path, e);
-    let mut link = None;
     for line in BufReader::new(File::open(path).map_err(error)?).split(b'\n') {
         link = link_after(link, &String::from_utf8_lossy(&line.map_err(error)?));
     }

@@ -187,7 +187,7 @@ async fn stream_to_part<D: Digest>(
     let part = part_path(dest);
     // No garbage whether the download fails or is aborted halfway (`download_all` aborts
     // the others after the first error).
-    let _guard = crate::fsutil::BorraAlSoltar(part.clone());
+    let guard = crate::fsutil::BorraAlSoltar(part.clone());
 
     let resp = within(idle, url, http.send(|c| c.get(url))).await?;
     let mut resp = check_status(resp)?;
@@ -239,9 +239,7 @@ async fn stream_to_part<D: Digest>(
         {
             return Err(tamano_distinto(url, size, written));
         }
-        tokio::fs::rename(&part, dest)
-            .await
-            .map_err(|e| Error::io(dest, e))
+        crate::fsutil::rename_guarded(guard, dest).await
     }
     .await
 }
@@ -1478,5 +1476,38 @@ mod tests {
         );
         assert_eq!(parts(&out), Vec::<String>::new());
         assert!(!out.join("a-lento.jar").exists());
+    }
+
+    /// Dropped in the middle of its `rename`, the download lands, and it has ended when the drop
+    /// returns: nobody deletes the `.part` under it.
+    #[test]
+    fn a_download_dropped_while_it_renames_still_lands() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(async {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(b"new"))
+                .mount(&server)
+                .await;
+            server
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("out/x.jar");
+        std::fs::create_dir(dest.parent().unwrap()).unwrap();
+        std::fs::write(&dest, b"old").unwrap();
+        let url = server.uri();
+        let file = Sha256File {
+            url: &url,
+            sha256: &hex::encode(sha2::Sha256::digest(b"new")),
+            size: Some(3),
+        };
+        let http = http_sin_reintentos(dir.path());
+        let (left, parts) = crate::testutil::drop_during_its_rename(
+            download_sha256_once(&http, &file, &dest, None, |_, _| {}),
+            &dest,
+            || (std::fs::read(&dest).unwrap(), parts(dest.parent().unwrap())),
+        );
+        assert_eq!(left, b"new");
+        assert_eq!(parts, Vec::<String>::new());
     }
 }

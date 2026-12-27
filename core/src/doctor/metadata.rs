@@ -1083,7 +1083,7 @@ pub struct Target<'a> {
     pub loader_version: Option<&'a str>,
 }
 
-fn is_before(mc: &str, limit: &str) -> bool {
+pub(crate) fn is_before(mc: &str, limit: &str) -> bool {
     Version::parse(mc)
         .zip(Version::parse(limit))
         .is_some_and(|(a, b)| a < b)

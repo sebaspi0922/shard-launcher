@@ -49,7 +49,7 @@ The direct connection is Dialtone, added in e4mc 6.0.0 and on by default (`dialt
 
 ### Joining a friend
 
-Servidores › «Unirme a un amigo» (join a friend): one field for what the friend sent and one button, «Entrar». Shard asks the world for its version, chooses the instance and opens the game in that world. There are no accounts of ours, no list and no server. It shows the page of that instance, where the player sees how it is going and, if the game does not open, why.
+Servidores › «Unirme a un amigo» (join a friend): one field for what the friend sent and one button, «Entrar». Shard asks the world for its version, chooses the instance and opens the game in that world. There are no accounts of ours, no list and no server. It shows the page of that instance, where the player sees how it is going and, if the game does not open, why. «Reintentar» there enters the same world.
 
 The same dialog says what is missing, one thing at a time:
 
@@ -166,7 +166,7 @@ They follow D5 (metadata outside the game folder, copies apart):
 - It is asked per server, just as Mojang asks it in each `eula.txt`.
 - Java: Shard writes `eula=true` in `eula.txt` right before starting and only if that record exists. It never leaves it written in advance.
 - Bedrock: the zip download does not start without the record, because on minecraft.net the checkbox comes before the download button.
-- Without the record, `start` returns `consent_required` (code 7) with the message «The user must accept the Minecraft EULA in Shard». The MCP cannot create that record: the command is excluded (see "CLI and MCP").
+- Without the record, `start` returns `consent_required` (code 7) with the message «The user must accept the Minecraft EULA in Shard before server {id} can start: they run `shard host eula {id}` in a terminal». The MCP cannot create that record: the command is excluded (see "CLI and MCP").
 
 ### Verified downloads
 
@@ -179,7 +179,7 @@ Everything goes through `Http` (`core/src/net.rs`), with the usual User-Agent, `
 | Vanilla server.jar | `piston-meta.mojang.com` → version JSON → `downloads.server` | sha1 and size (`download_one`). |
 | Fabric for server | Plan A: `meta.fabricmc.net/v2/versions/loader/{mc}/{loader}/server/json` [VERIFICAR that this endpoint exists] and each library from `maven.fabricmc.net` with its `.sha1` (`maven_sha1`), as is already done with the client. Plan B: `fabric-installer` from the maven with its `.sha256` and `server -mcversion X` [VERIFICAR flags]. | The all-in-one `/server/jar` publishes no hash: it is not used. |
 | Paper (PR 12) | Fill v3 `fill.papermc.io/v3/projects/paper/...`, only `STABLE` builds | sha256 from the API (`download_sha256`). |
-| Server Java | Adoptium, Azul or Corretto, like the client (`ensure_java(major)`) | already verified. The major comes from `javaVersion.majorVersion` (Vanilla) or `java.version.minimum` (Paper). |
+| Server Java | Azul, Corretto or Adoptium, like the client (`ensure_java(major)`) | already verified. The major comes from `javaVersion.majorVersion` (Vanilla) or `java.version.minimum` (Paper). |
 | BDS | official link (`serverBedrockWindows` or `serverBedrockLinux`) from the API used by the minecraft.net page; plan B, the user imports the zip they downloaded themselves | No sha256 is published. The `Content-MD5` of the response is compared, which detects corruption, and the sha256 seen is saved to warn if the same file name changes content. Authenticity comes from TLS with minecraft.net. |
 | playit agent | `github.com/playit-cloud/playit-agent/releases`, pinned version (today v2.1.1) | sha256 pinned in a table inside Shard per version and platform, which also has to match the `digest` from the GitHub API. On Windows, only the `-signed.exe` and a valid Authenticode signature [VERIFICAR the signer's name]. On macOS, `playit-macos-universal.tar.gz` [VERIFICAR whether it comes notarized]. If something does not match: `hash_mismatch` and it is not run. |
 
@@ -232,7 +232,7 @@ Today `stop_game` kills the group with `SIGKILL` and there is no gentle shutdown
   - `Stopping server`, which the integrated server writes when the player leaves the world. It is missing when Shard stops the game, because log4j closes first.
   - The end of the game.
 - `error in e4mc` does not clear it. e4mc writes the same line when only its direct connection fails, and there the link still works through the relay. If the relay itself drops the session, the log may say nothing and the link stays until the world closes.
-- On Windows with Java 17 or older (Minecraft up to 1.20.4) the game's console is not UTF-8, and `launch.rs` drops the lines with accents of a game opened from the app. There, after `/e4mc stop` in a language with accents, the link also stays until the world closes.
+- On Windows with Java 17 or older (Minecraft up to 1.20.4) the game's console is not UTF-8, and the letters Shard cannot read arrive as `�`. The answer to `/e4mc stop` is still recognized with one of them in place of each accent. In languages where a letter takes several bytes, such as Chinese or Korean, it may not be, and the link stays until the world closes.
 - What the text of the log cannot tell apart: a mod that writes a player's text with its line breaks could forge a whole line, header included. Minecraft escapes them in the chat.
 
 ### Players and world copy

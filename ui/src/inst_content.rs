@@ -11,6 +11,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use lcore::instance::{Instance, LoaderKind};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 use crate::backend::Backend;
@@ -152,9 +153,12 @@ pub fn matches(c: &Item, filter: Filter, query: &str) -> bool {
 }
 
 /// Its origin is unknown and «Identificar» ("Identify") can look for it on Modrinth and
-/// CurseForge: a Horizon `.hmod` is not there, and the core skips folders.
+/// CurseForge: a Horizon `.hmod` or `.hshader` is not there, and the core skips folders.
 fn identifiable(c: &Item) -> bool {
-    c.source == "unknown" && !c.is_dir && !c.file.ends_with(".hmod")
+    c.source == "unknown"
+        && !c.is_dir
+        && !c.file.ends_with(".hmod")
+        && !c.file.ends_with(".hshader")
 }
 
 /// Files that «Identificar» would try to recognize.
@@ -324,6 +328,11 @@ pub fn post(f: impl FnOnce(&InstContent) + Send + 'static) {
     crate::slot::post_to(&CONTENT, move |x| f(x));
 }
 
+/// `f` with the controller, already on the UI thread (if it exists).
+pub fn with(f: impl FnOnce(&InstContent)) {
+    crate::slot::with_slot(&CONTENT, |x| f(x));
+}
+
 /// Estado de la lista.
 #[derive(Clone, Debug, PartialEq)]
 enum Load {
@@ -342,16 +351,18 @@ pub struct InstContent {
     load: RefCell<Load>,
     /// Icon URL by `key`.
     icons: RefCell<HashMap<String, String>>,
-    /// Image by URL (`None` = requested or without an image: the type's icon).
+    /// Image by URL (`None` = requested: the type's icon). One that failed is not here, so that
+    /// it is asked for again with the next list of icons.
     images: RefCell<HashMap<String, Option<Image>>>,
+    /// URLs of the ones that failed: the `loaded` stamp does not wait for their new try.
+    failed_images: RefCell<HashSet<String>>,
     /// Instance that `images` belong to: when another is shown they are dropped.
     images_of: RefCell<Option<String>>,
-    /// Image URLs requested that have not responded yet (`images` does not distinguish
-    /// "requested" from "without an image"). Only for the `loaded` stamp.
-    inflight: RefCell<HashSet<String>>,
     /// The icon list arrived and the `loaded` stamp is missing (see `stamp_loaded`).
     loaded_due: Cell<bool>,
     updates: RefCell<Vec<Update>>,
+    /// Instance, Minecraft and loader of the last detail that arrived: `updates` are for them.
+    game: RefCell<Option<(String, String, LoaderKind)>>,
     updates_loading: Cell<bool>,
     /// Number of the last check for updates: responses to others are ignored.
     updates_seq: Cell<u64>,
@@ -366,10 +377,13 @@ pub struct InstContent {
     /// State changes in flight, per (instance, file): the latest thing the user wants. A file
     /// does not have two at once, so the core sees them in the order of the clicks.
     toggles: RefCell<HashMap<(String, String), bool>>,
-    /// Rows being updated one by one.
-    updating: RefCell<HashSet<String>>,
-    updating_all: Cell<bool>,
-    identifying: Cell<bool>,
+    /// Files being updated one by one, per (instance, file). Like `updating_all`, it outlives the
+    /// tab: only the result ends it.
+    updating: RefCell<HashSet<(String, String)>>,
+    /// Instances with «Actualizar todo» ("Update all") running.
+    updating_all: RefCell<HashSet<String>>,
+    /// Instances whose unknown files are being identified. It outlives the tab too.
+    identifying: RefCell<HashSet<String>>,
     /// Times the whole view was rebuilt (`refresh`). Only for benches and tests.
     refreshes: Cell<u64>,
     rows: Rc<VecModel<ContentRow>>,
@@ -391,10 +405,11 @@ impl InstContent {
             load: RefCell::new(Load::Loading),
             icons: RefCell::default(),
             images: RefCell::default(),
+            failed_images: RefCell::default(),
             images_of: RefCell::default(),
-            inflight: RefCell::default(),
             loaded_due: Cell::new(false),
             updates: RefCell::default(),
+            game: RefCell::default(),
             updates_loading: Cell::new(false),
             updates_seq: Cell::new(0),
             updates_failed: Cell::new(false),
@@ -404,8 +419,8 @@ impl InstContent {
             list_pending: Cell::new(false),
             toggles: RefCell::default(),
             updating: RefCell::default(),
-            updating_all: Cell::new(false),
-            identifying: Cell::new(false),
+            updating_all: RefCell::default(),
+            identifying: RefCell::default(),
             refreshes: Cell::new(0),
             rows: Rc::new(VecModel::default()),
             filters: Rc::new(VecModel::default()),
@@ -430,11 +445,10 @@ impl InstContent {
         });
         on!(me, st, on_add_file, |c| {
             if let Some(id) = c.id() {
-                c.actions.add_files(
-                    &id,
-                    c.filter.get().kind(),
-                    &i18n::text(&c.lang(), "contentAddFileFilter"),
-                );
+                // The dialog offers packs and shaders, never mods: with that filter, as with all.
+                let kind = c.filter.get().kind().filter(|k| *k != "mod");
+                c.actions
+                    .add_files(&id, kind, &i18n::text(&c.lang(), "contentAddFileFilter"));
             }
         });
         on!(me, st, on_update_all, |c| c.update_all());
@@ -452,6 +466,7 @@ impl InstContent {
                     tab: InstanceTab::Content,
                 } if c.ctl.loader_of(id).as_deref() != Some("bedrock") => c.show(id),
                 DetailEvent::Shown { .. } | DetailEvent::Closed => *c.id.borrow_mut() = None,
+                DetailEvent::Loaded(d) => c.detail_loaded(&d.instance),
                 _ => {}
             }
         });
@@ -498,7 +513,7 @@ impl InstContent {
         self.icons.borrow_mut().clear();
         if self.images_of.borrow().as_deref() != Some(id) {
             self.images.borrow_mut().clear();
-            self.inflight.borrow_mut().clear();
+            self.failed_images.borrow_mut().clear();
             *self.images_of.borrow_mut() = Some(id.to_owned());
         }
         self.loaded_due.set(false);
@@ -506,9 +521,6 @@ impl InstContent {
         self.updates_failed.set(false);
         self.filter.set(Filter::All);
         self.query.borrow_mut().clear();
-        self.updating.borrow_mut().clear();
-        self.updating_all.set(false);
-        self.identifying.set(false);
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<InstContentState>().set_remove_key("".into());
         }
@@ -536,11 +548,29 @@ impl InstContent {
         self.refresh();
     }
 
+    /// With another Minecraft or loader («Cambiar versión», "Change version"), what is new is
+    /// not the same: it is looked for again.
+    fn detail_loaded(&self, i: &Instance) {
+        let now = (i.id.clone(), i.game.mc.clone(), i.game.loader);
+        let before = self.game.replace(Some(now.clone()));
+        if self.is_current(&i.id) && before.is_some_and(|b| b.0 == now.0 && b != now) {
+            self.updates.borrow_mut().clear();
+            self.check_updates();
+        }
+    }
+
     /// After updating or identifying: everything again (list, versions, icons), without going
     /// back to the loading state.
     fn reload_all(&self, id: &str) {
         self.request_list(id);
         self.check_updates();
+    }
+
+    /// An install from Explore into `id` ended.
+    pub(crate) fn changed_outside(&self, id: &str) {
+        if self.is_current(id) {
+            self.reload_all(id);
+        }
     }
 
     fn toast_error(&self, f: &Failure) {
@@ -591,29 +621,28 @@ impl InstContent {
         if !self.is_current(id) {
             return;
         }
-        let timing = crate::timing::enabled();
         for (_, url) in &icons {
             if !self.images.borrow().contains_key(url) {
                 self.images.borrow_mut().insert(url.clone(), None);
-                if timing {
-                    self.inflight.borrow_mut().insert(url.clone());
-                }
                 self.actions.icon_image(url);
             }
         }
         crate::stamp!("icons_list", "tab=contenido n={}", icons.len());
         *self.icons.borrow_mut() = icons.into_iter().collect();
         self.refresh();
-        if timing {
+        if crate::timing::enabled() {
             self.loaded_due.set(true);
             self.stamp_loaded();
         }
     }
 
-    /// `loaded` stamp: the icon list already arrived and no image is left to respond (right
+    /// `loaded` stamp: the icon list already arrived and every image has responded once (right
     /// away if there was nothing to request).
     fn stamp_loaded(&self) {
-        if self.loaded_due.get() && self.inflight.borrow().is_empty() {
+        let failed = self.failed_images.borrow();
+        let responded =
+            |(url, image): (&String, &Option<Image>)| image.is_some() || failed.contains(url);
+        if self.loaded_due.get() && self.images.borrow().iter().all(responded) {
             self.loaded_due.set(false);
             crate::stamp!("loaded", "tab=contenido n={}", self.icons.borrow().len());
         }
@@ -621,15 +650,26 @@ impl InstContent {
 
     /// Resultado de [`ContentActions::icon_image`].
     pub fn icon_loaded(&self, url: &str, px: Option<SharedPixelBuffer<Rgba8Pixel>>) {
-        let image = px.map(Image::from_rgba8);
-        // Only the ones that were requested: one that arrives late from another instance does not.
-        match self.images.borrow_mut().get_mut(url) {
-            Some(slot) => *slot = image.clone(),
-            None => return,
+        // Only the ones of this instance: one that arrives late from another does not count.
+        if !self.images.borrow().contains_key(url)
+            && !self.icons.borrow().values().any(|u| u == url)
+        {
+            return;
         }
-        self.paint_icon(url, image);
+        // The same icon can have two requests on their way (the instance was left and opened
+        // again): the one that fails does not take away the image of the other.
+        if let Some(image) = px.map(Image::from_rgba8) {
+            self.images
+                .borrow_mut()
+                .insert(url.to_owned(), Some(image.clone()));
+            self.paint_icon(url, image);
+        } else {
+            self.images
+                .borrow_mut()
+                .retain(|u, image| u != url || image.is_some());
+            self.failed_images.borrow_mut().insert(url.to_owned());
+        }
         if crate::timing::enabled() {
-            self.inflight.borrow_mut().remove(url);
             self.stamp_loaded();
         }
     }
@@ -637,15 +677,15 @@ impl InstContent {
     /// Puts the image of `url` in the visible rows that use it. An icon only changes that: it
     /// is not necessary to rebuild the whole list for each one (with 150 files, 150 arrive in
     /// a row).
-    fn paint_icon(&self, url: &str, image: Option<Image>) {
+    fn paint_icon(&self, url: &str, image: Image) {
         let icons = self.icons.borrow();
         for i in 0..self.rows.row_count() {
             let Some(mut row) = self.rows.row_data(i) else {
                 continue;
             };
             if icons.get(row.key.as_str()).is_some_and(|u| u == url) {
-                row.has_icon = image.is_some();
-                row.icon = image.clone().unwrap_or_default();
+                row.has_icon = true;
+                row.icon = image.clone();
                 self.rows.set_row_data(i, row);
             }
         }
@@ -754,7 +794,9 @@ impl InstContent {
         name: &str,
         result: Result<Option<String>, Failure>,
     ) {
-        self.updating.borrow_mut().remove(key);
+        self.updating
+            .borrow_mut()
+            .remove(&(id.to_owned(), key.to_owned()));
         match result {
             Ok(v) => {
                 if let Some(v) = v {
@@ -773,18 +815,28 @@ impl InstContent {
         self.refresh();
     }
 
-    /// Result of [`ContentActions::update_all`]: how many were updated and how many failed.
+    /// [`Self::updated_all_because`] without a reason. Only for tests, like [`Self::listed`].
     pub fn updated_all(&self, id: &str, ok: usize, failed: usize) {
-        self.updating_all.set(false);
+        self.updated_all_because(id, ok, failed, None);
+    }
+
+    /// Result of [`ContentActions::update_all`]: how many were updated, how many failed and why
+    /// the first of them did.
+    pub fn updated_all_because(&self, id: &str, ok: usize, failed: usize, why: Option<Failure>) {
+        self.updating_all.borrow_mut().remove(id);
         let lang = self.lang();
         if failed == 0 {
             self.ctl
                 .toast(&plural(&lang, "contentUpdatedAll", ok), false);
         } else {
-            let msg = fill(
-                i18n::text(&lang, "contentUpdatedSome"),
+            let mut msg = crate::content::message(
+                &lang,
+                "contentUpdatedSome",
                 &[("ok", &ok.to_string()), ("failed", &failed.to_string())],
             );
+            if let Some(f) = why {
+                msg = format!("{msg}. {}", f.message);
+            }
             self.ctl.toast(&msg, true);
         }
         if self.is_current(id) {
@@ -795,7 +847,7 @@ impl InstContent {
 
     /// Result of [`ContentActions::identify`]: `(recognized, unrecognized)`.
     pub fn identified(&self, id: &str, result: Result<(usize, usize), Failure>) {
-        self.identifying.set(false);
+        self.identifying.borrow_mut().remove(id);
         match result {
             Ok((found, missing)) => {
                 let msg = fill(
@@ -852,7 +904,8 @@ impl InstContent {
 
     fn update(&self, key: &str) {
         let Some(id) = self.id() else { return };
-        if self.updating_all.get() || self.updating.borrow().contains(key) {
+        let slot = (id.clone(), key.to_owned());
+        if self.updating_all.borrow().contains(&id) || self.updating.borrow().contains(&slot) {
             return;
         }
         let Some(u) = self
@@ -864,29 +917,42 @@ impl InstContent {
         else {
             return;
         };
-        self.updating.borrow_mut().insert(key.to_owned());
+        self.updating.borrow_mut().insert(slot);
         let name = u.project_name.unwrap_or(u.file);
         self.actions.update(&id, key, &name);
         self.refresh();
     }
 
+    /// Files of the list with a new version. The check may be older than the list: a file that
+    /// was removed since then does not count.
+    fn updatable(&self) -> Vec<String> {
+        let items = self.items.borrow();
+        self.updates
+            .borrow()
+            .iter()
+            .filter(|u| items.iter().any(|c| c.kind == u.kind && c.file == u.file))
+            .map(Update::key)
+            .collect()
+    }
+
     fn update_all(&self) {
         let Some(id) = self.id() else { return };
-        let keys: Vec<String> = self.updates.borrow().iter().map(Update::key).collect();
-        if self.updating_all.get() || keys.is_empty() {
+        let mut keys = self.updatable();
+        // One already on its way would be downloaded twice, and the second one fails.
+        keys.retain(|k| !self.updating.borrow().contains(&(id.clone(), k.clone())));
+        if self.updating_all.borrow().contains(&id) || keys.is_empty() {
             return;
         }
-        self.updating_all.set(true);
+        self.updating_all.borrow_mut().insert(id.clone());
         self.actions.update_all(&id, &keys);
         self.refresh();
     }
 
     fn identify(&self) {
         let Some(id) = self.id() else { return };
-        if self.identifying.get() {
+        if !self.identifying.borrow_mut().insert(id.clone()) {
             return;
         }
-        self.identifying.set(true);
         self.actions.identify(&id);
         self.refresh();
     }
@@ -923,6 +989,8 @@ impl InstContent {
             .iter()
             .map(|u| (u.key(), u.latest.as_str()))
             .collect();
+        let id = self.id().unwrap_or_default();
+        let updating_all = self.updating_all.borrow().contains(&id);
         let updating = self.updating.borrow();
         let usual = usual_source(&items);
         let rows: Vec<ContentRow> = items
@@ -944,7 +1012,7 @@ impl InstContent {
                     icon: image.unwrap_or_default(),
                     update: new.into(),
                     update_label: short_version(c.version_number.as_deref(), new).into(),
-                    updating: updating.contains(&k) || self.updating_all.get(),
+                    updating: updating_all || updating.contains(&(id.clone(), k)),
                 }
             })
             .collect();
@@ -975,10 +1043,11 @@ impl InstContent {
         st.set_any(listed(&items).next().is_some());
         st.set_filter(filter.value().into());
         st.set_unknown_count(unknown(&items) as i32);
-        st.set_updates_count(updates.len() as i32);
+        let updatable = self.updatable();
+        st.set_updates_count(updatable.len() as i32);
         st.set_updates_loading(self.updates_loading.get());
         let status = status_key(
-            updates.len(),
+            updatable.len(),
             self.updates_loading.get(),
             self.updates_failed.get(),
             &items,
@@ -988,9 +1057,18 @@ impl InstContent {
                 .map_or_else(String::new, |k| i18n::text(&lang, k))
                 .into(),
         );
-        st.set_updating_all(self.updating_all.get());
-        st.set_identifying(self.identifying.get());
+        // Also when each one was asked for on its own: nothing is left for the button to do.
+        let all_updating = !updatable.is_empty()
+            && updatable
+                .iter()
+                .all(|k| updating.contains(&(id.clone(), k.clone())));
+        st.set_updating_all(updating_all || all_updating);
+        st.set_identifying(self.identifying.borrow().contains(&id));
         st.set_horizon(self.id().is_some_and(|id| self.is_horizon(&id)));
+        st.set_loads_mods(self.id().is_none_or(|id| {
+            let list = self.ctl.model.borrow();
+            list.by_id(&id).is_none_or(crate::content::loads_mods)
+        }));
         match &*self.load.borrow() {
             Load::Loading => st.set_load(LoadState::Loading),
             Load::Ready => st.set_load(LoadState::Ready),
@@ -1114,16 +1192,21 @@ impl ContentActions for CoreContent {
             let (mut ok, mut failed) = (0, 0);
             // A single backup for all of them, the one from before the first one that changes.
             let mut backup = None;
+            let mut why = None;
             for k in &keys {
                 match core.update_content_with_backup(&id, k, &mut backup).await {
                     Ok(_) => ok += 1,
                     Err(e) => {
                         tracing::warn!(file = %k, error = %e, "no se pudo actualizar");
                         failed += 1;
+                        why.get_or_insert(e);
                     }
                 }
             }
-            post(move |c| c.updated_all(&id, ok, failed));
+            post(move |c| {
+                let why = why.map(|e| fail(c, &e));
+                c.updated_all_because(&id, ok, failed, why)
+            });
         });
     }
 
@@ -1206,7 +1289,10 @@ mod tests {
         // «Identificar» can try this one: it is said apart, in amber.
         let j = item("mod", "x.jar", None, "unknown");
         assert_eq!(details("es", &j, "modrinth"), "0 B");
-        assert_eq!(unknown(&[d, h, j]), 1);
+        let s = item("shader", "x.hshader", None, "unknown");
+        assert_eq!(details("en", &s, "horizon"), "0 B · Unknown source");
+        let z = item("shader", "x.zip", None, "unknown");
+        assert_eq!(unknown(&[d, h, j, s, z]), 2);
     }
 
     #[test]

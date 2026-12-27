@@ -24,8 +24,9 @@ use shard_ui::instances::Record;
 use shard_ui::servers::Servers;
 use shard_ui::window::{Shell, quit_from_tray};
 use shard_ui::{
-    ContentState, CurseforgeKey, HomeState, MainWindow, ModpackNotice, ModpackPhase, Notices,
-    Route, ServersState, Tips,
+    AccountsState, BackupsState, BedrockContentState, ContentState, CurseforgeKey, FriendsState,
+    HomeState, InstanceState, MainWindow, ModpackNotice, ModpackPhase, Notices, Route,
+    ScreenshotsState, SelectMenu, SelectOption, ServersState, ShotItem, Tips,
 };
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model};
@@ -693,6 +694,40 @@ fn ficha_con_la_instancia_de_inicio_y_respuesta_en_camino() {
     );
 }
 
+/// A Vanilla instance does not load mods: the sheet of one offers nothing to install in it.
+fn a_mod_is_not_offered_to_a_vanilla_instance() {
+    let a = app("en");
+    a.ui.global::<HomeState>()
+        .invoke_select("vanilla-puro".into());
+    open_content(&a);
+    a.rec.take();
+    click(&by_id(&a.ui, "card")[0]);
+    let st = a.ui.global::<ContentState>();
+    assert_ne!(st.get_sheet_instance(), "vanilla-puro");
+    // If the versions are asked for, the core answers with the ones of that Minecraft.
+    if a.rec
+        .take()
+        .iter()
+        .any(|x| x.starts_with("versions sodium "))
+    {
+        a.content.versions_loaded(
+            a.content.versions_seq(),
+            Ok(fixtures::sample_versions(
+                "sodium",
+                Some("1.21.4"),
+                Some("fabric"),
+            )),
+        );
+        settle();
+    }
+    for id in ["version-play", "latest-play"] {
+        if let Some(button) = by_id(&a.ui, id).first() {
+            click(button);
+        }
+        assert_eq!(installs(&a.rec), [""; 0], "{id}");
+    }
+}
+
 fn destino_desde_una_instancia() {
     let a = app("es");
     a.content.open_for("survival-amigos", Some("mod"), None);
@@ -1156,6 +1191,25 @@ fn el_nombre_del_destino_antes_que_su_version() {
     assert!(text.size().width >= 267.0, "{}", text.size().width);
 }
 
+/// The versions of the filter that did not arrive are asked for again when coming back.
+fn versions_that_failed_are_asked_again() {
+    let a = app("es");
+    open_content(&a);
+    let come_back = || {
+        a.rec.take();
+        a.ui.set_route(Route::Home);
+        settle();
+        a.ui.set_route(Route::Content);
+        settle();
+        a.rec.take().contains(&"releases".to_owned())
+    };
+    assert!(!come_back(), "they are on their way");
+    a.content.releases_failed();
+    assert!(come_back());
+    a.content.releases_loaded(vec!["1.21.4".into()]);
+    assert!(!come_back());
+}
+
 /// A dropdown says what Rust has, also after a pick in it.
 fn los_controles_dicen_lo_que_se_busca() {
     let a = app("es");
@@ -1163,6 +1217,15 @@ fn los_controles_dicen_lo_que_se_busca() {
         .releases_loaded(vec!["1.21.4".into(), "1.8.9".into()]);
     open_content(&a);
     let value = |id: &str| by_id(&a.ui, id)[0].accessible_value().unwrap().to_string();
+    // To a screen reader too: the name of the control and the text of the option, not its id.
+    assert_eq!(
+        labels(&a.ui, "filter"),
+        ["Versión", "Loader", "Ordenar por"]
+    );
+    assert_eq!(
+        by_id(&a.ui, "filter")[2].accessible_value().unwrap(),
+        "Relevancia"
+    );
     click(&by_id(&a.ui, "filter")[0]);
     elegir(&a, "1.8.9");
     assert_eq!(value("filter"), "1.8.9");
@@ -1188,6 +1251,8 @@ fn los_controles_dicen_lo_que_se_busca() {
             .worlds_loaded(id, vec![("Mundo".into(), "Mundo nuevo".into())]);
     }
     settle();
+    assert_eq!(labels(&a.ui, "sheet-select"), ["Instalar en"]);
+    assert_eq!(labels(&a.ui, "world-select"), ["Mundo"]);
     click(&by_id(&a.ui, "world-select")[0]);
     elegir(&a, "Mundo nuevo");
     assert_eq!(value("world-select"), "Mundo");
@@ -1195,6 +1260,41 @@ fn los_controles_dicen_lo_que_se_busca() {
     elegir(&a, "Create: Aeronáutica");
     assert_eq!(value("sheet-select"), "create-aeronautica");
     assert_eq!(value("world-select"), "");
+}
+
+/// The options of a dropdown go away with the first click: the second one of a double click does not
+/// open what was behind.
+fn a_double_click_on_an_option_presses_nothing_behind() {
+    let a = app("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    open_content(&a);
+    let cards: Vec<_> = by_id(&a.ui, "card").iter().map(comun::edges).collect();
+    click(by_id(&a.ui, "filter").last().unwrap());
+    let point = by_id(&a.ui, "select-option")
+        .iter()
+        .map(comun::edges)
+        .find_map(|o| cards.iter().find_map(|c| comun::shared_point(o, *c)))
+        .expect("an option over a card");
+    comun::click_at(&a.ui, point);
+    // The filter asks for the list again, and the cards are back before the second click.
+    let s = a.content.search_state();
+    a.content.page(
+        s.generation(),
+        Ok(fixtures::search_page(
+            &s.filters,
+            0,
+            shard_ui::content::PAGE,
+        )),
+    );
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(300);
+    comun::click_at(&a.ui, point);
+    settle();
+    assert!(by_id(&a.ui, "select-option").is_empty());
+    assert!(
+        !a.content.sheet_open(),
+        "the second click opened the project that was behind"
+    );
 }
 
 /// In the smallest window «Instalar en» is whole, whatever the name of the instance measures,
@@ -1299,6 +1399,135 @@ fn curseforge_solo_con_clave() {
     assert_eq!(searches(&a.rec).len(), 1);
     a.keys.saved(Err(fail()));
     assert!(a.ui.get_toast_error());
+}
+
+/// The keyring may be locked: the key that was pasted is still there to try again.
+fn a_key_that_was_not_saved_stays_in_its_dialog() {
+    let a = app("es");
+    a.ui.global::<CurseforgeKey>().invoke_open_dialog();
+    settle();
+    type_text(&a.ui, "abc123");
+    let save = |a: &App| click(&by_id(&a.ui, "filled").last().unwrap().clone());
+    a.rec.take();
+    save(&a);
+    assert_eq!(a.rec.take(), ["set-key (6 caracteres)"]);
+    a.keys.saved(Err(fail()));
+    settle();
+    assert!(
+        a.ui.global::<CurseforgeKey>().get_dialog_open(),
+        "the dialog went away with the key"
+    );
+    // Without typing it again.
+    save(&a);
+    assert_eq!(a.rec.take(), ["set-key (6 caracteres)"]);
+    a.keys.saved(Ok(()));
+    settle();
+    assert!(!a.ui.global::<CurseforgeKey>().get_dialog_open());
+}
+
+/// «¿Cerrar Shard?» goes above the dialog of the key: when it is cancelled, the keyboard goes
+/// back to the key.
+fn the_key_dialog_waits_under_the_close_question() {
+    let a = app("es");
+    a.ui.global::<CurseforgeKey>().invoke_open_dialog();
+    settle();
+    type_text(&a.ui, "abc");
+    a.ui.set_close_dialog_open(true);
+    settle();
+    teclado::esc(&a.ui);
+    assert!(!a.ui.get_close_dialog_open());
+    assert!(a.ui.global::<CurseforgeKey>().get_dialog_open());
+    teclado::esc(&a.ui);
+    assert!(
+        !a.ui.global::<CurseforgeKey>().get_dialog_open(),
+        "the keyboard does not go back to the key"
+    );
+}
+
+/// The keyring may ask to unlock it while the key turns out to be the wrong one: its dialog is
+/// cancelled and another key goes in the next one.
+fn a_late_answer_does_not_close_the_next_key_dialog() {
+    let a = app("es");
+    let open = || a.ui.global::<CurseforgeKey>().get_dialog_open();
+    let press = |id: &str| click(&by_id(&a.ui, id).last().unwrap().clone());
+    let write = |key: &str| {
+        a.ui.global::<CurseforgeKey>().invoke_open_dialog();
+        settle();
+        type_text(&a.ui, key);
+    };
+    write("wrong1");
+    a.rec.take();
+    press("filled");
+    assert_eq!(a.rec.take(), ["set-key (6 caracteres)"]);
+    // What is written while it saves would be lost when it ends.
+    let field = by_id(&a.ui, "field").last().unwrap().clone();
+    let before = field.accessible_value();
+    type_text(&a.ui, "x");
+    assert_eq!(field.accessible_value(), before);
+    press("cancel");
+    assert!(!open());
+
+    // The answer arrives while the next one is being written.
+    write("right-key");
+    a.keys.saved(Ok(()));
+    settle();
+    assert!(open(), "the next dialog went away with its key");
+    press("filled");
+    assert_eq!(a.rec.take(), ["set-key (9 caracteres)"]);
+    press("cancel");
+
+    // Or after it was saved: it is sent then, so that the last key is the one that stays.
+    write("the-last-key");
+    press("filled");
+    assert!(a.rec.take().is_empty());
+    a.keys.saved(Err(fail()));
+    settle();
+    assert!(open());
+    assert_eq!(a.rec.take(), ["set-key (12 caracteres)"]);
+    a.keys.saved(Ok(()));
+    settle();
+    assert!(!open());
+}
+
+/// A key that waits for the keyring is not sent if its dialog was closed meanwhile.
+fn a_key_that_waits_is_taken_back_by_closing_its_dialog() {
+    let a = app("es");
+    let press = |id: &str| click(&by_id(&a.ui, id).last().unwrap().clone());
+    let write = |key: &str| {
+        a.ui.global::<CurseforgeKey>().invoke_open_dialog();
+        settle();
+        type_text(&a.ui, key);
+        press("filled");
+    };
+    write("wrong1");
+    press("cancel");
+    a.rec.take();
+    write("wrong22");
+    press("cancel");
+    a.keys.saved(Err(fail()));
+    settle();
+    assert!(
+        a.rec.take().is_empty(),
+        "the key of a closed dialog is saved"
+    );
+    // Nor the previous one when another dialog is open.
+    write("wrong1");
+    press("cancel");
+    write("wrong22");
+    press("cancel");
+    a.ui.global::<CurseforgeKey>().invoke_open_dialog();
+    settle();
+    a.rec.take();
+    a.keys.saved(Err(fail()));
+    settle();
+    assert!(
+        a.rec.take().is_empty(),
+        "the key of a closed dialog is saved"
+    );
+    // The keyring is free again.
+    type_text(&a.ui, "right-key");
+    press("filled");
+    assert_eq!(a.rec.take(), ["set-key (9 caracteres)"]);
 }
 
 fn modpacks() {
@@ -1767,6 +1996,69 @@ fn servidores_lista_y_entrar() {
     assert!(!a.ui.global::<ServersState>().get_pinging());
 }
 
+/// If the game does not open after «Entrar», the page says so.
+fn a_failed_join_is_told_on_servers() {
+    let a = app("es");
+    open_servers(&a);
+    click(&by_id(&a.ui, "server-play")[0]);
+    assert_eq!(
+        a.rec.take(),
+        ["join survival-amigos mc.amigos.example None"]
+    );
+    a.ctl.launch_done(
+        "survival-amigos",
+        Err(shard_ui::launch::Failure::Launch {
+            kind: "java_required".into(),
+            cause: None,
+            message: "hace falta Java 21".into(),
+        }),
+    );
+    settle();
+    use i_slint_backend_testing::ElementRoot;
+    let told = |text: &str| {
+        text.contains("No se pudo iniciar") || text.contains("Falta la versión de Java")
+    };
+    let shown = a.ui.get_toast_shown() && told(&toast(&a.ui));
+    let on_page =
+        a.ui.root_element()
+            .query_descendants()
+            .match_predicate(move |e| e.accessible_label().is_some_and(|l| told(&l)))
+            .find_first()
+            .is_some();
+    assert!(
+        shown || on_page,
+        "the join failed and the page says nothing"
+    );
+}
+
+/// The servers are Java ones, and no Bedrock engine opens the game on a server: its instances
+/// are not offered to join with, nor to import from.
+fn a_bedrock_instance_is_not_offered_for_a_server() {
+    let a = app("es");
+    a.ctl.set_instances(comun::mixta());
+    open_servers(&a);
+    let bedrock = "survival-amigos";
+    assert_eq!(a.ctl.home_instance_id().as_deref(), Some(bedrock));
+    click(&by_id(&a.ui, "add")[0]);
+    let st = a.ui.global::<ServersState>();
+    let options: Vec<String> = st
+        .get_dialog_instance_options()
+        .iter()
+        .map(|o| o.value.to_string())
+        .collect();
+    assert!(options.iter().any(|o| o == "vanilla-puro"), "{options:?}");
+    assert!(!options.iter().any(|o| o == bedrock), "{options:?}");
+    assert_ne!(st.get_dialog_instance(), bedrock);
+    assert!(st.get_import_items().iter().all(|i| i.value != bedrock));
+    st.invoke_dialog_close();
+    // One that was already linked to it cannot be joined, and says that an instance is missing.
+    let linked = st.get_items().row_data(0).unwrap();
+    assert!(!linked.can_join && !linked.has_instance);
+    assert_eq!(linked.join_tooltip, "Sin instancia asignada");
+    st.invoke_edit(linked.id);
+    assert_eq!(st.get_dialog_instance(), "");
+}
+
 /// In the smallest window, names and addresses that do not fit are cut and nothing else is: the
 /// states and the buttons stay whole and in their columns.
 fn servidores_estrecho_con_nombres_largos() {
@@ -1878,6 +2170,11 @@ fn servidores_dialogo() {
     assert_eq!(a.ui.global::<ServersState>().get_dialog_error(), "");
     a.ui.global::<ServersState>()
         .invoke_dialog_account_changed("a2".into());
+    settle();
+    let account = by_id(&a.ui, "select")[1].accessible_value().unwrap();
+    let accounts = fixtures::sample_accounts();
+    let chosen = accounts.iter().find(|a| a.id == "a2").unwrap();
+    assert_eq!(account, chosen.name.as_str(), "not the id of the account");
     a.ui.window()
         .dispatch_event(WindowEvent::KeyPressed { text: "\n".into() });
     a.ui.window()
@@ -2036,6 +2333,1021 @@ fn modpack_avisos_en_el_idioma_de_la_interfaz() {
     }
 }
 
+/// Twelve servers in a window of 1280 × 720, with the list at its end.
+fn many_servers() -> App {
+    let a = app("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    let mut list = Vec::new();
+    for i in 0..12 {
+        let mut s = fixtures::sample_servers()[0].clone();
+        s.id = format!("m{i}");
+        s.name = format!("Servidor {i}");
+        list.push(s);
+    }
+    a.ctl.set_servers(list);
+    a.ui.set_route(Route::Servers);
+    settle();
+    a.rec.take();
+    comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], -5000.0);
+    a
+}
+
+/// The last server is where the list ends: its menu has no room below, and it is still whole.
+fn the_menu_of_the_last_server_is_inside_the_window() {
+    let a = many_servers();
+    let last = by_id(&a.ui, "server-more").pop().unwrap();
+    comun::assert_in_window(&a.ui, &last, "the button of the last server");
+    click(&last);
+    assert_eq!(a.ui.global::<ServersState>().get_menu(), "m11");
+    comun::assert_in_window(
+        &a.ui,
+        &by_id(&a.ui, "server-menu")[0],
+        "the menu of the last server",
+    );
+    click(&by_id(&a.ui, "menu-remove")[0]);
+    assert_eq!(a.ui.global::<ServersState>().get_confirm_id(), "m11");
+}
+
+/// With more instances than fit, the import menu stays in the window and its wheel reaches the
+/// last one.
+fn the_import_menu_with_many_instances_is_inside_the_window() {
+    let a = app("es");
+    let list = (0..30).map(|i| {
+        let mut r = fixtures::sample_instances()[0].clone();
+        r.id = format!("i{i}");
+        r.name = format!("Instancia {i}");
+        r
+    });
+    a.ctl.set_instances(list.collect());
+    open_servers(&a);
+    click(&by_id(&a.ui, "import")[0]);
+    let menu = by_id(&a.ui, "import-menu").remove(0);
+    comun::assert_in_window(&a.ui, &menu, "the import menu");
+    let items = a.ui.global::<ServersState>().get_import_items();
+    let last = items.row_data(items.row_count() - 1).unwrap();
+    comun::wheel(&a.ui, &menu, -5000.0);
+    let row = by_label(&a.ui, &last.label).pop().unwrap();
+    comun::assert_in_window(&a.ui, &row, "the last instance");
+    click(&row);
+    assert_eq!(a.rec.take(), [format!("import-servers {}", last.value)]);
+}
+
+/// With many instances the import menu opens over its button: a double click there does not
+/// choose the instance that appears under the pointer.
+fn a_double_click_on_import_chooses_nothing() {
+    let a = app("es");
+    let list = (0..30).map(|i| {
+        let mut r = fixtures::sample_instances()[0].clone();
+        r.id = format!("i{i}");
+        r
+    });
+    a.ctl.set_instances(list.collect());
+    open_servers(&a);
+    a.rec.take();
+    let e = comun::edges(&by_id(&a.ui, "import")[0]);
+    comun::double_click_at(&a.ui, ((e[0] + e[2]) / 2.0, (e[1] + e[3]) / 2.0));
+    let asked = a.rec.take();
+    assert!(asked.is_empty(), "the second click imports: {asked:?}");
+    assert_eq!(a.ui.global::<ServersState>().get_menu(), "import");
+}
+
+/// Without servers «Importar» is the last button on the right: its menu still fits.
+fn the_import_menu_without_servers_is_inside_the_window() {
+    for (w, h) in [(1280.0, 720.0), (960.0, 600.0)] {
+        let a = app("es");
+        a.ui.window().set_size(slint::LogicalSize::new(w, h));
+        a.ctl.set_servers(vec![]);
+        a.ui.set_route(Route::Servers);
+        settle();
+        click(&by_id(&a.ui, "import")[0]);
+        let menu = by_id(&a.ui, "import-menu").remove(0);
+        comun::assert_in_window(&a.ui, &menu, "the import menu");
+    }
+}
+
+/// A long instance name does not push the import menu out of the window.
+fn the_import_menu_with_a_long_name_is_inside_the_window() {
+    let a = app("es");
+    let mut list = fixtures::sample_instances();
+    list[0].name = "Un nombre de instancia que no cabe entero ".repeat(5);
+    a.ctl.set_instances(list);
+    open_servers(&a);
+    click(&by_id(&a.ui, "import")[0]);
+    let menu = by_id(&a.ui, "import-menu").remove(0);
+    comun::assert_in_window(&a.ui, &menu, "the import menu");
+}
+
+/// With more servers than fit, the handle moves the server at once: the list does not scroll in
+/// its place.
+fn a_quick_drag_moves_a_server_of_a_long_list() {
+    for n in [5, 12] {
+        let a = app("es");
+        a.ui.window()
+            .set_size(slint::LogicalSize::new(1280.0, 720.0));
+        let list = (0..n).map(|i| {
+            let mut s = fixtures::sample_servers()[0].clone();
+            s.id = format!("m{i}");
+            s
+        });
+        a.ctl.set_servers(list.collect());
+        a.ui.set_route(Route::Servers);
+        settle();
+        a.rec.take();
+        let p = by_id(&a.ui, "server")[0].absolute_position();
+        let from = (p.x + 20.0, p.y + 42.0);
+        comun::drag(&a.ui, from, (from.0, from.1 + 2.0 * 96.0));
+        assert_eq!(a.rec.take(), ["move-server m0 2"], "{n} servers");
+        assert_eq!(by_id(&a.ui, "server")[0].absolute_position(), p);
+    }
+}
+
+/// `n` projects of a search with 40 results, from `from` on.
+fn forty(from: usize, n: usize) -> Page {
+    let items = (from..from + n).map(|i| {
+        let mut p = fixtures::sample_projects()[0].clone();
+        p.id = format!("p{i}");
+        p.title = format!("Proyecto {i}");
+        p
+    });
+    Page {
+        items: items.collect(),
+        total: 40,
+    }
+}
+
+/// The card with the keyboard focus keeps it when more results arrive below.
+fn more_results_leave_the_focus_on_its_card() {
+    use comun::teclado;
+    let a = app("es");
+    a.ui.set_route(Route::Content);
+    a.ui.invoke_route_changed(Route::Content);
+    settle();
+    let g = a.content.search_state().generation();
+    a.content.page(g, Ok(forty(0, 20)));
+    settle();
+    a.rec.take();
+    teclado::tab_hasta(&a.ui, 60, |f| f.etiqueta == "Proyecto 3").expect("Tab reaches the card");
+    // The list is near its end: it asks for the next page.
+    a.ui.global::<ContentState>().invoke_scrolled(0.0);
+    let asked = searches(&a.rec);
+    assert_eq!(asked, [format!("search modrinth mod «» 20 g{g}")]);
+    let focus = || teclado::focused(&a.ui).map(|f| f.nombre());
+    assert_eq!(focus().as_deref(), Some("Proyecto 3"));
+    a.content.page(g, Ok(forty(20, 20)));
+    settle();
+    assert_eq!(a.ui.global::<ContentState>().get_items().row_count(), 40);
+    assert_eq!(focus().as_deref(), Some("Proyecto 3"), "the focus is lost");
+}
+
+/// A double click on ⋮ of the last server in view does not choose an entry of the menu that
+/// opens over the button.
+fn a_double_click_on_the_dots_of_the_last_server_chooses_nothing() {
+    let a = many_servers();
+    comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], 5000.0);
+    let e = by_id(&a.ui, "server-more")
+        .iter()
+        .map(comun::edges)
+        .rfind(|e| e[3] <= 720.0)
+        .unwrap();
+    comun::double_click_at(&a.ui, ((e[0] + e[2]) / 2.0, (e[1] + e[3]) / 2.0));
+    let st = a.ui.global::<ServersState>();
+    let removing = st.get_confirm_id();
+    assert_eq!(removing, "", "the second click asks to remove it");
+    assert!(!st.get_dialog_open(), "the second click edits it");
+    assert_eq!(a.ui.get_toast_message(), "", "the second click copies it");
+}
+
+/// With a menu, a drop-down, a dialog or a project's page open, the wheel does not move the list
+/// behind: the menu of a server would end up beside another one.
+fn the_wheel_does_not_move_what_is_behind_a_menu_a_dialog_or_a_page() {
+    let top = |a: &App, id: &str| by_id(&a.ui, id)[0].absolute_position().y;
+    let mut moved = Vec::new();
+
+    let a = many_servers();
+    comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], 5000.0);
+    let at = top(&a, "server");
+    let st = a.ui.global::<ServersState>();
+    click(&by_id(&a.ui, "server-more")[0]);
+    assert_eq!(st.get_menu(), "m0");
+    comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], -300.0);
+    // A menu that closes when its list moves is not beside another server either.
+    if st.get_menu() == "m0" && top(&a, "server") != at {
+        moved.push("the servers behind the menu of one of them");
+    }
+    st.set_menu("".into());
+    comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], 5000.0);
+    assert_eq!(top(&a, "server"), at);
+    click(&by_id(&a.ui, "add")[0]);
+    assert!(st.get_dialog_open());
+    comun::wheel(&a.ui, &by_id(&a.ui, "server-icon")[1], -300.0);
+    if top(&a, "server") != at {
+        moved.push("the servers behind «Añadir servidor»");
+    }
+    st.set_dialog_open(false);
+    settle();
+    // The layers of the other screens are the same with any page behind.
+    type Open = fn(&MainWindow, bool);
+    let layers: [(&str, Open); 6] = [
+        ("the menu of an instance", |ui, on| {
+            ui.global::<InstanceState>().set_menu_open(on)
+        }),
+        ("the menu of a backup", |ui, on| {
+            ui.global::<BackupsState>().set_menu_open(on)
+        }),
+        ("the menu of «Amigos»", |ui, on| {
+            ui.global::<FriendsState>().set_menu_open(on)
+        }),
+        ("the menu of a Bedrock pack", |ui, on| {
+            let file = if on { "pack" } else { "" };
+            ui.global::<BedrockContentState>()
+                .set_menu_file(file.into())
+        }),
+        ("the accounts", |ui, on| {
+            ui.global::<AccountsState>().set_panel_open(on)
+        }),
+        ("the viewer of screenshots", |ui, on| {
+            let st = ui.global::<ScreenshotsState>();
+            st.set_items([ShotItem::default()].into());
+            st.set_viewer_open(on)
+        }),
+    ];
+    for (name, open) in layers {
+        open(&a.ui, true);
+        settle();
+        comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], -300.0);
+        if top(&a, "server") != at {
+            moved.push(name);
+        }
+        open(&a.ui, false);
+        settle();
+        comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], 5000.0);
+        assert_eq!(top(&a, "server"), at);
+    }
+    comun::wheel(&a.ui, &by_id(&a.ui, "server")[2], -300.0);
+    assert!(
+        top(&a, "server") < at,
+        "with nothing open the wheel moves it"
+    );
+
+    let a = app("es");
+    a.ui.set_route(Route::Content);
+    a.ui.invoke_route_changed(Route::Content);
+    settle();
+    let g = a.content.search_state().generation();
+    a.content.page(g, Ok(forty(0, 20)));
+    settle();
+    let at = top(&a, "card");
+    let wheel = |delta| comun::wheel(&a.ui, &by_id(&a.ui, "card-icon")[0], delta);
+    wheel(-300.0);
+    assert!(top(&a, "card") < at, "with nothing open the wheel moves it");
+    wheel(5000.0);
+    assert_eq!(top(&a, "card"), at);
+    click(&by_id(&a.ui, "filter")[0]);
+    assert_eq!(by_id(&a.ui, "select-menu").len(), 1);
+    wheel(-300.0);
+    if by_id(&a.ui, "select-menu").len() == 1 && top(&a, "card") != at {
+        moved.push("the projects behind a drop-down");
+    }
+    key(&a.ui, Key::Escape.into());
+    settle();
+    // A long list inside it does move.
+    let many = (0..30).map(|i| SelectOption {
+        value: format!("v{i}").into(),
+        label: format!("Opción {i}").into(),
+        ..Default::default()
+    });
+    a.ui.global::<SelectMenu>().invoke_show(
+        -1,
+        many.collect::<Vec<_>>().as_slice().into(),
+        "v0".into(),
+        200.0,
+        400.0,
+        100.0,
+        200.0,
+        40.0,
+    );
+    settle();
+    let first = top(&a, "select-option");
+    comun::wheel(&a.ui, &by_id(&a.ui, "select-menu")[0], -100.0);
+    let after = by_label(&a.ui, "Opción 2")[0].absolute_position().y;
+    assert!(
+        after < first + 38.0,
+        "the wheel moves the list of a drop-down"
+    );
+    key(&a.ui, Key::Escape.into());
+    settle();
+    wheel(5000.0);
+    assert_eq!(top(&a, "card"), at);
+    a.content.open_sheet("p0");
+    settle();
+    wheel(-300.0);
+    if top(&a, "card") != at {
+        moved.push("the projects beside the page of one of them");
+    }
+    wheel(5000.0);
+    comun::wheel(&a.ui, &by_id(&a.ui, "sheet")[0], -300.0);
+    if top(&a, "card") != at {
+        moved.push("the projects behind the page of one of them");
+    }
+    assert!(moved.is_empty(), "the wheel moves {moved:#?}");
+}
+
+/// The whole box of a field takes the click: also its magnifying glass and its padding.
+fn a_click_on_the_edge_of_a_field_puts_the_cursor_in_it() {
+    let a = app("es");
+    // `x` from the left of the field and `y` from its bottom.
+    let type_at = |id: &str, x: f32, y: f32| {
+        let b = comun::edges(&by_id(&a.ui, id)[0]);
+        comun::click_at(&a.ui, (b[0] + x, b[3] - y));
+        settle();
+        type_text(&a.ui, "z");
+        let field = by_id(&a.ui, id)[0].accessible_value().unwrap();
+        field.to_string()
+    };
+    let mut lost = Vec::new();
+    open_content(&a);
+    if type_at("search", 24.0, 24.0) != "z" {
+        lost.push("the magnifying glass of the search box");
+    }
+    open_servers(&a);
+    click(&by_id(&a.ui, "add")[0]);
+    if type_at("field-2", 6.0, 20.0) != "z" {
+        lost.push("the left edge of the name of a server");
+    }
+    assert!(lost.is_empty(), "typing after a click is lost on {lost:#?}");
+}
+
+/// The clipboard of Windows ends a copied cell or line with «\r\n». A one-line field keeps none of
+/// it: the «\r» draws a second line inside the box.
+fn a_pasted_line_break_does_not_split_a_one_line_field() {
+    use i_slint_core::platform::Clipboard;
+    use i_slint_core::window::WindowInner;
+
+    let a = app("es");
+    open_servers(&a);
+    click(&by_id(&a.ui, "add")[0]);
+    WindowInner::from_pub(a.ui.window())
+        .context()
+        .platform()
+        .set_clipboard_text("uno\r\ndos\r\n", Clipboard::DefaultClipboard);
+    let paste = || {
+        teclado::pulsar_texto(&a.ui, &[teclado::Mod::Ctrl], "v");
+        settle();
+    };
+    click(&by_id(&a.ui, "field-2")[0]);
+    paste();
+    let name = a.ui.global::<ServersState>().get_dialog_name();
+    a.ui.global::<ServersState>().invoke_dialog_close();
+    open_content(&a);
+    click(&by_id(&a.ui, "search")[0]);
+    paste();
+    let search = by_id(&a.ui, "search")[0].accessible_value().unwrap();
+    assert_eq!(
+        [name.trim_end(), search.trim_end()],
+        ["uno dos"; 2],
+        "the name of a server and the search box"
+    );
+
+    // The cursor stays after what has been pasted.
+    let set = |text: &str| {
+        WindowInner::from_pub(a.ui.window())
+            .context()
+            .platform()
+            .set_clipboard_text(text, Clipboard::DefaultClipboard)
+    };
+    set("1\r\n2");
+    teclado::pulsar_texto(&a.ui, &[teclado::Mod::Ctrl], "a");
+    type_text(&a.ui, "ab");
+    teclado::izquierda(&a.ui, &[]);
+    paste();
+    type_text(&a.ui, "z");
+    let search = by_id(&a.ui, "search")[0].accessible_value().unwrap();
+    assert_eq!(search, "a1 2zb");
+}
+
+/// Without a target, a click on «Instalar» or on a card of Explore opens the page of the project,
+/// where the instance is chosen. The second click of a double click neither installs there nor
+/// closes it.
+fn a_double_click_in_explore_leaves_the_page_open() {
+    let explore = || {
+        let a = app("es");
+        a.ui.window()
+            .set_size(slint::LogicalSize::new(1280.0, 720.0));
+        open_content(&a);
+        a
+    };
+    let versions = |a: &App| {
+        let list = fixtures::sample_versions("sodium", Some("1.21.4"), Some("fabric"));
+        a.content
+            .versions_loaded(a.content.versions_seq(), Ok(list));
+    };
+    let double = |a: &App, point: (f32, f32)| {
+        comun::click_at(&a.ui, point);
+        // The versions seen a moment ago come at once.
+        versions(a);
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(450);
+        comun::click_at(&a.ui, point);
+        settle();
+    };
+    let mut wrong = Vec::new();
+
+    let a = explore();
+    let plays: Vec<_> = by_id(&a.ui, "card-play").iter().map(comun::edges).collect();
+    let card = comun::edges(&by_id(&a.ui, "card")[0]);
+    a.content.open_sheet("sodium");
+    versions(&a);
+    settle();
+    let point = ["latest-play", "version-play"]
+        .iter()
+        .flat_map(|id| by_id(&a.ui, id))
+        .find_map(|b| {
+            let b = comun::edges(&b);
+            plays.iter().find_map(|p| comun::shared_point(*p, b))
+        })
+        .expect("an «Instalar» of the page over the one of a card");
+    a.ui.global::<ContentState>().invoke_sheet_close();
+    settle();
+    a.rec.take();
+    double(&a, point);
+    let asked = installs(&a.rec);
+    if !asked.is_empty() {
+        wrong.push(format!("the second click asked for this: {asked:?}"));
+    }
+
+    let a = explore();
+    double(&a, (card[0] + 30.0, card[3] - 20.0));
+    if !a.content.sheet_open() {
+        wrong.push("the second click closed the page".into());
+    }
+
+    let a = explore();
+    comun::click_at(&a.ui, (card[0] + 30.0, card[3] - 20.0));
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(150);
+    comun::click_at(&a.ui, (card[0] + 90.0, card[3] - 20.0));
+    settle();
+    if a.content.sheet_open() {
+        wrong.push("a quick click outside the page was lost".into());
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// An instance without a loader does not take mods: the page of a mod does not offer it, as the
+/// target selector already does.
+fn a_mod_page_does_not_offer_an_instance_without_a_loader() {
+    let a = app("es");
+    open_content(&a);
+    click(&by_id(&a.ui, "card")[0]);
+    let options: Vec<String> =
+        a.ui.global::<ContentState>()
+            .get_sheet_instance_options()
+            .iter()
+            .map(|o| o.value.to_string())
+            .collect();
+    assert!(
+        options.contains(&"survival-amigos".to_owned()),
+        "{options:?}"
+    );
+    assert!(!options.contains(&"vanilla-puro".to_owned()), "{options:?}");
+}
+
+/// With an instance without a loader chosen in Home, the page of a mod has nothing to install.
+fn a_mod_page_cannot_install_in_an_instance_without_a_loader() {
+    let a = app("es");
+    a.ui.global::<HomeState>()
+        .invoke_select("vanilla-puro".into());
+    open_content(&a);
+    click(&by_id(&a.ui, "card")[0]);
+    // What the core answers without a loader to filter by: the versions of every loader.
+    let mut all = fixtures::sample_versions("sodium", Some("1.21.4"), Some("fabric"));
+    all.extend(fixtures::sample_versions(
+        "sodium",
+        Some("1.21.4"),
+        Some("neoforge"),
+    ));
+    a.content.versions_loaded(a.content.versions_seq(), Ok(all));
+    settle();
+    a.rec.take();
+    if let Some(play) = by_id(&a.ui, "latest-play").first() {
+        click(play);
+    }
+    assert!(
+        installs(&a.rec).is_empty(),
+        "a mod was sent to an instance that cannot load it"
+    );
+}
+
+/// The answer to the versions of the sheet, all of them installable.
+fn sodium_versions(a: &App) {
+    a.content.versions_loaded(
+        a.content.versions_seq(),
+        Ok(fixtures::sample_versions(
+            "sodium",
+            Some("1.21.4"),
+            Some("fabric"),
+        )),
+    );
+    settle();
+}
+
+/// Presses every «Instalar» of the open sheet, and says what was asked for.
+fn press_the_sheet(a: &App) -> Vec<String> {
+    for id in ["latest-play", "version-play"] {
+        for b in by_id(&a.ui, id) {
+            click(&b);
+        }
+    }
+    installs(&a.rec)
+}
+
+/// Closing the page of a project does not stop its install: the card and the page opened again
+/// still wait for it, and do not start another (it would leave two versions of the mod).
+fn closing_a_page_does_not_forget_its_install() {
+    let a = anadir_a_survival();
+    a.content.open_sheet("sodium");
+    sodium_versions(&a);
+    click(&by_id(&a.ui, "version-play")[1]);
+    assert_eq!(installs(&a.rec).len(), 1);
+    click(&by_id(&a.ui, "sheet-close")[0]);
+    let busy = || {
+        let items = a.ui.global::<ContentState>().get_items();
+        items.iter().find(|p| p.id == "sodium").unwrap().busy
+    };
+    assert!(busy(), "the card forgot the install");
+    a.content.open_sheet("sodium");
+    sodium_versions(&a);
+    let again = press_the_sheet(&a);
+    assert!(again.is_empty(), "a second install started: {again:?}");
+    a.content.install_done(
+        &InstallRequest {
+            version: Some("sodium-v1".into()),
+            ..pedido("survival-amigos", "sodium", "Sodium")
+        },
+        Err(fail()),
+    );
+    settle();
+    assert!(!busy());
+}
+
+/// The same when the install started from the card and the page is opened afterwards.
+fn a_page_knows_the_install_started_from_its_card() {
+    let a = anadir_a_survival();
+    click(&by_id(&a.ui, "card-play")[0]);
+    assert_eq!(
+        installs(&a.rec),
+        ["install survival-amigos sodium None None"]
+    );
+    a.content.open_sheet("sodium");
+    sodium_versions(&a);
+    let again = press_the_sheet(&a);
+    assert!(again.is_empty(), "a second install started: {again:?}");
+}
+
+/// Two installs that end together, one of them badly: its notice is the only place that says it,
+/// so the good one does not take it away before it can be read.
+fn a_failed_install_can_be_read_when_another_one_ends() {
+    let a = anadir_a_survival();
+    a.content.install_done(
+        &pedido("survival-amigos", "lithium", "Lithium"),
+        Err(fail()),
+    );
+    a.content.install_done(
+        &pedido("survival-amigos", "sodium", "Sodium"),
+        Ok(Outcome::default()),
+    );
+    // Half seconds, of the next eight, in which the failure is on screen.
+    let mut shown = 0;
+    for _ in 0..16 {
+        let text = toast(&a.ui);
+        if a.ui.get_toast_shown() && a.ui.get_toast_error() && text.contains("Lithium") {
+            shown += 1;
+        }
+        settle();
+    }
+    assert!(shown >= 4, "the failure was on screen {shown} half seconds");
+    assert!(toast(&a.ui).contains("Sodium"), "the good one came after");
+    assert!(!a.ui.get_toast_error());
+}
+
+/// Without an instance to choose, the page of a mod does not ask to choose one.
+fn a_mod_page_without_instances_does_not_ask_to_choose_one() {
+    let a = app("es");
+    a.ctl.set_instances(vec![]);
+    open_content(&a);
+    click(&by_id(&a.ui, "card-play")[0]);
+    let st = a.ui.global::<ContentState>();
+    assert!(st.get_sheet_open());
+    let options = st.get_sheet_instance_options();
+    assert!(
+        options.iter().all(|o| o.value.is_empty()),
+        "no instance to choose"
+    );
+    assert_ne!(
+        st.get_sheet_empty_text(),
+        shard_ui::i18n::text("es", "chooseInstanceFirst").as_str()
+    );
+}
+
+/// Half seconds, of the next eight, in which a notice with `what` is on screen.
+fn half_seconds_shown(a: &App, what: &str) -> usize {
+    let mut shown = 0;
+    for _ in 0..16 {
+        if a.ui.get_toast_shown() && toast(&a.ui).contains(what) {
+            shown += 1;
+        }
+        settle();
+    }
+    shown
+}
+
+fn partial() -> Result<Outcome, Failure> {
+    Ok(Outcome {
+        skipped: 1,
+        ..Default::default()
+    })
+}
+
+/// While the notice of a good install waits, another part of the app says something: it is read.
+fn a_waiting_notice_does_not_cover_what_came_later() {
+    let a = anadir_a_survival();
+    let id = "survival-amigos";
+    a.content
+        .install_done(&pedido(id, "lithium", "Lithium"), Err(fail()));
+    a.content
+        .install_done(&pedido(id, "sodium", "Sodium"), Ok(Outcome::default()));
+    settle();
+    // What «Actualizar todo» says when one of them failed.
+    a.ctl
+        .toast("3 actualizados, 1 con error. Sin conexión", true);
+    let shown = half_seconds_shown(&a, "1 con error");
+    assert!(shown >= 4, "on screen {shown} half seconds");
+}
+
+/// Several installs fail together: each failure is shown at once, and the ones that it covered
+/// before they could be read come back.
+fn failures_that_come_together_are_all_read() {
+    let a = anadir_a_survival();
+    let id = "survival-amigos";
+    let fails = |project: &str, title: &str, result| {
+        a.content.install_done(&pedido(id, project, title), result);
+        assert!(a.ui.get_toast_shown() && a.ui.get_toast_error());
+        assert!(toast(&a.ui).contains(title), "{}", toast(&a.ui));
+    };
+    fails("lithium", "Lithium", Err(fail()));
+    fails("iris", "Iris", partial());
+    settle();
+    fails("sodium", "Sodium", Err(fail()));
+    assert!(half_seconds_shown(&a, "Lithium") >= 4);
+    assert!(half_seconds_shown(&a, "Iris") >= 4);
+    // Each one is said again only once.
+    settle();
+    assert!(!a.ui.get_toast_shown(), "{}", toast(&a.ui));
+}
+
+/// A failure that has had its time does not come back after the next one.
+fn a_failure_already_read_does_not_come_back() {
+    let a = anadir_a_survival();
+    let id = "survival-amigos";
+    a.content
+        .install_done(&pedido(id, "lithium", "Lithium"), Err(fail()));
+    for _ in 0..6 {
+        settle();
+    }
+    assert!(a.ui.get_toast_shown());
+    a.content
+        .install_done(&pedido(id, "sodium", "Sodium"), Err(fail()));
+    assert!(toast(&a.ui).contains("Sodium"));
+    assert_eq!(half_seconds_shown(&a, "Lithium"), 0);
+}
+
+/// An install that left out a dependency is said nowhere else either.
+fn an_install_with_something_missing_can_be_read() {
+    let a = anadir_a_survival();
+    let id = "survival-amigos";
+    a.content
+        .install_done(&pedido(id, "iris", "Iris"), partial());
+    a.content
+        .install_done(&pedido(id, "sodium", "Sodium"), Ok(Outcome::default()));
+    let shown = half_seconds_shown(&a, "Iris");
+    assert!(shown >= 4, "on screen {shown} half seconds");
+}
+
+/// The project that failed is installed at last: that waits for the failure of another one to be
+/// read, and what its first try said does not come back.
+fn a_new_try_that_ends_well_replaces_its_failure() {
+    let a = anadir_a_survival();
+    let id = "survival-amigos";
+    let lithium = pedido(id, "lithium", "Lithium");
+    a.content.install_done(&lithium, Err(fail()));
+    a.content
+        .install_done(&pedido(id, "iris", "Iris"), partial());
+    settle();
+    a.content.install_done(&lithium, Ok(Outcome::default()));
+    assert!(toast(&a.ui).contains("Iris") && a.ui.get_toast_error());
+    while toast(&a.ui).contains("Iris") {
+        settle();
+    }
+    assert!(toast(&a.ui).contains("Lithium") && !a.ui.get_toast_error());
+    assert!(half_seconds_shown(&a, "Lithium") >= 4);
+    assert!(!a.ui.get_toast_shown());
+}
+
+/// Two installs fail at once and the first is tried again: while it downloads, the notice of its
+/// first try does not come up.
+fn a_new_try_drops_the_waiting_notice_of_the_one_before() {
+    for from_page in [false, true] {
+        let a = anadir_a_survival();
+        let id = "survival-amigos";
+        a.content
+            .install_done(&pedido(id, "sodium", "Sodium"), Err(fail()));
+        a.content
+            .install_done(&pedido(id, "lithium", "Lithium"), Err(fail()));
+        settle();
+        if from_page {
+            a.content.open_sheet("sodium");
+            sodium_versions(&a);
+            assert_eq!(press_the_sheet(&a).len(), 1);
+        } else {
+            click(&by_id(&a.ui, "card-play")[0]);
+            assert_eq!(installs(&a.rec).len(), 1);
+        }
+        let shown = half_seconds_shown(&a, "Sodium");
+        assert_eq!(shown, 0, "said during the new try (page: {from_page})");
+    }
+}
+
+/// The last good install is said even if another one fails while its notice waits.
+fn a_failure_does_not_lose_a_good_notice_that_waits() {
+    let a = anadir_a_survival();
+    let id = "survival-amigos";
+    a.content
+        .install_done(&pedido(id, "lithium", "Lithium"), Err(fail()));
+    a.content
+        .install_done(&pedido(id, "sodium", "Sodium"), Ok(Outcome::default()));
+    settle();
+    a.content
+        .install_done(&pedido(id, "iris", "Iris"), Err(fail()));
+    assert!(toast(&a.ui).contains("Iris"), "a failure is said at once");
+    assert!(half_seconds_shown(&a, "Iris") >= 4);
+    let shown = half_seconds_shown(&a, "Sodium");
+    assert!(shown >= 4, "on screen {shown} half seconds");
+}
+
+/// The project page moved to another instance while it installs in the first one: it offers to
+/// install there too, and the end of the first install does not close it.
+fn the_page_on_another_instance_does_not_wait_for_the_first_one() {
+    let a = anadir_a_survival();
+    a.content.open_sheet("lithium");
+    let versions = |mc: &str, loader: &str| {
+        a.content.versions_loaded(
+            a.content.versions_seq(),
+            Ok(fixtures::sample_versions("lithium", Some(mc), Some(loader))),
+        );
+        settle();
+    };
+    versions("1.21.4", "fabric");
+    click(&by_id(&a.ui, "latest-play")[0]);
+    assert_eq!(
+        installs(&a.rec),
+        ["install survival-amigos lithium None None"]
+    );
+    let st = a.ui.global::<ContentState>();
+    assert!(st.get_sheet_latest_busy());
+
+    let pick = |id: &str| {
+        a.ui.global::<ContentState>()
+            .invoke_sheet_pick_instance(id.into());
+        settle();
+    };
+    pick("quilt-pruebas");
+    versions("1.21.5", "quilt");
+    let wrong_wait = st.get_sheet_latest_busy();
+    // Back on the first one, its install is still on its way.
+    pick("survival-amigos");
+    versions("1.21.4", "fabric");
+    assert!(st.get_sheet_latest_busy(), "it goes on in Survival");
+    pick("quilt-pruebas");
+    versions("1.21.5", "quilt");
+
+    instalado(&a, "survival-amigos", "lithium", "Lithium");
+    assert_eq!(toast(&a.ui), "Lithium instalado en Survival con amigos");
+    let open = a.content.sheet_open();
+    assert!(
+        !wrong_wait && open,
+        "on the page of another instance: spinner = {wrong_wait}, still open at the end = {open}"
+    );
+    assert_eq!(st.get_sheet_instance(), "quilt-pruebas");
+    a.rec.take();
+    click(&by_id(&a.ui, "latest-play")[0]);
+    assert_eq!(
+        installs(&a.rec),
+        ["install quilt-pruebas lithium None None"]
+    );
+    instalado(&a, "quilt-pruebas", "lithium", "Lithium");
+    assert!(!a.content.sheet_open(), "its own install closes it");
+}
+
+/// The project page moved to another world of the same instance while a datapack is installed in
+/// the first one: the end of that install does not close it.
+fn the_page_on_another_world_stays_when_the_first_one_ends() {
+    let a = app("es");
+    open_content(&a);
+    on_kind(&a, "Datapacks");
+    a.content.open_sheet("terralith");
+    let st = a.ui.global::<ContentState>();
+    st.invoke_sheet_pick_instance("survival-amigos".into());
+    let world = |x: &str| (x.to_owned(), x.to_owned());
+    a.content
+        .worlds_loaded("survival-amigos", vec![world("Uno"), world("Dos")]);
+    a.content.versions_loaded(
+        a.content.versions_seq(),
+        Ok(fixtures::sample_versions("terralith", Some("1.21.4"), None)),
+    );
+    settle();
+    click(&by_id(&a.ui, "world-select")[0]);
+    elegir(&a, "Uno");
+    a.rec.take();
+    click(&by_id(&a.ui, "latest-play")[0]);
+    assert_eq!(
+        installs(&a.rec),
+        ["install survival-amigos terralith None Some(\"Uno\")"]
+    );
+    click(&by_id(&a.ui, "world-select")[0]);
+    elegir(&a, "Dos");
+    let mut first = pedido("survival-amigos", "terralith", "Terralith");
+    first.world = Some("Uno".into());
+    a.content.install_done(&first, Ok(Outcome::default()));
+    settle();
+    assert!(
+        a.content.sheet_open(),
+        "the page closed by itself with «Dos» chosen and nothing installed there"
+    );
+    assert_eq!(st.get_sheet_world(), "Dos");
+    click(&by_id(&a.ui, "latest-play")[0]);
+    assert_eq!(
+        installs(&a.rec),
+        ["install survival-amigos terralith None Some(\"Dos\")"]
+    );
+}
+
+/// The page closes by itself when its install ends, and takes its open menu with it.
+fn the_menu_of_the_page_closes_with_it() {
+    let a = anadir_a_survival();
+    a.content.open_sheet("lithium");
+    a.content.versions_loaded(
+        a.content.versions_seq(),
+        Ok(fixtures::sample_versions(
+            "lithium",
+            Some("1.21.4"),
+            Some("fabric"),
+        )),
+    );
+    settle();
+    click(&by_id(&a.ui, "latest-play")[0]);
+    click(&by_id(&a.ui, "sheet-select")[0]);
+    assert!(a.ui.global::<SelectMenu>().get_open());
+    instalado(&a, "survival-amigos", "lithium", "Lithium");
+    assert!(!a.content.sheet_open());
+    assert!(
+        !a.ui.global::<SelectMenu>().get_open(),
+        "the menu stays over Explore, without its page"
+    );
+}
+
+/// The dialog of a server shows what applies when its instance or its account is gone: the chosen
+/// value is always one of the options, or the field would be blank.
+fn the_server_dialog_shows_what_applies_when_its_instance_or_account_is_gone() {
+    let a = app("en");
+    let mut list = fixtures::sample_servers();
+    list.truncate(1);
+    list[0].instance_id = Some("deleted".into());
+    list[0].account_id = Some("removed".into());
+    open_servers(&a);
+    a.ctl.set_servers(list);
+    settle();
+    let st = a.ui.global::<ServersState>();
+    let card = st.get_items().row_data(0).unwrap();
+    assert_eq!(card.join_tooltip, "No instance assigned");
+    st.invoke_edit(card.id);
+    settle();
+    let shown = |options: slint::ModelRc<shard_ui::SelectOption>, value: slint::SharedString| {
+        options
+            .iter()
+            .find(|o| o.value == value)
+            .map(|o| o.label.to_string())
+    };
+    let instance = shown(st.get_dialog_instance_options(), st.get_dialog_instance());
+    let account = shown(st.get_dialog_account_options(), st.get_dialog_account());
+    let default = |options: slint::ModelRc<shard_ui::SelectOption>| {
+        Some(options.row_data(0).unwrap().label.to_string())
+    };
+    assert_eq!(
+        (instance, account),
+        (
+            default(st.get_dialog_instance_options()),
+            default(st.get_dialog_account_options())
+        ),
+        "(instance, account) written in the dialog"
+    );
+}
+
+/// A link to an instance or an account that is gone stays while nobody touches it, and choosing
+/// the option shown in its place takes it away.
+fn a_server_link_that_is_gone_can_be_taken_away() {
+    let a = app("en");
+    let mut list = fixtures::sample_servers();
+    list.truncate(1);
+    list[0].instance_id = Some("deleted".into());
+    list[0].account_id = Some("removed".into());
+    open_servers(&a);
+    a.ctl.set_servers(list);
+    settle();
+    let st = a.ui.global::<ServersState>();
+    let id = st.get_items().row_data(0).unwrap().id;
+    let save = || {
+        a.rec.take();
+        click(by_id(&a.ui, "filled").last().unwrap());
+        a.rec.take().concat()
+    };
+    st.invoke_edit(id.clone());
+    settle();
+    let untouched = save();
+    assert!(
+        untouched.ends_with(r#" Some("deleted") Some("removed")"#),
+        "{untouched}"
+    );
+    st.invoke_dialog_close();
+    st.invoke_edit(id);
+    settle();
+    for (select, first) in [(0, "None"), (1, "Active account")] {
+        click(&by_id(&a.ui, "select")[select]);
+        let option = &by_id(&a.ui, "select-option")[0];
+        let label = option.accessible_label().unwrap();
+        assert!(label.starts_with(first), "{label}");
+        click(option);
+    }
+    let chosen = save();
+    assert!(chosen.ends_with(" None None"), "{chosen}");
+}
+
+/// A command had deleted the instance of that name; the pack installed again in the background
+/// takes its id, and the list that comes after the install does not take its notice away.
+fn the_notice_of_a_pack_that_takes_the_id_of_a_deleted_one() {
+    let a = installing_over_a_sheet();
+    click(&by_id(&a.ui, "modpack-background")[0]);
+    let mut done = installed(1).unwrap();
+    done.instance.created_at += 1000;
+    let mut list = fixtures::sample_instances();
+    assert_eq!(list[0].id, done.instance.id);
+    list[0].created_at = done.instance.created_at;
+    a.content.modpack_done(1, Ok(done));
+    settle();
+    assert_eq!(modpack_notice(&a).0, ModpackNotice::Ready);
+    a.ctl.set_instances(list);
+    settle();
+    assert_eq!(modpack_notice(&a).0, ModpackNotice::Ready, "after the list");
+}
+
+/// An error that is on the screen changes with the language, like the rest of its page.
+fn an_error_on_the_screen_follows_the_language() {
+    use shard_ui::SettingsState;
+    let offline = lcore::Error::Offline { url: "x".into() };
+    let a = app("es");
+    a.ui.set_route(Route::Content);
+    a.content.shown();
+    let generation = a.content.search_state().generation();
+    a.content
+        .page(generation, Err(Failure::new("es", &offline)));
+    a.ctl
+        .update_check_failed(Failure::new("es", &offline), true);
+    a.servers.load_failed(&offline);
+    a.ctl
+        .set_failed_read(u64::MAX, Failure::new("es", &offline));
+    settle();
+    let written = |lang: &str| {
+        let t = |k| shard_ui::i18n::text(lang, k);
+        [
+            t("errOffline"),
+            format!("{}: {}", t("updateFailed"), t("errOffline")),
+            t("errOffline"),
+            t("errOffline"),
+        ]
+    };
+    let shown = || {
+        [
+            a.ui.global::<ContentState>().get_error_message(),
+            a.ui.global::<SettingsState>().get_update_description(),
+            a.ui.global::<ServersState>().get_error(),
+            a.ui.global::<shard_ui::HomeState>().get_error_message(),
+        ]
+        .map(|s| s.to_string())
+    };
+    assert_eq!(shown(), written("es"));
+    a.ctl.set_language("en");
+    settle();
+    assert_eq!(shown(), written("en"), "[Explore, Updates, Servers, Home]");
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2046,12 +3358,14 @@ fn contenido_y_servidores() {
         },
     )))
     .unwrap();
+    the_notice_of_a_pack_that_takes_the_id_of_a_deleted_one();
     busqueda_filtros_y_texto();
     sin_resultados_ofrece_salida();
     mas_resultados_al_bajar();
     mas_resultados_si_la_pagina_no_llena_la_lista();
     ficha_e_instalacion();
     ficha_con_la_instancia_de_inicio_y_respuesta_en_camino();
+    a_mod_is_not_offered_to_a_vanilla_instance();
     destino_desde_una_instancia();
     el_destino_fija_los_filtros_al_llegar_la_lista();
     el_destino_cambia_de_version();
@@ -2059,12 +3373,21 @@ fn contenido_y_servidores() {
     la_instancia_de_la_ficha_desaparece();
     la_ficha_sigue_a_su_instancia();
     cambiar_de_destino();
+    the_page_on_another_instance_does_not_wait_for_the_first_one();
+    the_menu_of_the_page_closes_with_it();
+    the_page_on_another_world_stays_when_the_first_one_ends();
     el_menu_del_destino_con_un_nombre_largo();
     el_nombre_del_destino_antes_que_su_version();
     sin_instancia_deja_el_foco_en_buscar();
+    versions_that_failed_are_asked_again();
     los_controles_dicen_lo_que_se_busca();
     explorar_en_960();
+    a_double_click_on_an_option_presses_nothing_behind();
     curseforge_solo_con_clave();
+    a_key_that_was_not_saved_stays_in_its_dialog();
+    the_key_dialog_waits_under_the_close_question();
+    a_late_answer_does_not_close_the_next_key_dialog();
+    a_key_that_waits_is_taken_back_by_closing_its_dialog();
     modpacks();
     modpack_en_segundo_plano();
     modpack_que_falla_en_segundo_plano();
@@ -2076,7 +3399,37 @@ fn contenido_y_servidores() {
     avisos_del_modpack();
     modpack_avisos_en_el_idioma_de_la_interfaz();
     servidores_lista_y_entrar();
+    a_failed_join_is_told_on_servers();
+    a_bedrock_instance_is_not_offered_for_a_server();
     servidores_estrecho_con_nombres_largos();
     servidores_dialogo();
     servidores_menu_importar_y_orden();
+    the_menu_of_the_last_server_is_inside_the_window();
+    the_import_menu_with_many_instances_is_inside_the_window();
+    a_double_click_on_import_chooses_nothing();
+    the_import_menu_without_servers_is_inside_the_window();
+    the_import_menu_with_a_long_name_is_inside_the_window();
+    a_double_click_on_the_dots_of_the_last_server_chooses_nothing();
+    a_quick_drag_moves_a_server_of_a_long_list();
+    more_results_leave_the_focus_on_its_card();
+    the_wheel_does_not_move_what_is_behind_a_menu_a_dialog_or_a_page();
+    a_click_on_the_edge_of_a_field_puts_the_cursor_in_it();
+    a_pasted_line_break_does_not_split_a_one_line_field();
+    a_double_click_in_explore_leaves_the_page_open();
+    a_mod_page_does_not_offer_an_instance_without_a_loader();
+    a_mod_page_cannot_install_in_an_instance_without_a_loader();
+    closing_a_page_does_not_forget_its_install();
+    a_page_knows_the_install_started_from_its_card();
+    a_failed_install_can_be_read_when_another_one_ends();
+    a_mod_page_without_instances_does_not_ask_to_choose_one();
+    a_waiting_notice_does_not_cover_what_came_later();
+    failures_that_come_together_are_all_read();
+    a_failure_already_read_does_not_come_back();
+    an_install_with_something_missing_can_be_read();
+    a_new_try_that_ends_well_replaces_its_failure();
+    a_failure_does_not_lose_a_good_notice_that_waits();
+    a_new_try_drops_the_waiting_notice_of_the_one_before();
+    the_server_dialog_shows_what_applies_when_its_instance_or_account_is_gone();
+    a_server_link_that_is_gone_can_be_taken_away();
+    an_error_on_the_screen_follows_the_language();
 }

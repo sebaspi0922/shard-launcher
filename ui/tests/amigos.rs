@@ -473,6 +473,95 @@ fn juego_de_otro_proceso() {
     a.ui.hide().unwrap();
 }
 
+/// A game of another process sends no events: with the link in view, the log is still read, and a
+/// new link or its end reaches the tab.
+fn the_link_of_another_process_follows_its_log() {
+    let a = App::new("es", fixtures::sample_instances());
+    a.ctl.sync_external_games(&[FABRIC.to_owned()]);
+    a.open(FABRIC);
+    a.friends.checked(FABRIC, Ok(Check::Enabled));
+    let read = |link: Option<&str>| {
+        a.friends
+            .link_read(FABRIC, a.friends.epoch(FABRIC), Ok(link.map(str::to_owned)));
+        settle();
+    };
+    read(Some(DOMINIO));
+    assert_eq!(a.label("friends-domain"), DOMINIO);
+    a.rec.take();
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(
+        shard_ui::friends::LINK_POLL.as_millis() as u64,
+    );
+    assert_eq!(
+        a.rec.take(),
+        [format!("lan-link {FABRIC}")],
+        "the log is not read again"
+    );
+    // The world was opened to LAN again.
+    read(Some("otra-vez.sa.e4mc.link"));
+    assert_eq!(a.label("friends-domain"), "otra-vez.sa.e4mc.link");
+    // And closed.
+    read(None);
+    assert_eq!(a.view(), FriendsView::Waiting);
+    a.ui.hide().unwrap();
+}
+
+/// Turning e4mc off with the world open does not close it: the notice does not say only that it
+/// is off, and the address can still be copied.
+fn turning_e4mc_off_with_the_world_open(lang: &'static str) {
+    let a = App::new(lang, fixtures::sample_instances());
+    a.open(FABRIC);
+    a.friends.checked(FABRIC, Ok(Check::Enabled));
+    a.ctl.launch_done(FABRIC, Ok(7));
+    a.event(Event::LanLink {
+        game_id: 7,
+        instance_id: FABRIC.into(),
+        domain: DOMINIO.into(),
+    });
+    click(&a.one("friends-more"));
+    click(&a.button(&a.t("friendsTurnOff")));
+    a.friends.turned_off(FABRIC, Ok(Check::Missing));
+    settle();
+    assert_eq!(a.view(), FriendsView::Link, "the world is still open");
+    assert_ne!(a.toast(), a.t("friendsTurnedOff"));
+    click(&a.one("friends-more"));
+    a.button(&a.t("friendsCopyAddress"));
+    a.ui.hide().unwrap();
+}
+
+/// Preparing or turning e4mc off fails while another instance is in view: the notice, which
+/// belongs to the window, says it anyway.
+fn a_failure_is_said_with_another_instance_in_view() {
+    let a = App::new("es", fixtures::sample_instances());
+    let mut seen = Vec::new();
+    for on in [false, true] {
+        a.open(FABRIC);
+        let check = if on { Check::Enabled } else { Check::Missing };
+        a.friends.checked(FABRIC, Ok(check));
+        settle();
+        a.rec.take();
+        let failure = Err(fail("network", "Sin conexión"));
+        let st = a.ui.global::<FriendsState>();
+        if on {
+            st.invoke_turn_off();
+        } else {
+            st.invoke_setup();
+        }
+        assert_eq!(a.rec.take().len(), 1);
+        a.open(VANILLA);
+        a.ui.set_toast_message("".into());
+        a.ui.set_toast_error(false);
+        if on {
+            a.friends.turned_off(FABRIC, failure);
+        } else {
+            a.friends.set_up(FABRIC, failure);
+        }
+        settle();
+        seen.push((a.toast().contains("Sin conexión"), a.ui.get_toast_error()));
+    }
+    assert_eq!(seen, [(true, true), (true, true)]);
+    a.ui.hide().unwrap();
+}
+
 /// With the game of another process no `LanLink` or `LanLinkEnded` arrives: the tab goes on
 /// reading the log, so that the link changes when the world is opened again and goes away when
 /// it is closed.
@@ -619,6 +708,12 @@ fn pestana_amigos() {
         sin_build(lang);
     }
     juego_de_otro_proceso();
+    the_link_of_another_process_follows_its_log();
+    for lang in ["es", "en"] {
+        turning_e4mc_off_with_the_world_open(lang);
+    }
+
+    a_failure_is_said_with_another_instance_in_view();
     link_of_another_process_stays_up_to_date();
     sin_pestana();
 }
