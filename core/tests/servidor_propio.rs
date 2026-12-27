@@ -426,6 +426,7 @@ async fn pid_reciclado() {
             ready: true,
             ended_at: None,
             exit_code: None,
+            stop_asked: Some(false),
             forced: false,
             error: None,
             os_error: None,

@@ -236,6 +236,17 @@
     }
   },
   "launchFailed": "No se pudo iniciar",
+  "launchFailedWhy": "No se pudo iniciar «{name}». {reason}",
+  "@launchFailedWhy": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
   "launchCrashed": "El juego se cerró con un error",
   "launchExitCode": "El juego terminó con el código {code}.",
   "@launchExitCode": {
@@ -444,6 +455,7 @@
   "friendsMore": "Más opciones de e4mc",
   "friendsTurnOff": "Desactivar e4mc",
   "friendsTurnedOff": "e4mc desactivado",
+  "friendsTurnedOffOpen": "e4mc no se cargará la próxima vez que juegues. Para dejar de compartir ahora, cierra el mundo.",
   "friendsAbout": "Qué es e4mc",
   "friendsConfirmTitle": "Antes de instalar e4mc",
   "friendsPrivacy": "Mientras el mundo esté abierto a LAN, el tráfico del juego suele pasar por un servidor de e4mc, que lleva una sola persona. No tiene política de privacidad publicada. Si tú y tu amigo tienen una versión reciente de e4mc, la conexión puede ser directa y cada uno podría ver la IP del otro. Con e4mc instalado, cada vez que abras a LAN el mundo queda accesible desde internet.",
@@ -572,6 +584,7 @@
   "settingsAboutCredits": "Interfaz con Slint",
   "settingsDataDir": "Carpeta de datos",
   "settingsSaveFailed": "No se pudieron guardar los ajustes",
+  "settingsDamaged": "Shard no puede leer settings.json y usa los ajustes por defecto. Arregla o borra ese archivo en la carpeta de datos.",
   "memoryGb": "{value} GB",
   "@memoryGb": {
     "placeholders": {
@@ -622,11 +635,10 @@
   "contentNotChecked": "No se buscan actualizaciones de estos archivos",
   "contentUpdatesFailed": "No se pudieron buscar actualizaciones",
   "contentFilterHint": "Filtrar…",
-  "contentEnable": "Activar",
-  "contentDisable": "Desactivar",
   "contentDisabled": "Desactivado",
   "contentEmptyTitle": "Sin contenido todavía",
   "contentEmptyBody": "Añade mods, paquetes de recursos o shaders desde Modrinth.",
+  "contentEmptyBodyVanilla": "Añade paquetes de recursos desde Modrinth. Para usar mods o shaders, elige un loader en Más opciones › Cambiar versión.",
   "contentNoMatches": "Nada coincide con el filtro",
   "contentIdentify": "Identificar",
   "contentUpdateAll": "Actualizar todo",
@@ -738,6 +750,7 @@
   },
   "worldDelete": "Borrar el mundo",
   "worldDeleteDesc": "Se borra para siempre, sin pasar por la papelera.",
+  "worldDeleting": "Borrándolo… Si se está haciendo una copia, espera a que termine.",
   "worldDeleteTitle": "¿Borrar «{name}»?",
   "@worldDeleteTitle": {
     "placeholders": {
@@ -750,6 +763,13 @@
   "@worldDeleted": {
     "placeholders": {
       "name": {}
+    }
+  },
+  "worldNotDeleted": "El mundo «{name}» no se borró. {reason}",
+  "@worldNotDeleted": {
+    "placeholders": {
+      "name": {},
+      "reason": {}
     }
   },
   "datapacksAdd": "Añadir datapacks",
@@ -952,6 +972,7 @@
       "instance": {}
     }
   },
+  "sortBy": "Ordenar por",
   "sortRelevance": "Relevancia",
   "sortDownloads": "Descargas",
   "sortFollows": "Seguidores",
@@ -967,6 +988,7 @@
   "installInWorld": "Mundo",
   "chooseInstance": "Elige una instancia",
   "chooseInstanceFirst": "Elige una instancia para ver las versiones compatibles.",
+  "noInstanceFits": "No tienes ninguna instancia que pueda usarlo. Crea una para ver las versiones compatibles.",
   "chooseWorld": "Elige un mundo",
   "installLatest": "Instalar la última",
   "versionsCompatible": "Versiones compatibles",
@@ -1433,6 +1455,7 @@
   "fixDisableModDone": "Se desactivó {value}. Puedes activarlo de nuevo en la pestaña Contenido de la instancia.",
   "fixSetMemory": "Asignar {value} MB de memoria",
   "fixSetMemoryDone": "Se asignaron {value} MB a esta instancia.",
+  "fixSetMemoryArgs": "Se quitó {value} de sus argumentos JVM porque lo impedía.",
   "fixInstallJava": "Instalar Java {value}",
   "fixInstallJavaDone": "Java {value} ya está disponible.",
   "fixRemoveJvmArg": "Quitar el argumento JVM {value}",

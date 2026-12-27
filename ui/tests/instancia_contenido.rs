@@ -11,6 +11,7 @@ use comun::{all_by_label as by_label, click_y_settle as click};
 
 use std::rc::Rc;
 
+use i_slint_backend_testing::AccessibleRole;
 use shard_ui::controller::Controller;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder, inst_content as fx};
@@ -24,6 +25,7 @@ const ID: &str = "survival-amigos";
 
 struct App {
     ui: MainWindow,
+    ctl: Rc<Controller>,
     detail: Rc<InstanceDetail>,
     content: Rc<InstContent>,
     rec: Recorder,
@@ -55,6 +57,7 @@ fn app(lang: &str) -> App {
     );
     App {
         ui,
+        ctl,
         detail,
         content,
         rec,
@@ -343,6 +346,26 @@ fn filtros_texto_y_anadir() {
     assert_eq!(names(&a).len(), 9);
 }
 
+/// Pressing the tab that is already open does not leave a text in the box that the list ignores.
+fn pressing_the_open_tab_keeps_box_and_list_together() {
+    let a = loaded("es");
+    click(&by_id(&a.ui, "content-search")[0]);
+    type_text(&a.ui, "sodium");
+    assert_eq!(names(&a), ["Sodium"]);
+    let tab = by_label(&a.ui, "Contenido")
+        .into_iter()
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Tab))
+        .expect("the Content tab");
+    click(&tab);
+    fx::deliver(&a.content, ID);
+    settle();
+    let text = by_id(&a.ui, "content-search")[0]
+        .accessible_value()
+        .unwrap_or_default();
+    let expected = if text.is_empty() { 9 } else { 1 };
+    assert_eq!(names(&a).len(), expected, "the box says «{text}»");
+}
+
 /// The file is not in the row: it is in the tooltip of the name and in the description. What
 /// can be identified says so in its own text.
 fn archivo_en_el_globo_y_origen_desconocido() {
@@ -390,7 +413,10 @@ fn activar_desactivar_con_vuelta_atras() {
     );
     let sw = &by_id(&a.ui, "content-switch")[0];
     assert_eq!(sw.accessible_checked(), Some(false));
+    // The switch is named like its mod, on or off: «Disable, on» would say the opposite.
+    assert_eq!(sw.accessible_label().unwrap(), row.name);
     click(sw);
+    assert_eq!(sw.accessible_label().unwrap(), row.name);
     let key = "mod/appleskin-fabric-mc1.21.4-3.0.6.jar";
     assert_eq!(a.rec.take(), [format!("content-enable {ID} {key} true")]);
     // Right away, without waiting for the core.
@@ -613,6 +639,254 @@ fn vacio_error_e_ingles() {
     assert_eq!(toast(&a), "1 file updated");
 }
 
+/// A dialog gives the keyboard back when it closes: after «Cancel» to the button that opened it,
+/// and after removing the file, whose button is gone, to somewhere in the list. Without it the
+/// next Tab starts again at the rail.
+fn the_keyboard_goes_back_to_the_list_after_a_dialog() {
+    use comun::teclado;
+    let a = loaded("es");
+    let on_remove = |f: &teclado::Foco| f.etiqueta == "Quitar";
+    teclado::tab_hasta(&a.ui, 80, on_remove).expect("Tab reaches «Quitar» of a row");
+    let mut lost = Vec::new();
+
+    // The file whose button has the focus, to come back to the same one.
+    teclado::enter(&a.ui);
+    let name = st(&a).get_remove_name();
+    assert!(!name.is_empty(), "Enter asks before removing");
+    teclado::esc(&a.ui);
+    assert!(by_id(&a.ui, "confirm-remove").is_empty());
+    let after = teclado::focused(&a.ui);
+    if !after.as_ref().is_some_and(on_remove) {
+        lost.push(format!("cancelled: {after:?}"));
+        teclado::tab_hasta(&a.ui, 80, on_remove).expect("Tab reaches «Quitar» again");
+    }
+
+    teclado::enter(&a.ui);
+    assert_eq!(st(&a).get_remove_name(), name, "the same row");
+    let on_button =
+        |f: &teclado::Foco| f.rol == "Button" && f.etiqueta == "Quitar" && f.ancho > 60.0;
+    teclado::tab_hasta(&a.ui, 5, on_button).expect("Tab reaches «Quitar» of the dialog");
+    a.rec.take();
+    teclado::enter(&a.ui);
+    let asked = a.rec.take();
+    assert!(
+        asked.len() == 1 && asked[0].starts_with("content-remove "),
+        "{asked:?}"
+    );
+    a.content.removed(ID, &name, Ok(()));
+    let mut left = fx::sample_content();
+    left.retain(|c| !asked[0].contains(&c.file));
+    a.content.listed(ID, Ok(left));
+    settle();
+    teclado::tab(&a.ui);
+    let next = teclado::focused(&a.ui).expect("Tab goes somewhere");
+    if next.etiqueta == "Instancias" {
+        lost.push("removed: the next Tab starts at the rail".into());
+    }
+    assert!(lost.is_empty(), "the focus is lost: {lost:#?}");
+}
+
+/// What is being updated is not turned off or removed at the same time; the other rows are.
+fn a_file_being_updated_is_left_alone() {
+    let a = loaded("es");
+    let on = |id: &str| -> Vec<bool> {
+        by_id(&a.ui, id)
+            .iter()
+            .map(|b| b.accessible_enabled().unwrap())
+            .collect()
+    };
+    let in_view = on("content-remove").len();
+    let without = |names: &[&str]| -> Vec<bool> {
+        let rows = st(&a).get_rows();
+        // Only the ones in view are in the accessibility tree.
+        rows.iter()
+            .take(in_view)
+            .map(|r| !names.contains(&&*r.name))
+            .collect()
+    };
+    click(&by_label(&a.ui, "Actualizar a 0.6.14+mc1.21.4")[0]);
+    assert_eq!(on("content-switch"), without(&["Sodium"]));
+    assert_eq!(on("content-remove"), without(&["Sodium"]));
+    a.content.updated(
+        ID,
+        "mod/sodium-fabric-0.6.13+mc1.21.4.jar",
+        "Sodium",
+        Ok(None),
+    );
+    settle();
+    assert_eq!(on("content-switch"), vec![true; in_view]);
+    click(&by_id(&a.ui, "update-all-play")[0]);
+    assert_eq!(
+        on("content-switch"),
+        without(&["Sodium", "Fresh Animations"])
+    );
+}
+
+/// Vanilla loads no mods: its empty tab does not say to add them as if it did.
+fn a_vanilla_instance_is_not_told_to_add_mods() {
+    let a = app("es");
+    let general = shard_ui::i18n::text("es", "contentEmptyBody");
+    for (id, takes_mods) in [(ID, true), ("vanilla-puro", false)] {
+        a.detail.open(id, Some(InstanceTab::Content));
+        a.detail
+            .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+        a.content.listed(id, Ok(vec![]));
+        settle();
+        assert_eq!(by_id(&a.ui, "content-empty").len(), 1, "{id}");
+        assert_eq!(!by_label(&a.ui, &general).is_empty(), takes_mods, "{id}");
+    }
+}
+
+/// In Java the shaders need a mod that loads them, such as Iris: the empty tab of a Vanilla
+/// instance names them, if it does, together with the loader.
+fn a_vanilla_instance_is_not_told_to_add_shaders() {
+    for lang in ["es", "en"] {
+        let a = app(lang);
+        a.detail.open("vanilla-puro", Some(InstanceTab::Content));
+        let detail = fixtures::detail::sample_detail("vanilla-puro").unwrap();
+        a.detail.loaded("vanilla-puro", Ok(detail));
+        a.content.listed("vanilla-puro", Ok(vec![]));
+        settle();
+        let text = shard_ui::i18n::text(lang, "contentEmptyBodyVanilla");
+        assert!(!by_label(&a.ui, &text).is_empty(), "{lang}: not shown");
+        for sentence in text.split(". ") {
+            assert!(
+                !sentence.contains("shader") || sentence.contains("loader"),
+                "{lang}: {sentence}"
+            );
+        }
+    }
+}
+
+/// The connection failed for a moment: the button that looks for icons again asks for the one
+/// that did not come.
+fn an_icon_that_failed_is_asked_for_again_in_the_tab() {
+    let a = loaded("es");
+    let url = "https://cdn.test/review.png";
+    let icons = || vec![("mod/a.jar".to_owned(), url.to_owned())];
+    a.content.icons_loaded(ID, icons());
+    a.content.icon_loaded(url, None);
+    a.rec.take();
+    // The answer to «Buscar actualizaciones», which asks for the icons too.
+    a.content.icons_loaded(ID, icons());
+    assert_eq!(a.rec.take(), [format!("content-icon {url}")]);
+}
+
+/// «Actualizar todo» with one file already on its way: it takes the others, and that one is not
+/// asked for twice.
+fn update_all_skips_the_file_already_being_updated() {
+    let a = loaded("es");
+    click(&by_label(&a.ui, "Actualizar a 0.6.14+mc1.21.4")[0]);
+    let key = "mod/sodium-fabric-0.6.13+mc1.21.4.jar";
+    assert_eq!(a.rec.take(), [format!("content-update {ID} {key} Sodium")]);
+    click(&by_id(&a.ui, "update-all-play")[0]);
+    assert_eq!(
+        a.rec.take(),
+        [format!(
+            "content-update-all {ID} resourcepack/FreshAnimations_v1.9.3.zip"
+        )],
+        "Sodium is already being updated"
+    );
+
+    // With nothing else to update there is nothing to ask for.
+    let a = loaded("es");
+    let mut only = fx::sample_updates();
+    only.truncate(1);
+    a.content.updates_loaded(ID, Ok(only));
+    settle();
+    click(&by_label(&a.ui, "Actualizar a 0.6.14+mc1.21.4")[0]);
+    assert_eq!(a.rec.take(), [format!("content-update {ID} {key} Sodium")]);
+    if let Some(all) = by_id(&a.ui, "update-all-play").first() {
+        click(all);
+    }
+    assert!(a.rec.take().is_empty(), "Sodium is already being updated");
+}
+
+/// With every update already on its way, «Actualizar todo» has nothing to do: it cannot be pressed.
+fn update_all_is_not_offered_when_everything_is_being_updated() {
+    let a = loaded("es");
+    let mut only = fx::sample_updates();
+    only.truncate(1);
+    a.content.updates_loaded(ID, Ok(only));
+    settle();
+    let enabled = || by_id(&a.ui, "update-all-play")[0].accessible_enabled();
+    assert_eq!(enabled(), Some(true));
+    click(&by_label(&a.ui, "Actualizar a 0.6.14+mc1.21.4")[0]);
+    assert_eq!(
+        enabled(),
+        Some(false),
+        "«Actualizar todo» can be pressed and does nothing"
+    );
+}
+
+/// Turning a file off and on repaints its row, and only that: the line between it and the row
+/// above stays, also in a window whose scale is not a whole number.
+///
+/// A snapshot always paints the whole window. This paints like the app does: on top of the
+/// previous frame, and only what changed.
+fn the_line_over_a_row_survives_its_switch((width, height): (usize, usize)) {
+    use i_slint_core::renderer::RendererSealed;
+    use slint::platform::software_renderer::{RepaintBufferType, SoftwareRenderer};
+
+    let a = loaded("es");
+    a.ui.window()
+        .set_size(slint::PhysicalSize::new(width as u32, height as u32));
+    a.ctl.appearance.resized(width as f32, height as f32);
+    settle();
+    let scale = a.ui.window().scale_factor();
+    assert_ne!(scale.fract(), 0.0);
+
+    let adapter = i_slint_core::window::WindowInner::from_pub(a.ui.window()).window_adapter();
+    let screen = SoftwareRenderer::new_with_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
+    screen.set_window_adapter(&adapter);
+    let mut frame = vec![slint::Rgb8Pixel::default(); width * height];
+    screen.render(&mut frame, width);
+
+    let rows = by_id(&a.ui, "content-row");
+    let list = &by_id(&a.ui, "content-list")[0];
+    let (left, right) = (
+        list.absolute_position().x,
+        list.absolute_position().x + list.size().width,
+    );
+    let bottom = list.absolute_position().y + list.size().height;
+    // Asked for without the pointer: its hover would repaint the row too.
+    let mut broken = Vec::new();
+    for (i, shown) in rows.iter().enumerate().skip(1) {
+        let top = shown.absolute_position().y;
+        if top + 68.0 > bottom {
+            break;
+        }
+        let row = st(&a).get_rows().row_data(i).unwrap();
+        st(&a).invoke_set_enabled(row.key.clone(), !row.enabled);
+        for _ in 0..30 {
+            i_slint_backend_testing::testing_backend::mock_elapsed_time(16);
+            screen.render(&mut frame, width);
+        }
+        assert_ne!(st(&a).get_rows().row_data(i).unwrap().enabled, row.enabled);
+
+        screen.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+        let mut whole = vec![slint::Rgb8Pixel::default(); width * height];
+        screen.render(&mut whole, width);
+        screen.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
+
+        // The line is the last pixel or two over the row.
+        let y = (top * scale).round() as usize;
+        let columns = (left * scale) as usize..(right * scale) as usize;
+        let wrong = (y - 2..=y)
+            .flat_map(|y| columns.clone().map(move |x| y * width + x))
+            .filter(|&p| frame[p] != whole[p])
+            .count();
+        if wrong > 0 {
+            broken.push((row.name.to_string(), wrong));
+        }
+        frame = whole;
+    }
+    assert!(
+        broken.is_empty(),
+        "{width}x{height}: pixels missing from the line over these rows: {broken:?}"
+    );
+}
+
 /// One updated and some failed: the count of the updated ones has its singular.
 fn one_updated_and_one_failed_is_singular() {
     for (lang, ok, want) in [
@@ -648,4 +922,15 @@ fn pestana_contenido() {
     one_updated_and_one_failed_is_singular();
     identificar_desconocidos();
     vacio_error_e_ingles();
+    the_keyboard_goes_back_to_the_list_after_a_dialog();
+    a_file_being_updated_is_left_alone();
+    update_all_skips_the_file_already_being_updated();
+    update_all_is_not_offered_when_everything_is_being_updated();
+    for size in [(1280, 720), (1120, 640)] {
+        the_line_over_a_row_survives_its_switch(size);
+    }
+    a_vanilla_instance_is_not_told_to_add_mods();
+    a_vanilla_instance_is_not_told_to_add_shaders();
+    an_icon_that_failed_is_asked_for_again_in_the_tab();
+    pressing_the_open_tab_keeps_box_and_list_together();
 }

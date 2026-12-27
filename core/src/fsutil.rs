@@ -40,11 +40,10 @@ pub async fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         name.to_string_lossy(),
         fastrand::u32(..)
     ));
-    // If the future is dropped halfway, the guard deletes the `.tmp`; after the `rename` it
-    // no longer exists. The file is created here, without `.await`: with
-    // `tokio::fs::File::create` a drop while the pool was creating it deleted before it
-    // existed (the same as in `download`).
-    let _guard = BorraAlSoltar(tmp.clone());
+    // If the future is dropped halfway, the guard deletes the `.tmp`. The file is created here,
+    // without `.await`: with `tokio::fs::File::create` a drop while the pool was creating it
+    // deleted before it existed (the same as in `download`).
+    let guard = BorraAlSoltar(tmp.clone());
     async {
         let file = std::fs::File::create(&tmp).map_err(|e| Error::io(&tmp, e))?;
         let mut file = tokio::fs::File::from_std(file);
@@ -57,9 +56,7 @@ pub async fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
             .await
             .map_err(|e| Error::io(&tmp, e))?;
         file.sync_all().await.map_err(|e| Error::io(&tmp, e))?;
-        tokio::fs::rename(&tmp, path)
-            .await
-            .map_err(|e| Error::io(path, e))
+        rename_guarded(guard, path).await
     }
     .await
 }
@@ -72,6 +69,19 @@ impl Drop for BorraAlSoltar {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
     }
+}
+
+/// Renames the file of `guard` to `to` on a blocking thread, which keeps the guard: if the future
+/// is dropped, the rename goes on and nobody deletes the file meanwhile. Windows opens a file by
+/// its name and then deletes what it opened: renamed in between, `to` was the one deleted.
+pub(crate) async fn rename_guarded(guard: BorraAlSoltar, to: &Path) -> Result<()> {
+    let to = to.to_owned();
+    blocking(move || {
+        let renamed = std::fs::rename(&guard.0, &to).map_err(|e| Error::io(&to, e));
+        drop(guard);
+        renamed
+    })
+    .await
 }
 
 /// `fs::copy` that never leaves a half-written `to`: it copies to a `.part` next to it and
@@ -388,6 +398,36 @@ mod tests {
             terminadas > 0,
             "ninguna escritura llegó a terminar en 40 sondeos"
         );
+    }
+
+    /// Dropped while its `rename` waits for a thread, the write still ends, with the new content:
+    /// nobody deletes the `.tmp` under it. On Windows, both at once lost the destination too.
+    #[test]
+    fn a_write_dropped_while_it_renames_still_lands() {
+        let mut before = None;
+        for n in 1..=40 {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("x.json");
+            std::fs::write(&path, b"old").unwrap();
+            let mut waits = 0;
+            let ended =
+                crate::testutil::drop_before_the_pool_starts(write_atomic(&path, b"new"), || {
+                    waits += 1;
+                    waits == n
+                });
+            assert_eq!(nombres(dir.path()), ["x.json"], "dropped at wait {n}");
+            let left = std::fs::read_to_string(&path).unwrap();
+            if let Some(r) = ended {
+                r.unwrap();
+                assert_eq!(left, "new");
+                // The last wait is the one of the `rename`.
+                assert_eq!(before.as_deref(), Some("new"), "dropped at the last wait");
+                return;
+            }
+            assert!(left == "old" || left == "new", "wait {n}: {left:?}");
+            before = Some(left);
+        }
+        panic!("no write ended in 40 waits");
     }
 
     /// Set in the child process of `a_full_disk_keeps_the_previous_file`: the file to write over.
