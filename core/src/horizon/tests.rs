@@ -1333,6 +1333,7 @@ async fn an_update_with_the_game_open_is_refused() {
         running: true,
         ended_at: None,
         stop_requested: false,
+        game: None,
         ending: None,
     };
     core.write_launch_record(&instance.id, &record)

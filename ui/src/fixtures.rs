@@ -939,6 +939,9 @@ impl crate::controller::Actions for Recorder {
     fn stop(&self, id: &str) {
         self.push(format!("stop {id}"));
     }
+    fn game_froze(&self, game: &crate::notices::StoppedGame) {
+        self.push(format!("froze {} {}", game.instance_id, game.started_at));
+    }
     fn join_server(&self, instance_id: &str, address: &str, account: Option<&str>) {
         self.push(format!("join {instance_id} {address} {account:?}"));
     }

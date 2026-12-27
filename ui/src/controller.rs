@@ -18,7 +18,7 @@ use crate::cache::Capped;
 use crate::home::{self, Server, Status};
 use crate::instances::{self, Load, Phase, Record};
 use crate::launch::{self, Failure};
-use crate::notices::{CrashNotice, Crashes, Update, UpdateStatus, UpdateView};
+use crate::notices::{CrashNotice, Crashes, StoppedGame, Update, UpdateStatus, UpdateView};
 use crate::prefs::UiPrefs;
 use crate::{
     AccountChip, Activity, ContentState, Fmt, HeroSun, HomeState, InstanceItem, InstanceState,
@@ -53,6 +53,8 @@ pub trait Actions {
     fn add_server(&self) {}
     /// Doctor.
     fn diagnose(&self, _instance_id: &str) {}
+    /// The player says that the game that Stop closed had frozen: it is saved and Doctor opens.
+    fn game_froze(&self, _game: &StoppedGame) {}
     /// Instance logs (phase 3: detail, Logs tab).
     fn show_logs(&self, instance_id: &str) {
         self.open_instance(instance_id)
@@ -156,6 +158,8 @@ pub struct Controller {
     /// Progress of installing the new version (stage `update`).
     update_progress: Cell<f32>,
     pub crashes: RefCell<Crashes>,
+    /// «¿Se congeló?» ("Did it freeze?"), while it is on the screen.
+    stopped: RefCell<Option<StoppedGame>>,
     pub appearance: Rc<Appearance>,
 }
 
@@ -278,6 +282,7 @@ impl Controller {
             update: RefCell::default(),
             update_progress: Cell::new(-1.0),
             crashes: RefCell::default(),
+            stopped: RefCell::default(),
             appearance: Appearance::new(ui),
         });
         ui.global::<Fmt>().set_decimal(i18n::decimal(lang).into());
@@ -425,6 +430,18 @@ impl Controller {
             }
         });
 
+        on!(ctl, nt, on_stopped_dismiss, |c| {
+            c.stopped.take();
+            c.refresh_notices();
+        });
+        on!(ctl, nt, on_stopped_froze, |c| {
+            let game = c.stopped.take();
+            c.refresh_notices();
+            if let Some(game) = game {
+                c.actions.game_froze(&game);
+            }
+        });
+
         on!(ctl, ui, on_activity_clicked, |c, id| c
             .open_instance(&id, None));
         on!(ctl, ui, on_activity_logs, |c, id| c.show_logs(&id));
@@ -562,6 +579,7 @@ impl Controller {
             crashes.dismiss();
         }
         drop(crashes);
+        self.stopped.borrow_mut().take_if(|g| g.instance_id == id);
         self.refresh();
         self.refresh_notices();
     }
@@ -690,6 +708,25 @@ impl Controller {
             self.toast_about(id, key, true);
         }
         self.refresh();
+    }
+
+    /// Asks whether the game that Stop just closed had frozen.
+    pub fn ask_froze(&self, game: StoppedGame) {
+        *self.stopped.borrow_mut() = Some(game);
+        self.forget_stopped();
+        self.refresh_notices();
+    }
+
+    /// The question is about the last game of the instance: it goes away when there is another one.
+    /// `true` if it did.
+    fn forget_stopped(&self) -> bool {
+        let m = self.model.borrow();
+        let again = |g: &mut StoppedGame| {
+            let id = &g.instance_id;
+            // The event that says that the game ended may still be on its way.
+            m.launches.state(id).busy() || m.phase(id) == Phase::Running && !m.launches.stopping(id)
+        };
+        self.stopped.borrow_mut().take_if(again).is_some()
     }
 
     /// The core opened the game. Without a process, it is in an app that Shard cannot follow
@@ -885,6 +922,10 @@ impl Controller {
             self.refresh_notices();
         }
         if crash_changed {
+            // A new one takes the place of the question.
+            if self.crashes.borrow().notice.is_some() {
+                self.stopped.take();
+            }
             self.refresh_notices();
         }
         self.refresh();
@@ -1558,11 +1599,21 @@ impl Controller {
                     .is_some_and(|r| r.edition == Edition::Bedrock.as_str()),
             );
         }
+        let stopped = self.stopped.borrow();
+        nt.set_stopped_shown(stopped.is_some());
+        if let Some(g) = stopped.as_ref() {
+            let name = (self.model.borrow().by_id(&g.instance_id)).map(|r| r.name.clone());
+            nt.set_stopped_line(name.unwrap_or_else(|| g.instance_id.clone()).into());
+            nt.set_stopped_game(format!("{} {}", g.started_at, g.instance_id).into());
+        }
     }
 
     /// Copies the Rust model to the UI.
     pub fn refresh(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
+        if self.forget_stopped() {
+            self.refresh_notices();
+        }
         let lang = self.lang();
         let m = self.model.borrow();
         let st = ui.global::<InstancesState>();

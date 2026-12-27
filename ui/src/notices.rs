@@ -240,6 +240,15 @@ impl Crashes {
     }
 }
 
+/// A game that closed when Stop asked, with a world open. Only the player knows whether it had
+/// frozen, and the doctor counts it as played unless they say so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoppedGame {
+    pub instance_id: String,
+    /// It tells it apart from the next game of the instance.
+    pub started_at: i64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

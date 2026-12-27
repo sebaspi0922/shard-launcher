@@ -18,7 +18,7 @@ fn without_report(log: &str) -> DoctorInput {
     input.crash_text = None;
     input.ending = Some(crate::sessions::Ending {
         code: Some(1),
-        signal: None,
+        ..Default::default()
     });
     input
 }

@@ -24,7 +24,7 @@ use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Phase;
 use shard_ui::join::JoinFriend;
 use shard_ui::launch::Failure;
-use shard_ui::notices::CrashNotice;
+use shard_ui::notices::{CrashNotice, StoppedGame};
 use shard_ui::prefs::UiPrefs;
 use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
@@ -530,6 +530,19 @@ pub const SCENES: &[Scene] = &[
                 code: Some(1),
                 crash_report: None,
                 signal: None,
+            });
+        },
+    },
+    Scene {
+        name: "stopped_banner_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |x| {
+            let (c, ui) = (x.ctl, x.ui);
+            home(c, ui);
+            c.ask_froze(StoppedGame {
+                instance_id: "create-aeronautica".into(),
+                started_at: 0,
             });
         },
     },

@@ -1611,6 +1611,7 @@ async fn a_bedrock_on_linux_opened_by_another_shard_blocks_changes() {
         running: true,
         ended_at: None,
         stop_requested: false,
+        game: None,
         ending: None,
     };
     core.write_launch_record(&open.id, &record).await.unwrap();

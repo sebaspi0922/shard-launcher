@@ -16,7 +16,7 @@ use crate::bedrock::host::Host;
 use crate::bedrock::{EngineId, bol, engine_of, installed};
 use crate::file_lock::{Busy, take_turn};
 use crate::fsutil::{blocking, mtime_secs, now_secs, read_json, write_json};
-use crate::instance::Instance;
+use crate::instance::{GameVersion, Instance};
 use crate::launch::{ask_to_close, kill_group};
 use crate::launcher::Core;
 use crate::{Error, Result};
@@ -25,7 +25,12 @@ pub(crate) const RECORD_FILE: &str = ".last_launch.json";
 
 /// How long a game has to save and close before it is killed, like the user's own servers
 /// (`hosting::process::DEFAULT_STOP_TIMEOUT`): a big modpack can take more than 20 s.
-const SAVE_GRACE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
+const SAVE_GRACE: Duration = Duration::from_secs(match (cfg!(test), cfg!(windows)) {
+    (false, _) => 60,
+    (true, false) => 1,
+    // There `taskkill` asks, and it alone takes a good part of a second.
+    (true, true) => 10,
+});
 /// How often it is asked again where that is harmless (Windows).
 const ASK_EVERY: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 5000 });
 /// How long BedrockOnLinux has to end after it was asked: its own limit is 20 s for the game
@@ -55,8 +60,13 @@ pub struct LaunchRecord {
     /// launched it does not report the signal as a failure, and nobody sends it a second one.
     #[serde(default)]
     pub stop_requested: bool,
-    /// How it ended, if whoever launched it saw it and Shard did not ask it to close. Without a
-    /// crash report it is all the doctor has to know that the game did not close normally.
+    /// The Minecraft and the loader it was launched with. The records from before this field do
+    /// not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game: Option<GameVersion>,
+    /// How it ended, if whoever launched it saw it and Shard did not ask it to close, or if it was
+    /// frozen. Without a crash report it is all the doctor has to know that the game did not close
+    /// normally.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ending: Option<Ending>,
 }
@@ -69,12 +79,16 @@ pub struct Ending {
     /// The Unix signal that killed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signal: Option<i32>,
+    /// It did not respond: Shard asked it to close and had to kill it, or the player said so. The
+    /// records from before this field do not say it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub froze: bool,
 }
 
 impl Ending {
     /// It closed by itself or something killed it, and not because the player left.
     pub fn is_failure(&self) -> bool {
-        self.signal.is_some() || self.code.is_some_and(|c| c != 0)
+        self.froze || self.signal.is_some() || self.code.is_some_and(|c| c != 0)
     }
 }
 
@@ -163,12 +177,42 @@ impl Core {
         ending: Ending,
     ) -> Result<()> {
         let _cierre = self.sessions_turn().await;
+        self.record_ending_in_turn(instance_id, pid, started_at, ending)
+            .await
+    }
+
+    /// `record_ending` for whoever already has the `sessions_turn`.
+    async fn record_ending_in_turn(
+        &self,
+        instance_id: &str,
+        pid: Option<u32>,
+        started_at: i64,
+        ending: Ending,
+    ) -> Result<()> {
         match self.last_launch(instance_id).await? {
             Some(mut r) if r.pid == pid && r.started_at == started_at => {
-                r.ending = Some(ending);
+                // What killed a frozen game may take a while: whoever sees it end then does not
+                // know why.
+                let froze = ending.froze || r.ending.is_some_and(|e| e.froze);
+                r.ending = Some(Ending { froze, ..ending });
                 self.write_launch_record(instance_id, &r).await
             }
             _ => Ok(()),
+        }
+    }
+
+    /// The player says that the last game, the one of `started_at`, froze before it was closed:
+    /// the doctor no longer counts it as played. It fails if the instance was opened again.
+    pub async fn game_froze(&self, instance_id: &str, started_at: i64) -> Result<()> {
+        let _cierre = self.sessions_turn().await;
+        match self.last_launch(instance_id).await? {
+            Some(mut r) if !r.running && r.started_at == started_at => {
+                r.ending.get_or_insert_default().froze = true;
+                self.write_launch_record(instance_id, &r).await
+            }
+            _ => Err(Error::InvalidInput(
+                "the instance was opened again: that game is not its last one".into(),
+            )),
         }
     }
 
@@ -287,7 +331,10 @@ impl Core {
                 Turno::Pide(lock) => (false, lock),
                 Turno::Espera | Turno::Terminada => (true, None),
             };
-            if self.close_game(host, &inst, &partida, pid, asked).await? {
+            if self
+                .close_game(host, &inst, &partida, (pid, started_at), asked)
+                .await?
+            {
                 return Ok(StoppedGame {
                     instance_id: id,
                     stopped: true,
@@ -336,7 +383,8 @@ impl Core {
         };
         // One that obeyed but whose process does not finish ending is not open: its watcher has to
         // find the mark when it does.
-        if !self.close_game(host, &inst, &partida, pid, asked).await?
+        let game = (pid, record.started_at);
+        if !self.close_game(host, &inst, &partida, game, asked).await?
             && !self.game_gone(&partida, pid).await
         {
             // The signal did not arrive (no permission, or taskkill denied): without the mark, a
@@ -409,13 +457,13 @@ impl Core {
     }
 
     /// Asks it to close (unless `asked`: somebody already did), waits, and only then kills.
-    /// On Windows it asks in any case. `false` = still there.
+    /// On Windows it asks in any case. `game`: its pid and when it started. `false` = still there.
     async fn close_game(
         &self,
         host: &Host,
         inst: &Instance,
         p: &Partida,
-        pid: u32,
+        game @ (pid, _): (u32, i64),
         asked: bool,
     ) -> Result<bool> {
         if is_bol(inst) {
@@ -441,12 +489,32 @@ impl Core {
         if self.ask_and_wait(p, pid, !asked, cfg!(windows)).await? {
             return Ok(true);
         }
-        blocking(move || {
-            kill_group(pid);
-            Ok(())
+        self.kill_frozen(&inst.id, game).await?;
+        Ok(self.wait_gone(p, pid, KILL_WAIT).await)
+    }
+
+    /// Kills the game that did not close, and saves that it was frozen. All of it in the same
+    /// turn: whoever sees the game gone and closes its record already finds it there. One that
+    /// ended by itself at the last moment was not frozen, even if its record is still open. Nor is
+    /// one that the system does not let this process signal: nobody had asked it to close.
+    async fn kill_frozen(&self, instance_id: &str, (pid, started_at): (u32, i64)) -> Result<()> {
+        let game_dir = self.instance_game_dir(instance_id)?;
+        let _cierre = self.sessions_turn().await;
+        let froze = blocking(move || {
+            let open = process_alive(pid, &game_dir, started_at) || game_in_group(pid, &game_dir);
+            Ok(kill_group(pid) && open)
         })
         .await?;
-        Ok(self.wait_gone(p, pid, KILL_WAIT).await)
+        if froze {
+            let ending = Ending {
+                froze,
+                ..Default::default()
+            };
+            self.record_ending_in_turn(instance_id, Some(pid), started_at, ending)
+                .await
+                .unwrap_or_else(|e| tracing::warn!(error = %e, "could not save that it froze"));
+        }
+        Ok(())
     }
 
     /// Waits up to `SAVE_GRACE` for the game to be gone, asking it to close first (`ask`) or
@@ -1012,6 +1080,7 @@ pub(crate) mod tests {
             running: true,
             ended_at: None,
             stop_requested: false,
+            game: None,
             ending: None,
         }
     }
@@ -1150,6 +1219,267 @@ pub(crate) mod tests {
         assert!(!core.stop_instance(&id).await.unwrap().stopped);
     }
 
+    const FROZE: Ending = Ending {
+        code: None,
+        signal: None,
+        froze: true,
+    };
+
+    /// Whoever sees that a frozen game is gone finds it said in its record: another Shard, or
+    /// the watcher of this one, which closes the record as soon as the game dies.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_game_that_had_to_be_killed_froze() {
+        for (script, watched, expected) in [
+            ("trap '' TERM; echo listo; read _", false, Some(FROZE)),
+            ("trap '' TERM; echo listo; read _", true, Some(FROZE)),
+            ("echo listo; read _", false, None),
+            ("echo listo; read _", true, None),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = core(dir.path()).await;
+            let id = nueva_instancia(&core, "X").await;
+            let mut hijo = juego_con(&core.instance_game_dir(&id).unwrap(), script);
+            let pid = hijo.0.id();
+            let open = abierta(now_secs(), Some(pid));
+            core.write_launch_record(&id, &open).await.unwrap();
+            let last = async || core.last_launch(&id).await.unwrap().unwrap();
+            if watched {
+                let info = GameInfo {
+                    game_id: 7,
+                    instance_id: id.clone(),
+                    pid: Some(pid),
+                    started_at: open.started_at,
+                };
+                core.inner.games.lock().await.insert(7, info);
+            }
+            let watcher = async {
+                if watched {
+                    while hijo.0.try_wait().unwrap().is_none() {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                    core.end_watched_session(&id, Some(pid), open.started_at, 5)
+                        .await;
+                    assert_eq!(last().await.ending, expected, "{script}: already closed");
+                    core.inner.games.lock().await.remove(&7);
+                }
+            };
+            let (stopped, ()) = tokio::join!(core.stop_instance(&id), watcher);
+            assert!(stopped.unwrap().stopped);
+            let r = last().await;
+            assert_eq!(r.ending, expected, "{script}, {watched}");
+            assert!(!r.running && r.stop_requested, "{r:?}");
+        }
+    }
+
+    /// Its time was up, but it had ended by itself: nobody had closed its record yet, or the
+    /// system was still releasing its memory.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_game_that_ends_when_it_was_going_to_be_killed_did_not_freeze() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        let game_dir = core.instance_game_dir(&id).unwrap();
+
+        let releasing = juego_por_partes(&game_dir, 0);
+        core.write_launch_record(&id, &abierta(now_secs(), Some(releasing.0.id())))
+            .await
+            .unwrap();
+        let start = std::time::Instant::now();
+        assert!(core.stop_instance(&id).await.unwrap().stopped);
+        assert!(start.elapsed() >= SAVE_GRACE, "{:?}", start.elapsed());
+        assert_eq!(core.last_launch(&id).await.unwrap().unwrap().ending, None);
+
+        // Its watcher still reads what it wrote.
+        let game = juego_vivo(&game_dir);
+        let open = abierta(now_secs(), Some(game.0.id()));
+        core.write_launch_record(&id, &open).await.unwrap();
+        let info = GameInfo {
+            game_id: 7,
+            instance_id: id.clone(),
+            pid: open.pid,
+            started_at: open.started_at,
+        };
+        core.inner.games.lock().await.insert(7, info);
+        let watcher = async {
+            tokio::time::sleep(SAVE_GRACE + Duration::from_millis(500)).await;
+            core.inner.games.lock().await.remove(&7);
+        };
+        let (stopped, ()) = tokio::join!(core.stop_instance(&id), watcher);
+        assert!(stopped.unwrap().stopped);
+        assert_eq!(core.last_launch(&id).await.unwrap().unwrap().ending, None);
+    }
+
+    /// A game can take more than `KILL_WAIT` to die, and then Stop has already forgotten it.
+    #[tokio::test]
+    async fn who_sees_a_frozen_game_die_does_not_forget_that_it_froze() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        let killed = Ending {
+            signal: Some(9),
+            ..Default::default()
+        };
+        for (before, froze) in [(Some(FROZE), true), (None, false)] {
+            let r = LaunchRecord {
+                ending: before,
+                ..abierta(1000, Some(NO_EXISTE))
+            };
+            core.write_launch_record(&id, &r).await.unwrap();
+            core.record_ending(&id, Some(NO_EXISTE), 1000, killed)
+                .await
+                .unwrap();
+            let ending = core.last_launch(&id).await.unwrap().unwrap().ending;
+            assert_eq!(ending, Some(Ending { froze, ..killed }));
+        }
+        // What was not killed did not die of it.
+        assert!(!kill_group(NO_EXISTE) && !kill_group(1));
+    }
+
+    /// The record is of the instance, not of the game: the next one does not take what the player
+    /// says of the one before.
+    #[tokio::test]
+    async fn the_player_says_that_the_last_game_froze() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        let mut r = LaunchRecord {
+            running: false,
+            stop_requested: true,
+            ..abierta(1000, Some(NO_EXISTE))
+        };
+        core.write_launch_record(&id, &r).await.unwrap();
+        core.game_froze(&id, 1000).await.unwrap();
+        r.ending = Some(FROZE);
+        assert_eq!(core.last_launch(&id).await.unwrap(), Some(r));
+
+        for next in [
+            abierta(1000, Some(NO_EXISTE)),
+            LaunchRecord {
+                running: false,
+                ..abierta(2000, Some(NO_EXISTE))
+            },
+        ] {
+            core.write_launch_record(&id, &next).await.unwrap();
+            let e = core.game_froze(&id, 1000).await.unwrap_err();
+            assert!(matches!(e, Error::InvalidInput(_)), "{e:?}");
+            assert_eq!(core.last_launch(&id).await.unwrap(), Some(next));
+        }
+    }
+
+    #[test]
+    fn an_old_record_does_not_say_that_it_froze() {
+        let read = |ending: &str| {
+            let text =
+                format!(r#"{{"started_at": 1, "running": false, "stop_requested": true{ending}}}"#);
+            serde_json::from_str::<LaunchRecord>(&text).unwrap().ending
+        };
+        assert_eq!(read(""), None);
+        let old = read(r#", "ending": {"code": 0}"#).unwrap();
+        assert!(!old.froze && !old.is_failure());
+        // Nor do the new ones write it for the games that did not.
+        assert_eq!(serde_json::to_string(&old).unwrap(), r#"{"code":0}"#);
+        assert_eq!(serde_json::to_string(&FROZE).unwrap(), r#"{"froze":true}"#);
+        assert!(FROZE.is_failure());
+    }
+
+    /// Says that this test binary is the game of `window_game`, and whether its window answers.
+    #[cfg(windows)]
+    const WINDOW_GAME: &str = "SHARD_TEST_WINDOW_GAME";
+
+    /// Not a test: a game with a real window. One answers and ends when its window is closed; the
+    /// other never looks at its messages, like a game whose drawing thread is stuck.
+    #[cfg(windows)]
+    #[test]
+    fn game_with_a_window() {
+        use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+        let Ok(answers) = std::env::var(WINDOW_GAME) else {
+            return;
+        };
+        // It also ends if the test that opened it does.
+        std::thread::spawn(|| {
+            use std::io::Read;
+            let _ = std::io::stdin().read(&mut [0]);
+            std::process::exit(9);
+        });
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let (class, title) = (wide("STATIC"), wide("game"));
+        // SAFETY: both texts end in 0 and live until the end; no menu, parent or parameters. The
+        // messages are read by the thread that opened the window.
+        unsafe {
+            let window = wm::CreateWindowExW(
+                0,
+                class.as_ptr(),
+                title.as_ptr(),
+                wm::WS_OVERLAPPEDWINDOW | wm::WS_VISIBLE,
+                0,
+                0,
+                320,
+                200,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            assert!(!window.is_null(), "{}", std::io::Error::last_os_error());
+            println!("\nlisto");
+            if answers == "no" {
+                loop {
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            }
+            let mut message = std::mem::zeroed();
+            while wm::IsWindow(window) != 0 && wm::GetMessageW(&mut message, window, 0, 0) > 0 {
+                wm::DispatchMessageW(&message);
+            }
+        }
+        std::process::exit(0);
+    }
+
+    /// On Windows the request reaches the window: one that does not answer is the usual freeze.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_window_that_does_not_answer_froze() {
+        use std::io::{BufRead, BufReader};
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        for (answers, expected) in [("yes", None), ("no", Some(FROZE))] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = core(dir.path()).await;
+            let id = nueva_instancia(&core, "X").await;
+            let game_dir = core.instance_game_dir(&id).unwrap();
+            let mut game = Command::new(std::env::current_exe().unwrap())
+                .env(WINDOW_GAME, answers)
+                .args([
+                    "--nocapture",
+                    "--exact",
+                    "sessions::tests::game_with_a_window",
+                ])
+                .arg(&game_dir)
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut lines = BufReader::new(game.stdout.take().unwrap()).lines();
+            assert!(lines.any(|l| l.unwrap() == "listo"), "it did not open");
+            core.write_launch_record(&id, &abierta(now_secs(), Some(game.id())))
+                .await
+                .unwrap();
+
+            let start = std::time::Instant::now();
+            assert!(core.stop_instance(&id).await.unwrap().stopped);
+            let r = core.last_launch(&id).await.unwrap().unwrap();
+            assert_eq!(r.ending, expected, "answers: {answers}");
+            assert!(!r.running && r.stop_requested, "{r:?}");
+            let code = game.wait().unwrap().code();
+            assert_eq!(code == Some(0), expected.is_none(), "{code:?}");
+            assert_eq!(start.elapsed() >= SAVE_GRACE, expected.is_some());
+        }
+    }
+
     /// Says that this test binary is the game of `juego_por_partes`, and how many
     /// microseconds it takes to end.
     #[cfg(target_os = "linux")]
@@ -1276,6 +1606,7 @@ pub(crate) mod tests {
         let registro = core.last_launch(&id).await.unwrap().unwrap();
         assert!(registro.stop_requested, "{registro:?}");
         assert!(!registro.running, "{registro:?}");
+        assert_eq!(registro.ending, None, "it is never killed");
         assert!(parada.unwrap().stopped);
     }
 
@@ -1364,6 +1695,8 @@ pub(crate) mod tests {
             resultados.push(parada.await.unwrap());
         }
         permisos(0o755);
+        let ending = cores[0].last_launch(&id).await.unwrap().unwrap().ending;
+        assert_eq!(ending, (!solo_lectura).then_some(FROZE));
         assert!(
             resultados
                 .iter()
@@ -1741,6 +2074,7 @@ pub(crate) mod tests {
             running: false,
             ended_at: Some(started + 50),
             stop_requested: false,
+            game: None,
             ending: None,
         };
         core.write_launch_record(&cerrada, &terminada)
@@ -2326,7 +2660,7 @@ pub(crate) mod tests {
                 let core = core(dir.path()).await;
                 let id = nueva_instancia(&core, "X").await;
                 core.update_instance(&id, |i| i.playtime_seconds = antes).await.unwrap();
-                let registro = LaunchRecord { started_at: started, pid: None, running, ended_at: ended, stop_requested: false, ending: None };
+                let registro = LaunchRecord { started_at: started, pid: None, running, ended_at: ended, stop_requested: false, game: None, ending: None };
                 core.write_launch_record(&id, &registro).await.unwrap();
                 if log >= 0 {
                     log_con_mtime(&core, &id, log);
