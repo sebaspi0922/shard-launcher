@@ -609,12 +609,13 @@ impl Core {
     /// `config/` and logs, even if multiple games are allowed or another process opened it
     /// (`--detach`, another CLI, a previous session of the app).
     async fn check_instance_free(&self, instance_id: &str) -> Result<()> {
+        // First its own game: allowing several, the advice of the other error, does not open it.
+        if self.is_instance_running(instance_id).await {
+            return Err(Error::InstanceRunning(instance_id.to_owned()));
+        }
         let allow_multiple = self.settings().await.allow_multiple_games;
         if !allow_multiple && !self.inner.games.lock().await.is_empty() {
             return Err(Error::GameAlreadyRunning);
-        }
-        if self.is_instance_running(instance_id).await {
-            return Err(Error::InstanceRunning(instance_id.to_owned()));
         }
         Ok(())
     }

@@ -58,6 +58,23 @@ fn run(data: &Path, args: &[&str], bin: Option<&Path>) -> Run {
     }
 }
 
+/// What the command prints for a person, without `--json`. It has to end well.
+fn plain(data: &Path, args: &[&str], env: &[(&str, &str)]) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_shard"))
+        .arg("--data-dir")
+        .arg(data)
+        .arg("--offline")
+        .args(args)
+        .env_remove("SHARD_DATA_DIR")
+        .env("RUST_LOG", "off")
+        .envs(env.iter().copied())
+        .output()
+        .expect("shard starts");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{args:?}: {stderr}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
 /// Leaves in the HTTP cache a version manifest with only 1.21.1.
 fn seed_manifest(data: &Path) {
     let body = json!({
@@ -864,6 +881,41 @@ fn instalar_build_falsa(data: &Path, tag: &str) {
     std::fs::write(builds.join(format!("{tag}.json")), meta.to_string()).unwrap();
 }
 
+/// `launch --edition` with none of that edition names a command to create one: that command, with
+/// its placeholders filled in, has every option `instance create` asks for.
+#[test]
+fn the_command_to_create_the_first_instance_of_an_edition_is_complete() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    for edition in ["horizon", "bedrock", "java"] {
+        let none = shard(data, &["launch", "--edition", edition]);
+        assert_eq!(none.code, 3, "{}", none.stderr);
+        let said = none.json["message"].as_str().unwrap();
+        let command = said.split('`').nth(1).expect("a command in the message");
+        // `docs/cli-json.md` gives the Java command in full.
+        if edition == "java" {
+            let docs = include_str!("../../docs/cli-json.md");
+            let docs = docs.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(docs.contains(command), "the docs do not say `{command}`");
+        }
+        let filled = command
+            .replace("<name>", "First")
+            .replace("<version>", "1.21.1");
+        let args: Vec<&str> = filled.split(' ').skip(1).collect();
+        let made = shard(data, &args);
+        // Without network a Horizon build cannot be downloaded: that is not a missing option.
+        assert_ne!(
+            made.json["error"], "invalid_input",
+            "{edition}: `{command}` answers {}",
+            made.json["message"]
+        );
+        if edition == "java" {
+            assert_eq!(made.code, 0, "{}", made.stderr);
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn lanzar_por_edicion() {
@@ -1593,6 +1645,316 @@ fn host_makes_a_server_that_waits_for_the_eula() {
     assert_eq!(shard(data, &["host", "list"]).json, json!([]));
 }
 
+/// The error of a server without the EULA names the way to accept it: the app has no screen for
+/// it.
+#[test]
+fn the_eula_error_says_how_to_accept_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let made = shard(data, &["instance", "create", "Humo", "--mc", "1.21.1"]);
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    let r = shard(data, &["host", "create", "humo", "--name", "Con amigos"]);
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    let r = shard(data, &["host", "start", "con-amigos"]);
+    assert_eq!(r.json["error"], "consent_required", "{}", r.json);
+    let message = r.json["message"].as_str().unwrap();
+    assert!(message.contains("shard host eula con-amigos"), "{message}");
+}
+
+/// Makes the server `con-amigos` and starts its supervisor, as `host start` does, with a `sh`
+/// script in place of Minecraft. Returns the supervisor.
+#[cfg(unix)]
+fn supervised_server(data: &Path, script: &str) -> std::process::Child {
+    use std::process::Stdio;
+    seed_manifest(data);
+    let made = shard(data, &["instance", "create", "Humo", "--mc", "1.21.1"]);
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    let r = shard(data, &["host", "create", "humo", "--name", "Con amigos"]);
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    let dir = data.join("hosting/con-amigos");
+    std::fs::create_dir_all(dir.join("server")).unwrap();
+    Command::new(env!("CARGO_BIN_EXE_shard"))
+        .arg(lcore::hosting::HOST_RUN_ARG)
+        .arg(&dir)
+        .args(["--", "/bin/sh", "-c", script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+/// A server that says it is ready, takes invitations and ends when asked.
+#[cfg(unix)]
+const OBEDIENT_SERVER: &str = r#"
+    echo '[Server thread/INFO]: Done (0.042s)! For help, type "help"'
+    while read -r order _ name; do
+        case "$order" in
+            whitelist) echo "[Server thread/INFO]: Added $name to the whitelist" ;;
+            stop) exit 0 ;;
+        esac
+    done"#;
+
+#[cfg(unix)]
+fn wait_until_ready(data: &Path) {
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while shard(data, &["host", "status", "con-amigos"]).json["ready"] != true {
+        assert!(std::time::Instant::now() < limit, "the server is not ready");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// The server only listens on 127.0.0.1 and has no public address yet: an invitation does not say
+/// that the friend can join, and says who can reach the server.
+#[cfg(unix)]
+#[test]
+fn an_invitation_without_an_address_says_who_can_reach_the_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let mut supervisor = supervised_server(data, OBEDIENT_SERVER);
+    wait_until_ready(data);
+    let said = plain(data, &["host", "invite", "con-amigos", "Ana"], &[]);
+    let again = shard(data, &["host", "invite", "con-amigos", "Ana"]);
+    let stopped = shard(data, &["host", "stop", "con-amigos"]);
+    supervisor.wait().unwrap();
+    assert_eq!(stopped.code, 0, "{} {}", stopped.json, stopped.stderr);
+    assert_eq!(again.json["address"], Value::Null, "{}", again.json);
+    assert!(said.contains("Ana"), "{said}");
+    assert!(!said.contains("can join"), "{said}");
+    assert!(said.contains("this computer"), "{said}");
+}
+
+/// A server that closed by itself is not one that the person stopped: `host status` says so and
+/// where to look.
+#[cfg(unix)]
+#[test]
+fn a_server_that_closed_by_itself_is_not_one_that_was_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let mut supervisor = supervised_server(data, OBEDIENT_SERVER);
+    wait_until_ready(data);
+    let r = shard(data, &["host", "stop", "con-amigos"]);
+    supervisor.wait().unwrap();
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    let status = ["host", "status", "con-amigos"];
+    let stopped = plain(data, &status, &[]);
+    assert!(!stopped.contains("host logs"), "{stopped}");
+
+    let other = tempfile::tempdir().unwrap();
+    let data = other.path();
+    let mut supervisor = supervised_server(data, "echo 'Incompatible mods found!'; exit 1");
+    supervisor.wait().unwrap();
+    let record = std::fs::read(data.join("hosting/con-amigos/.run.json")).unwrap();
+    let record: Value = serde_json::from_slice(&record).unwrap();
+    assert_eq!(record["exit_code"], 1, "{record}");
+    let crashed = plain(data, &status, &[]);
+    assert_ne!(crashed, stopped, "a crash and a stop say the same");
+    assert!(crashed.contains("shard host logs con-amigos"), "{crashed}");
+    let json = shard(data, &status).json;
+    assert_eq!(json["exit_code"], 1, "{json}");
+}
+
+/// Only the open app makes the automatic backups: turning them on says so, like the app does
+/// under its switch.
+#[test]
+fn turning_on_automatic_backups_says_when_they_are_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let made = shard(data, &["instance", "create", "Humo", "--mc", "1.21.1"]);
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    let said = plain(data, &["backup", "auto", "humo", "--enable"], &[]);
+    assert!(said.contains("enabled"), "{said}");
+    assert!(said.contains("open"), "{said}");
+}
+
+/// The date of a backup is in the time of the computer, like in the app, or says that it is UTC.
+#[cfg(unix)]
+#[test]
+fn the_date_of_a_backup_is_local_or_says_utc() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let made = shard(data, &["instance", "create", "Humo", "--mc", "1.21.1"]);
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    // 24 December 2026, 23:02 in Mexico City (UTC-6).
+    write(data.join("backups/humo/backup-1798174938.zip"), b"zip");
+    let said = plain(
+        data,
+        &["backup", "list", "humo"],
+        &[("TZ", "America/Mexico_City")],
+    );
+    assert!(said.contains("backup-1798174938"), "{said}");
+    assert!(
+        said.contains("2026-12-24 23:02") || said.contains("2026-12-25 05:02 UTC"),
+        "{said}"
+    );
+}
+
+/// A Fabric instance for `lan setup` with Modrinth's answers saved: a build of e4mc that fits
+/// and has no dependencies.
+fn seed_e4mc(data: &Path) {
+    seed_manifest(data);
+    let made = shard(
+        data,
+        &[
+            "instance", "create", "Humo", "--mc", "1.21.1", "--loader", "fabric",
+        ],
+    );
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    let api = "https://api.modrinth.com/v2/project/qANg5Jrr";
+    seed_http(
+        data,
+        api,
+        &json!({"id": "qANg5Jrr", "slug": "e4mc", "title": "e4mc", "description": "",
+                "project_type": "mod"}),
+    );
+    seed_http(
+        data,
+        &format!(
+            "{api}/version?include_changelog=false\
+             &loaders=%5B%22fabric%22%5D&game_versions=%5B%221.21.1%22%5D"
+        ),
+        &json!([{
+            "id": "RNDvrMAd", "project_id": "qANg5Jrr", "name": "e4mc 6", "version_number": "6",
+            "version_type": "release", "date_published": "2026-01-01T00:00:00Z",
+            "game_versions": ["1.21.1"], "loaders": ["fabric"], "dependencies": [],
+            "files": [{"url": "https://cdn.modrinth.com/data/qANg5Jrr/e4mc.jar",
+                       "filename": "e4mc.jar", "primary": true, "size": 3,
+                       "hashes": {"sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709"}}],
+        }]),
+    );
+}
+
+/// `lan setup --dry-run` says what it would install, in text too.
+#[test]
+fn lan_setup_dry_run_names_what_it_would_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_e4mc(data);
+    let args = ["lan", "setup", "humo", "--dry-run"];
+    let plan = shard(data, &args);
+    assert_eq!(plan.code, 0, "{} {}", plan.json, plan.stderr);
+    assert_eq!(plan.json["changed"], true, "{}", plan.json);
+    assert_eq!(
+        plan.json["install"]["installed"][0]["file"], "e4mc.jar",
+        "{}",
+        plan.json
+    );
+    let said = plain(data, &args, &[]);
+    assert!(said.contains("e4mc"), "nothing said: {said:?}");
+}
+
+/// The dry run also names the e4mc it would install when it first removes an old one, or moves a
+/// Vanilla instance to Fabric: if not, it reads as if it only removed the mod.
+#[test]
+fn lan_setup_dry_run_names_the_new_e4mc_when_it_replaces_or_switches() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_e4mc(data);
+    let inst = data.join("instances/humo");
+    write(inst.join("game/mods/e4mc-old.jar"), b"jar");
+    let index = json!({"schema": 1, "files": [{
+        "type": "mod", "file": "e4mc-old.jar", "enabled": true, "source": "modrinth",
+        "project_id": "qANg5Jrr", "version_id": "OLDOLD00", "version_number": "5",
+    }]});
+    write(inst.join("content.json"), index.to_string().as_bytes());
+    let replaced = plain(data, &["lan", "setup", "humo", "--dry-run"], &[]);
+    let made = shard(data, &["instance", "create", "Vani", "--mc", "1.21.1"]);
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    let args = ["lan", "setup", "vani", "--switch-to-fabric", "--dry-run"];
+    let switched = plain(data, &args, &[]);
+    let install = "e4mc and the mods it needs would be installed";
+    assert!(replaced.contains(install), "{replaced}");
+    assert!(switched.contains(install), "{switched}");
+    assert!(switched.contains("backup"), "{switched}");
+}
+
+/// `lan setup` says what it did in whole sentences.
+#[test]
+fn lan_setup_says_that_e4mc_was_enabled() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_e4mc(data);
+    let inst = data.join("instances/humo");
+    write(inst.join("game/mods/e4mc.jar.disabled"), b"jar");
+    let index = json!({"schema": 1, "files": [{
+        "type": "mod", "file": "e4mc.jar", "enabled": false, "source": "modrinth",
+        "project_id": "qANg5Jrr", "version_id": "RNDvrMAd", "version_number": "6",
+    }]});
+    write(inst.join("content.json"), index.to_string().as_bytes());
+    let would = plain(data, &["lan", "setup", "humo", "--dry-run"], &[]);
+    assert!(would.contains("e4mc would be enabled again."), "{would}");
+    let did = plain(data, &["lan", "setup", "humo"], &[]);
+    assert!(did.contains("enabled"), "{did}");
+    assert!(!did.contains("e4mc be enabled"), "{did}");
+}
+
+/// With the game open and without a working e4mc, opening the world to LAN gives no link:
+/// `lan link` says what is missing, like `lan status`, and that the game has to be opened again:
+/// the open one does not load it. `lan setup` says so too. With e4mc on, it says to open the world.
+#[cfg(unix)]
+#[test]
+fn lan_link_says_that_e4mc_is_missing() {
+    use std::os::unix::process::CommandExt;
+    struct Game(std::process::Child);
+    impl Drop for Game {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_e4mc(data);
+    let inst = data.join("instances/humo");
+    // A stand-in for the game: its command line names the folder of the instance.
+    let open_game = || {
+        let game = Game(
+            Command::new("sh")
+                .args(["-c", "read _"])
+                .arg(inst.join("game"))
+                .process_group(0)
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let record =
+            json!({"started_at": now, "pid": game.0.id(), "running": true, "ended_at": null});
+        write(inst.join(".last_launch.json"), record.to_string());
+        game
+    };
+    let game = open_game();
+
+    let args = ["lan", "link", "humo"];
+    let link = shard(data, &args);
+    assert_eq!(link.json["running"], true, "{} {}", link.json, link.stderr);
+    let mut said = vec![("not installed", plain(data, &args, &[]))];
+    write(inst.join("game/mods/e4mc.jar.disabled"), b"jar");
+    let index = json!({"schema": 1, "files": [{
+        "type": "mod", "file": "e4mc.jar", "enabled": false, "source": "modrinth",
+        "project_id": "qANg5Jrr", "version_id": "RNDvrMAd", "version_number": "6",
+    }]});
+    write(inst.join("content.json"), index.to_string());
+    said.push(("turned off", plain(data, &args, &[])));
+    for (state, text) in said {
+        assert!(text.contains("shard lan setup humo"), "{state}: {text}");
+        assert!(text.contains("open it again"), "{state}: {text}");
+    }
+    let setup = plain(data, &["lan", "setup", "humo"], &[]);
+    assert!(setup.contains("open it again"), "{setup}");
+
+    drop(game);
+    let _game = open_game();
+    let on = plain(data, &args, &[]);
+    assert!(on.contains("open the world to LAN"), "{on}");
+}
+
 /// `import prism` without a path uses the launcher folder found on the machine (here only
 /// Prism's Flatpak one); with two, it asks for one by name; with none, it says so.
 #[cfg(target_os = "linux")]
@@ -1645,6 +2007,310 @@ fn importar_prism_sin_ruta_usa_la_carpeta_encontrada() {
         "{message}"
     );
     assert_ne!(code, Some(0));
+}
+
+/// The loader is what makes an instance Bedrock and where its engine is saved: a Java one would
+/// break it, and `loader bedrock` cannot bring the engine back.
+#[test]
+fn a_bedrock_instance_cannot_be_given_a_java_loader() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let r = shard(
+        data,
+        &[
+            "instance",
+            "create",
+            "Bed",
+            "--edition",
+            "bedrock",
+            "--engine",
+            "bedrock_on_linux",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let before = shard(data, &["instance", "show", "bed"]).json;
+    for loader in ["fabric", "vanilla"] {
+        let r = shard(data, &["instance", "set", "bed", "loader", loader]);
+        let after = shard(data, &["instance", "show", "bed"]).json;
+        assert_eq!(after["game"], before["game"], "loader {loader}");
+        assert_eq!(after["edition"], "bedrock", "loader {loader}");
+        assert_eq!(r.code, 2, "loader {loader}: {}", r.json);
+        assert_eq!(r.json["error"], "invalid_input");
+    }
+}
+
+/// `horizon import <relative folder> --dry-run` looks at the same folder as the import.
+#[cfg(unix)]
+#[test]
+fn horizon_import_dry_run_takes_a_relative_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = dir.path();
+    for (exe, answer) in [
+        (
+            "horizon-client",
+            include_str!("fixtures/horizon/client-launch-api.json"),
+        ),
+        (
+            "horizon-prepare",
+            include_str!("fixtures/horizon/prepare-launch-api.json"),
+        ),
+    ] {
+        let exe = tmp.join("hz").join(exe);
+        write(&exe, format!("#!/bin/sh\ncat <<'EOF'\n{answer}\nEOF\n"));
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let import = |folder: &Path| {
+        let out = Command::new(env!("CARGO_BIN_EXE_shard"))
+            .current_dir(tmp)
+            .arg("--data-dir")
+            .arg(tmp.join("data"))
+            .args(["--offline", "--json", "horizon", "import", "--dry-run"])
+            .arg(folder)
+            .env_remove("SHARD_DATA_DIR")
+            .env("RUST_LOG", "off")
+            .output()
+            .unwrap();
+        let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+        (out.status.code(), json)
+    };
+    for folder in [tmp.join("hz"), "hz".into()] {
+        let (code, json) = import(&folder);
+        assert_eq!(code, Some(0), "{}: {json}", folder.display());
+        assert_eq!(json["build"]["info"]["minecraft"], "26.3", "{json}");
+    }
+}
+
+/// Without an account the message says so and how to add one, all in English.
+#[test]
+fn without_an_account_the_error_says_how_to_add_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    seed_manifest(tmp.path());
+    let created = shard(
+        tmp.path(),
+        &["instance", "create", "Demo", "--mc", "1.21.1"],
+    );
+    assert_eq!(created.code, 0, "{}", created.stderr);
+    for args in [
+        &["launch", "demo"][..],
+        &["account", "refresh"],
+        &["account", "profile"],
+        &["skin", "reset"],
+    ] {
+        let r = shard(tmp.path(), args);
+        assert_eq!(
+            (r.code, &r.json["error"]),
+            (3, &json!("account_not_found")),
+            "{args:?}: {}",
+            r.json
+        );
+        let message = r.json["message"].as_str().unwrap();
+        assert!(!message.contains("activa)"), "{args:?}: {message}");
+        assert!(
+            message.contains("account add-offline"),
+            "{args:?}: {message}"
+        );
+    }
+}
+
+/// `purge` and `restore` give the same error for an id that is not in the trash.
+#[test]
+fn purge_of_an_id_that_is_not_in_the_trash_says_it_does_not_exist() {
+    let dir = tempfile::tempdir().unwrap();
+    for cmd in ["restore", "purge"] {
+        let r = shard(dir.path(), &["instance", cmd, "gone__1"]);
+        assert_eq!(r.json["error"], "instance_not_found", "{cmd}: {}", r.json);
+        assert_eq!(r.code, 3, "{cmd}");
+    }
+}
+
+/// The text of `instance show` has every setting of the instance that is not the default one.
+#[test]
+fn instance_show_prints_the_window_the_java_and_the_dev_console() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let java = data.join("my-jdk").join("java");
+    write(&java, "");
+    let java = java.to_str().unwrap();
+    let r = shard(data, &["instance", "create", "Pack", "--mc", "1.21.1"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    for (key, value) in [
+        ("java-path", java),
+        ("width", "1921"),
+        ("height", "1083"),
+        ("fullscreen", "true"),
+        ("dev-console", "true"),
+    ] {
+        let r = shard(data, &["instance", "set", "pack", key, value]);
+        assert_eq!(r.code, 0, "{key}: {}", r.json);
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_shard"))
+        .arg("--data-dir")
+        .arg(data)
+        .args(["--offline", "instance", "show", "pack"])
+        .env_remove("SHARD_DATA_DIR")
+        .env("RUST_LOG", "off")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_lowercase();
+    for expected in ["my-jdk", "1921", "1083", "fullscreen", "console"] {
+        assert!(text.contains(expected), "no {expected} in:\n{text}");
+    }
+}
+
+/// `horizon create --dry-run` checks the name, as without `--dry-run`.
+#[cfg(unix)]
+#[test]
+fn horizon_create_dry_run_checks_the_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    instalar_build_falsa(data, "v0.1.0");
+    let real = shard(data, &["horizon", "create", " ", "--build", "v0.1.0"]);
+    assert_eq!(real.json["error"], "invalid_input", "{}", real.json);
+    let dry = shard(
+        data,
+        &["horizon", "create", " ", "--build", "v0.1.0", "--dry-run"],
+    );
+    assert_eq!(dry.json["error"], "invalid_input", "{}", dry.json);
+    assert_eq!(dry.code, real.code);
+}
+
+/// Files that did not come from Modrinth or Horizon are not checked: with only those,
+/// `content updates` does not say that everything is up to date (the app does not either).
+#[test]
+fn content_updates_does_not_vouch_for_files_it_does_not_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let made = shard(data, &["instance", "create", "Mods", "--mc", "1.21.1"]);
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let mods = data.join("instances/mods/game/mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(mods.join("byhand.jar"), b"jar").unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_shard"))
+        .arg("--data-dir")
+        .arg(data)
+        .args(["--offline", "content", "updates", "mods"])
+        .env_remove("SHARD_DATA_DIR")
+        .env("RUST_LOG", "off")
+        .output()
+        .expect("runs shard");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(stdout, "These files are not checked for updates.\n");
+}
+
+/// A `settings.json` with a typo does not lock the instances: the commands work, say it and do not
+/// write over the file.
+#[test]
+fn a_damaged_settings_file_is_said_and_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let made = shard(data, &["instance", "create", "Humo", "--mc", "1.21.1"]);
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    let file = data.join("settings.json");
+    let damaged = r#"{"language": "es" "default_memory_mb": 6144}"#;
+    write(file.clone(), damaged.as_bytes());
+
+    let r = shard(data, &["instance", "show", "humo"]);
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    let warnings = r.json["warnings"].to_string();
+    assert!(warnings.contains("settings.json"), "{warnings}");
+    let r = shard(data, &["settings", "set", "check-updates", "false"]);
+    assert_eq!(r.json["error"], "json", "{}", r.json);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), damaged);
+}
+
+/// The help offers `default` for the settings of an instance: also for the two that are yes or no.
+#[test]
+fn instance_set_default_works_for_the_yes_or_no_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let made = shard(data, &["instance", "create", "Uno", "--mc", "1.21.1"]);
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    for key in ["fullscreen", "dev-console"] {
+        for value in ["true", "default"] {
+            let r = shard(data, &["instance", "set", "uno", key, value]);
+            assert_eq!(r.code, 0, "{key} {value}: {}", r.json);
+        }
+    }
+    let now = shard(data, &["instance", "show", "uno"]).json;
+    assert_eq!(now["window"]["fullscreen"], false, "{now}");
+    assert_ne!(now["dev_console"], true, "{now}");
+}
+
+/// Shard is in Spanish and English: another language is not "Saved.", because the app would
+/// ignore it. A code with a region works, as in the app (`i18n::resolve`), and saves the language.
+#[test]
+fn settings_set_language_rejects_a_language_shard_does_not_have() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    for (value, saved) in [
+        ("es", json!("es")),
+        ("en", json!("en")),
+        ("en-US", json!("en")),
+        ("es_ES", json!("es")),
+        ("es-MX", json!("es")),
+        ("EN", json!("en")),
+        ("none", json!(null)),
+    ] {
+        let r = shard(data, &["settings", "set", "language", value]);
+        assert_eq!(r.code, 0, "{value}: {}", r.json);
+        assert_eq!(r.json["language"], saved);
+    }
+    for value in ["english", "fr", "fr-FR", "system"] {
+        let r = shard(data, &["settings", "set", "language", value]);
+        assert_eq!(r.json["error"], "invalid_input", "{value}: {}", r.json);
+        assert!(r.json["message"].as_str().unwrap().contains("es|en|none"));
+    }
+}
+
+/// In a terminal, `settings set-curseforge-key` asks for the key instead of waiting in silence.
+/// Piped, it says nothing.
+#[cfg(unix)]
+#[test]
+fn set_curseforge_key_asks_for_the_key_in_a_terminal() {
+    use std::io::{Read, Write};
+    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::process::Stdio;
+    let dir = tempfile::tempdir().unwrap();
+    let run = |stdin: Stdio| {
+        Command::new(env!("CARGO_BIN_EXE_shard"))
+            .arg("--data-dir")
+            .arg(dir.path())
+            .args(["settings", "set-curseforge-key"])
+            .env_remove("SHARD_DATA_DIR")
+            .env("RUST_LOG", "off")
+            .stdin(stdin)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let (mut ours, mut theirs) = (0, 0);
+    let null = std::ptr::null_mut();
+    let opened = unsafe { libc::openpty(&mut ours, &mut theirs, null, null as _, null as _) };
+    assert_eq!(opened, 0);
+    let (ours, theirs) = unsafe { (OwnedFd::from_raw_fd(ours), OwnedFd::from_raw_fd(theirs)) };
+    let mut child = run(theirs.into());
+    let mut stderr = child.stderr.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut start = [0; 5];
+        let _ = stderr.read_exact(&mut start);
+        let _ = tx.send(start);
+    });
+    let asked = rx.recv_timeout(std::time::Duration::from_secs(20));
+    // An empty line: the command ends.
+    std::fs::File::from(ours).write_all(b"\n").unwrap();
+    child.wait().unwrap();
+    assert_eq!(asked.as_ref(), Ok(b"Paste"));
+
+    let piped = run(Stdio::null()).wait_with_output().unwrap();
+    let piped = String::from_utf8_lossy(&piped.stderr);
+    assert!(!piped.contains("Paste"), "{piped}");
 }
 
 /// With an active copy and a disabled one of the same name, `remove x.disabled` deletes the
@@ -1777,4 +2443,144 @@ fn a_server_name_wins_over_the_id_prefix_of_another() {
     assert_eq!(r.json["name"], "1", "{}", r.json);
     let left = shard(data, &["servers", "list"]).json;
     assert_eq!(left[0]["name"], "Friends", "{left}");
+}
+
+/// Playing again a BedrockOnLinux instance whose first game is still open does not lose the time
+/// of the first one: its record is overwritten by the new one.
+#[cfg(target_os = "linux")]
+#[test]
+fn relaunching_an_open_bedrock_on_linux_game_keeps_the_time_of_the_first() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let bin = data.join("bin-falso");
+    std::fs::create_dir_all(&bin).unwrap();
+    let exe = bin.join("bedrock-on-linux");
+    let play = "#!/bin/sh\n[ \"$1\" = play ] || { echo 'BedrockOnLinux 3.0.2'; exit 0; }\n\
+                i=0; while [ $i -lt 12 ]; do echo tick; /bin/sleep 1; i=$((i+1)); done\n";
+    std::fs::write(&exe, play).unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let args = [
+        "instance",
+        "create",
+        "Roca",
+        "--edition",
+        "bedrock",
+        "--engine",
+        "bedrock_on_linux",
+    ];
+    assert_eq!(shard(data, &args).code, 0);
+    let first = run(data, &["launch", "roca", "--detach"], Some(&bin));
+    assert_eq!(first.code, 0, "{} {}", first.json, first.stderr);
+    std::thread::sleep(std::time::Duration::from_secs(6));
+    let second = run(data, &["launch", "roca", "--detach"], Some(&bin));
+    assert_eq!(second.code, 0, "{} {}", second.json, second.stderr);
+    let played = shard(data, &["instance", "show", "roca"]).json["playtime_seconds"].clone();
+    assert!(
+        played.as_u64().unwrap() >= 4,
+        "the first game had 6 s: {played}"
+    );
+}
+
+/// The same file in two folders: the message names the ones that work, as with an instance.
+#[test]
+fn a_file_in_two_folders_is_answered_with_the_ones_that_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let made = shard(data, &["instance", "create", "Packs", "--mc", "1.21.1"]);
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    let game = data.join("instances/packs/game");
+    for folder in ["resourcepacks", "shaderpacks"] {
+        std::fs::create_dir_all(game.join(folder)).unwrap();
+        std::fs::write(game.join(folder).join("x.zip"), b"zip").unwrap();
+    }
+
+    for action in ["disable", "enable", "remove"] {
+        let r = shard(data, &["content", action, "packs", "x.zip"]);
+        assert_eq!(r.json["error"], "invalid_input", "{action}: {}", r.json);
+        let message = r.json["message"].as_str().unwrap();
+        for works in ["resourcepack/x.zip", "shader/x.zip"] {
+            assert!(message.contains(works), "{action}: {message}");
+        }
+        assert!(!message.contains("mod/x.zip"), "{action}: {message}");
+    }
+    // Both are names that the command takes.
+    for works in ["resourcepack/x.zip", "shader/x.zip"] {
+        let r = shard(data, &["content", "disable", "packs", works]);
+        assert_eq!(r.code, 0, "{works}: {}", r.json);
+    }
+}
+
+/// `--edition horizon` does not answer with Java mods from Modrinth: it needs the Horizon registry
+/// or a Horizon instance. The MCP tool does not take that value either.
+#[cfg(unix)]
+#[test]
+fn content_of_edition_horizon_does_not_search_java_mods() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let made = shard(data, &["instance", "create", "Uno", "--mc", "1.21.1"]);
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    instalar_build_falsa(data, "v0.1.0");
+    let made = shard(data, &["horizon", "create", "Hz", "--build", "v0.1.0"]);
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+
+    // These do go to the Horizon registry.
+    for from in [&["--source", "horizon"][..], &["--instance", "hz"]] {
+        let args = [&["content", "search", "x", "--edition", "horizon"], from].concat();
+        let r = shard(data, &args);
+        assert_eq!(r.json["error"], "offline", "{args:?}: {}", r.json);
+        assert!(!r.json.to_string().contains("modrinth"), "{}", r.json);
+    }
+    // And a Horizon instance can still ask Modrinth, for its packs and shaders.
+    let args = "content search x --edition horizon --instance hz --source modrinth --type shader";
+    let r = shard(data, &args.split(' ').collect::<Vec<_>>());
+    assert_eq!(r.json["error"], "offline", "{}", r.json);
+
+    for command in ["search", "versions"] {
+        for from in [&[][..], &["--instance", "uno"]] {
+            let args = [&["content", command, "x", "--edition", "horizon"], from].concat();
+            let r = shard(data, &args);
+            assert_eq!(
+                (r.code, &r.json["error"]),
+                (2, &json!("invalid_input")),
+                "{args:?}: {}",
+                r.json
+            );
+        }
+    }
+}
+
+/// An account asked for with an empty name (a variable without a value in a script) is not "no
+/// account is selected": there is one, and adding another does not fix the command.
+#[test]
+fn an_empty_account_name_is_not_said_as_having_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    for args in [
+        &["instance", "create", "Uno", "--mc", "1.21.1"][..],
+        &["account", "add-offline", "Steve"],
+    ] {
+        let r = shard(data, args);
+        assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    }
+    let list = shard(data, &["account", "list"]).json;
+    assert!(list["active"].is_string(), "{list}");
+
+    for args in [
+        &["account", "use", ""][..],
+        &["account", "remove", ""],
+        &["account", "refresh", ""],
+        &["launch", "uno", "--account", ""],
+    ] {
+        let r = shard(data, args);
+        assert!(matches!(r.code, 2 | 3), "{args:?}: {}", r.json);
+        let message = r.json["message"].as_str().unwrap();
+        assert!(
+            !message.contains("no account is selected") && !message.contains("add-offline"),
+            "{args:?}: {message}"
+        );
+    }
 }
