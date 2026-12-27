@@ -47,10 +47,10 @@ async fn a_mod_turned_off_meanwhile_stays_off_and_alone() {
             .unwrap();
     });
 
-    assert_eq!(updated.unwrap_err().kind(), "invalid_input");
-    assert_eq!(mod_names(&env, &inst), ["a-1.jar.disabled", "b-1.jar"]);
+    assert_eq!(updated.unwrap().unwrap().file, "a-2.jar");
+    assert_eq!(mod_names(&env, &inst), ["a-2.jar.disabled", "b-1.jar"]);
     let list = env.content.list(&inst.id).await.unwrap();
-    let a = list.iter().find(|c| c.file == "a-1.jar").unwrap();
+    let a = list.iter().find(|c| c.file == "a-2.jar").unwrap();
     assert!(!a.enabled && a.source == "modrinth");
 }
 
@@ -109,7 +109,7 @@ async fn a_backup_restored_meanwhile_stays_restored() {
             }
             let mut failed = false;
             for key in ["mod/a-1.jar", "mod/b-1.jar"] {
-                let updated = env.content.update_with_backup(&inst.id, key, &mut backup);
+                let updated = env.content.update_with_backup(&inst.id, key, &[], &mut backup);
                 failed |= updated.await.is_err();
             }
             failed
@@ -271,7 +271,7 @@ async fn update_all_after_a_restore_that_has_not_ended() {
             for key in ["mod/a-1.jar", "mod/b-1.jar"] {
                 let r = env
                     .content
-                    .update_with_backup(&inst.id, key, &mut backup)
+                    .update_with_backup(&inst.id, key, &[], &mut backup)
                     .await;
                 errors.extend(r.err().map(|e| e.to_string()));
             }

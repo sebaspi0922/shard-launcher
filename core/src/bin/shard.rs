@@ -310,8 +310,8 @@ enum ContentCmd {
         /// Show what would be installed without downloading or writing anything.
         #[arg(long)]
         dry_run: bool,
-        /// Target world (required for datapacks). Bedrock: world (folder or name) where the
-        /// installed packs are turned on.
+        /// Target world (required for datapacks; of a project that is also a mod, it installs the
+        /// datapack). Bedrock: world (folder or name) where the installed packs are turned on.
         #[arg(long)]
         world: Option<String>,
         /// Where to install from: modrinth, curseforge or horizon (the Horizon mod
@@ -353,7 +353,7 @@ enum ContentCmd {
     /// game first).
     Remove { instance: String, file: String },
     /// Look for updates on Modrinth. With --apply it first makes a backup of the instance and then
-    /// installs them.
+    /// installs them, with the required dependencies that are missing.
     Updates {
         instance: String,
         /// Install the updates (after a backup); without it, only list them.
@@ -1416,7 +1416,8 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
         return mcp::serve(core).await;
     }
     out.vigilar_avisos(&core);
-    execute(&core, out, cli.command).await
+    // On Windows the main thread has 1 MB of stack: installing content nearly filled it.
+    Box::pin(execute(&core, out, cli.command)).await
 }
 
 /// What the commands and the MCP tools say with a damaged `settings.json`. A server that was
@@ -2147,6 +2148,12 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                         texto_seguro(d.from_version.as_deref().unwrap_or("?")),
                         texto_seguro(&d.to_version)
                     );
+                }
+                for i in &r.dependencies {
+                    println!("Installed: {} (dependency)", texto_seguro(&i.file));
+                }
+                for w in &r.warnings {
+                    eprintln!("warning: {}", texto_seguro(w));
                 }
             });
         }

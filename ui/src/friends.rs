@@ -39,7 +39,7 @@ pub const LINK_POLL: Duration = Duration::from_secs(5);
 /// and Horizon do not have it yet: theirs comes with the own servers.
 pub fn available(loader: &str) -> bool {
     LoaderKind::parse(loader).is_some_and(|l| {
-        l == LoaderKind::Vanilla || !lcore::content::types::loader_names(l).is_empty()
+        l == LoaderKind::Vanilla || !lcore::content::types::loader_names(l, "").is_empty()
     })
 }
 
