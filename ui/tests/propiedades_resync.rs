@@ -274,7 +274,15 @@ fn la_lista_es_la_de_la_lectura_iniciada_mas_tarde() {
                             );
                         }
                         Err(msg) => {
-                            m.fail_read(seq, msg.clone(), String::new());
+                            m.fail_read(
+                                seq,
+                                shard_ui::errors::Failure {
+                                    kind: "io".into(),
+                                    cause: None,
+                                    message: msg.clone(),
+                                    detail: String::new(),
+                                },
+                            );
                         }
                     }
                     mas_reciente = Some(mas_reciente.map_or(k, |p| p.max(k)));
@@ -288,8 +296,7 @@ fn la_lista_es_la_de_la_lectura_iniciada_mas_tarde() {
                             prop_assert!(matches!(m.load, Load::Ready), "{:?}", m.load);
                         }
                         Err(msg) => {
-                            let fallo =
-                                matches!(&m.load, Load::Failed { message, .. } if message == msg);
+                            let fallo = matches!(&m.load, Load::Failed(f) if f.message == *msg);
                             prop_assert!(
                                 fallo,
                                 "la lista muestra {:?} y la última lectura falló con {:?}",

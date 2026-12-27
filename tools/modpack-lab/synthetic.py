@@ -7,7 +7,7 @@ from mirror import CDN, World, sha1, zip_bytes
 # Failures of Shard that are already known. They do not make `synthetic` fail; take them out of
 # here with the change that fixes them.
 KNOWN_FAILURES = {
-    "forge-1.7.10-short-version", "forge-1.8.9-short-version", "neoforge-1.20.1-long-version", "second-url",
+    "forge-1.7.10-short-version", "forge-1.8.9-short-version", "neoforge-1.20.1-long-version",
     "forge-1.12.2", "forge-1.16.5-window-only", "forge-1.20.1-window-only", "wrong-size",
 }
 

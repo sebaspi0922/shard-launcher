@@ -39,17 +39,17 @@ Each state has a single filled button (`FilledButton`). The rest goes as text, a
 
 «Copiar invitación» copies what the friend pastes in Shard, in «Unirme a un amigo»: the address and, if the world has mods that the friend needs too, the list of those mods, and the notice says so (see "Joining a friend"). A friend without Shard puts the address in Multijugador › Agregar servidor (Multiplayer › Add server), which accepts nothing behind it: for that, the «Más» menu has «Copiar solo la dirección» (copy only the address).
 
-In the tab's «Más» menu: «Quitar e4mc» (remove e4mc; it disables it with `set_content_enabled`, it does not delete it) and «Qué es e4mc» (what is e4mc; it opens https://e4mc.link).
+In the tab's «Más» menu: «Quitar e4mc» (remove e4mc; it disables it with `set_content_enabled`, it does not delete it; with the game open, which keeps e4mc and the world published, it asks to close it first) and «Qué es e4mc» (what is e4mc; it opens https://e4mc.link).
 
 Before installing, the confirmation dialog says once: «Mientras el mundo esté abierto a LAN, el tráfico del juego suele pasar por un servidor de e4mc, que lleva una sola persona. No tiene política de privacidad publicada. Si tú y tu amigo tienen una versión reciente de e4mc, la conexión puede ser directa y cada uno podría ver la IP del otro. Con e4mc instalado, cada vez que abras a LAN el mundo queda accesible desde internet.» (While the world is open to LAN, the game traffic usually goes through an e4mc server, run by a single person. It has no published privacy policy. If you and your friend both have a recent version of e4mc, the connection can be direct and each of you could see the other's IP address. With e4mc installed, every time you open the world to LAN it becomes reachable from the internet.) The last point matters because e4mc publishes as soon as it is opened to LAN (`hostEnabled = true` by default).
 
-The direct connection is Dialtone, added in e4mc 6.0.0 and on by default (`dialtoneHostEnabled`, `dialtonePlayerEnabled`). It needs the mod on both sides; without it, the friend goes through the relay. Shard installs the newest build Modrinth has for the loader and Minecraft version, which on Minecraft 1.17 and NeoForge 1.20.1 is older than 6.0 and only uses the relay. That is why the texts say "a recent version".
+The direct connection is Dialtone, added in e4mc 6.0.0 and on by default (`dialtoneHostEnabled`, `dialtonePlayerEnabled`). It needs the mod on both sides; without it, the friend goes through the relay. Shard installs the newest build Modrinth has for the loader and Minecraft version, which on Minecraft 1.17 is older than 6.0 and only uses the relay. That is why the texts say "a recent version".
 
-"Ready" needs an active build that Modrinth lists for the instance's loader and Minecraft version (`compatible` in `lan_status`). The range inside the jar is not enough: e4mc 6.2.3 declares `minecraft >=26.1-` and Fabric loads it on 26.4, where the game crashes. If there is another build that fits, the tab offers «Preparar para amigos», which replaces it. Without network, or if Modrinth does not know the build, it is not called incompatible.
+"Ready" needs an active build that Modrinth lists for the instance's loader and Minecraft version (`compatible` in `lan_status`). The range inside the jar is not enough: e4mc 6.2.3 declares `minecraft >=26.1-` and Fabric loads it on 26.4, where the game crashes. If there is another build that fits, the tab offers «Preparar para amigos», which replaces it. The same goes for Fabric API, which e4mc needs: if it is missing, off or for another version, it is not "Ready" and that button puts it right. Of an e4mc added by hand only the jar is known: with one for another loader or Minecraft version, or without the mods it asks for, it is not "Ready" either. Without network, or if Modrinth does not know the build, it is not called incompatible.
 
 ### Joining a friend
 
-Servidores › «Unirme a un amigo» (join a friend): one field for what the friend sent and one button, «Entrar». Shard asks the world for its version, chooses the instance and opens the game in that world. There are no accounts of ours, no list and no server. It shows the page of that instance, where the player sees how it is going and, if the game does not open, why.
+Servidores › «Unirme a un amigo» (join a friend): one field for what the friend sent and one button, «Entrar». Shard asks the world for its version, chooses the instance and opens the game in that world. There are no accounts of ours, no list and no server. It shows the page of that instance, where the player sees how it is going and, if the game does not open, why. «Reintentar» there enters the same world.
 
 The same dialog says what is missing, one thing at a time:
 
@@ -166,7 +166,7 @@ They follow D5 (metadata outside the game folder, copies apart):
 - It is asked per server, just as Mojang asks it in each `eula.txt`.
 - Java: Shard writes `eula=true` in `eula.txt` right before starting and only if that record exists. It never leaves it written in advance.
 - Bedrock: the zip download does not start without the record, because on minecraft.net the checkbox comes before the download button.
-- Without the record, `start` returns `consent_required` (code 7) with the message «The user must accept the Minecraft EULA in Shard». The MCP cannot create that record: the command is excluded (see "CLI and MCP").
+- Without the record, `start` returns `consent_required` (code 7) with the message «The user must accept the Minecraft EULA in Shard before server {id} can start: they run `shard host eula {id}` in a terminal». The MCP cannot create that record: the command is excluded (see "CLI and MCP").
 
 ### Verified downloads
 
@@ -179,7 +179,7 @@ Everything goes through `Http` (`core/src/net.rs`), with the usual User-Agent, `
 | Vanilla server.jar | `piston-meta.mojang.com` → version JSON → `downloads.server` | sha1 and size (`download_one`). |
 | Fabric for server | Plan A: `meta.fabricmc.net/v2/versions/loader/{mc}/{loader}/server/json` [VERIFICAR that this endpoint exists] and each library from `maven.fabricmc.net` with its `.sha1` (`maven_sha1`), as is already done with the client. Plan B: `fabric-installer` from the maven with its `.sha256` and `server -mcversion X` [VERIFICAR flags]. | The all-in-one `/server/jar` publishes no hash: it is not used. |
 | Paper (PR 12) | Fill v3 `fill.papermc.io/v3/projects/paper/...`, only `STABLE` builds | sha256 from the API (`download_sha256`). |
-| Server Java | Adoptium, Azul or Corretto, like the client (`ensure_java(major)`) | already verified. The major comes from `javaVersion.majorVersion` (Vanilla) or `java.version.minimum` (Paper). |
+| Server Java | Azul, Corretto or Adoptium, like the client (`ensure_java(major)`) | already verified. The major comes from `javaVersion.majorVersion` (Vanilla) or `java.version.minimum` (Paper). |
 | BDS | official link (`serverBedrockWindows` or `serverBedrockLinux`) from the API used by the minecraft.net page; plan B, the user imports the zip they downloaded themselves | No sha256 is published. The `Content-MD5` of the response is compared, which detects corruption, and the sha256 seen is saved to warn if the same file name changes content. Authenticity comes from TLS with minecraft.net. |
 | playit agent | `github.com/playit-cloud/playit-agent/releases`, pinned version (today v2.1.1) | sha256 pinned in a table inside Shard per version and platform, which also has to match the `digest` from the GitHub API. On Windows, only the `-signed.exe` and a valid Authenticode signature [VERIFICAR the signer's name]. On macOS, `playit-macos-universal.tar.gz` [VERIFICAR whether it comes notarized]. If something does not match: `hash_mismatch` and it is not run. |
 
@@ -194,6 +194,7 @@ Paper's documentation asks for a User-Agent that identifies the program with a c
 - Each jar is opened and `fabric.mod.json` is read. If `environment` is `"client"`, it is not copied. If it is `"server"`, `"*"` or absent, it is. Nested jars (`META-INF/jars`) are not looked at.
 - Second source: `server_side == "unsupported"` in Modrinth also excludes it [VERIFICAR field names in the Modrinth docs].
 - e4mc is never copied: its author advises against it on dedicated servers.
+- If the instance moved to another Minecraft version or loader, nothing is copied: the server stays on the one it was made with. Another version of Fabric Loader goes to the server with the mods.
 - Before each «Prender», the list is compared with the instance's. If it changed, the card says «La instancia tiene 2 mods nuevos» (the instance has 2 new mods) with «Actualizar mods del servidor» (update server mods) in the menu. The server does not change by itself.
 - If a mod that goes to the server depends on one that is client-only, a warning is given and it is not started.
 
@@ -211,7 +212,8 @@ Today `stop_game` kills the group with `SIGKILL` and there is no gentle shutdown
 ### Reading the e4mc link
 
 - Live: the watcher in `launch.rs` looks at each `GameLog`.
-- If the game was opened detached (the MCP does it this way): `lan_link` reads the tail of the log with `read_log`.
+- If the game was opened detached (the MCP does it this way): `lan_link` reads the log with `read_log`, or line by line if it is longer than the tail `read_log` gives: e4mc writes the link only once.
+- In the app, the «Amigos» tab does the same with a game of another process: every 5 s while the tab is in view, also with a link, because that is how it knows that it changed or ended.
 - The line is `Domain assigned: <dominio>`. How it starts depends on the loader, not on the system. Seen in real games on Linux with e4mc 6.2.3:
 
   | Loader | Line |
@@ -230,7 +232,7 @@ Today `stop_game` kills the group with `SIGKILL` and there is no gentle shutdown
   - `Stopping server`, which the integrated server writes when the player leaves the world. It is missing when Shard stops the game, because log4j closes first.
   - The end of the game.
 - `error in e4mc` does not clear it. e4mc writes the same line when only its direct connection fails, and there the link still works through the relay. If the relay itself drops the session, the log may say nothing and the link stays until the world closes.
-- On Windows with Java 17 or older (Minecraft up to 1.20.4) the game's console is not UTF-8, and `launch.rs` drops the lines with accents of a game opened from the app. There, after `/e4mc stop` in a language with accents, the link also stays until the world closes.
+- On Windows with Java 17 or older (Minecraft up to 1.20.4) the game's console is not UTF-8, and the letters Shard cannot read arrive as `�`. The answer to `/e4mc stop` is still recognized with one of them in place of each accent. In languages where a letter takes several bytes, such as Chinese or Korean, it may not be, and the link stays until the world closes.
 - What the text of the log cannot tell apart: a mod that writes a player's text with its line breaks could forge a whole line, header included. Minecraft escapes them in the chat.
 
 ### Players and world copy
