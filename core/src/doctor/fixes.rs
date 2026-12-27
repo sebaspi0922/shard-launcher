@@ -278,7 +278,7 @@ impl Core {
             Ok(msg) => msg,
             Err(e) => {
                 // Without a network it can be retried; without a version that fits, it cannot.
-                if fix.needs_modrinth() && matches!(e, Error::InvalidInput(_)) {
+                if fix.needs_modrinth() && e.kind() == "invalid_input" {
                     self.note_fix(instance_id, fix, true).await;
                 }
                 return Err(e);
@@ -313,7 +313,7 @@ impl Core {
                 }
                 let to = disabled_path(&from);
                 if tokio::fs::try_exists(&to).await.unwrap_or(false) {
-                    return Err(Error::InvalidInput(format!(
+                    return Err(Error::AlreadyExists(format!(
                         "{name}.disabled already exists"
                     )));
                 }
@@ -436,7 +436,12 @@ impl Core {
             }
             FixAction::InstallJava { major } => {
                 let java = match self
-                    .java_for_game(instance.game.loader, *major, Some(instance_id))
+                    .java_for_game(
+                        instance.game.loader,
+                        &instance.game.mc,
+                        *major,
+                        Some(instance_id),
+                    )
                     .await
                 {
                     // «You need Java N» is what is being fixed: say why it cannot be installed.
@@ -524,7 +529,7 @@ impl Core {
                     )));
                 }
                 let mut changed = Vec::new();
-                for rel in ["config/iris.properties", "optionsshaders.txt"] {
+                for rel in super::SHADER_SETTINGS {
                     let path = game_dir.join(rel);
                     let Ok(text) = tokio::fs::read_to_string(&path).await else {
                         continue;
@@ -532,11 +537,7 @@ impl Core {
                     if !text.lines().any(|l| l.trim().starts_with("shaderPack=")) {
                         continue;
                     }
-                    let escaped = name
-                        .replace('\\', "\\\\")
-                        .replace(':', "\\:")
-                        .replace('=', "\\=");
-                    let wanted = format!("shaderPack={escaped}");
+                    let wanted = super::shader_line(name);
                     // Already chosen (an old diagnosis): there is nothing to back up.
                     if text
                         .lines()
@@ -560,9 +561,10 @@ impl Core {
                     changed.push(rel);
                 }
                 if changed.is_empty() {
-                    return Err(Error::InvalidInput(
-                        "there is no shader configuration (config/iris.properties or optionsshaders.txt)".into(),
-                    ));
+                    return Err(Error::InvalidInput(format!(
+                        "there is no shader configuration ({})",
+                        super::SHADER_SETTINGS.join(", ")
+                    )));
                 }
                 Ok(format!(
                     "Shader {name} selected in {}.",

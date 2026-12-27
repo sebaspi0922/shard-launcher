@@ -802,6 +802,25 @@ fn mixin_candidates(text: &str) -> Vec<String> {
     }
 }
 
+/// The log without its warnings, which can have a trace. What the game prints when it dies, the
+/// report or the error of a thread, comes without an entry of its own.
+fn without_warnings(log: &str) -> String {
+    let mut warning = false;
+    let mut kept = String::with_capacity(log.len());
+    for l in log.lines() {
+        if closing::ENTRY.is_match(l) {
+            warning = l.contains("/warn]");
+        } else if l.starts_with("----") || l.starts_with("exception in thread ") {
+            warning = false;
+        }
+        if !warning {
+            kept.push_str(l);
+            kept.push('\n');
+        }
+    }
+    kept
+}
+
 fn mixin_crash(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let key = [
         "mixinapplyerror",
@@ -810,14 +829,18 @@ fn mixin_crash(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         "mixin apply failed",
         "mixin transformation of",
     ];
-    if !(ctx.has_any(&key) || (ctx.has("mixin") && ctx.has("failed to apply"))) {
+    // Mixin warns of one that the game can do without.
+    let (report, log) = ctx.all.split_at(ctx.primary.len());
+    let text = format!("{report}{}", without_warnings(log));
+    let has = |k: &str| text.contains(k);
+    if !(key.iter().any(|k| has(k)) || (has("mixin") && has("failed to apply"))) {
         return;
     }
     // Any mod would fail with that Java.
     if java_too_new(ctx) {
         return;
     }
-    let candidates = mixin_candidates(&ctx.all);
+    let candidates = mixin_candidates(&text);
     let found = candidates.iter().find_map(|c| {
         let m = ctx.files_of(c);
         (!m.is_empty()).then_some((c, m))
@@ -1589,6 +1612,27 @@ fn unique<'a>(items: impl Iterator<Item = &'a str>) -> Vec<String> {
 
 re!(JAR_NAME, r"[^\s,\[\]()/\\'\x22]+\.jar");
 re!(DUP_ID, r"mod ids?:? (?:\[|')?([a-z0-9_\-]+)");
+// Forge up to 1.12, with the whole path of each file.
+re!(
+    OLD_DUPLICATE,
+    r"(?i)found a duplicate mod ([^\s\[\]]+) at \[([^\n]+)\]"
+);
+re!(
+    IN_MODS,
+    r"(?i)[/\\]mods[/\\]([^/\\:]+(?:[/\\][^/\\:]+)?\.jar)$"
+);
+
+/// The first mod that old Forge found twice, where, and its files as they are seen from `mods/`.
+fn old_duplicate(input: &DoctorInput) -> Option<(String, String, Vec<String>)> {
+    let texts = [&input.crash_text, &input.log_tail].into_iter().flatten();
+    let found = texts.filter_map(|t| OLD_DUPLICATE.captures(t)).next()?;
+    let files = found[2].split(", ").map(|path| {
+        let file = IN_MODS.captures(path)?;
+        Some(file[1].replace('\\', "/"))
+    });
+    let files = files.collect::<Option<_>>().unwrap_or_default();
+    Some((found[1].to_lowercase(), found[2].to_lowercase(), files))
+}
 
 /// To sort names by the numbers in them, not by their digits.
 fn natural_order(name: &str) -> Vec<(u64, String)> {
@@ -1628,19 +1672,29 @@ fn duplicate_mods(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         Some(at) => &w[..w[at..].find("\n-- ").map_or(w.len(), |end| at + end)],
         None => w,
     };
-    let id = DUP_ID.captures(w).map(|c| c[1].to_owned());
+    let old = old_duplicate(ctx.input);
+    let id = (old.as_ref().map(|(id, ..)| id.clone()))
+        .or_else(|| DUP_ID.captures(w).map(|c| c[1].to_owned()));
+    // Old Forge has a line for each mod, and the next ones are about others.
+    let names: Vec<String> = match &old {
+        Some((.., named)) if !named.is_empty() => named.iter().map(|f| f.to_lowercase()).collect(),
+        _ => (JAR_NAME.find_iter(old.as_ref().map_or(w, |(_, paths, _)| paths)))
+            .map(|j| j.as_str().to_owned())
+            .collect(),
+    };
     let mut files: Vec<&ModFile> = Vec::new();
-    for j in JAR_NAME.find_iter(w) {
+    for name in &names {
         if let Some(m) = ctx
             .mods()
             .iter()
-            .find(|m| m.enabled && m.file_name.to_lowercase() == j.as_str())
+            .find(|m| m.enabled && m.file_name.to_lowercase() == *name)
             && !files.contains(&m)
         {
             files.push(m);
         }
     }
     if files.len() < 2
+        && old.is_none()
         && let Some(id) = &id
     {
         files = ctx.files_of(id);
@@ -1673,6 +1727,11 @@ fn duplicate_mods(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             });
         d.explanation
             .push_str(&format!(" Disabling {} is proposed.", files[0].file_name));
+    } else if let Some((.., named)) = old.filter(|(.., n)| n.len() >= 2) {
+        // One is not in `mods/` itself: Forge takes it out of another jar, and would do it again.
+        let named = named.join(", ");
+        d.explanation.push_str(&format!(" They are {named}."));
+        d = d.param("files", named);
     }
     out.push(d);
 }
@@ -1722,7 +1781,7 @@ pub(crate) fn fallback_mod_loading(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
 
 re!(
     ZIP_PATH,
-    r"error in opening zip file\s+([^\n]+)|error analyzing \[(.+?)\]: "
+    r"error in opening zip file[ \t]+([^\n]+)|error analyzing \[(.+?)\]: "
 );
 
 re!(
@@ -1803,6 +1862,20 @@ fn corrupted_archive(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         && (gone || ctx.input.applied.iter().any(fixed))
     {
         ctx.settled.set(true);
+        return;
+    }
+    // The game goes on without a file that it cannot open: if the report is about something else,
+    // that is what closed it.
+    let in_report = || {
+        let mut words = key.iter().chain(&["zipexception", "zip file is empty"]);
+        words.any(|k| ctx.primary.contains(k))
+    };
+    // Unless what the report misses is a class that nobody has: that file could be the one with it.
+    if let Some(report) = &ctx.input.crash_text
+        && in_list.is_none()
+        && !in_report()
+        && !rules::lacks_a_class_of_nobody(ctx.input, report)
+    {
         return;
     }
     // A name near the error says nothing of a file that is known to open.
@@ -2265,6 +2338,23 @@ fn skipped_jars<'a>(ctx: &Ctx<'a>) -> Vec<&'a ModFile> {
     files
 }
 
+// The errors of a report and what it says that the game was doing.
+re!(
+    REPORTED_ERROR,
+    r"(?m)^(?:description:|(?:caused by: )?[\w.$]+(?:exception|error)\b)[^\n]*"
+);
+
+/// Did the game fail at something else than loading its mods? Fabric, Quilt, NeoForge and Forge
+/// from 1.16 on leave out the jars of other loaders and start.
+fn failed_after_loading(ctx: &Ctx) -> bool {
+    let of_the_loader = |error: &str| {
+        error.contains("mod loading") || LOADER_EVIDENCE.iter().any(|k| error.contains(k))
+    };
+    ctx.has_any(&["joined the game", "logged in with entity id"])
+        || ctx.input.crash_text.is_some()
+            && !(REPORTED_ERROR.find_iter(&ctx.primary)).any(|m| of_the_loader(m.as_str()))
+}
+
 fn wrong_loader_mod(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let loader = ctx.input.loader;
     let skipped = skipped_jars(ctx);
@@ -2295,6 +2385,11 @@ fn wrong_loader_mod(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     if !ctx.crashed || !ctx.has_any(&LOADER_EVIDENCE) {
         return;
     }
+    let severity = if failed_after_loading(ctx) {
+        Severity::Warning
+    } else {
+        Severity::Critical
+    };
     let has_connector = has_connector(ctx);
     // The table of loaded mods in Forge's crash report: the loader did accept these.
     let loaded: Vec<&str> = ctx
@@ -2337,7 +2432,7 @@ fn wrong_loader_mod(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             Diagnosis::new(
                 "wrong_loader_mod",
                 Category::Loader,
-                Severity::Critical,
+                severity,
                 ctx.conf(70, &LOADER_EVIDENCE),
                 "Mod for another loader",
                 format!(

@@ -245,6 +245,7 @@ fn informe_con_dependencia(id: &str, versions: &[&str]) -> lcore::doctor::Doctor
         depends: vec![dep],
         breaks: vec![],
         conflicts: vec![],
+        nested: vec![],
     };
     let jar = JarMeta::Mods {
         mods: vec![mapa],

@@ -9,14 +9,14 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use lcore::content::types::loader_names;
-use lcore::instance::LoaderKind;
+use lcore::instance::{Edition, LoaderKind};
 use slint::ComponentHandle;
 
 use crate::accounts::fill;
 use crate::backend::Backend;
 use crate::create_instance::{
-    LOADERS, Picker, Request, Version, core_loader_versions, core_versions, reload_instances,
-    version_line,
+    LOADERS, Picker, Request, Version, core_loader_versions, core_versions, keep_rows,
+    reload_instances, version_line,
 };
 use crate::errors::Failure;
 use crate::instance::{Detail, DetailEvent, InstanceDetail};
@@ -34,7 +34,10 @@ pub struct Current {
 
 impl Current {
     pub fn from_detail(d: &Detail) -> Self {
-        let i = &d.instance;
+        Self::from_instance(&d.instance)
+    }
+
+    fn from_instance(i: &lcore::instance::Instance) -> Self {
         Self {
             id: i.id.clone(),
             name: i.name.clone(),
@@ -99,12 +102,14 @@ pub fn downgrade(from: &str, to: &str, p: &Picker) -> bool {
 /// Can the mods that loaded with `from` stop loading with `to`? Changing the loader does not
 /// touch the mods folder (`Core::change_instance_version`): the jars stay and the new loader
 /// skips the ones that are not for it. Vanilla loads none, so leaving it does not lose any.
-pub fn mods_at_risk(from: &str, to: &str) -> bool {
-    let accepted = |l: &str| LoaderKind::parse(l).map_or_else(Vec::new, loader_names);
+/// Each loader comes with its Minecraft version.
+pub fn mods_at_risk((from, from_mc): (&str, &str), (to, to_mc): (&str, &str)) -> bool {
+    let accepted =
+        |l: &str, mc: &str| LoaderKind::parse(l).map_or_else(Vec::new, |l| loader_names(l, mc));
     if from == to || from == "vanilla" {
         return false;
     }
-    let (before, after) = (accepted(from), accepted(to));
+    let (before, after) = (accepted(from, from_mc), accepted(to, to_mc));
     // Empty: a loader whose mods are not known (custom, LabyMod).
     before.is_empty() || before.iter().any(|l| !after.contains(l))
 }
@@ -128,6 +133,9 @@ pub trait ChangeVersionActions {
     /// → [`ChangeVersion::loader_versions_loaded`], through [`ChangeVersion::answer`] with the
     /// same `attempt`.
     fn loader_versions(&self, loader: &str, mc: &str, attempt: u64);
+    /// The version on disk when the dialog opens → [`ChangeVersion::current_read`], through
+    /// [`ChangeVersion::answer`] with the same `attempt`. Without a core there is nothing to read.
+    fn read_current(&self, _id: &str, _attempt: u64) {}
     /// Backs up (if requested), changes, reloads the list and → [`ChangeVersion::done`].
     fn change(&self, change: &Change, attempt: u64);
 }
@@ -178,7 +186,11 @@ impl ChangeVersion {
         CHANGE.with(|c| *c.borrow_mut() = Some(me.clone()));
         let weak = Rc::downgrade(&me);
         detail.on(move |e| {
-            if let (Some(c), DetailEvent::ChangeVersion(d)) = (weak.upgrade(), e) {
+            // Bedrock and Horizon bring their own Minecraft and none of these loaders is theirs: the
+            // dialog would open with Vanilla chosen and turn them into Java instances.
+            if let (Some(c), DetailEvent::ChangeVersion(d)) = (weak.upgrade(), e)
+                && d.instance.game.loader.edition() == Edition::Java
+            {
                 c.open(Current::from_detail(d));
             }
         });
@@ -213,6 +225,7 @@ impl ChangeVersion {
     pub fn open(&self, current: Current) {
         self.attempt.set(self.attempt.get() + 1);
         let picker = current.picker();
+        let id = current.id.clone();
         *self.session.borrow_mut() = Some(Session {
             current,
             picker,
@@ -226,6 +239,23 @@ impl ChangeVersion {
             st.set_open(true);
         }
         self.update(|_| {});
+        self.actions.read_current(&id, self.attempt.get());
+    }
+
+    /// The CLI or an agent may have changed the version since the instance was opened: the dialog
+    /// starts from what is on disk, unless something else was already chosen in it.
+    pub fn current_read(&self, current: Current) {
+        self.update(|s| {
+            if s.busy || s.current == current {
+                return;
+            }
+            if !changed(&s.current, &s.picker) {
+                let query = std::mem::take(&mut s.picker.query);
+                s.picker = current.picker();
+                s.picker.query = query;
+            }
+            s.current = current;
+        });
     }
 
     pub fn close(&self) {
@@ -284,11 +314,16 @@ impl ChangeVersion {
                 .as_deref()
                 .is_some_and(|mc| downgrade(&s.current.mc, mc, &s.picker)),
         );
-        st.set_mods_at_risk(mods_at_risk(&s.current.loader, &s.picker.loader));
-        st.set_picker(s.picker.view(&lang));
+        st.set_mods_at_risk(mods_at_risk(
+            (&s.current.loader, &s.current.mc),
+            (&s.picker.loader, s.picker.mc.as_deref().unwrap_or_default()),
+        ));
+        st.set_picker(keep_rows(st.get_picker(), s.picker.view(&lang)));
         st.set_backup(s.backup);
         st.set_busy(s.busy);
-        st.set_can_apply(!s.busy && s.picker.mc.is_some() && is_changed);
+        st.set_can_apply(
+            !s.busy && s.picker.mc.is_some() && is_changed && !s.picker.without_loader_versions(),
+        );
         st.set_error(
             s.error
                 .as_ref()
@@ -310,7 +345,7 @@ impl ChangeVersion {
         let guard = self.session.borrow();
         let s = guard.as_ref()?;
         let mc = s.picker.mc.clone()?;
-        if s.busy || !changed(&s.current, &s.picker) {
+        if s.busy || !changed(&s.current, &s.picker) || s.picker.without_loader_versions() {
             return None;
         }
         let lang = self.lang();
@@ -415,6 +450,16 @@ impl ChangeVersionActions for CoreChangeVersion {
                     )
                 })
             });
+        });
+    }
+
+    fn read_current(&self, id: &str, attempt: u64) {
+        let (core, id) = (self.0.core.clone(), id.to_owned());
+        self.0.rt.spawn(async move {
+            if let Ok(i) = core.get_instance(&id).await {
+                let current = Current::from_instance(&i);
+                post(move |c| c.answer(attempt, |c| c.current_read(current)));
+            }
         });
     }
 
@@ -596,6 +641,7 @@ mod tests {
 
     #[test]
     fn mods_que_pueden_no_cargar() {
+        let at_risk = |from, to, mc| mods_at_risk((from, mc), (to, mc));
         for (from, to) in [
             ("fabric", "neoforge"),
             ("forge", "neoforge"),
@@ -605,7 +651,7 @@ mod tests {
             ("custom", "vanilla"),
             ("labymod", "fabric"),
         ] {
-            assert!(mods_at_risk(from, to), "{from} → {to}");
+            assert!(at_risk(from, to, "1.21.1"), "{from} → {to}");
         }
         for (from, to) in [
             ("fabric", "fabric"),
@@ -615,8 +661,11 @@ mod tests {
             // Vanilla was not loading any.
             ("vanilla", "fabric"),
         ] {
-            assert!(!mods_at_risk(from, to), "{from} → {to}");
+            assert!(!at_risk(from, to, "1.21.1"), "{from} → {to}");
         }
+        // NeoForge loads the Forge ones on 1.20.1.
+        assert!(!at_risk("forge", "neoforge", "1.20.1"));
+        assert!(mods_at_risk(("forge", "1.20.1"), ("neoforge", "1.21.1")));
     }
 
     #[test]

@@ -31,8 +31,9 @@ impl Core {
         let (instance, _turn) = self.copy_turn(&instance).await?;
         let instance = instance.id;
         let from = self.world_dir(&instance, folder).await?;
-        let last_games = self.last_games_in_worlds(&instance).await;
-        self.ensure_worlds_free(&instance).await?;
+        let world = [from.clone()];
+        let last_games = self.last_games_in_worlds(&instance, &world).await;
+        self.ensure_worlds_free(&instance, &world).await?;
         if self.hosted_server_status(&server.id).await?.state != HostState::Stopped {
             return Err(Error::ServerRunning(server.id));
         }
@@ -53,8 +54,9 @@ impl Core {
         // Copying takes a while: a game that opened meanwhile, even if it already ended, may have
         // been saving the world.
         let placed = async {
-            self.ensure_not_played_since(&instance, &last_games).await?;
-            self.ensure_worlds_free(&instance).await?;
+            self.ensure_not_played_since(&instance, &world, &last_games)
+                .await?;
+            self.ensure_worlds_free(&instance, &world).await?;
             tokio::fs::rename(&staging, &to)
                 .await
                 .map_err(|e| Error::io(&to, e))

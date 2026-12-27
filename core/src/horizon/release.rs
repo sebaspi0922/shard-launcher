@@ -144,6 +144,20 @@ pub fn pick<'a>(releases: &'a [Release], wanted: &str, archive: &str) -> Option<
     }
 }
 
+/// Day (`YYYY-MM-DD`) of the build `tag`: the one a nightly has in its name, or the one it was
+/// published on. `None` if it is neither (an imported build).
+pub fn day(releases: &[Release], tag: &str) -> Option<String> {
+    let day = match tag.strip_prefix("nightly-") {
+        Some(rest) => rest,
+        None => releases
+            .iter()
+            .find(|r| r.tag_name == tag)?
+            .published_at
+            .as_deref()?,
+    };
+    day.get(..10).map(str::to_owned)
+}
+
 /// Pares `(archivo, sha256)` de un `SHA256SUMS` (`<hex>  <nombre>` o `<hex> *<nombre>`).
 pub fn parse_sums(text: &str) -> Result<Vec<(String, String)>> {
     text.lines()

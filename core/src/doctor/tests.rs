@@ -6,6 +6,7 @@ use crate::instance::{GameVersion, NewInstance};
 use crate::testutil::core;
 
 mod blame;
+mod closing;
 mod forge_api;
 mod healthy;
 mod java_and_memory;
@@ -628,6 +629,7 @@ fn meta(file: &str, id: &str) -> metadata::ModMeta {
         depends: vec![],
         breaks: vec![],
         conflicts: vec![],
+        nested: vec![],
     }
 }
 
@@ -1117,6 +1119,82 @@ fn mods_duplicados() {
             file_name: "jei-1.20.1-forge-15.2.0.27.jar".into()
         })
     );
+}
+
+/// Forge up to 1.12 says the id and the two files, and one can be in the folder where it leaves what
+/// it takes out of other jars: with no fix that is sure, at least they are named.
+#[test]
+fn the_duplicate_of_old_forge_has_its_mod_and_its_files() {
+    let line = |a: &str, b: &str| {
+        format!(
+            "[10:05:53] [Client thread/FATAL] [FML]: Found a duplicate mod craftAPI at [{a}, {b}]\n"
+        )
+    };
+    let of = |text: &str, mods: &[&str]| {
+        let mut input = crash(text);
+        input.loader = LoaderKind::Forge;
+        input.mods = mods.iter().map(|f| m(f)).collect();
+        let ds = analyze(&input);
+        ds.into_iter().find(|d| d.kind == "duplicate_mods").unwrap()
+    };
+    for (extracted, top) in [
+        (
+            "/g/mods/1.12.2/Craft-1.0.0.jar",
+            "/g/mods/CraftAPI-1.0.1.jar",
+        ),
+        (
+            "C:\\My mods\\g\\mods\\1.12.2\\Craft-1.0.0.jar",
+            "C:\\My mods\\g\\mods\\CraftAPI-1.0.1.jar",
+        ),
+    ] {
+        let d = of(&line(extracted, top), &["CraftAPI-1.0.1.jar"]);
+        assert_eq!(d.culprit.as_deref(), Some("craftapi"));
+        assert_eq!(d.params["mod_id"], "craftapi");
+        assert_eq!(
+            d.params["files"],
+            "1.12.2/Craft-1.0.0.jar, CraftAPI-1.0.1.jar"
+        );
+        assert!(d.fix.is_none());
+    }
+    // Both in `mods/`: one of them can go, as with the other loaders.
+    let mods = ["Craft-1.0.0.jar", "CraftAPI-1.0.1.jar"];
+    let d = of(
+        &line("/g/mods/Craft-1.0.0.jar", "/g/mods/CraftAPI-1.0.1.jar"),
+        &mods,
+    );
+    assert_eq!(d.params["mod_id"], "craftapi");
+    assert_eq!(d.params["files"], "Craft-1.0.0.jar, CraftAPI-1.0.1.jar");
+    assert_eq!(
+        d.fix,
+        Some(FixAction::DisableMod {
+            file_name: "Craft-1.0.0.jar".into()
+        })
+    );
+    // The copy that a browser downloads twice.
+    let mods = ["Craft-1.0 (1).jar", "Craft-1.0.jar"];
+    let d = of(
+        &line("/g/mods/Craft-1.0.jar", "/g/mods/Craft-1.0 (1).jar"),
+        &mods,
+    );
+    assert!(d.fix.is_some());
+    // The next lines are about other mods, with their own files.
+    let others = |folder: &str| {
+        let beta = line(&format!("/g/mods/{folder}beta-1.jar"), "/g/mods/beta-2.jar");
+        let first = line(&format!("/g/mods/{folder}craft-1.jar"), "/g/mods/craft-2.jar");
+        first + &beta.replace("craftAPI", "beta")
+    };
+    let mods = ["beta-1.jar", "beta-2.jar", "craft-1.jar", "craft-2.jar"];
+    let d = of(&others(""), &mods);
+    assert_eq!(d.params["files"], "craft-1.jar, craft-2.jar");
+    let d = of(&others("1.12.2/"), &["beta-2.jar", "craft-2.jar"]);
+    assert_eq!(d.params["files"], "1.12.2/craft-1.jar, craft-2.jar");
+    assert!(d.fix.is_none());
+    // Files that are not in `mods/` are not named.
+    let d = of(
+        &line("/g/coremods/a.jar", "/g/mods/CraftAPI-1.0.1.jar"),
+        &["CraftAPI-1.0.1.jar"],
+    );
+    assert!(!d.params.contains_key("files") && d.fix.is_none());
 }
 
 #[test]
@@ -2059,6 +2137,33 @@ async fn the_specs_that_old_forge_writes_are_not_a_crash() {
     );
 }
 
+/// Shard closed with the game open: its copy of the log stopped, and the game wrote why it closed in
+/// its own.
+#[tokio::test]
+async fn the_error_after_shard_closed_is_read_from_the_log_of_the_game() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let new = NewInstance {
+        name: "Closed first".into(),
+        game: fabric(),
+    };
+    let inst = core.create_instance(new).await.unwrap();
+    let copy = core.instance_dir(&inst.id).unwrap().join("logs/latest.log");
+    let start = "[12:34:50] [main/INFO]: Loading Minecraft 1.20.4\n";
+    write(&copy, start);
+    set_age(&copy, 600);
+    write(
+        &core
+            .instance_game_dir(&inst.id)
+            .unwrap()
+            .join("logs/latest.log"),
+        &format!("{start}java.lang.OutOfMemoryError: Java heap space\n"),
+    );
+    let report = core.diagnose(&inst.id).await.unwrap();
+    let k = kinds(&report.diagnoses);
+    assert!(k.contains(&"out_of_memory"), "{k:?}");
+}
+
 #[tokio::test]
 async fn diagnostica_y_arregla() {
     let dir = tempfile::tempdir().unwrap();
@@ -2121,6 +2226,13 @@ async fn diagnostica_y_arregla() {
     assert!(msg.contains("sodium-fabric-0.5.8.jar"));
     assert!(!game.join("mods/sodium-fabric-0.5.8.jar").exists());
     assert!(game.join("mods/sodium-fabric-0.5.8.jar.disabled").exists());
+    // Again with that copy next to it: it is not replaced.
+    write(&game.join("mods/sodium-fabric-0.5.8.jar"), "new");
+    let err = core
+        .apply_fix(&inst.id, mixin.fix.as_ref().unwrap())
+        .await
+        .unwrap_err();
+    assert_eq!(err.cause(), Some("already_exists"), "{err}");
 
     // Borrar options.txt.
     let opts = get(&report.diagnoses, "corrupted_options").clone();
@@ -3284,6 +3396,7 @@ fn jar_with(id: &str, file: &str) -> JarMeta {
             depends: vec![],
             breaks: vec![],
             conflicts: vec![],
+            nested: vec![],
         }],
         packages: vec![],
     }
@@ -3393,6 +3506,7 @@ fn an_old_loader_is_updated_and_the_mod_stays() {
             depends: vec![rule],
             breaks: vec![],
             conflicts: vec![],
+            nested: vec![],
         }],
         packages: vec![],
     }]);

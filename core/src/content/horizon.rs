@@ -32,6 +32,7 @@ use super::types::{
     VersionFile,
 };
 use super::{Content, ContentFile, load_index, update_index};
+use crate::doctor::version::maven_cmp;
 use crate::download::{Sha256File, download_sha256, part_path};
 use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::fsutil::{blocking, write_atomic};
@@ -112,9 +113,19 @@ pub(crate) struct Version {
     pub api: String,
     #[serde(default)]
     pub capabilities: Vec<String>,
+    /// The mods it needs (only the required ones).
+    #[serde(default, deserialize_with = "lenient")]
+    pub dependencies: Vec<Dependency>,
     /// Minecraft version.
     pub game: String,
     pub file: FileEntry,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct Dependency {
+    pub id: String,
+    /// Range of versions (`^1`).
+    pub version: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -330,6 +341,7 @@ fn hit(p: &Project) -> ProjectHit {
         follows: p.stars,
         categories: p.categories.clone(),
         date_modified: p.updated.clone(),
+        datapack: false,
     }
 }
 
@@ -690,6 +702,14 @@ async fn sha256_of(path: &Path) -> Result<String> {
     .await
 }
 
+/// Is it a file with that SHA-256?
+pub(super) async fn has_sha256(path: &Path, expected: &str) -> bool {
+    path.is_file()
+        && sha256_of(path)
+            .await
+            .is_ok_and(|h| h.eq_ignore_ascii_case(expected))
+}
+
 /// A file that is going to be installed.
 struct Planned {
     kind: ContentKind,
@@ -867,6 +887,18 @@ impl Content {
         self.fetch_verified(p, v, tmp, |_, _| {}).await
     }
 
+    /// Downloads a file and puts it in its place.
+    async fn fetch_planned(&self, p: &Planned) -> Result<()> {
+        let tmp = part_path(&p.dest);
+        self.fetch_verified(&p.project, &p.version, &tmp, |_, _| {})
+            .await?;
+        if let Err(e) = tokio::fs::rename(&tmp, &p.dest).await {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(Error::io(&p.dest, e));
+        }
+        Ok(())
+    }
+
     async fn fetch_verified(
         &self,
         p: &Project,
@@ -918,7 +950,11 @@ impl Content {
                 });
                 continue;
             }
-            if super::install::installed_on_disk(&game_dir, &installed, "horizon", &p.id).await {
+            if super::install::installed_on_disk(
+                &game_dir, &installed, "horizon", &p.id, None, world,
+            )
+            .await
+            {
                 skipped.push(SkippedItem {
                     project_id: p.id.clone(),
                     project_name: Some(p.name.clone()),
@@ -969,18 +1005,16 @@ impl Content {
                 None => name.clone(),
             };
             let dest = content_path(&game_dir, kind, &entry_file)?;
+            if planned.iter().any(|x| x.dest == dest) {
+                return Err(Error::InvalidInput(format!(
+                    "two projects would install the same file: {entry_file}"
+                )));
+            }
             let present = match existing(kind, &dest).await {
                 None => false,
-                Some(path)
-                    if path.is_file()
-                        && sha256_of(&path)
-                            .await
-                            .is_ok_and(|h| h.eq_ignore_ascii_case(&v.file.sha256)) =>
-                {
-                    true
-                }
+                Some(path) if has_sha256(&path, &v.file.sha256).await => true,
                 Some(path) => {
-                    return Err(Error::InvalidInput(format!(
+                    return Err(Error::AlreadyExists(format!(
                         "{} already exists and is a different file; remove it first (`shard content remove`)",
                         path.display()
                     )));
@@ -1002,6 +1036,14 @@ impl Content {
             });
         }
 
+        let mods: Vec<(&str, &Version)> = planned
+            .iter()
+            .map(|p| (p.project.id.as_str(), &p.version))
+            .collect();
+        let missing = self.missing_mods(inst, &game_dir, &mods).await?;
+        let missing_dependencies = missing.len();
+        warnings.extend(missing);
+
         let result = |dry_run: bool, planned: &[Planned], skipped, warnings| InstallOutcome {
             instance_id: inst.id.clone(),
             dry_run,
@@ -1020,6 +1062,7 @@ impl Content {
                 .collect(),
             skipped,
             warnings,
+            missing_dependencies,
         };
         if dry_run || planned.is_empty() {
             return Ok(result(dry_run, &planned, skipped, warnings));
@@ -1029,7 +1072,7 @@ impl Content {
         let task = TaskGuard::new(&self.core.inner.events, task_id);
         let events = self.core.inner.events.clone();
         let total = planned.iter().filter(|p| !p.present).count() as u64;
-        let mut fresh: Vec<PathBuf> = Vec::new();
+        let mut fresh: Vec<&Planned> = Vec::new();
         // What was in `horizon-mods.txt` before turning on the new mods.
         let mut mods_before: Option<Option<String>> = None;
         let outcome: Result<()> = async {
@@ -1042,14 +1085,16 @@ impl Content {
                     total,
                     unit: ProgressUnit::Files,
                 });
-                let tmp = part_path(&p.dest);
-                self.fetch_verified(&p.project, &p.version, &tmp, |_, _| {})
-                    .await?;
-                if let Err(e) = tokio::fs::rename(&tmp, &p.dest).await {
-                    let _ = tokio::fs::remove_file(&tmp).await;
-                    return Err(Error::io(&p.dest, e));
+                self.fetch_planned(p).await?;
+                fresh.push(p);
+            }
+            // As in `install_queue`: another install that failed in the meantime deleted what this
+            // one had not recorded yet.
+            for p in &planned {
+                if existing(p.kind, &p.dest).await.is_none() {
+                    self.fetch_planned(p).await?;
+                    fresh.push(p);
                 }
-                fresh.push(p.dest.clone());
             }
             if planned.iter().any(|p| p.kind == ContentKind::Mod) {
                 mods_before = Some(mod_list_snapshot(&game_dir).await?);
@@ -1089,8 +1134,14 @@ impl Content {
         }
         .await;
         if outcome.is_err() {
-            for path in &fresh {
-                let _ = tokio::fs::remove_file(path).await;
+            // As in `install_queue`: what another install recorded in the meantime is its file now.
+            // An entry from before is not: its file was missing.
+            let recorded = load_index(&index_path).await.unwrap_or_default();
+            for p in &fresh {
+                let entry = recorded.find(p.kind.as_str(), &p.entry_file);
+                if entry.is_none() || entry == installed.find(p.kind.as_str(), &p.entry_file) {
+                    let _ = tokio::fs::remove_file(&p.dest).await;
+                }
             }
             if let Some(before) = mods_before {
                 restore_mod_list(&self.core, &game_dir, before).await;
@@ -1100,6 +1151,66 @@ impl Content {
         task.finish(&outcome);
         outcome?;
         Ok(result(false, &planned, skipped, warnings))
+    }
+
+    /// The [`Content::missing_mods`] of the version that a mod is about to be updated to. None if
+    /// the mod is turned off: the game does not load it, so it needs nothing yet.
+    pub(crate) async fn missing_mods_of_update(
+        &self,
+        inst: &Instance,
+        update: &UpdateAvailable,
+    ) -> Result<Vec<String>> {
+        let game_dir = self.core.instance_game_dir(&inst.id)?;
+        let id = update.project_id.as_str();
+        if !mod_on(&read_mod_list(&game_dir).await?, id) {
+            return Ok(Vec::new());
+        }
+        let index = self.horizon_index().await?;
+        let new = index
+            .project(id)
+            .and_then(|p| p.versions.iter().find(|v| v.version == update.latest.id))
+            .ok_or_else(|| version_not_in_registry(id, &update.latest.id))?;
+        self.missing_mods(inst, &game_dir, &[(id, new)]).await
+    }
+
+    /// A warning for each required mod of `mods` that is neither in it nor turned on in
+    /// `horizon-mods/` (also those put there by hand): without it, Horizon leaves out the mod that
+    /// needs it.
+    async fn missing_mods(
+        &self,
+        inst: &Instance,
+        game_dir: &Path,
+        mods: &[(&str, &Version)],
+    ) -> Result<Vec<String>> {
+        if mods.iter().all(|(_, v)| v.dependencies.is_empty()) {
+            return Ok(Vec::new());
+        }
+        let mut there = Vec::new();
+        for c in self.list_disk(&inst.id).await? {
+            if c.kind == ContentKind::Mod {
+                there.extend(hmod_mod_id(game_dir, &c.file).await);
+            }
+        }
+        let list = read_mod_list(game_dir).await?;
+        let mut missing = Vec::new();
+        for (id, v) in mods {
+            for d in &v.dependencies {
+                let why = if mods.iter().any(|(id, _)| *id == d.id) {
+                    continue;
+                } else if !there.contains(&d.id) {
+                    "not installed"
+                } else if !mod_on(&list, &d.id) {
+                    "disabled"
+                } else {
+                    continue;
+                };
+                missing.push(format!(
+                    "{id} needs {} {}, which is {why}: without it, Horizon leaves {id} out of the game",
+                    d.id, d.version
+                ));
+            }
+        }
+        Ok(missing)
     }
 
     /// Updates for what was installed from the registry: the newest version offered to the
@@ -1131,14 +1242,15 @@ impl Content {
                 continue;
             };
             let pos = |want: &str| p.versions.iter().position(|v| v.version == want);
-            let current = item.version_number.as_deref();
-            if current == Some(newest.version.as_str()) {
-                continue;
-            }
-            // Newest first: the installed one cannot go before the offered one.
-            if let (Some(old), Some(new)) = (current.and_then(pos), pos(&newest.version))
-                && old <= new
-            {
+            // Newest first: the installed one has to go after the offered one. If the registry no
+            // longer lists it, their numbers decide.
+            let newer = item.version_number.as_deref().is_none_or(|current| {
+                match (pos(current), pos(&newest.version)) {
+                    (Some(old), Some(new)) => old > new,
+                    _ => maven_cmp(&newest.version, current).is_gt(),
+                }
+            });
+            if !newer {
                 continue;
             }
             out.push(UpdateAvailable {

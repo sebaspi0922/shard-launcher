@@ -447,6 +447,26 @@ fn respuestas_viejas() {
     a.ui.hide().unwrap();
 }
 
+/// The core reads the instances from disk, and the CLI may have just created the one that fits:
+/// that the app does not have it in its list yet does not mean that it is open.
+fn an_instance_the_list_does_not_have_is_not_open(lang: &'static str) {
+    let a = App::new(lang);
+    let name = "Nueva";
+    a.pide(Ok(JoinPlan {
+        instance: Some(JoinInstance {
+            id: "nueva".into(),
+            name: name.into(),
+        }),
+        ..plan()
+    }));
+    assert_ne!(
+        a.error(),
+        a.con("serverAlreadyRunning", &[("instance", name)]),
+        "nothing is running"
+    );
+    a.ui.hide().unwrap();
+}
+
 #[test]
 fn unirme_a_un_amigo() {
     comun::plataforma();
@@ -457,6 +477,7 @@ fn unirme_a_un_amigo() {
         mods(lang);
         mods_sin_nombre(lang);
         cuenta(lang);
+        an_instance_the_list_does_not_have_is_not_open(lang);
     }
     foco();
     respuestas_viejas();

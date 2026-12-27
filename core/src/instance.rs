@@ -502,6 +502,10 @@ impl Core {
     /// The instance of an edition that was played most recently; if none was played, the one
     /// created most recently. `NoInstanceOfEdition` if there is none.
     pub async fn latest_instance_of(&self, edition: Edition) -> Result<Instance> {
+        // A game that ended with no Shard watching it has not updated its `last_played` yet.
+        if let Err(e) = self.reconcile_sessions().await {
+            tracing::warn!(error = %e, "could not check the running games");
+        }
         self.list_instances()
             .await?
             .into_iter()
@@ -517,13 +521,28 @@ impl Core {
         let dir = self.paths().instances_dir();
         // A single jump to the blocking pool: with hundreds of instances, one `tokio::fs` `await`
         // per file costs more than reading it.
-        let mut out = blocking(move || leer_instancias(&dir)).await?;
+        let mut out = blocking(move || {
+            leer_instancias(&dir, |e| tracing::warn!(error = %e, "unreadable instance"))
+        })
+        .await?;
         out.sort_by(|a, b| {
             b.last_played
                 .cmp(&a.last_played)
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
         Ok(out)
+    }
+
+    /// Why each instance that `list_instances` leaves out cannot be read. The CLI and the MCP warn
+    /// about it, or it would seem that it no longer exists.
+    pub async fn unreadable_instances(&self) -> Result<Vec<Error>> {
+        let dir = self.paths().instances_dir();
+        blocking(move || {
+            let mut out = Vec::new();
+            leer_instancias(&dir, |e| out.push(e))?;
+            Ok(out)
+        })
+        .await
     }
 
     /// The instance id is the real name of its folder, not the one its `instance.json` says.
@@ -864,7 +883,8 @@ impl Core {
         let (original, _turn) = self.copy_turn(id).await?;
         let has_its_worlds = self.has_its_worlds(&original.id)?;
         let last_game = self.last_game_opened(&original.id).await;
-        let last_games = self.last_games_in_worlds(&original.id).await;
+        let worlds = self.worlds_of(&original.id, false);
+        let last_games = self.last_games_in_worlds(&original.id, &worlds).await;
         self.ensure_own_worlds_free(&original.id).await?;
         let name = match name.map(str::trim) {
             Some("") => return Err(Error::InvalidInput("the name cannot be empty".into())),
@@ -919,7 +939,7 @@ impl Core {
                 Err(Error::InstanceRunning(original.id.clone()))
             }
             Ok(()) if has_its_worlds => {
-                self.ensure_not_played_since(&original.id, &last_games)
+                self.ensure_not_played_since(&original.id, &worlds, &last_games)
                     .await
             }
             e => e,
@@ -1140,6 +1160,9 @@ impl Core {
             }
             r => r?,
         }
+        let mut deletions = self.inner.deletions.lock().unwrap();
+        *deletions.entry(instance.id.clone()).or_default() += 1;
+        drop(deletions);
         Ok(TrashedInstance {
             trash_id,
             instance,
@@ -1161,7 +1184,8 @@ impl Core {
     /// link is this one's, the worlds stay where they are.
     async fn ensure_own_worlds_free(&self, id: &str) -> Result<()> {
         if self.has_its_worlds(id)? {
-            self.ensure_worlds_free(id).await
+            self.ensure_worlds_free(id, &self.worlds_of(id, false))
+                .await
         } else {
             self.ensure_instance_stopped(id).await
         }
@@ -1174,7 +1198,8 @@ impl Core {
         let from = self.instance_dir(id)?;
         // No backup is made or restored meanwhile: the copy would not have it.
         let _backup = self.copy_turn(id).await?;
-        let last_games = self.last_games_in_worlds(id).await;
+        let worlds = self.worlds_of(id, false);
+        let last_games = self.last_games_in_worlds(id, &worlds).await;
         self.ensure_own_worlds_free(id).await?;
         let trash = self.paths().trash_dir();
         let staged = self.staging_dir_in(&trash).await?;
@@ -1196,7 +1221,7 @@ impl Core {
             // It may be gone by now, and a game that opened meanwhile, even if it already ended,
             // may have been saving the worlds.
             self.get_instance(id).await?;
-            self.ensure_not_played_since(id, &last_games).await?;
+            self.ensure_not_played_since(id, &worlds, &last_games).await?;
             self.ensure_own_worlds_free(id).await?;
             blocking(move || {
                 // What was saved in it during the copy.
@@ -1449,7 +1474,14 @@ impl Core {
         // here or from another Shard, and if this is cut it is not shown as if it were whole.
         let guard = self.inner.instances_lock.lock().await;
         let (from, to) = (dir.clone(), hidden.clone());
-        blocking(move || rename_waiting(&from, &to).map_err(|e| Error::io(&from, e))).await?;
+        let gone = Error::InstanceNotFound(trash_id.to_owned());
+        blocking(move || {
+            rename_waiting(&from, &to).map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => gone,
+                _ => Error::io(&from, e),
+            })
+        })
+        .await?;
         drop(guard);
         tokio::fs::remove_dir_all(&hidden)
             .await
@@ -1492,8 +1524,8 @@ impl Core {
 
 /// Reads the `instance.json` of each folder in `dir`, in disk order, with the folder id.
 /// Without a folder or without `instance.json`, it is skipped, and so is the one an import or a
-/// modpack is still building; an unreadable one is warned about and skipped.
-fn leer_instancias(dir: &Path) -> Result<Vec<Instance>> {
+/// modpack is still building; an unreadable one is told to `unreadable` and skipped.
+fn leer_instancias(dir: &Path, mut unreadable: impl FnMut(Error)) -> Result<Vec<Instance>> {
     let mut out = Vec::new();
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
@@ -1527,13 +1559,12 @@ fn leer_instancias(dir: &Path) -> Result<Vec<Instance>> {
                     i.id = carpeta;
                     out.push(i);
                 }
-                Err(e) => {
-                    let e = Error::json(path.display().to_string(), e);
-                    tracing::warn!(error = %e, "unreadable instance");
-                }
+                Err(e) => unreadable(Error::json(path.display().to_string(), e)),
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => tracing::warn!(error = %Error::io(&path, e), "unreadable instance"),
+            // A loose file, such as the `.DS_Store` of macOS.
+            Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => {}
+            Err(e) => unreadable(Error::io(&path, e)),
         }
     }
     Ok(out)
@@ -4414,7 +4445,8 @@ mod tests {
     #[tokio::test]
     async fn duplicating_the_owner_of_shared_worlds_looks_at_the_other_game() {
         let mut wrong = Vec::new();
-        for duplicated in ["owner", "other"] {
+        // All the worlds, or only one.
+        for (duplicated, linked) in [("owner", ""), ("other", ""), ("owner", "m"), ("other", "m")] {
             for game in ["open before", "opens meanwhile", "opens and closes"] {
                 let dir = tempfile::tempdir().unwrap();
                 let core = core(dir.path()).await;
@@ -4422,9 +4454,10 @@ mod tests {
                 nueva(&core, "Other").await;
                 let saves = core.instance_game_dir("owner").unwrap().join("saves");
                 let link = core.instance_game_dir("other").unwrap().join("saves");
+                let link: PathBuf = link.join(linked).components().collect();
                 std::fs::create_dir_all(saves.join("m")).unwrap();
                 std::fs::create_dir_all(link.parent().unwrap()).unwrap();
-                std::os::unix::fs::symlink(&saves, &link).unwrap();
+                std::os::unix::fs::symlink(saves.join(linked), &link).unwrap();
                 let playing = if duplicated == "owner" {
                     "other"
                 } else {
@@ -4469,7 +4502,7 @@ mod tests {
                     copy.is_ok()
                 };
                 if !right {
-                    wrong.push(format!("{duplicated}, {game}: {copy:?}"));
+                    wrong.push(format!("{duplicated}, {linked:?}, {game}: {copy:?}"));
                 }
             }
         }

@@ -291,8 +291,8 @@ impl Core {
     /// not save the last seconds of an open world, and is never killed. The
     /// game is marked as closed by Shard, so its watcher does not report it as a failure.
     ///
-    /// It only closes a process that is the game of that instance (it carries its
-    /// `game_dir`; the pid may have been reused). Without a game to see (or Bedrock opened
+    /// It only closes a process that is the game of that instance (it carries its `game_dir` or,
+    /// with BedrockOnLinux, started when the game did; the pid may have been reused). Without a game to see (or Bedrock opened
     /// by the Store, which leaves no pid) it returns `stopped: false`. If the game is still
     /// open at the end it fails with `instance_running`, and with `invalid_input` during a
     /// bisection: closing its test game would read as "this mod breaks the game".
@@ -769,9 +769,9 @@ impl Core {
                 Err(e) if self.get_instance(&id).await.is_ok() => return Err(e),
                 Err(_) => continue,
             }
-            if self.get_instance(&id).await.is_err() {
+            let Ok(inst) = self.get_instance(&id).await else {
                 continue;
-            }
+            };
             // It may have changed since the read above (where there are no turns).
             #[cfg(test)]
             tests::pausa_antes_de_releer(&self.instance_dir(&id)?).await;
@@ -791,6 +791,16 @@ impl Core {
                 .await
                 .values()
                 .any(|g| g.instance_id == id)
+            {
+                continue;
+            }
+            // The `play` of BedrockOnLinux does not carry the game folder: it is known by its start.
+            // Not when it is opened again: the new record would replace this one without counting it.
+            if only.is_none()
+                && is_bol(&inst)
+                && record
+                    .pid
+                    .is_some_and(|pid| started_around(pid, record.started_at))
             {
                 continue;
             }
@@ -871,9 +881,10 @@ enum Proceso {
     NoExiste,
     /// It exists and its arguments are read; `juego`: they carry the `game_dir` of the instance.
     ConArgumentos { juego: bool },
-    /// It exists but the system does not give its arguments. Only on macOS: it denies
+    /// It exists but its arguments do not say which game it is. On macOS the system denies
     /// them (EIO from `KERN_PROCARGS2`) while the process starts or forks, up to 58 ms
-    /// after opening it (#184). `inicio`: when it started, in Unix seconds.
+    /// after opening it (#184), and those of BedrockOnLinux are only `play`. `inicio`: when it
+    /// started, in Unix seconds.
     SinArgumentos { inicio: i64 },
 }
 
@@ -934,6 +945,23 @@ pub(crate) fn game_in_group(_pid: u32, _game_dir: &Path) -> bool {
 /// Seconds that may pass between opening the game and stamping its record.
 const MARGEN_ARRANQUE: i64 = 60;
 
+/// `true` if the process lives and started around `at`, in Unix seconds: another one that got the
+/// same pid did not. The clock may have been set since, so it is not exact.
+fn started_around(pid: u32, at: i64) -> bool {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
+    let pid = Pid::from_u32(pid);
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    sys.process(pid).is_some_and(|p| {
+        p.status() != ProcessStatus::Zombie
+            && at.abs_diff(p.start_time() as i64) <= MARGEN_ARRANQUE as u64
+    })
+}
+
 #[cfg(test)]
 thread_local! {
     /// Processes that the tests see instead of the system's (`None`: the real ones).
@@ -962,14 +990,14 @@ fn sondear(pid: u32, game_dir: &Path) -> Proceso {
     }
     // On Linux and Windows an empty line is that of a zombie, a kernel thread, a process of
     // another user or one that is ending (`sigue_acabando`): never an open game.
-    if cfg!(target_os = "macos") && process.cmd().is_empty() {
+    let juego = has_game_dir(process.cmd(), game_dir);
+    let bol = process.cmd().last().is_some_and(|arg| arg == "play");
+    if cfg!(target_os = "macos") && process.cmd().is_empty() || bol && !juego {
         return Proceso::SinArgumentos {
             inicio: process.start_time() as i64,
         };
     }
-    Proceso::ConArgumentos {
-        juego: has_game_dir(process.cmd(), game_dir),
-    }
+    Proceso::ConArgumentos { juego }
 }
 
 /// `true` if an argument is `game_dir`, also when the Shard that opened the game reaches the data
@@ -1838,6 +1866,45 @@ pub(crate) mod tests {
         );
     }
 
+    /// BedrockOnLinux writes nothing in the game folder and does not carry it in its arguments: the
+    /// game that nobody watches is not closed while its `play` is alive, and its time comes from
+    /// the log that Shard keeps.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_bedrock_on_linux_game_nobody_watches_counts_its_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = core
+            .create_bedrock_instance("Roca", EngineId::BedrockOnLinux, None)
+            .await
+            .unwrap()
+            .id;
+        let mut play = Hijo(
+            std::process::Command::new("sleep")
+                .arg("600")
+                .spawn()
+                .unwrap(),
+        );
+        core.write_launch_record(&id, &abierta(now_secs(), Some(play.0.id())))
+            .await
+            .unwrap();
+        assert_eq!(core.reconcile_sessions().await.unwrap(), 0);
+        assert!(core.last_launch(&id).await.unwrap().unwrap().running);
+
+        // The same pid, of a process that started long after that game.
+        let started = now_secs() - 600;
+        core.write_launch_record(&id, &abierta(started, Some(play.0.id())))
+            .await
+            .unwrap();
+        let logs = core.instance_dir(&id).unwrap().join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("latest.log"), "x").unwrap();
+        assert_eq!(core.reconcile_sessions().await.unwrap(), 1);
+        let played = core.get_instance(&id).await.unwrap().playtime_seconds;
+        assert!((590..=700).contains(&played), "{played}");
+        play.0.kill().unwrap();
+    }
+
     #[tokio::test]
     async fn sin_registro_o_sin_proceso_no_esta_en_marcha() {
         let dir = tempfile::tempdir().unwrap();
@@ -2138,6 +2205,21 @@ pub(crate) mod tests {
             .await
             .unwrap();
         assert_eq!(lanzar(&core, &b).await, "game_already_running");
+    }
+
+    /// The advice of `game_already_running` (allow several games) cannot open an instance that
+    /// is already open: that one gets its own error, with the setting on or off.
+    #[tokio::test]
+    async fn an_open_instance_is_not_reported_as_another_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = nueva_instancia(&core, "A").await;
+        let b = nueva_instancia(&core, "B").await;
+        assert!(!core.settings().await.allow_multiple_games);
+        en_memoria(&core, 1, &a).await;
+
+        assert_eq!(lanzar(&core, &b).await, "game_already_running");
+        assert_eq!(lanzar(&core, &a).await, "instance_running");
     }
 
     #[derive(Debug, Clone)]
