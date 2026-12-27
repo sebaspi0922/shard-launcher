@@ -29,13 +29,16 @@ use crate::doctor::{Diagnosis, ModFile, Severity, list_mods, read_jars, read_jar
 use crate::download::{DownloadTask, Verify, download_all, download_one, part_path, sha1_file};
 use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::install::next_task_id;
-use crate::instance::Instance;
+use crate::instance::{Instance, LoaderKind};
 use crate::launcher::RestoreCount;
 use crate::paths::single_segment;
 use crate::{Error, Result};
 
 /// Levels of dependencies that are followed (the root is level 0).
 const MAX_DEPTH: u32 = 3;
+
+/// Fabric API in Modrinth.
+const FABRIC_API: &str = "P7dR8mSH";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct InstalledItem {
@@ -166,6 +169,8 @@ struct Plan {
     missing_dependencies: usize,
     /// A dependency could not be installed or is disabled.
     lacks: bool,
+    /// The same of Fabric API, on Forge or NeoForge: see `warn_fabric_api`.
+    lacks_fabric_api: Option<String>,
     /// Said by other updates of the run: `missing` does not repeat it.
     said: HashSet<String>,
     /// Dependencies that were already there, active: (name, file in `mods/`).
@@ -491,6 +496,43 @@ async fn warn_unfit(
             let mut said = updating.run.unfit_said.lock().unwrap();
             said.extend(asking.iter().map(|m| (m.clone(), file.clone())));
         }
+    }
+}
+
+/// Fabric API has no version for Forge or NeoForge, and some projects list it as required for all
+/// their loaders. With the jars already downloaded: it is missing if one of the plan or of
+/// `updating` asks for it, or does not say what it asks for.
+async fn warn_fabric_api(
+    inst: &Instance,
+    game_dir: &Path,
+    updating: &Updating<'_>,
+    plan: &mut Plan,
+) {
+    let Some(msg) = plan.lacks_fabric_api.take() else {
+        return;
+    };
+    let files = (plan.planned.iter())
+        .map(|p| ModFile {
+            file_name: p.entry_file.clone(),
+            enabled: true,
+        })
+        .collect();
+    let mut jars = match read_jars_for(inst, &game_dir.join("mods"), files).await {
+        Ok(jars) => mods_de(jars),
+        Err(_) => vec![Vec::new()],
+    };
+    if !updating.file.is_empty() {
+        jars.push(updating.mods.clone());
+    }
+    let asks = |mods: Vec<ModMeta>| {
+        let mods = only_loaded(mods, &target(inst));
+        // `fabric_api`, or one of its modules.
+        let named = |m: &ModMeta| m.depends.iter().any(|d| d.id.starts_with("fabric"));
+        mods.is_empty() || mods.iter().any(named)
+    };
+    if jars.into_iter().any(asks) {
+        plan.lacks = true;
+        plan.missing(msg);
     }
 }
 
@@ -1042,10 +1084,6 @@ impl Content {
             )
             .await?;
         }
-        if plan.lacks {
-            let mut said = updating.run.lack_said.lock().unwrap();
-            said.extend(updating.mods.iter().cloned());
-        }
 
         // Repeated destinations with different content: two projects that bring the same name.
         let mut dests = HashSet::new();
@@ -1074,6 +1112,10 @@ impl Content {
             }
         }
         if dry_run {
+            // Without the jars it is not known whether they ask for it.
+            if let Some(msg) = plan.lacks_fabric_api.take() {
+                plan.missing(msg);
+            }
             return Ok(outcome(inst.id, true, plan));
         }
         let fresh: Vec<(PathBuf, ContentKind, String)> = plan
@@ -1131,6 +1173,11 @@ impl Content {
         if result.is_ok() {
             quitar_puestas_a_mano(&inst, &game_dir, updating, &mut plan).await;
             warn_unfit(&inst, &index, &game_dir, updating, &mut plan).await;
+            warn_fabric_api(&inst, &game_dir, updating, &mut plan).await;
+        }
+        if plan.lacks {
+            let mut said = updating.run.lack_said.lock().unwrap();
+            said.extend(updating.mods.iter().cloned());
         }
         let recorded = match result {
             Ok(_) => {
@@ -1417,13 +1464,18 @@ impl Content {
                         let loader_txt = loader
                             .map(|l| format!(" and {}", l.as_str()))
                             .unwrap_or_default();
-                        return plan.soft(
-                            root,
-                            format!(
-                                "'{}' has no version for Minecraft {mc}{loader_txt}",
-                                project.title
-                            ),
+                        let msg = format!(
+                            "'{}' has no version for Minecraft {mc}{loader_txt}",
+                            project.title
                         );
+                        if !root
+                            && project.id == FABRIC_API
+                            && matches!(loader, Some(LoaderKind::Forge | LoaderKind::NeoForge))
+                        {
+                            plan.lacks_fabric_api = Some(msg);
+                            return Ok(());
+                        }
+                        return plan.soft(root, msg);
                     }
                 }
             }
