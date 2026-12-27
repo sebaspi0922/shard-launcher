@@ -403,7 +403,8 @@ fn a_first_run_that_cannot_be_saved_is_said(
         None,
     );
     wizard.show(0);
-    pause(100);
+    // «Skip» was just clicked: for 500 ms a second click there is a double click, and is ignored.
+    pause(600);
     // Folders where the files go: writing them fails, like on a full disk.
     let data = backend.core.paths().root();
     let settings = data.join("settings.json");

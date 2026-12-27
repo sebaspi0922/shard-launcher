@@ -656,6 +656,7 @@ mod tests {
         ctl.set_instances(fixtures::sample_instances());
         crate::backend::install(ctl.clone());
         let shell = Shell::new(&ui, CloseBehavior::Tray, None);
+        shell.start_tray();
         ui.show().unwrap();
         crate::fit::hide(&ui).unwrap();
         assert!(!ui.window().is_visible());
