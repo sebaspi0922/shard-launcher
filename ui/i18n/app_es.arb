@@ -571,6 +571,7 @@
   "settingsAboutCredits": "Interfaz con Slint",
   "settingsDataDir": "Carpeta de datos",
   "settingsSaveFailed": "No se pudieron guardar los ajustes",
+  "settingsDamaged": "Shard no puede leer settings.json y usa los ajustes por defecto. Arregla o borra ese archivo en la carpeta de datos.",
   "memoryGb": "{value} GB",
   "@memoryGb": {
     "placeholders": {

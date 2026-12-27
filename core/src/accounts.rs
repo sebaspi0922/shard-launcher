@@ -114,6 +114,10 @@ impl Core {
     /// Looks up by exact local identifier, name or identifier prefix. The exact id wins
     /// over the name: the Shard server sets the names and one may match another account's id.
     pub async fn find_account(&self, query: &str) -> Result<Account> {
+        // An empty `AccountNotFound` means that none was asked for and none is selected.
+        if query.trim().is_empty() {
+            return Err(Error::InvalidInput("the account cannot be empty".into()));
+        }
         let file = self.accounts().await?;
         if let Some(a) = file.find(query) {
             return Ok(a.clone());
@@ -605,7 +609,7 @@ impl Core {
                 .await?
                 .active_account()
                 .cloned()
-                .ok_or_else(|| Error::AccountNotFound("(activa)".into())),
+                .ok_or_else(|| Error::AccountNotFound(String::new())),
         }
     }
 
