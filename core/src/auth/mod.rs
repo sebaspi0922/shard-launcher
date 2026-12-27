@@ -48,11 +48,6 @@ pub const SERVICIO_SHARD: &str = "Yggdrasil";
 
 #[derive(Debug, thiserror::Error)]
 pub enum AuthError {
-    #[error(
-        "no Azure client ID configured: run `shard settings set msa-client-id <id>` (docs/guia-azure.md)"
-    )]
-    MissingClientId,
-
     #[error("the sign-in code expired; start again")]
     DeviceCodeExpired,
 
@@ -73,11 +68,6 @@ pub enum AuthError {
 
     #[error("Xbox Live: {message} (XErr {xerr})")]
     Xbox { xerr: u64, message: String },
-
-    #[error(
-        "Minecraft rejected the Azure app (403): Mojang has not approved this client ID (docs/guia-azure.md section 2)"
-    )]
-    AppNotApproved,
 
     #[error("this Microsoft account does not own Minecraft: Java Edition")]
     NotEntitled,
@@ -111,14 +101,12 @@ pub enum AuthError {
 impl AuthError {
     pub fn kind(&self) -> &'static str {
         match self {
-            AuthError::MissingClientId => "auth_missing_client_id",
             AuthError::DeviceCodeExpired => "auth_device_code_expired",
             AuthError::DeviceCodeDeclined => "auth_declined",
             AuthError::Msa { .. } => "auth_msa",
             AuthError::SessionExpired | AuthError::LegacyMsaSession => "auth_session_expired",
             AuthError::InvalidCredentials => "auth_invalid_credentials",
             AuthError::Xbox { .. } => "auth_xbox",
-            AuthError::AppNotApproved => "auth_app_not_approved",
             AuthError::NotEntitled => "auth_not_entitled",
             AuthError::NoProfile => "auth_no_profile",
             AuthError::RefreshTokenMissing => "auth_refresh_token_missing",

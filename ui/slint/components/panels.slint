@@ -2,17 +2,14 @@
 // ColorBadge. Shared by all screens. (Tag is in common.slint.)
 
 import { Palette, Theme, Type } from "../theme.slint";
-import { Txt, Icon } from "base.slint";
+import { Txt } from "base.slint";
 
 // Panel (common.dart): a surface, with a thin border in the styles that draw it. The content
 // goes as a child; the default padding is 20 plus the 1 of the border, drawn or not.
 export component Panel inherits Rectangle {
-    // 1, 2 or 3: surface 1/2/3 over the style's base.
-    in property <int> level: 1;
     in property <length> pad: 20px;
-    in property <length> radius: Theme.radius-card;
-    border-radius: radius;
-    background: Palette.card(level == 1 ? Palette.surface1 : level == 2 ? Palette.surface2 : Palette.surface3);
+    border-radius: Theme.radius-card;
+    background: Palette.card(Palette.surface1);
     border-width: Theme.card-edge;
     border-color: Palette.border;
     VerticalLayout {
@@ -34,7 +31,6 @@ export component SectionTitle inherits HorizontalLayout {
 // surface 3 itself in Shard, the caller sets surface 2.
 export component ColorBadge inherits Rectangle {
     in property <string> text;
-    in property <string> icon;
     in property <color> tint: Palette.accent;
     width: row.preferred-width;
     height: row.preferred-height;
@@ -48,7 +44,6 @@ export component ColorBadge inherits Rectangle {
         padding-top: 4px;
         padding-bottom: 4px;
         spacing: 4px;
-        if root.icon != "": Icon { glyph: root.icon; size: 13px; color: root.tint; y: (parent.height - self.height) / 2; }
         Txt { text: root.text; style: Type.caption; color: root.tint; }
     }
 }

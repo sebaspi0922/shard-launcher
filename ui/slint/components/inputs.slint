@@ -33,7 +33,6 @@ export component TextField inherits Rectangle {
     in property <length> font-size: Type.body-medium.size;
     out property <bool> has-focus: input.has-focus;
     callback edited(string);
-    callback accepted(string);
     height: 48px;
     border-radius: Theme.radius-control;
     background: Palette.card(Palette.surface1);
@@ -101,7 +100,6 @@ export component TextField inherits Rectangle {
                 }
                 root.edited(self.text);
             }
-            accepted => { root.accepted(self.text); }
             changed has-focus => { if self.has-focus { FocusRings.focused = false; } }
         }
     }
