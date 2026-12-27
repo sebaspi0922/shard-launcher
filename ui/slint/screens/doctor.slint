@@ -276,7 +276,8 @@ export component DoctorLayer inherits Rectangle {
         panel-width: 720px;
         accessible-id: "doctor";
         // The button that was pressed is gone when these end: the focus comes back to the dialog.
-        covered: DoctorState.applying || root.stage == 2;
+        property <bool> waiting: DoctorState.applying || root.stage == 2;
+        changed waiting => { if !self.waiting { self.take-focus(); } }
         // And with each stage from the plan on, unless it was on the primary, which stays.
         property <int> stage: root.stage;
         changed stage => {

@@ -1470,7 +1470,14 @@ impl Core {
         // here or from another Shard, and if this is cut it is not shown as if it were whole.
         let guard = self.inner.instances_lock.lock().await;
         let (from, to) = (dir.clone(), hidden.clone());
-        blocking(move || rename_waiting(&from, &to).map_err(|e| Error::io(&from, e))).await?;
+        let gone = Error::InstanceNotFound(trash_id.to_owned());
+        blocking(move || {
+            rename_waiting(&from, &to).map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => gone,
+                _ => Error::io(&from, e),
+            })
+        })
+        .await?;
         drop(guard);
         tokio::fs::remove_dir_all(&hidden)
             .await

@@ -33,6 +33,41 @@ fn config(cases: u32) -> Config {
 /// Name bases: Unicode, and distinct even when case is ignored.
 const BASES: [&str; 6] = ["mundo", "Ñandú", "日本語", "café", "😀", "config"];
 
+/// Capturas shows and sorts by the date of the file: restoring everything does not make all the
+/// screenshots from today.
+#[tokio::test]
+async fn restoring_keeps_the_dates_of_the_screenshots() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, id) = abrir_con_instancia(dir.path()).await;
+    let shots = core.instance_game_dir(&id).unwrap().join("screenshots");
+    fs::create_dir_all(&shots).unwrap();
+    // 1 March and 15 August 2026.
+    for (name, secs) in [
+        ("2026-03-01_10.00.00.png", 1_772_359_200),
+        ("2026-08-15_21.30.00.png", 1_786_829_400),
+    ] {
+        fs::write(shots.join(name), "img").unwrap();
+        let taken = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        let file = fs::File::options().write(true).open(shots.join(name));
+        file.unwrap().set_modified(taken).unwrap();
+    }
+    // The day, so that neither the zip's precision nor the time zone matters.
+    let days = |list: Vec<lcore::world::ScreenshotInfo>| -> Vec<(String, i64)> {
+        list.into_iter()
+            .map(|s| (s.file, (s.modified.unwrap() + 43_200) / 86_400))
+            .collect()
+    };
+    let before = days(core.list_screenshots(&id).await.unwrap());
+    let backup = core
+        .create_backup(&id, BackupRequest::default())
+        .await
+        .unwrap();
+    core.restore_backup(&id, &backup.id, RestoreMode::Full)
+        .await
+        .unwrap();
+    assert_eq!(days(core.list_screenshots(&id).await.unwrap()), before);
+}
+
 #[derive(Debug, Clone)]
 enum Nodo {
     Archivo(Vec<u8>),

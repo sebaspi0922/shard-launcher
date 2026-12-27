@@ -47,6 +47,7 @@ use comun::{by_id, click_y_settle as click, settle, type_text};
 use std::rc::Rc;
 
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
+use i_slint_core::input::{InternalKeyEvent, KeyEventType};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed, TestCaseError, TestRunner};
 use shard_ui::accounts::Accounts;
@@ -57,10 +58,12 @@ use shard_ui::curseforge::Keys;
 use shard_ui::doctor::Doctor;
 use shard_ui::first_run::FirstRun;
 use shard_ui::fixtures::{self, Recorder};
+use shard_ui::inst_settings::InstSettings;
+use shard_ui::instance::InstanceDetail;
 use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
 use shard_ui::skins::Skins;
-use shard_ui::{AccountsState, CreateInstanceState, CurseforgeKey, MainWindow, Route};
+use shard_ui::{AccountsState, CreateInstanceState, CurseforgeKey, InstanceTab, MainWindow, Route};
 use slint::ComponentHandle;
 use slint::platform::{Key, WindowEvent};
 
@@ -553,6 +556,97 @@ fn campo_con_etiqueta_sigue_al_cursor() {
     );
 }
 
+// ---- Composing with an input method -------------------------------------
+
+/// The field that has the focus receives this from the input method.
+fn compose(ui: &MainWindow, event_type: KeyEventType, preedit: &str, text: &str) {
+    let mut event = InternalKeyEvent {
+        event_type,
+        preedit_text: preedit.into(),
+        ..Default::default()
+    };
+    event.key_event.text = text.into();
+    ui.window().dispatch_event(WindowEvent::internal(event));
+    settle();
+}
+
+/// With a dead key or an input method, what is being composed is not in the text yet: the hint of
+/// an empty field goes away all the same, because both are painted in the same place.
+fn the_hint_goes_away_while_composing() {
+    let a = app("es", true);
+    a.ui.set_route(Route::Instances);
+    settle();
+    let search = by_id(&a.ui, "search").remove(0);
+    let mut stays = Vec::new();
+    let mut look = |ui: &MainWindow, what: &str, field: ElementHandle, text_x: f32| {
+        click(&field);
+        // Inside the hint and to the right of the only character that is composed.
+        let strip = || {
+            let (p, s) = (field.absolute_position(), field.size());
+            let shot = ui.window().take_snapshot().unwrap();
+            let k = ui.window().scale_factor();
+            let mut pixels = Vec::new();
+            for y in ((p.y + 6.0) * k) as u32..((p.y + s.height - 6.0) * k) as u32 {
+                for x in ((p.x + text_x + 24.0) * k) as u32..((p.x + text_x + 80.0) * k) as u32 {
+                    let px = shot.as_slice()[(y * shot.width() + x) as usize];
+                    pixels.push([px.r, px.g, px.b]);
+                }
+            }
+            pixels
+        };
+        let empty = strip();
+        compose(ui, KeyEventType::UpdateComposition, "´", "");
+        assert_eq!(field.accessible_value().unwrap(), "", "{what}");
+        let composing = strip();
+        compose(ui, KeyEventType::CommitComposition, "", "á");
+        assert_eq!(field.accessible_value().unwrap(), "á", "{what}");
+        let written = strip();
+        assert!(empty != written, "{what}: its hint is not seen");
+        if composing != written {
+            stays.push(what.to_owned());
+        }
+    };
+    look(&a.ui, "TextField", search, 52.0);
+
+    a.ui.set_route(Route::Servers);
+    a.ui.invoke_route_changed(Route::Servers);
+    settle();
+    a.servers.open_dialog(None);
+    settle();
+    let name = by_id(&a.ui, "field-2").remove(0);
+    look(&a.ui, "LabeledField", name, 12.0);
+    a.ui.hide().unwrap();
+
+    let ui = MainWindow::new().unwrap();
+    ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 1100.0));
+    ui.set_animate_background(false);
+    let rec = Recorder::default();
+    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(rec.clone()));
+    ctl.set_instances(fixtures::sample_instances());
+    let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(rec.clone()));
+    let settings = InstSettings::new(&ui, &detail, Box::new(rec.clone()));
+    ui.set_route(Route::Instances);
+    ui.show().unwrap();
+    let id = "survival-amigos";
+    detail.open(id, Some(InstanceTab::Settings));
+    let mut sample = fixtures::detail::sample_detail(id).unwrap();
+    sample.instance.java.jvm_args = Some(vec!["x".into()]);
+    detail.loaded(id, Ok(sample));
+    settings.globals_loaded(fixtures::logs::sample_globals());
+    settle();
+    click(&by_id(&ui, "jvm-field")[0]);
+    key_times(&ui, Key::RightArrow, 2);
+    key_times(&ui, Key::Backspace, 2);
+    look(&ui, "ArgsField", by_id(&ui, "jvm-field").remove(0), 14.0);
+    ui.hide().unwrap();
+
+    assert!(
+        stays.is_empty(),
+        "the hint stays under what is being composed: {stays:?}"
+    );
+}
+
 // ---- Accesibilidad -------------------------------------------------------
 
 fn es_glifo(l: &str) -> bool {
@@ -740,6 +834,7 @@ fn campos_y_pantallas() {
     jugar_siempre_a_la_vista();
     buscador_sigue_al_cursor();
     campo_con_etiqueta_sigue_al_cursor();
+    the_hint_goes_away_while_composing();
     arbol_sin_glifos_y_campos_con_nombre();
     asistente_sin_glifos_y_campos_con_nombre();
     dialogos_con_campos_con_nombre();

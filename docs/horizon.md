@@ -34,7 +34,8 @@ instances/<id>/game/         saves, options.txt, resourcepacks/, shaderpacks/, h
 ```
 
 `horizon update` does not delete the previous build: GitHub only has today's
-nightly and it is useful to be able to go back.
+nightly and it is useful to be able to go back. The newest build can be for another
+Minecraft, so a backup of the instance is made first.
 
 ## Origin of the builds
 
@@ -152,11 +153,11 @@ Horizon instance installs from the registry. JSON format in
 
 ## UI (Slint)
 
-- **«Nueva instancia»**: «Horizon» is the sixth loader option. Instead of the
-  list of Minecraft versions it explains what Horizon is, and the «Build» field
-  offers «La más reciente» (it downloads it) or the installed builds. The parity
-  scenes with Flutter do not show it (`CreateActions::horizon`), because the
-  Flutter app has no Horizon.
+- **«Nueva instancia»**: «Horizon» is one of the cards of «¿Qué Minecraft quieres
+  jugar?». Instead of the list of Minecraft versions it explains what Horizon is, and
+  the «Build» field offers «La más reciente» (it downloads it) or the installed builds.
+  The parity scenes with Flutter do not show it (`CreateActions::horizon`), because
+  the Flutter app has no Horizon.
 - **«Contenido»** of a Horizon instance: `.hshader` files count as shaders;
   the switch of a shader chooses the active shader (`pickedShaderPack` in
   `horizon-graphics.txt`; Horizon loads only one) and a note explains it in the
@@ -168,6 +169,11 @@ Horizon instance installs from the registry. JSON format in
   or loader filter. «Añadir» in «Contenido» opens «Explorar» this way. `.hmod` files do not count
   as «origen desconocido» (they are not on Modrinth or CurseForge). In «Ajustes» the
   memory and the JVM arguments do not appear.
+- The «Más opciones» menu does not offer «Cambiar versión»: the build brings the Minecraft
+  version, and that dialog only has Java loaders. When there is a newer build, the menu offers
+  «Actualizar loader a nightly …», which does what `horizon update` does, with a backup first.
+  It only offers a build from a later day than the installed one, and the release list it looks
+  at can be 30 minutes old.
 - In the core: `content().add_file`, `horizon_shader` / `set_horizon_shader`.
   `shard content enable <inst> shader/<archivo>` does the same in the CLI.
 - Screenshots: `cargo test -p shard-ui --test horizon` leaves them in
