@@ -5,7 +5,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::{DoctorInput, ending};
+use super::{DoctorInput, ending, played};
+use crate::sessions::Ending;
 
 /// An error with its trace, or the last words of a thread, which can come without it.
 pub(crate) static LOGGED_ERROR: LazyLock<Regex> = LazyLock::new(|| {
@@ -30,10 +31,14 @@ pub(crate) fn closing_error(input: &DoctorInput) -> Option<&str> {
     if let Some(crash) = &input.crash_text {
         return Some(crash);
     }
-    if input.hs_err_text.is_some() || input.ending.is_some_and(|e| !ending::by_itself(e)) {
+    let log = input.log_tail.as_deref()?;
+    // A game can fail and never finish closing.
+    let failed_first = |e: Ending| e.froze && played::signs(log).fatal;
+    if input.hs_err_text.is_some()
+        || (input.ending).is_some_and(|e| !ending::by_itself(e) && !failed_first(e))
+    {
         return None;
     }
-    let log = input.log_tail.as_deref()?;
     // The player closed it, and what fails on the way out closes nothing.
     if log.contains("Stopping!") {
         return None;

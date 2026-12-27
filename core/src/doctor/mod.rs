@@ -326,6 +326,13 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
     if found.is_empty() && closed_badly && !settled {
         found.push(ending::unexplained(input));
     }
+    // Whatever else is wrong, the player saw it freeze.
+    if input.ending.is_some_and(|e| e.froze)
+        && !settled
+        && !found.iter().any(|d| d.kind == "closed_while_frozen")
+    {
+        found.push(ending::frozen());
+    }
     rules::resource_packs(input, &mut found);
     rules::shaders(input, &mut found);
     found.extend(signatures::run_static(input));

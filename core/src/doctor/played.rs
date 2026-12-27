@@ -10,10 +10,12 @@ use regex::bytes::Regex;
 
 use super::signatures::SERVER_EXCEPTION;
 use super::{Diagnosis, DoctorInput, Severity};
-use crate::Error;
+use crate::bedrock::engine_of;
 use crate::fsutil::blocking;
 use crate::instance::GameVersion;
+use crate::launcher::Core;
 use crate::sessions::{Ending, LaunchRecord};
+use crate::{Error, Result};
 
 /// What the log says of a crash, of a world that opens, of a player that joined it, and of the
 /// computer's details that old Forge writes under the header of a crash report (see
@@ -113,6 +115,25 @@ pub(crate) async fn joined_in(log: &Path) -> bool {
 /// Did it close without failing? With Shard's own Stop there is no `ending`.
 pub(crate) fn closed_well(ending: Option<Ending>, stop_requested: bool) -> bool {
     ending.map_or(stop_requested, |e| !e.is_failure())
+}
+
+impl Core {
+    /// When the last game started, if it closed when Shard's Stop asked and a player had joined a
+    /// world: then the doctor counts it as played, and only the player knows whether it had frozen
+    /// (see [`Core::game_froze`]).
+    pub async fn stopped_in_a_world(&self, instance_id: &str) -> Result<Option<i64>> {
+        // The doctor does not read the games of Bedrock.
+        if engine_of(&self.get_instance(instance_id).await?.game).is_ok() {
+            return Ok(None);
+        }
+        let last = self.last_launch(instance_id).await?;
+        let Some(last) = last.filter(|r| !r.running && r.stop_requested && r.ending.is_none())
+        else {
+            return Ok(None);
+        };
+        let log = self.instance_dir(instance_id)?.join("logs/latest.log");
+        Ok(joined_in(&log).await.then_some(last.started_at))
+    }
 }
 
 /// Did the game open a world and then close without an error? `crashed` is

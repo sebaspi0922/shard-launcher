@@ -13,7 +13,7 @@ const JOIN: &str = "[20:27:10] [Server thread/INFO]: Alex joined the game\n";
 const EXIT: fn(i32) -> Option<Ending> = |code| {
     Some(Ending {
         code: Some(code),
-        signal: None,
+        ..Default::default()
     })
 };
 
@@ -45,6 +45,47 @@ fn a_game_closed_with_stop_was_played_if_someone_joined_a_world() {
         let d = found(&[MIXIN, text].concat(), None, true);
         assert_eq!(d, ["mixin_crash_unknown"], "{text}");
     }
+}
+
+/// It joined a world, but it did not respond: everything is looked at as if nobody had played, and
+/// it is said.
+#[test]
+fn a_game_that_froze_was_not_played() {
+    let froze = Some(Ending {
+        froze: true,
+        ..Default::default()
+    });
+    const FROZEN: &str = "closed_while_frozen";
+    assert_eq!(found(JOIN, froze, true), [FROZEN]);
+    // The same as without a world, and that it froze.
+    let unplayed = found(MIXIN, None, true);
+    assert_eq!(unplayed, ["mixin_crash_unknown"]);
+    let mut d = found(&[MIXIN, JOIN].concat(), froze, true);
+    d.retain(|k| k != FROZEN);
+    assert_eq!(d, unplayed);
+    // Nor is it a crash because of one that it had survived.
+    let survived = DoctorInput {
+        ending: froze,
+        ..log(&[MARK, JOIN].concat())
+    };
+    assert!(!signatures::is_crash(&survived));
+    assert_eq!(found(&[MARK, JOIN].concat(), froze, true), [FROZEN]);
+    // Windows says it with the code, and closes it itself.
+    let windows = EXIT(0xCFFF_FFFFu32 as i32);
+    assert_eq!(found(JOIN, windows, false), [FROZEN]);
+
+    // The text is the same for both.
+    let input = DoctorInput {
+        ending: froze,
+        ..log(JOIN)
+    };
+    let d = analyze(&input);
+    assert!(
+        !d[0].explanation.contains("Windows"),
+        "{}",
+        d[0].explanation
+    );
+    assert!(d[0].culprit.is_none() && d[0].fix.is_none());
 }
 
 /// The player left the first world, and the game froze while the second one was opening.
@@ -113,8 +154,8 @@ fn a_crash_in_the_log_before_joining_a_world_was_survived() {
     }
     // Killed from outside after the world: the mark counts, as it did.
     let killed = Some(Ending {
-        code: None,
         signal: Some(9),
+        ..Default::default()
     });
     assert!(!found(&survived, killed, false).is_empty());
     // A file of the crash says more than the log.
@@ -384,6 +425,14 @@ async fn the_metadata_is_a_forecast_until_the_game_is_played_with_those_mods() {
     assert_eq!(p.kinds().await, MISSING, "nobody saw it end");
     p.record.stop_requested = true;
     assert_eq!(p.kinds().await, NOTHING, "closed with Stop");
+    p.record.ending = Some(Ending {
+        froze: true,
+        ..Default::default()
+    });
+    assert_eq!(
+        p.kinds().await,
+        ["missing_dependency", "closed_while_frozen"]
+    );
     p.record.ending = EXIT(1);
     assert_eq!(p.kinds().await, ["missing_dependency", "unknown_crash"]);
     p.record.ending = EXIT(0);
@@ -399,6 +448,47 @@ async fn the_metadata_is_a_forecast_until_the_game_is_played_with_those_mods() {
     }
     p.record.game = Some(fabric());
     assert_eq!(p.kinds().await, NOTHING);
+}
+
+/// Only the player knows if a game that closed when asked had frozen, and only then is there
+/// something to ask.
+#[tokio::test]
+async fn the_player_can_say_that_a_stopped_game_froze() {
+    let mut p = Played::new().await;
+    p.record.ending = None;
+    p.record.stop_requested = true;
+    assert_eq!(p.kinds().await, NOTHING);
+    let asks = async |p: &Played| {
+        p.core.write_launch_record(&p.id, &p.record).await.unwrap();
+        p.core.stopped_in_a_world(&p.id).await.unwrap()
+    };
+    let started_at = p.record.started_at;
+    assert_eq!(asks(&p).await, Some(started_at));
+
+    // Without a world, still open, not closed by Shard, or known to have ended in another way.
+    p.write_log(STARTING);
+    assert_eq!(asks(&p).await, None);
+    p.write_log(JOIN);
+    let changes: [fn(&mut LaunchRecord); 4] = [
+        |r| r.running = true,
+        |r| r.stop_requested = false,
+        |r| r.ending.get_or_insert_default().froze = true,
+        |r| r.ending = EXIT(0),
+    ];
+    for change in changes {
+        let good = p.record.clone();
+        change(&mut p.record);
+        assert_eq!(asks(&p).await, None, "{:?}", p.record);
+        p.record = good;
+    }
+
+    assert_eq!(asks(&p).await, Some(started_at));
+    p.core.game_froze(&p.id, started_at).await.unwrap();
+    assert_eq!(
+        p.diagnose().await,
+        ["missing_dependency", "closed_while_frozen"]
+    );
+    assert_eq!(p.core.stopped_in_a_world(&p.id).await.unwrap(), None);
 }
 
 /// Some changes happen before the last line of the log, or do not touch the folder.

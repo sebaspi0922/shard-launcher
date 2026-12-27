@@ -174,7 +174,7 @@ pub(crate) fn is_crash(input: &DoctorInput) -> bool {
     // The marks that came before a world opened were of an error that the game survived, unless it
     // failed later.
     let signs = played::signs(input.log_tail.as_deref().unwrap_or(""));
-    signs.fatal || signs.crashed && input.ending.is_some_and(|e| e.is_failure())
+    signs.fatal || signs.crashed && input.ending.is_some_and(|e| e.is_failure() && !e.froze)
 }
 
 // --- utilidades ---------------------------------------------------------------

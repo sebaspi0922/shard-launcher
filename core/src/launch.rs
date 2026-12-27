@@ -814,7 +814,11 @@ impl Core {
             };
             let seconds = started.elapsed().as_secs();
             if !asked {
-                let ending = crate::sessions::Ending { code, signal };
+                let ending = crate::sessions::Ending {
+                    code,
+                    signal,
+                    froze: false,
+                };
                 core.record_ending(&instance_id, pid, started_at, ending)
                     .await
                     .unwrap_or_else(|e| tracing::warn!(error = %e, "could not save how it ended"));
@@ -992,15 +996,16 @@ impl Core {
     }
 }
 
-pub(crate) fn kill_group(pid: u32) {
+/// `false` if the system did not let it: there is no such process, or it is of someone else.
+pub(crate) fn kill_group(pid: u32) -> bool {
     // 0 and 1 are not a game: `kill(0)` would close this process's group.
     if pid <= 1 {
-        return;
+        return false;
     }
     #[cfg(unix)]
-    signal_group(pid, libc::SIGKILL);
+    return signal_group(pid, libc::SIGKILL);
     #[cfg(windows)]
-    taskkill(pid, &["/T", "/F"]);
+    taskkill(pid, &["/T", "/F"])
 }
 
 /// Asks a game to save and close.
@@ -1025,15 +1030,13 @@ pub(crate) fn ask_to_close(pid: u32) {
 }
 
 /// The game is launched in its own group: the signal goes to all of it. If it is not a group
-/// leader (another program opened it), at least to the process.
+/// leader (another program opened it), at least to the process. `false` if it reached nobody.
 #[cfg(unix)]
-fn signal_group(pid: u32, signal: i32) {
-    let Some(pid) = signal_pid(pid) else { return };
-    unsafe {
-        if libc::kill(-pid, signal) != 0 {
-            libc::kill(pid, signal);
-        }
-    }
+fn signal_group(pid: u32, signal: i32) -> bool {
+    let Some(pid) = signal_pid(pid) else {
+        return false;
+    };
+    unsafe { libc::kill(-pid, signal) == 0 || libc::kill(pid, signal) == 0 }
 }
 
 /// `pid` as `kill` takes it. `None` if it is not one process: a damaged record may hold a number
@@ -1043,18 +1046,19 @@ fn signal_pid(pid: u32) -> Option<libc::pid_t> {
     libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 1)
 }
 
-/// Its result is ignored (the caller looks at whether the game is still there) and what it
-/// prints is dropped: stdout may be the CLI's JSON or the MCP channel.
+/// `false` if it says that it did not reach it. What it prints is dropped: stdout may be the
+/// CLI's JSON or the MCP channel.
 #[cfg(windows)]
-fn taskkill(pid: u32, extra: &[&str]) {
+fn taskkill(pid: u32, extra: &[&str]) -> bool {
     use std::os::windows::process::CommandExt;
-    let _ = std::process::Command::new("taskkill")
+    std::process::Command::new("taskkill")
         .args(["/PID", &pid.to_string()])
         .args(extra)
         .creation_flags(CREATE_NO_WINDOW)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status();
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 /// Byte limit of a line of the game output. Longer (a progress bar with `\r`, a mod that does
