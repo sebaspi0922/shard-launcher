@@ -15,6 +15,8 @@
 //!
 //!   PARIDAD_VIEWPORT=3440x1440@1.5 PARIDAD_OUT=dir cargo test -p shard-ui --test paridad
 //!
+//! `PARIDAD_MACOS=1` paints them as on macOS, where the window keeps the system frame.
+//!
 //! A single `#[test]`: Slint's test backend starts once per process.
 
 mod comun;
