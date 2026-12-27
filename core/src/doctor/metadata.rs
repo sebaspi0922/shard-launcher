@@ -1083,7 +1083,7 @@ pub struct Target<'a> {
     pub loader_version: Option<&'a str>,
 }
 
-fn is_before(mc: &str, limit: &str) -> bool {
+pub(crate) fn is_before(mc: &str, limit: &str) -> bool {
     Version::parse(mc)
         .zip(Version::parse(limit))
         .is_some_and(|(a, b)| a < b)
@@ -1449,6 +1449,24 @@ pub(crate) fn is_present(jars: &[JarMeta], t: &Target, mod_id: &str) -> bool {
     count_mods(jars, t, &[], &mut Vec::new())
         .present
         .contains_key(mod_id)
+}
+
+/// Whether the mods that count (see [`is_present`]) bring all that the mod of `file` asks for,
+/// itself active or not. `file` is its name without `.disabled`. `false` if its jar cannot be read.
+pub(crate) fn has_dependencies(jars: &[JarMeta], t: &Target, file: &str) -> bool {
+    let present = count_mods(jars, t, &[], &mut Vec::new()).present;
+    let met = |dep: &Rule| {
+        platform_version(&dep.id, t).is_some()
+            || present
+                .get(dep.id.as_str())
+                .is_some_and(|p| p.iter().any(|(have, _)| dep.matches(have) != Some(false)))
+    };
+    jars.iter().any(|j| match j {
+        JarMeta::Mods { mods, .. } => mods.iter().any(|m| {
+            m.file.strip_suffix(".disabled").unwrap_or(&m.file) == file && m.depends.iter().all(met)
+        }),
+        JarMeta::Corrupt { .. } => false,
+    })
 }
 
 /// Looks for problems in the active mods. `identified` are the files that Modrinth or

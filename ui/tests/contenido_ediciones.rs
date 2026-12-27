@@ -13,6 +13,7 @@ use comun::{NoActions, by_id, click_y_settle as click, settle};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use lcore::events::Event;
 use lcore::instance::{Edition, GameVersion, LoaderKind};
 use shard_ui::bedrock_content::{BedrockContent, Imported, Listing};
 use shard_ui::content::{
@@ -28,7 +29,7 @@ use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::{Record, meta_line};
 use shard_ui::prefs::UiPrefs;
 use shard_ui::{
-    BedrockContentState, ContentState, InstContentState, InstanceTab, MainWindow, Route,
+    BedrockContentState, ContentState, InstContentState, InstanceTab, LoadState, MainWindow, Route,
 };
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, Model};
@@ -851,6 +852,81 @@ fn contenido_bedrock(a: &App, out: &Path, lang: &str) {
         &out.join(format!("contenido-bedrock-sin-carpeta-{lang}.png")),
     );
     a.rec.take();
+
+    // An install from Explore that ends with the tab in view: its list is read again.
+    let req = InstallRequest {
+        edition: Edition::Bedrock,
+        instance_id: BEDROCK.into(),
+        source: "curseforge".into(),
+        project: "1001".into(),
+        project_title: "Pack".into(),
+        version: None,
+        replaces: None,
+        world: None,
+    };
+    a.content.install_done(&req, Ok(Default::default()));
+    let asked = a.rec.take();
+    let list = format!("bedrock-list {BEDROCK} s");
+    assert!(asked.iter().any(|l| l.starts_with(&list)), "{asked:?}");
+}
+
+/// The page says to open the game, close it and come back: when that game ends, the folder of the
+/// worlds and the content are read again, without the player leaving the tab.
+fn el_final_de_la_partida_vuelve_a_leer_bedrock(a: &App) {
+    a.detail.open(BEDROCK, Some(InstanceTab::Content));
+    settle();
+    a.bedrock.listed_now(BEDROCK, Ok(Listing::NoDataFolder));
+    a.rec.take();
+    let ended = |id: &str| {
+        a.ctl.on_event(&Event::GameExited {
+            game_id: 7,
+            instance_id: id.into(),
+            code: Some(0),
+            seconds_played: 60,
+        });
+        a.rec.take()
+    };
+    let asked = ended(BEDROCK);
+    let list = format!("bedrock-list {BEDROCK} ");
+    assert!(
+        asked.contains(&format!("load-instance {BEDROCK}"))
+            && asked.iter().any(|x| x.starts_with(&list)),
+        "{asked:?}"
+    );
+    // Meanwhile the page stays as it was.
+    let st = a.ui.global::<BedrockContentState>();
+    assert_ne!(st.get_load(), LoadState::Loading);
+    a.bedrock.listed_now(
+        BEDROCK,
+        Ok(Listing::Items(fixtures::sample_bedrock_content())),
+    );
+    settle();
+    assert!(st.get_rows().row_count() > 0);
+    // The game of another instance changes nothing here.
+    assert!(ended(HORIZON).is_empty());
+}
+
+/// A CurseForge key saved with `shard` while the app is open: Explore notices when it opens, and
+/// Bedrock can be searched.
+fn la_clave_guardada_desde_fuera_llega_a_explorar() {
+    let a = montar("es");
+    a.keys.state(false);
+    ir_a_contenido(&a);
+    a.ui.global::<ContentState>()
+        .invoke_edition_changed("bedrock".into());
+    settle();
+    assert!(a.st().get_needs_key());
+    a.ui.set_route(Route::Home);
+    a.ui.invoke_route_changed(Route::Home);
+    settle();
+    a.rec.take();
+    ir_a_contenido(&a);
+    assert!(a.rec.take().contains(&"check-key".to_owned()));
+    a.keys.state(true);
+    settle();
+    assert!(!a.st().get_needs_key());
+    assert_eq!(a.busquedas().len(), 1);
+    a.ui.hide().unwrap();
 }
 
 /// Horizon: the `.hmod` files with their switch (writes `horizon-mods.txt` through the core)
@@ -948,6 +1024,185 @@ fn contenido_horizon(a: &App, out: &Path, lang: &str) {
     a.rec.take();
 }
 
+/// With more worlds than fit, the worlds menu of a pack stays in the window and reaches all: the
+/// first one as it opens and the last one with the wheel. It opens over its button, and a double
+/// click there does not choose a world.
+fn the_worlds_menu_with_many_worlds_is_inside_the_window() {
+    let a = montar("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    a.detail.open(BEDROCK, Some(InstanceTab::Content));
+    settle();
+    let mut items = fixtures::sample_bedrock_content();
+    let world = items.iter().find(|i| i.kind == "world").unwrap().clone();
+    items.retain(|i| i.kind != "world");
+    for i in 0..20 {
+        let mut w = world.clone();
+        w.file = format!("minecraftWorlds/w{i:02}");
+        w.name = format!("Mundo {i:02}");
+        items.push(w);
+    }
+    a.bedrock.listed_now(BEDROCK, Ok(Listing::Items(items)));
+    settle();
+    let st = a.ui.global::<BedrockContentState>();
+    let worlds: Vec<_> = st.get_menu_worlds().iter().collect();
+    assert!(worlds.is_empty());
+    for first in [true, false] {
+        a.rec.take();
+        click(&by_id(&a.ui, "bedrock-worlds-menu")[0]);
+        let menu = by_id(&a.ui, "bedrock-menu").remove(0);
+        comun::assert_in_window(&a.ui, &menu, "the worlds menu");
+        let worlds: Vec<_> = st.get_menu_worlds().iter().collect();
+        assert_eq!(worlds.len(), 20);
+        let world = if first {
+            &worlds[0]
+        } else {
+            comun::wheel(&a.ui, &menu, -5000.0);
+            &worlds[19]
+        };
+        let row = menu
+            .query_descendants()
+            .match_accessible_label(&world.name)
+            .find_first()
+            .unwrap_or_else(|| panic!("«{}» is not in view", world.name));
+        comun::assert_in_window(&a.ui, &row, &world.name);
+        click(&row);
+        let asked = a.rec.take();
+        assert!(
+            asked.len() == 1 && asked[0].contains(world.id.as_str()),
+            "{asked:?}"
+        );
+    }
+    let e = comun::edges(&by_id(&a.ui, "bedrock-worlds-menu")[0]);
+    comun::double_click_at(&a.ui, ((e[0] + e[2]) / 2.0, (e[1] + e[3]) / 2.0));
+    let asked = a.rec.take();
+    assert!(asked.is_empty(), "the second click chooses: {asked:?}");
+    assert_ne!(st.get_menu_file(), "", "the menu stays open");
+    teclado::esc(&a.ui);
+    settle();
+    // With the arrows, the entry that takes the focus comes into view.
+    click(&by_id(&a.ui, "bedrock-worlds-menu")[0]);
+    teclado::tab(&a.ui);
+    for _ in 0..19 {
+        teclado::abajo(&a.ui, &[]);
+    }
+    settle();
+    let last = teclado::focused(&a.ui).unwrap();
+    assert_eq!(last.etiqueta, "Mundo 19");
+    let menu = by_id(&a.ui, "bedrock-menu").remove(0);
+    let bottom = menu.absolute_position().y + menu.size().height;
+    let row = menu
+        .query_descendants()
+        .match_accessible_label("Mundo 19")
+        .find_first()
+        .expect("the focused world is in view");
+    assert!(row.absolute_position().y + row.size().height <= bottom);
+    a.ui.hide().unwrap();
+}
+
+/// Minecraft names the folder of the second «New World» «New World (1)» and keeps the name: where
+/// a world is chosen, the two are told apart, and one with a name of its own is only its name.
+fn two_worlds_with_one_name_can_be_told_apart() {
+    let a = montar("en");
+    ir_a_contenido(&a);
+    a.contestar();
+    let datapacks = comun::all_by_label(&a.ui, "Datapacks");
+    click(datapacks.first().expect("the chip of the datapacks"));
+    a.contestar();
+    click(&by_id(&a.ui, "card-play")[0]);
+    let java = "create-aeronautica";
+    a.st().invoke_sheet_pick_instance(java.into());
+    let offer = |worlds: &[(&str, &str)]| -> Vec<String> {
+        a.content.worlds_loaded(
+            java,
+            worlds
+                .iter()
+                .map(|(folder, name)| ((*folder).to_owned(), (*name).to_owned()))
+                .collect(),
+        );
+        settle();
+        let options = a.st().get_sheet_world_options();
+        options
+            .iter()
+            .filter(|o| !o.value.is_empty())
+            .map(|o| o.label.to_string())
+            .collect()
+    };
+    let offered = offer(&[
+        ("New World", "New World"),
+        ("Base", "Base"),
+        ("New World (1)", "New World"),
+    ]);
+    // The name of the third is the folder of the second.
+    let crossed = offer(&[
+        ("New World", "New World"),
+        ("New World (1)", "New World"),
+        ("New World (2)", "New World (1)"),
+    ]);
+    // Minecraft changes the dots in the folder: the name is not said twice for that, or a long
+    // one leaves no room for the number.
+    let dots = offer(&[
+        ("Mundo de Fernando 1_21_4", "Mundo de Fernando 1.21.4"),
+        ("Mundo de Fernando 1_21_4 (1)", "Mundo de Fernando 1.21.4"),
+    ]);
+    a.st().invoke_sheet_close();
+    settle();
+
+    a.detail.open(BEDROCK, Some(InstanceTab::Content));
+    let mut items = fixtures::sample_bedrock_content();
+    let world = items.iter().find(|i| i.kind == "world").unwrap().clone();
+    items.retain(|i| i.kind != "world");
+    for (folder, name) in [
+        ("aB3x9QZpWkE=", "My World"),
+        ("Zk81mPq0rTs=", "My World"),
+        ("Lm9TtR4wqYs=", "Skyblock"),
+    ] {
+        let mut w = world.clone();
+        w.file = format!("minecraftWorlds/{folder}");
+        w.name = name.into();
+        items.push(w);
+    }
+    let pack = items.iter_mut().find(|i| i.activable()).unwrap();
+    pack.worlds = vec!["minecraftWorlds/Zk81mPq0rTs=".into()];
+    a.bedrock.listed_now(BEDROCK, Ok(Listing::Items(items)));
+    settle();
+    let row = by_id(&a.ui, "txt-bedrock-details")[0]
+        .accessible_label()
+        .unwrap();
+    click(&by_id(&a.ui, "bedrock-worlds-menu")[0]);
+    let worlds = a.ui.global::<BedrockContentState>().get_menu_worlds();
+    let menu: Vec<String> = worlds.iter().map(|w| w.name.to_string()).collect();
+    a.ui.hide().unwrap();
+
+    assert_eq!(
+        crossed,
+        [
+            "New World",
+            "New World (1)",
+            "New World (1) · New World (2)"
+        ]
+    );
+    assert_eq!(
+        dots,
+        ["Mundo de Fernando 1_21_4", "Mundo de Fernando 1_21_4 (1)"]
+    );
+    // The pack's row says which one it is active in with the words of the menu.
+    assert!(
+        row.ends_with(&format!("Active in {}", menu[1])),
+        "{row:?} {menu:?}"
+    );
+    for (shown, own) in [(&offered, "Base"), (&menu, "Skyblock")] {
+        assert_eq!(shown.len(), 3, "{offered:?} {menu:?}");
+        assert_eq!(shown.iter().filter(|l| *l == own).count(), 1, "{shown:?}");
+        let different: std::collections::HashSet<_> = shown.iter().collect();
+        assert_eq!(
+            different.len(),
+            3,
+            "two worlds that look the same: Java {offered:?}, Bedrock {menu:?}"
+        );
+    }
+}
+
 #[test]
 fn contenido_por_edicion() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -964,10 +1219,13 @@ fn contenido_por_edicion() {
         explorar_por_chips(&a, &out, lang);
         explorar_con_destino_bedrock(&a, &out, lang);
         contenido_bedrock(&a, &out, lang);
+        el_final_de_la_partida_vuelve_a_leer_bedrock(&a);
         contenido_horizon(&a, &out, lang);
         descarga_bloqueada_sin_su_ficha(&a);
         a.ui.hide().unwrap();
     }
+
+    la_clave_guardada_desde_fuera_llega_a_explorar();
 
     // On opening, without a destination, the edition chosen last time is explored.
     let a = montar("es");
@@ -983,4 +1241,6 @@ fn contenido_por_edicion() {
         "{b:?}"
     );
     a.ui.hide().unwrap();
+    the_worlds_menu_with_many_worlds_is_inside_the_window();
+    two_worlds_with_one_name_can_be_told_apart();
 }

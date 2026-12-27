@@ -124,6 +124,7 @@
   "errHashMismatch": "Un archivo descargado llegó dañado. Vuelve a intentarlo.",
   "errIo": "No se pudo leer o escribir en el disco.",
   "errInvalidInput": "Hay un dato que no es válido.",
+  "errAlreadyExists": "Ya hay otro con ese nombre.",
   "errBedrockNotInstalled": "Minecraft o su motor de Bedrock no está instalado, o le faltan archivos. Instálalo y vuelve a intentarlo.",
   "errBedrockOtherSystem": "Este motor de Bedrock no funciona en este sistema. Para jugar aquí, crea otra instancia de Bedrock.",
   "errInstanceIdCase": "Ya hay una carpeta en instances con el mismo nombre salvo por las mayúsculas: en Windows y macOS serían la misma carpeta. Usa otro nombre o cambia el nombre de esa carpeta.",
@@ -143,6 +144,8 @@
   "errNetConnect": "No se pudo conectar con el servidor. Revisa tu conexión, el cortafuegos o el proxy.",
   "errNetInterrupted": "La conexión se cortó a medias. Vuelve a intentarlo.",
   "errHttpServer": "El servidor no está disponible ahora. Vuelve a intentarlo más tarde.",
+  "errHttpNotFound": "El servidor respondió, pero no tiene ese archivo. Puede que lo hayan quitado.",
+  "errHttpForbidden": "El servidor respondió, pero no permite el acceso.",
   "errIoDiskFull": "No queda espacio en el disco. Libera espacio y vuelve a intentarlo.",
   "errIoPermission": "Shard no tiene permiso para leer o escribir un archivo o una carpeta. Revisa sus permisos.",
   "errIoReadOnly": "El disco es de solo lectura. Elige otra carpeta o móntalo con permiso de escritura.",
@@ -237,6 +240,17 @@
     }
   },
   "launchFailed": "No se pudo iniciar",
+  "launchFailedWhy": "No se pudo iniciar «{name}». {reason}",
+  "@launchFailedWhy": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
   "launchCrashed": "El juego se cerró con un error",
   "launchExitCode": "El juego terminó con el código {code}.",
   "@launchExitCode": {
@@ -445,6 +459,7 @@
   "friendsMore": "Más opciones de e4mc",
   "friendsTurnOff": "Desactivar e4mc",
   "friendsTurnedOff": "e4mc desactivado",
+  "friendsTurnedOffOpen": "e4mc no se cargará la próxima vez que juegues. Para dejar de compartir ahora, cierra el mundo.",
   "friendsAbout": "Qué es e4mc",
   "friendsConfirmTitle": "Antes de instalar e4mc",
   "friendsPrivacy": "Mientras el mundo esté abierto a LAN, el tráfico del juego suele pasar por un servidor de e4mc, que lleva una sola persona. No tiene política de privacidad publicada. Si tú y tu amigo tienen una versión reciente de e4mc, la conexión puede ser directa y cada uno podría ver la IP del otro. Con e4mc instalado, cada vez que abras a LAN el mundo queda accesible desde internet.",
@@ -522,6 +537,8 @@
   "consoleEmptyBody": "Lanza la instancia para ver aquí la salida del juego.",
   "consoleOutsideTitle": "Sin registros de esta partida",
   "consoleOutsideBody": "El juego se abrió fuera de esta sesión de Shard. Lo que escribe está en la carpeta «logs» de la instancia.",
+  "consoleHandoffTitle": "Aquí no hay registros",
+  "consoleHandoffBody": "Minecraft se abre en su propia aplicación y Shard no puede ver lo que escribe.",
   "consoleLinesSkipped": "Shard: puede que aquí falten líneas del juego. Llegaron más rápido de lo que la consola podía mostrarlas.",
   "consoleCopied": "{n, plural, one{1 línea copiada} other{{n} líneas copiadas}}",
   "@consoleCopied": {
@@ -573,6 +590,7 @@
   "settingsAboutCredits": "Interfaz con Slint",
   "settingsDataDir": "Carpeta de datos",
   "settingsSaveFailed": "No se pudieron guardar los ajustes",
+  "settingsDamaged": "Shard no puede leer settings.json y usa los ajustes por defecto. Arregla o borra ese archivo en la carpeta de datos.",
   "memoryGb": "{value} GB",
   "@memoryGb": {
     "placeholders": {
@@ -580,6 +598,12 @@
     }
   },
   "openFolder": "Abrir carpeta",
+  "openPathFailed": "No se pudo abrir {path}",
+  "@openPathFailed": {
+    "placeholders": {
+      "path": {}
+    }
+  },
   "previous": "Anterior",
   "next": "Siguiente",
   "install": "Instalar",
@@ -597,7 +621,8 @@
     }
   },
   "errCurseforgeKey": "Falta la clave de API de CurseForge. Añádela en Ajustes › Integraciones.",
-  "errSecrets": "No se pudo usar el almacén de claves del sistema.",
+  "errCurseforgeKeyRejected": "CurseForge no aceptó la clave de API. Cámbiala en Ajustes › Integraciones.",
+  "errSecrets": "No se pudo usar el almacén de claves del sistema. En Linux, instala o abre uno, como GNOME Keyring, KWallet o KeePassXC, y vuelve a abrir Shard.",
   "kindMods": "Mods",
   "kindResourcepacks": "Paquetes de recursos",
   "kindShaders": "Shaders",
@@ -617,11 +642,10 @@
   "contentNotChecked": "No se buscan actualizaciones de estos archivos",
   "contentUpdatesFailed": "No se pudieron buscar actualizaciones",
   "contentFilterHint": "Filtrar…",
-  "contentEnable": "Activar",
-  "contentDisable": "Desactivar",
   "contentDisabled": "Desactivado",
   "contentEmptyTitle": "Sin contenido todavía",
   "contentEmptyBody": "Añade mods, paquetes de recursos o shaders desde Modrinth.",
+  "contentEmptyBodyVanilla": "Añade paquetes de recursos desde Modrinth. Para usar mods o shaders, elige un loader en Más opciones › Cambiar versión.",
   "contentNoMatches": "Nada coincide con el filtro",
   "contentIdentify": "Identificar",
   "contentUpdateAll": "Actualizar todo",
@@ -662,7 +686,7 @@
       }
     }
   },
-  "contentUpdatedSome": "{ok} actualizados, {failed} con error",
+  "contentUpdatedSome": "{ok, plural, =1{1 actualizado} other{{ok} actualizados}}, {failed} con error",
   "@contentUpdatedSome": {
     "placeholders": {
       "ok": {
@@ -733,6 +757,7 @@
   },
   "worldDelete": "Borrar el mundo",
   "worldDeleteDesc": "Se borra para siempre, sin pasar por la papelera.",
+  "worldDeleting": "Borrándolo… Si se está haciendo una copia, espera a que termine.",
   "worldDeleteTitle": "¿Borrar «{name}»?",
   "@worldDeleteTitle": {
     "placeholders": {
@@ -745,6 +770,13 @@
   "@worldDeleted": {
     "placeholders": {
       "name": {}
+    }
+  },
+  "worldNotDeleted": "El mundo «{name}» no se borró. {reason}",
+  "@worldNotDeleted": {
+    "placeholders": {
+      "name": {},
+      "reason": {}
     }
   },
   "datapacksAdd": "Añadir datapacks",
@@ -806,6 +838,20 @@
   },
   "backupAutoTitle": "Copias automáticas",
   "backupAutoDesc": "Mientras la app está abierta y el juego cerrado.",
+  "backupAutoFailed": "No se pudo hacer la copia automática de «{name}». {error}",
+  "@backupAutoFailed": {
+    "placeholders": {
+      "name": {},
+      "error": {}
+    }
+  },
+  "backupAutoFailedMany": "No se pudieron hacer estas copias automáticas: {names}. {error}",
+  "@backupAutoFailedMany": {
+    "placeholders": {
+      "names": {},
+      "error": {}
+    }
+  },
   "backupInterval": "Frecuencia",
   "backupDaily": "A diario",
   "backupWeekly": "Semanal",
@@ -933,6 +979,7 @@
       "instance": {}
     }
   },
+  "sortBy": "Ordenar por",
   "sortRelevance": "Relevancia",
   "sortDownloads": "Descargas",
   "sortFollows": "Seguidores",
@@ -948,6 +995,7 @@
   "installInWorld": "Mundo",
   "chooseInstance": "Elige una instancia",
   "chooseInstanceFirst": "Elige una instancia para ver las versiones compatibles.",
+  "noInstanceFits": "No tienes ninguna instancia que pueda usarlo. Crea una para ver las versiones compatibles.",
   "chooseWorld": "Elige un mundo",
   "installLatest": "Instalar la última",
   "versionsCompatible": "Versiones compatibles",
@@ -1159,6 +1207,12 @@
   },
   "serverAlreadyRunning": "{instance} ya está abierta",
   "@serverAlreadyRunning": {
+    "placeholders": {
+      "instance": {}
+    }
+  },
+  "serverBedrockInstance": "{instance} es Bedrock: Shard no puede abrirla en un servidor",
+  "@serverBedrockInstance": {
     "placeholders": {
       "instance": {}
     }
@@ -1414,6 +1468,7 @@
   "fixDisableModDone": "Se desactivó {value}. Puedes activarlo de nuevo en la pestaña Contenido de la instancia.",
   "fixSetMemory": "Asignar {value} MB de memoria",
   "fixSetMemoryDone": "Se asignaron {value} MB a esta instancia.",
+  "fixSetMemoryArgs": "Se quitó {value} de sus argumentos JVM porque lo impedía.",
   "fixInstallJava": "Instalar Java {value}",
   "fixInstallJavaDone": "Java {value} ya está disponible.",
   "fixRemoveJvmArg": "Quitar el argumento JVM {value}",

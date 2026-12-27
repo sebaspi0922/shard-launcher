@@ -9,7 +9,8 @@
 import { Palette, Theme, Type, TextStyle } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
 import { Fmt } from "../../fmt.slint";
-import { FocusRing } from "../../components/focus.slint";
+import { FocusRing, FocusRings, DoubleClick } from "../../components/focus.slint";
+import { GroupItem } from "../../components/group.slint";
 import { ListCell } from "../../components/list.slint";
 import { Txt, Icon, Spinner, InterMetrics } from "../../components/base.slint";
 import { FilledButton, TextButton } from "../../components/buttons.slint";
@@ -17,7 +18,7 @@ import { EmptyState, ErrorNote, FormDialog, DialogActions, ConfirmDialog } from 
 import { Panel } from "../../components/panels.slint";
 import { MetaLine, TipArea } from "../../components/common.slint";
 import { MenuPanel, MenuEntry } from "../../components/menu.slint";
-import { ModalScope } from "../../components/modal.slint";
+import { ModalScope, Veil } from "../../components/modal.slint";
 import { Switch, Slider } from "../../components/controls.slint";
 import { SelectButton, SelectOption } from "../../components/select.slint";
 import { LabeledField } from "../../components/inputs.slint";
@@ -158,13 +159,16 @@ component RowIconButton inherits Rectangle {
     // `false`: the icon only shows with the pointer or the keyboard focus on it. The button keeps
     // its place and its Tab stop.
     in property <bool> shown: true;
+    // As in `FocusRing`.
+    in property <bool> layer-open;
+    in property <int> list-row: -1;
     callback clicked;
     width: 48px;
     height: 48px;
     accessible-role: button;
     accessible-label: tooltip;
     accessible-action-default => { clicked(); }
-    fr := FocusRing { activated => { root.clicked(); } }
+    fr := FocusRing { layer-open: root.layer-open; list-row: root.list-row; activated => { root.clicked(); } }
     Rectangle {
         width: 40px;
         height: 40px;
@@ -278,6 +282,9 @@ component BackupRow inherits ListCell {
                 icon: Icons.more-vert;
                 tooltip: @tr("instanceMore");
                 accessible-id: "dots";
+                // Its menu or what an entry of the menu opens.
+                layer-open: BackupsState.menu-open || BackupsState.rename-open || BackupsState.delete-open;
+                list-row: root.index;
                 clicked => {
                     // MenuAnchor con alignmentOffset (-140, 4).
                     BackupsState.menu-item = root.item;
@@ -377,6 +384,13 @@ component AutoSettings inherits Panel {
 
 export component BackupsTab inherits Rectangle {
     property <int> destination: -1;
+    // The last row has gone with the focus.
+    property <int> rows: BackupsState.items.length;
+    changed rows => {
+        if FocusRings.focused && FocusRings.returned-row >= root.rows {
+            if root.rows > 0 { root.destination = root.rows - 1; } else { create.grab(); }
+        }
+    }
     in property <string> instance-id;
     property <bool> empty: BackupsState.items.length == 0;
     HorizontalLayout {
@@ -457,6 +471,8 @@ export component BackupsTab inherits Rectangle {
             width: min(330px, max(280px, root.width * 0.34));
             // The page can be shorter than the panel, more so with a notice under it.
             if BackupsState.settings-ready: Flickable {
+                // Dragging moves the sliders, not the page.
+                mouse-drag-pan-enabled: false;
                 content-height: opts.preferred-height;
                 opts := AutoSettings {
                     x: 0;
@@ -552,24 +568,26 @@ component StageProgress inherits VerticalLayout {
 }
 
 // Una forma de restaurar (_ModeOption).
-component ModeOption inherits Rectangle {
-    in property <bool> selected;
+component ModeOption inherits GroupItem {
+    vertical: true;
+    total: 2;
+    available: root.enabled;
+    ring-radius: Theme.radius-card;
     in property <string> icon;
     in property <string> title;
     in property <string> body;
     in property <bool> enabled: true;
-    callback clicked;
     height: lay.preferred-height;
     border-radius: Theme.radius-card;
-    background: selected ? Palette.accent-fill(0.5) : Palette.surface1;
-    border-width: selected ? max(1.5px, Theme.hairline) : Theme.hairline;
-    border-color: !enabled ? Palette.border : selected ? Palette.accent.with-alpha(0.75) : Palette.border-strong;
+    background: root.selected ? Palette.accent-fill(0.5) : Palette.surface1;
+    border-width: root.selected ? max(1.5px, Theme.hairline) : Theme.hairline;
+    border-color: !enabled ? Palette.border : root.selected ? Palette.accent.with-alpha(0.75) : Palette.border-strong;
     accessible-role: radio-button;
     accessible-label: title;
     accessible-checkable: true;
-    accessible-checked: selected;
+    accessible-checked: root.selected;
     accessible-enabled: enabled;
-    accessible-action-default => { if enabled { clicked(); } }
+    accessible-action-default => { if enabled { root.clicked(); } }
     if ta.has-hover && root.enabled: Rectangle { border-radius: root.border-radius; background: Palette.text.with-alpha(0.04); }
     lay := HorizontalLayout {
         padding: 12px;
@@ -589,7 +607,7 @@ component ModeOption inherits Rectangle {
             y: (parent.height - self.height) / 2;
         }
     }
-    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.press(); } }
 }
 
 // «Nueva copia de seguridad» (_CreateBackupDialog).
@@ -652,11 +670,14 @@ component RestoreBackupDialog inherits FormDialog {
     dismissible: false;
     accessible-id: "restore-dialog";
     property <BackupItem> item: BackupsState.restore-item;
+    property <int> mode: -1;
     property <bool> worlds: BackupsState.restore-worlds;
     property <bool> busy: BackupsState.restore-step > 0;
     Lines { text: @tr("backupRestoreFrom", root.item.title, root.item.date); color: Palette.text; accessible-id: "txt-from"; }
     Rectangle { height: 16px; }
     ModeOption {
+        position: 0;
+        target <=> root.mode;
         selected: !root.worlds;
         icon: Icons.select-all;
         title: @tr("backupModeFull");
@@ -667,6 +688,8 @@ component RestoreBackupDialog inherits FormDialog {
     }
     Rectangle { height: 8px; }
     ModeOption {
+        position: 1;
+        target <=> root.mode;
         selected: root.worlds;
         icon: Icons.public;
         title: @tr("backupModeWorlds");
@@ -751,12 +774,15 @@ component RenameBackupDialog inherits FormDialog {
 
 // Menú ⋮ y diálogos de la pestaña, por encima de toda la ventana.
 export component BackupsLayer inherits Rectangle {
+    // Under their buttons there are those of the rows.
+    property <bool> shown: BackupsState.create-open || BackupsState.restore-open || BackupsState.rename-open || BackupsState.delete-open;
+    changed shown => { if !self.shown { DoubleClick.hold(); } }
     if BackupsState.menu-open: ModalScope {
         dismissed => { BackupsState.menu-open = false; }
-        TouchArea { clicked => { BackupsState.menu-open = false; } }
+        Veil { clicked => { BackupsState.menu-open = false; } }
         MenuPanel {
             x: BackupsState.menu-x;
-            y: BackupsState.menu-y;
+            y: min(BackupsState.menu-y, parent.height - self.height - 8px);
             accessible-id: "backup-menu";
             MenuEntry {
                 icon: Icons.label;
@@ -776,7 +802,8 @@ export component BackupsLayer inherits Rectangle {
     if BackupsState.rename-open: RenameBackupDialog { }
     if BackupsState.delete-open: ConfirmDialog {
         title: @tr("backupDeleteTitle");
-        body: @tr("backupDeleteBody", BackupsState.menu-item.title);
+        // The title can be the same in several: the ones without a label, or those Shard makes.
+        body: @tr("backupDeleteBody", BackupsState.menu-item.title + " · " + BackupsState.menu-item.date);
         action: @tr("delete");
         cancel-label: @tr("cancel");
         danger: true;

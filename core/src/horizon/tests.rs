@@ -197,6 +197,32 @@ async fn descarga_la_ultima_build_firmada_y_la_registra() {
     descarga_y_registra(ARCHIVE).await;
 }
 
+/// What the window offers to update to: never an older build, although its list is not of now, and
+/// nothing if which one is newer is not known. The list of a moment ago is used again.
+#[tokio::test]
+async fn only_a_newer_build_is_offered_and_the_list_is_asked_once() {
+    let Some(archive) = release::platform_archive() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), false).await;
+    let server = release_server(archive, b"", None).await;
+    point_to(&core, &server).await;
+    let published = "nightly-2026-12-04-abc1234";
+    for (tag, offered) in [
+        ("nightly-2026-11-13-9f42064", Some(published)),
+        (published, None),
+        ("nightly-2026-12-13-7ec3f5b", None),
+        ("launcher@0.2.110", None),
+        ("my-build", None),
+    ] {
+        let newer = core.newer_horizon_build(tag).await.unwrap();
+        assert_eq!(newer.as_deref(), offered, "{tag}");
+        core.http().esperar_escrituras().await;
+    }
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
 /// The package of macOS: `horizon-client --launch-api` only runs if the zip gives back the
 /// executable bit (issue #544).
 #[tokio::test]
@@ -1088,6 +1114,81 @@ async fn the_probe_waits_out_a_binary_still_open_for_writing() {
     let out = run_launch_api(&exe).await;
     release.join().unwrap();
     assert_eq!(out.unwrap().trim(), "launch-api");
+}
+
+/// The newest build can be of another Minecraft, and a world opened there does not go back: there
+/// is a backup from before, as in every other version change.
+#[tokio::test]
+async fn updating_horizon_makes_a_backup_first() {
+    let Some(archive) = release::platform_archive() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), false).await;
+    let (_, instance) = instancia_horizon(&core, dir.path()).await;
+    let game = core.instance_game_dir(&instance.id).unwrap();
+    std::fs::create_dir_all(game.join("saves/Aldea")).unwrap();
+    std::fs::write(game.join("saves/Aldea/level.dat"), "x").unwrap();
+    // The newest one is on disk, for another Minecraft: nothing to download.
+    let server = release_server(archive, b"not downloaded", None).await;
+    point_to(&core, &server).await;
+    let newest = dir.path().join("nightly-2026-12-04-abc1234");
+    fake_build(&newest);
+    for exe in ["horizon-client", "horizon-prepare"] {
+        let path = newest.join(exe);
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        write_exe(&path, &text.replace("\"26.3\"", "\"26.4\""));
+    }
+    core.import_horizon_build(&newest, None, false)
+        .await
+        .unwrap();
+
+    let plan = core
+        .update_horizon_instance(&instance.id, true)
+        .await
+        .unwrap();
+    assert!(plan.updated);
+    assert_eq!(
+        (plan.mc_from.as_str(), plan.mc_to.as_deref()),
+        ("26.3", Some("26.4"))
+    );
+    assert!(core.list_backups(&instance.id).await.unwrap().is_empty());
+
+    let done = core
+        .update_horizon_instance(&instance.id, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        core.get_instance(&instance.id).await.unwrap().game.mc,
+        "26.4"
+    );
+    let backups = core.list_backups(&instance.id).await.unwrap();
+    assert_eq!(backups.len(), 1, "{backups:?}");
+    assert_eq!(done.backup.unwrap().id, backups[0].id);
+    core.restore_backup(
+        &instance.id,
+        &backups[0].id,
+        crate::backup::RestoreMode::Full,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        core.get_instance(&instance.id).await.unwrap().game.mc,
+        "26.3"
+    );
+
+    // On the newest one already: nothing to do, no backup.
+    core.update_horizon_instance(&instance.id, false)
+        .await
+        .unwrap();
+    let before = core.list_backups(&instance.id).await.unwrap().len();
+    let again = core
+        .update_horizon_instance(&instance.id, false)
+        .await
+        .unwrap();
+    assert!(!again.updated);
+    assert_eq!(core.list_backups(&instance.id).await.unwrap().len(), before);
 }
 
 /// A power cut right after an install could leave a program of the build empty, with its JSON

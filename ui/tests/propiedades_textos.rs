@@ -114,7 +114,7 @@ fn kinds() -> Vec<String> {
 
 /// All the causes `errors::cause` gives: the core's (network, HTTP and disk) and
 /// `shard_account`, `bedrock_not_installed` and `bedrock_other_system`, which the UI adds.
-const CAUSAS: [&str; 20] = [
+const CAUSAS: [&str; 21] = [
     "no_ca_certs",
     "tls_cert_time",
     "tls_cert_untrusted",
@@ -132,13 +132,14 @@ const CAUSAS: [&str; 20] = [
     "permission_denied",
     "read_only",
     "file_too_large",
+    "already_exists",
     "shard_account",
     "bedrock_not_installed",
     "bedrock_other_system",
 ];
 
 /// (kind, cause) → its own key; the rest of the pairs, the kind's.
-const PROPIAS: [(&str, &str, &str); 18] = [
+const PROPIAS: [(&str, &str, &str); 21] = [
     ("network", "no_ca_certs", "errNetCerts"),
     ("network", "tls_cert_time", "errNetTlsCert"),
     ("network", "tls_cert_untrusted", "errNetTlsCert"),
@@ -149,11 +150,14 @@ const PROPIAS: [(&str, &str, &str); 18] = [
     ("network", "interrupted", "errNetInterrupted"),
     ("http_status", "server_error", "errHttpServer"),
     ("http_status", "rate_limited", "errHttpServer"),
+    ("http_status", "not_found", "errHttpNotFound"),
+    ("http_status", "forbidden", "errHttpForbidden"),
     ("io", "disk_full", "errIoDiskFull"),
     ("io", "quota", "errIoDiskFull"),
     ("io", "permission_denied", "errIoPermission"),
     ("io", "read_only", "errIoReadOnly"),
     ("io", "not_found", "errIoNotFound"),
+    ("invalid_input", "already_exists", "errAlreadyExists"),
     ("auth_unexpected", "shard_account", "errAuthShardUnexpected"),
     (
         "invalid_input",
@@ -433,11 +437,12 @@ proptest! {
         prop_assert!(f.detail.contains(&sistema), "texto del sistema: {}", f.detail);
     }
 
-    /// An HTTP failure distinguishes a server that is down and the request limit from the rest.
+    /// An HTTP failure distinguishes a server that is down, the request limit, a file that is not
+    /// there and a refusal from the rest.
     #[test]
     fn un_error_http_dice_su_causa(
         // The codes with their own cause and their neighbors, or any.
-        status in prop_oneof![prop::sample::select(vec![401u16, 403, 404, 429, 499, 500, 503, 599, 600]), 0u16..1000],
+        status in prop_oneof![prop::sample::select(vec![401u16, 403, 404, 410, 429, 499, 500, 503, 599, 600]), 0u16..1000],
         url in weird_nonempty(),
         lang in lang(),
     ) {
@@ -446,8 +451,8 @@ proptest! {
         let (key, causa) = match status {
             500..=599 => ("errHttpServer", Some("server_error")),
             429 => ("errHttpServer", Some("rate_limited")),
-            401 | 403 => ("errNetwork", Some("forbidden")),
-            404 => ("errNetwork", Some("not_found")),
+            401 | 403 => ("errHttpForbidden", Some("forbidden")),
+            404 | 410 => ("errHttpNotFound", Some("not_found")),
             _ => ("errNetwork", None),
         };
         prop_assert_eq!(&f.message, &i18n::text(lang, key));

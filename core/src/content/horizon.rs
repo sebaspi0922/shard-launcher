@@ -999,7 +999,7 @@ impl Content {
                 None => false,
                 Some(path) if has_sha256(&path, &v.file.sha256).await => true,
                 Some(path) => {
-                    return Err(Error::InvalidInput(format!(
+                    return Err(Error::AlreadyExists(format!(
                         "{} already exists and is a different file; remove it first (`shard content remove`)",
                         path.display()
                     )));

@@ -12,6 +12,7 @@ use super::{
     windows_store,
 };
 use crate::instance::Instance;
+use crate::launch::hide_console;
 use crate::{Error, Result};
 
 /// How long an engine may take to answer `--version` or similar (it does not start the
@@ -117,7 +118,8 @@ impl Host {
         args: &[&str],
     ) -> std::io::Result<std::process::Output> {
         let mut cmd = tokio::process::Command::from(engine_command(program));
-        cmd.args(args)
+        hide_console(&mut cmd)
+            .args(args)
             .stdin(std::process::Stdio::null())
             .kill_on_drop(true);
         tokio::time::timeout(PROBE_TIMEOUT, cmd.output()).await?

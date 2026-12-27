@@ -9,6 +9,9 @@
 //! `SHARD_FIRST_FRAME` (stdout, for `tools/medir.sh`) and the `SHARD_T` stamps per phase
 //! (stderr, `timing.rs`).
 
+// Without a console: otherwise Windows opens one with the app, and closing it ends Shard.
+#![windows_subsystem = "windows"]
+
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -84,6 +87,7 @@ fn app_id(
 fn sin_ventana(error: &str, nucleo: impl FnOnce()) -> ! {
     eprintln!("no se pudo iniciar la ventana: {error}");
     nucleo();
+    shard_ui::crash_log::record("the window could not open", error);
     #[cfg(target_os = "linux")]
     if let Some(d) = shard_ui::libs_linux::diagnosticar_error(error, shard_ui::libs_linux::sonda) {
         shard_ui::libs_linux::avisar_y_salir(&d)
@@ -121,6 +125,13 @@ fn main() {
         eprintln!("{e}");
         std::process::exit(2)
     });
+    if let Some(root) = args
+        .data_dir
+        .clone()
+        .or_else(|| lcore::paths::Paths::default_root().ok())
+    {
+        shard_ui::crash_log::install(lcore::paths::Paths::new(root).logs_dir());
+    }
     stamp!("args");
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -198,6 +209,8 @@ fn main() {
             }
             d => {
                 let _ = rt.block_on(&mut abrir);
+                let why = format!("{d:?}").replace('"', "");
+                shard_ui::crash_log::record("the window could not open", &why);
                 libs_linux::avisar_y_salir(&d)
             }
         }
@@ -261,10 +274,10 @@ fn main() {
         Box<dyn shard_ui::skins::SkinActions>,
     ) = match &backend {
         Some(b) => (
-            Box::new(CoreAccounts::new(b.clone(), lang)),
+            Box::new(CoreAccounts::new(b.clone(), ctl.shared_lang())),
             Box::new(CoreSkins {
                 backend: b.clone(),
-                lang: lang.to_owned(),
+                lang: ctl.shared_lang(),
             }),
         ),
         None => (Box::new(NoCore), Box::new(NoCore)),
@@ -340,7 +353,7 @@ fn main() {
         Box<dyn shard_ui::trash::TrashActions>,
     ) = match &backend {
         Some(b) => (
-            Box::new(shard_ui::create_instance::CoreCreate(b.clone())),
+            Box::new(shard_ui::create_instance::CoreCreate::new(b.clone())),
             Box::new(shard_ui::change_version::CoreChangeVersion(b.clone())),
             Box::new(shard_ui::trash::CoreTrash(b.clone())),
         ),
@@ -355,7 +368,7 @@ fn main() {
     let key_actions: Box<dyn shard_ui::curseforge::KeyActions> = match &backend {
         Some(b) => Box::new(CoreKeys {
             backend: b.clone(),
-            lang: lang.to_owned(),
+            lang: ctl.shared_lang(),
         }),
         None => Box::new(NoKeys),
     };
@@ -364,7 +377,7 @@ fn main() {
     let content_actions: Box<dyn shard_ui::content::ContentActions> = match &backend {
         Some(b) => Box::new(CoreContent {
             backend: b.clone(),
-            lang: lang.to_owned(),
+            lang: ctl.shared_lang(),
         }),
         None => Box::new(NoCore),
     };
@@ -390,7 +403,7 @@ fn main() {
     let server_actions: Box<dyn shard_ui::servers::ServerActions> = match &backend {
         Some(b) => Box::new(CoreServers {
             backend: b.clone(),
-            lang: lang.to_owned(),
+            lang: ctl.shared_lang(),
         }),
         None => Box::new(NoCore),
     };
@@ -425,7 +438,7 @@ fn main() {
         .unwrap_or_default();
     let settings_actions: Box<dyn shard_ui::settings::SettingsActions> =
         match (&backend, &open_failure) {
-            (Some(b), _) => Box::new(CoreSettings::new(b.clone(), lang)),
+            (Some(b), _) => Box::new(CoreSettings::new(b.clone(), ctl.shared_lang())),
             (None, f) => Box::new(NoCoreSettings(shard_ui::errors::Failure::without_core(
                 f.as_ref(),
                 lang,
@@ -437,7 +450,7 @@ fn main() {
             ctl.clone(),
             Box::new(shard_ui::doctor::CoreDoctor {
                 backend: b.clone(),
-                lang: lang.to_owned(),
+                lang: ctl.shared_lang(),
             }),
         )
     });
@@ -465,6 +478,7 @@ fn main() {
     match &backend {
         Some(b) => {
             b.load();
+            b.warn_damaged_settings();
             b.pump_events();
             b.schedule_update_checks();
             b.schedule_maintenance();
@@ -497,7 +511,7 @@ fn main() {
             ctl.clone(),
             Box::new(shard_ui::first_run::CoreFirstRun {
                 backend: b.clone(),
-                lang: lang.to_owned(),
+                lang: ctl.shared_lang(),
             }),
             settings.language.clone(),
         );

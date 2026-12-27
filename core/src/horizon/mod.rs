@@ -30,7 +30,10 @@ use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::file_lock::take_turn;
 use crate::fsutil::{BorraAlSoltar, blocking, now_secs, read_json, sync_tree, write_json};
 use crate::install::next_task_id;
-use crate::instance::{GameVersion, Instance, LoaderKind, NewInstance};
+use crate::instance::{
+    GameVersion, Instance, LoaderKind, NewInstance, one_line_name, rename_waiting,
+};
+use crate::launch::hide_console;
 use crate::launcher::Core;
 use crate::paths::single_segment;
 use crate::{Error, Result};
@@ -39,6 +42,8 @@ pub use api::{BuildContent, BuildInfo};
 
 /// How long `--launch-api` may take (it starts nothing).
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
+/// How old the release list may be to say whether there is a newer build (as in Fabric and Forge).
+const RELEASES_TTL: Duration = Duration::from_secs(30 * 60);
 /// `horizon-prepare` messages that are kept for the report.
 const KEPT_MESSAGES: usize = 20;
 
@@ -94,6 +99,9 @@ pub struct HorizonUpdate {
     pub dry_run: bool,
     pub from: Option<String>,
     pub to: String,
+    pub mc_from: String,
+    /// Minecraft of the new build. `None` = not known: with `dry_run` and the build not downloaded.
+    pub mc_to: Option<String>,
     pub updated: bool,
     /// Backup made before changing it (only if it changed and without `dry_run`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -214,6 +222,33 @@ impl Core {
         .await
     }
 
+    async fn horizon_releases_url(&self) -> String {
+        let url = self
+            .settings()
+            .await
+            .horizon_releases_url
+            .unwrap_or_else(|| release::DEFAULT_RELEASES_URL.to_owned());
+        format!("{url}?per_page=100")
+    }
+
+    /// Tag of the newest published build, if it is from a later day than the build `tag`. The
+    /// window looks each time it opens a Horizon instance, and GitHub limits the requests: the
+    /// list can be [`RELEASES_TTL`] old, and `tag` newer than all of it.
+    pub async fn newer_horizon_build(&self, tag: &str) -> Result<Option<String>> {
+        let releases: Vec<release::Release> = self
+            .http()
+            .get_json_cached(&self.horizon_releases_url().await, RELEASES_TTL)
+            .await?;
+        let latest = release::platform_archive()
+            .and_then(|archive| release::pick(&releases, "latest", archive))
+            .map(|pick| pick.version);
+        let day = |tag: &str| release::day(&releases, tag);
+        Ok(latest.filter(|latest| match (day(tag), day(latest)) {
+            (Some(old), Some(new)) => new > old,
+            _ => false,
+        }))
+    }
+
     /// `archive`: name of the package in the release, `None` if there is none for this platform.
     pub(crate) async fn install_horizon_build_with(
         &self,
@@ -238,13 +273,10 @@ impl Core {
         let archive = archive.ok_or_else(|| {
             Error::HorizonIncompatible("Horizon publishes no builds for this platform".into())
         })?;
-        let url = self
-            .settings()
-            .await
-            .horizon_releases_url
-            .unwrap_or_else(|| release::DEFAULT_RELEASES_URL.to_owned());
-        let releases: Vec<release::Release> =
-            self.http().get_json(&format!("{url}?per_page=100")).await?;
+        let releases: Vec<release::Release> = self
+            .http()
+            .get_json(&self.horizon_releases_url().await)
+            .await?;
         let release::Pick {
             release: chosen,
             version: tag,
@@ -486,11 +518,15 @@ impl Core {
                     .await
                     .map_err(|e| Error::io(&dest, e))?;
             }
-            if let Err(e) = tokio::fs::rename(&root, &dest).await {
+            // On Windows, an antivirus can have one of the programs just run open.
+            let to = dest.clone();
+            if let Err(e) =
+                blocking(move || rename_waiting(&root, &to).map_err(|e| Error::io(&to, e))).await
+            {
                 if there {
                     let _ = tokio::fs::rename(&old, &dest).await;
                 }
-                return Err(Error::io(&dest, e));
+                return Err(e);
             }
             let _ = tokio::fs::remove_dir_all(&old).await;
             let build = InstalledBuild {
@@ -517,6 +553,12 @@ impl Core {
         build: &str,
         dry_run: bool,
     ) -> Result<(Option<Instance>, BuildInstall)> {
+        // What `create_instance` checks, before downloading anything.
+        let clean = one_line_name(name);
+        if clean.is_empty() {
+            return Err(Error::InvalidInput("the name cannot be empty".into()));
+        }
+        self.unique_instance_id(&clean).await?;
         let install = self.install_horizon_build(build, dry_run).await?;
         let Some(b) = &install.build else {
             return Ok((None, install));
@@ -565,7 +607,7 @@ impl Core {
             let game = GameVersion {
                 mc: b.info.minecraft.clone(),
                 loader_version: Some(b.tag.clone()),
-                ..instance.game
+                ..instance.game.clone()
             };
             let label = format!(
                 "antes de actualizar Horizon desde {}",
@@ -580,6 +622,8 @@ impl Core {
             dry_run,
             from,
             to: install.tag,
+            mc_from: instance.game.mc,
+            mc_to: install.build.map(|b| b.info.minecraft),
             updated,
             backup,
         })
@@ -588,7 +632,7 @@ impl Core {
     /// `horizon-prepare --check`: the build resources are complete and up to date.
     pub async fn horizon_prepared(&self, build: &InstalledBuild) -> Result<bool> {
         let output = self.horizon_prepared_dir(&build.tag)?;
-        let status = Command::new(build.dir.join(exe("horizon-prepare")))
+        let status = hide_console(&mut Command::new(build.dir.join(exe("horizon-prepare"))))
             .arg("--check")
             .arg("--output")
             .arg(&output)
@@ -791,7 +835,7 @@ impl Core {
         task_id: u64,
     ) -> Result<Vec<String>> {
         tracing::info!(cmd = ?cmd.as_std(), "horizon-prepare");
-        let mut child = cmd
+        let mut child = hide_console(&mut cmd)
             .current_dir(cwd)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -890,9 +934,12 @@ async fn run_launch_api(exe_path: &Path) -> Result<String> {
 
 /// Runs `<exe> --launch-api`; `None` if it does not end in time.
 async fn launch_api_output(exe_path: &Path) -> Result<Option<std::process::Output>> {
+    // It runs in its own folder, where a relative path would no longer be found.
+    let exe_path = &std::path::absolute(exe_path).map_err(|e| Error::io(exe_path, e))?;
     let dir = exe_path.parent().unwrap_or(Path::new("."));
     let mut cmd = Command::new(exe_path);
-    cmd.arg("--launch-api")
+    hide_console(&mut cmd)
+        .arg("--launch-api")
         .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

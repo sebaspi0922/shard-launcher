@@ -18,6 +18,8 @@ Ubuntu and Debian are in [CONTRIBUTING.md](../CONTRIBUTING.md#get-it-running). O
 2. Install [Rust](https://rustup.rs), [Git](https://git-scm.com/download/win) and [NASM](https://www.nasm.us/), and check that `nasm -v` works in a new terminal. The encryption library needs NASM to build.
 3. Follow [CONTRIBUTING.md](../CONTRIBUTING.md#get-it-running) from step 2, in PowerShell. The commands are the same, except the variable: `$env:CARGO_PROFILE_DEV_DEBUG = "0"`.
 
+The app has no console on Windows. To see what it prints, send it to a file by adding `*> shard.log` to the command. To stop it, choose **Quit** in its tray menu: Ctrl+C in the terminal doesn't reach it.
+
 ### macOS
 
 1. Run `xcode-select --install`.
