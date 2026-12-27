@@ -9,7 +9,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use lcore::instance::Edition;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::accounts::{Accounts, active};
@@ -66,17 +65,12 @@ pub fn post(f: impl FnOnce(&Servers) + Send + 'static) {
     crate::slot::post_to(&SERVERS, move |x| f(x));
 }
 
-/// No Bedrock engine opens the game on a server, and these are Java ones.
-fn takes_servers(r: &Record) -> bool {
-    r.edition != Edition::Bedrock.as_str()
-}
-
 /// The instance that joins `s`, if it is still there.
 pub fn joins_with<'a>(m: &'a Model, s: &Server) -> Option<&'a Record> {
     s.instance_id
         .as_deref()
         .and_then(|id| m.by_id(id))
-        .filter(|r| takes_servers(r))
+        .filter(|r| r.enters_servers())
 }
 
 /// Open dialog.
@@ -308,14 +302,18 @@ impl Servers {
         if id.is_some() && server.is_none() {
             return;
         }
+        // Only an instance that can enter a server is proposed or stays chosen.
+        let m = self.shell.model.borrow();
+        let able = |id: &String| m.by_id(id).is_none_or(Record::enters_servers);
         let (instance, account) = match &server {
-            Some(s) => (s.instance_id.clone(), s.account_id.clone()),
-            None => (self.shell.home_instance_id(), None),
+            Some(s) => (s.instance_id.clone().filter(able), s.account_id.clone()),
+            None => {
+                let recent = || m.all.iter().find(|r| r.enters_servers());
+                let home = self.shell.home_instance_id().filter(able);
+                (home.or_else(|| recent().map(|r| r.id.clone())), None)
+            }
         };
-        let instance = instance.filter(|id| {
-            let m = self.shell.model.borrow();
-            m.by_id(id).is_none_or(takes_servers)
-        });
+        drop(m);
         *self.dialog.borrow_mut() = Dialog {
             open: true,
             editing: server.as_ref().map(|s| s.id.clone()),
@@ -448,11 +446,14 @@ impl Servers {
                 .unwrap_or_else(|| self.shell.landscape(&s.address, 56.0 / 6.0, 56.0, 56.0)),
             has_instance: instance.is_some(),
             instance: instance.map(instance_badge).unwrap_or_default(),
-            can_join: instance.is_some() && !ls.busy() && !running,
+            can_join: instance.is_some_and(Record::enters_servers) && !ls.busy() && !running,
             busy: ls.busy(),
             running,
             join_tooltip: match instance {
                 None => t("serverNoInstance"),
+                Some(r) if !r.enters_servers() => {
+                    t("serverBedrockInstance").replace("{instance}", &r.name)
+                }
                 Some(r) if running => t("serverAlreadyRunning").replace("{instance}", &r.name),
                 Some(r) => t("serverJoinWith").replace("{instance}", &r.name),
             }
@@ -510,7 +511,7 @@ impl Servers {
         let imports: Vec<ServerMenu> = m
             .all
             .iter()
-            .filter(|r| takes_servers(r))
+            .filter(|r| r.enters_servers())
             .map(|r| ServerMenu {
                 value: r.id.as_str().into(),
                 label: r.name.as_str().into(),
@@ -541,7 +542,7 @@ impl Servers {
         iopts.extend(
             m.all
                 .iter()
-                .filter(|r| takes_servers(r))
+                .filter(|r| r.enters_servers())
                 .map(|r| crate::SelectOption {
                     lead_image: self.shell.instance_icon(&r.id, 20.0),
                     ..instance_option(&lang, r)
@@ -593,7 +594,7 @@ impl Servers {
 /// [`ServerActions`] against the core.
 pub struct CoreServers {
     pub backend: crate::backend::Backend,
-    pub lang: String,
+    pub lang: i18n::Lang,
 }
 
 impl ServerActions for CoreServers {
@@ -625,7 +626,7 @@ impl ServerActions for CoreServers {
                     .await
                     .map(|_| ()),
             };
-            let r = r.map_err(|e| Failure::new(&lang, &e));
+            let r = r.map_err(|e| Failure::new(&lang.get(), &e));
             post(move |s| s.saved(r));
         });
     }
@@ -637,7 +638,7 @@ impl ServerActions for CoreServers {
                 .remove_server(&id)
                 .await
                 .map(|_| ())
-                .map_err(|e| Failure::new(&lang, &e));
+                .map_err(|e| Failure::new(&lang.get(), &e));
             post(move |s| s.removed(r));
         });
     }
@@ -649,7 +650,7 @@ impl ServerActions for CoreServers {
                 .move_server(&id, index)
                 .await
                 .map(|l| l.into_iter().map(Server::from).collect())
-                .map_err(|e| Failure::new(&lang, &e));
+                .map_err(|e| Failure::new(&lang.get(), &e));
             post(move |s| s.moved(r));
         });
     }
@@ -665,7 +666,7 @@ impl ServerActions for CoreServers {
             let r = core
                 .import_servers_dat(&id)
                 .await
-                .map_err(|e| Failure::new(&lang, &e));
+                .map_err(|e| Failure::new(&lang.get(), &e));
             post(move |s| s.imported(&name, r));
         });
     }

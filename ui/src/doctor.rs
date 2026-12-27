@@ -746,18 +746,21 @@ impl Doctor {
 /// Doctor against the core.
 pub struct CoreDoctor {
     pub backend: crate::backend::Backend,
-    pub lang: String,
+    pub lang: i18n::Lang,
 }
 
-/// The Doctor may have changed the memory, the JVM or the loader of the instance: the list is read
-/// again and, if its page is the open one, so is the page.
-fn read_again(b: &crate::backend::Backend, id: &str) {
+/// A fix or an undo changed `id`: the list is read again and, if its page is open behind the
+/// dialog, so are its settings, its content and its backups.
+fn instance_changed(b: &crate::backend::Backend, id: &str) {
     b.load();
     let id = id.to_owned();
     crate::instance::post(move |d| {
         if d.id().as_deref() == Some(id.as_str()) {
             d.reload();
         }
+        crate::inst_content::with(|c| c.changed_outside(&id));
+        crate::bedrock_content::with(|c| c.changed_outside(&id));
+        crate::backups::with(|b| b.changed_outside(&id));
     });
 }
 
@@ -775,7 +778,7 @@ impl DoctorActions for CoreDoctor {
                 Ok::<_, lcore::Error>((report, can_undo))
             }
             .await
-            .map_err(|e| Failure::new(&lang, &e));
+            .map_err(|e| Failure::new(&lang.get(), &e));
             post(move |d| {
                 let report = r.map(|(report, can_undo)| Report {
                     can_undo,
@@ -817,10 +820,9 @@ impl DoctorActions for CoreDoctor {
                 Ok((fix.clone(), removed))
             }
             .await
-            .map_err(|e| Failure::new(&lang, &e));
-            if r.is_ok() {
-                read_again(&b, &id);
-            }
+            .map_err(|e| Failure::new(&lang.get(), &e));
+            // Also after a failure: the backup, and what was done before it, stay.
+            instance_changed(&b, &id);
             post(move |d| {
                 let r = r.map(|(fix, removed)| done_text(&d.shell.lang(), &fix, &removed));
                 d.fixed(&id, r);
@@ -837,9 +839,9 @@ impl DoctorActions for CoreDoctor {
                 .core
                 .identify_and_fix(&id, !apply)
                 .await
-                .map_err(|e| Failure::new(&lang, &e));
-            if apply && r.is_ok() {
-                read_again(&b, &id);
+                .map_err(|e| Failure::new(&lang.get(), &e));
+            if apply {
+                instance_changed(&b, &id);
             }
             let kept = memory_args(&b.core, &id).await;
             removed.retain(|a| !kept.contains(a));
@@ -869,10 +871,9 @@ impl DoctorActions for CoreDoctor {
                 .undo_doctor_fix(&id)
                 .await
                 .map(|_| ())
-                .map_err(|e| Failure::new(&lang, &e));
-            if r.is_ok() {
-                read_again(&b, &id);
-            }
+                .map_err(|e| Failure::new(&lang.get(), &e));
+            // Also after a failure: the backup, and what was done before it, stay.
+            instance_changed(&b, &id);
             post(move |d| d.undone(&id, r));
         });
     }

@@ -316,7 +316,9 @@ impl ChangeVersion {
         st.set_picker(keep_rows(st.get_picker(), s.picker.view(&lang)));
         st.set_backup(s.backup);
         st.set_busy(s.busy);
-        st.set_can_apply(!s.busy && s.picker.mc.is_some() && is_changed);
+        st.set_can_apply(
+            !s.busy && s.picker.mc.is_some() && is_changed && !s.picker.without_loader_versions(),
+        );
         st.set_error(
             s.error
                 .as_ref()
@@ -338,7 +340,7 @@ impl ChangeVersion {
         let guard = self.session.borrow();
         let s = guard.as_ref()?;
         let mc = s.picker.mc.clone()?;
-        if s.busy || !changed(&s.current, &s.picker) {
+        if s.busy || !changed(&s.current, &s.picker) || s.picker.without_loader_versions() {
             return None;
         }
         let lang = self.lang();

@@ -611,7 +611,7 @@ fn strings(list: &[String]) -> ModelRc<slint::SharedString> {
 /// The wizard against the core (replaces `api/import.rs`).
 pub struct CoreFirstRun {
     pub backend: crate::backend::Backend,
-    pub lang: String,
+    pub lang: i18n::Lang,
 }
 
 impl FirstRunActions for CoreFirstRun {
@@ -655,7 +655,7 @@ impl FirstRunActions for CoreFirstRun {
                 .import_roxy(&opts)
                 .await
                 .map(|r| RoxyPlan::new(r.plan, r.failed.is_some()))
-                .map_err(|e| Failure::new(&lang, &e));
+                .map_err(|e| Failure::new(&lang.get(), &e));
             post(move |f| f.roxy_plan(r));
         });
     }
@@ -671,7 +671,7 @@ impl FirstRunActions for CoreFirstRun {
                 .import_dot_minecraft(&opts)
                 .await
                 .map(|r| MinecraftPlan::from(r.plan))
-                .map_err(|e| Failure::new(&lang, &e));
+                .map_err(|e| Failure::new(&lang.get(), &e));
             post(move |f| f.minecraft_plan(r));
         });
     }
@@ -699,7 +699,7 @@ impl FirstRunActions for CoreFirstRun {
                 };
                 if let Some(e) = failed {
                     post(|f| f.source_failed());
-                    error = Some(Failure::new(&lang, &e));
+                    error = Some(Failure::new(&lang.get(), &e));
                 }
             }
             if minecraft {
@@ -712,7 +712,7 @@ impl FirstRunActions for CoreFirstRun {
                     Ok(r) => count += u32::from(r.imported.is_some()),
                     Err(e) => {
                         post(|f| f.source_failed());
-                        error = error.or(Some(Failure::new(&lang, &e)));
+                        error = error.or(Some(Failure::new(&lang.get(), &e)));
                     }
                 }
             }

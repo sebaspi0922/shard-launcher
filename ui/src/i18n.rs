@@ -3,10 +3,31 @@
 //! Rust are read (search, errors).
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Languages with a translation. The first is the fallback (like `app.dart`).
 pub const LANGS: [&str; 2] = ["es", "en"];
+
+/// The window's language, shared with the tasks that write an error when it happens: a change in
+/// Settings reaches them all.
+#[derive(Clone)]
+pub struct Lang(Arc<Mutex<String>>);
+
+impl Lang {
+    pub fn get(&self) -> String {
+        self.0.lock().expect("language").clone()
+    }
+
+    pub fn set(&self, lang: &str) {
+        *self.0.lock().expect("language") = lang.to_owned();
+    }
+}
+
+impl From<&str> for Lang {
+    fn from(lang: &str) -> Self {
+        Self(Arc::new(Mutex::new(lang.to_owned())))
+    }
+}
 
 /// `es` or `en` from the core's setting or the system language.
 pub fn resolve(setting: Option<&str>, system: Option<&str>) -> &'static str {
