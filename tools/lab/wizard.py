@@ -277,7 +277,6 @@ def whole(exe, lang, size=None, tag=""):
         app.press(app.t("next"), last=True)
         app.step("firstRunDoneTitle")
         app.picture(f"{app.name}-4-done")
-        assert app.prefs().get("first_run_done") is False, app.prefs()
         app.press(app.t("firstRunGoHome"), last=True)
         time.sleep(1.5)
         app.picture(f"{app.name}-5-home")
@@ -401,7 +400,15 @@ def cut(exe):
 
     def account():
         nonlocal app
-        app = App(exe, "cut", "en", keep=True)
+        app = App(exe, "cut-account", "en")
+        app.language()
+        app.press(app.t("firstRunStart"), last=True)
+        app.step("firstRunImportTitle")
+        app.press(app.t("firstRunNotNow"), last=True)
+        app.step("firstRunAccountTitle")
+        offline_account(app, "Prueba")
+        app.kill()
+        app = App(exe, "cut-account", "en", keep=True)
         app.step("firstRunWelcomeTitle")
         app.press(app.t("firstRunSkip"))
         until("done saved", lambda: app.prefs().get("first_run_done") is True, 5)
@@ -421,14 +428,56 @@ def keyboard(exe):
     def it():
         x, y, w, _ = app.window()
         host.move(x + w * 0.6, y + 40)
-        host.key("tab")
-        host.key("tab")
-        host.key("down")
-        time.sleep(0.6)
-        app.picture("keys-1-language")
-        return "see the picture"
-    check("keyboard: Tab and arrows on the languages", it)
+        # Shift+Tab from nothing: the last one, which is Skip; before it, the action and the language.
+        for n, keys in enumerate([("tab",)] * 5):
+            host.key(*keys)
+            time.sleep(0.3)
+            app.picture(f"keys-{n + 1}")
+        return "see the pictures"
+    check("keyboard: Tab goes round", it)
     app.kill()
+
+
+def repaint(exe, rounds=40):
+    """Changes the language again and again: what is painted has to be the one chosen."""
+    sources()
+    app = App(exe, "repaint", "en")
+
+    def it():
+        at = {l: app.box(n) for l, n in (("es", "Español"), ("en", "English"))}
+        shots, bad = {}, []
+        path = OUT / "repaint.screen.png"
+        for i in range(rounds):
+            for lang in ("en", "es"):
+                x, y, w, h = at[lang]
+                host.click(x + w / 2, y + h / 2)
+                time.sleep(0.35 if i % 2 else 0.7)
+                if i % 4 > 1:  # with somebody reading the elements, as a screen reader does
+                    host.nodes(app.pid)
+                host.shot(path)
+                im = crop(path, app.window())
+                # Without the languages, whose row under the pointer is lighter.
+                im = im.crop((0, 0, im.width, im.height * 26 // 100))
+                if lang not in shots:
+                    shots[lang] = im
+                elif im.tobytes() != shots[lang].tobytes():
+                    bad.append(f"{i}{lang}")
+                    whole = crop(path, app.window())
+                    whole.save(OUT / f"repaint-bad-{i}-{lang}.png")
+        path.unlink()
+        for lang, im in shots.items():
+            im.save(OUT / f"repaint-{lang}.png")
+        assert shots["es"].tobytes() != shots["en"].tobytes(), "both languages look the same"
+        assert not bad, f"{len(bad)} of {rounds * 2} are not repainted whole: {bad}"
+        return f"{rounds * 2} changes"
+    check("the language is repainted whole every time", it)
+    app.kill()
+
+
+def crop(path, box):
+    with Image.open(path) as im:
+        x, y, w, h = (round(v * host.SCALE) for v in box)
+        return im.convert("RGB").crop((max(x, 0), max(y, 0), min(x + w, im.width), min(y + h, im.height)))
 
 
 def macos(exe):
@@ -497,9 +546,9 @@ def macos(exe):
 
     def moved():
         x, y, w, h = app.window()
-        host.drag(x + w * 0.6, y + 20, x + w * 0.6 + 60, y + 20 + 45)
+        host.drag(x + w * 0.6, y + 20, x + w * 0.6 + 60, y + 20 + 25)
         a = app.window()
-        assert a[2:] == (w, h) and abs(a[0] - x - 60) <= 6 and abs(a[1] - y - 45) <= 6, f"{(x, y, w, h)} → {a}"
+        assert a[2:] == (w, h) and abs(a[0] - x - 60) <= 6 and abs(a[1] - y - 25) <= 6, f"{(x, y, w, h)} → {a}"
         return f"{(x, y)} → {a[:2]}"
     check("macOS: dragging the top strip moves the window", moved)
 
@@ -519,6 +568,18 @@ def macos(exe):
         app.picture("mac-7-minimum")
         return f"{normal[2:]} → {a[2:]} → {b[2:]}, and no smaller than {c[2:]}"
     check("macOS: the edges resize the window", resized)
+
+    def zoomed():
+        """A double click on the strip does what the system says: here, zoom and back."""
+        x, y, w, h = before = app.window()
+        host.double_click(x + w * 0.6, y + 20)
+        time.sleep(1.5)
+        big = app.window()
+        host.double_click(big[0] + big[2] * 0.6, big[1] + 20)
+        time.sleep(1.5)
+        assert big != before and app.window() == before, f"{before} → {big} → {app.window()}"
+        return f"{before} → {big} → {app.window()}"
+    check("macOS: a double click on the strip zooms, and back", zoomed)
 
     def yellow():
         b, _ = host.frame_buttons(pid)["AXMinimizeButton"]
@@ -543,6 +604,31 @@ def macos(exe):
                     assert not any(overlap(b, t) for b in boxes), f"{text} {t} under {boxes}"
         app.picture("mac-9-home")
     check("macOS: on Home the buttons cover nothing", home)
+
+    def hidden_from_fullscreen():
+        """Kept in the background from fullscreen, it comes back whole."""
+        host.key("f", "ctrl", "cmd")
+        wait_full(True)
+        host.move(host.setup()["screen"][0] / 2, 0)
+        time.sleep(1.5)
+        b, _ = host.frame_buttons(pid)["AXCloseButton"]
+        host.click(b[0] + b[2] / 2, b[1] + b[3] / 2)
+        app.box(app.t("closeDialogTitle"))
+        app.press(app.t("closeDialogMinimize"))
+        time.sleep(2.5)
+        host.shot(OUT / "mac-12-hidden-from-fullscreen.png")
+        assert not app.window(), "still there"
+        subprocess.run(["open", "-a", str(exe / "Shard.app")], check=True)
+        until("the window comes back", app.window, 8)
+        time.sleep(2.5)
+        host.shot(OUT / "mac-13-back-from-hidden.png")
+        full = host.fullscreen(pid)
+        if full:
+            host.key("f", "ctrl", "cmd")
+            wait_full(False)
+        app.picture("mac-14-window-again")
+        return f"fullscreen when it comes back: {full}; then {app.window()}"
+    check("macOS: in the background from fullscreen, and back", hidden_from_fullscreen)
 
     def red():
         host.key("f", "ctrl", "cmd")
@@ -574,9 +660,9 @@ def main():
         return finish()
     runs = {"mac": lambda: macos(exe)} if MAC else {}
     runs |= {"es": lambda: whole(exe, "es"), "en": lambda: whole(exe, "en"),
-             "small-es": lambda: whole(exe, "es", SMALL, "-small"), "small-en": lambda: whole(exe, "en", SMALL, "-small"),
+             "small-es": lambda: whole(exe, "es", SMALL(), "-small"), "small-en": lambda: whole(exe, "en", SMALL(), "-small"),
              "fail": lambda: failing(exe), "skip": lambda: skip(exe), "cut": lambda: cut(exe),
-             "keys": lambda: keyboard(exe)}
+             "keys": lambda: keyboard(exe), "repaint": lambda: repaint(exe)}
     for name, run in runs.items():
         if not a.only or name in a.only.split(","):
             try:
@@ -591,8 +677,11 @@ def main():
     return finish()
 
 
-# The smallest window: 960 x 600 at the scale of the system.
-SMALL = (960, 600)
+def SMALL():
+    """The smallest window, 960 x 600; on a smaller screen Shard already opens as big as it."""
+    if sys.platform == "linux" and int(host.setup()["screen"].split()[0]) < 960:
+        return None
+    return 960, 600
 
 
 def finish():

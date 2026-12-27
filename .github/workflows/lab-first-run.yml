@@ -18,8 +18,8 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  try:
-    name: First run (${{ matrix.os }})
+  build:
+    name: Build (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -58,6 +58,33 @@ jobs:
             plutil -lint "$app/Info.plist"
             codesign --force --sign - package/Shard.app
           fi
+      - run: tar -cf package.tar package # keeps the permission to run
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: program-${{ matrix.os }}
+          path: package.tar
+          retention-days: 7
+
+  try:
+    name: ${{ matrix.run }} (${{ matrix.os }})
+    needs: build
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2022]
+        run: ["mac", "es,en", "small-es,small-en", "fail,skip", "cut,keys", "repaint"]
+        exclude:
+          - { os: windows-2022, run: "mac" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: program-${{ matrix.os }}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
@@ -65,13 +92,15 @@ jobs:
         shell: bash
         env:
           PYTHONUTF8: "1"
+          RUN: ${{ matrix.run }}
         run: |
           pip install --only-binary :all: -r "tools/lab/requirements-$RUNNER_OS.txt"
-          python tools/lab/wizard.py --app package --out lab
+          tar -xf package.tar
+          python tools/lab/wizard.py --app package --out lab --only "$RUN"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: first-run-${{ matrix.os }}
+          name: first-run-${{ matrix.os }}-${{ strategy.job-index }}
           path: |
             lab/*.png
             lab/*.md

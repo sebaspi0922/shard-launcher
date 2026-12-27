@@ -28,6 +28,15 @@ libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
 
 def setup():
     global SCALE
+    # The biggest screen it offers, to have room to move and resize the window.
+    modes = Quartz.CGDisplayCopyAllDisplayModes(Quartz.CGMainDisplayID(), None) or []
+    sizes = sorted({(Quartz.CGDisplayModeGetWidth(m), Quartz.CGDisplayModeGetHeight(m)) for m in modes})
+    print("display modes:", sizes, flush=True)
+    now = Quartz.CGDisplayBounds(Quartz.CGMainDisplayID()).size
+    best = max(modes, key=lambda m: Quartz.CGDisplayModeGetWidth(m) * Quartz.CGDisplayModeGetHeight(m), default=None)
+    if best is not None and Quartz.CGDisplayModeGetWidth(best) > now.width:
+        Quartz.CGDisplaySetDisplayMode(Quartz.CGMainDisplayID(), best, None)
+        time.sleep(3)
     bounds = Quartz.CGDisplayBounds(Quartz.CGMainDisplayID())
     found = {"screen": (bounds.size.width, bounds.size.height),
              "accessibility allowed": bool(AXIsProcessTrusted()),
