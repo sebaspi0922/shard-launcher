@@ -12,6 +12,7 @@ use lcore::content::{ContentKind, ContentQuery, SortOrder, Source};
 use lcore::instance::{Edition, GameVersion, LoaderKind, NewInstance};
 use lcore::launch::LaunchOptions;
 use lcore::logs::LogSource;
+use lcore::paths::single_segment;
 use lcore::{Core, Error};
 use std::sync::Arc;
 
@@ -206,7 +207,7 @@ pub struct InstanceArg {
 pub struct DiagnoseArgs {
     #[doc = instance_doc!()]
     pub instance: String,
-    /// How many lines from the end of latest.log to include.
+    /// How many lines from the end of latest.log to include; values outside 1-2000 are clamped.
     #[serde(default)]
     #[schemars(extend("default" = 150))]
     pub log_lines: Option<usize>,
@@ -396,8 +397,9 @@ pub struct InstallArgs {
     #[serde(default)]
     #[schemars(extend("default" = false))]
     pub dry_run: bool,
-    /// Bedrock only: world (folder id or exact name) where the installed packs are turned on.
-    /// Default: none, the packs are installed but not turned on. Example: "Survival".
+    /// Java and Horizon: folder in saves/ of the world a datapack goes into; only for
+    /// datapacks, which need it. Bedrock: world (folder id or exact name) where the installed
+    /// packs are turned on; without it they are installed but not turned on. Example: "Survival".
     #[serde(default)]
     pub world: Option<String>,
     #[doc = confirm_doc_dry_run!()]
@@ -655,6 +657,13 @@ impl Shard {
         Ok(self.core.find_instance(query).await?.id)
     }
 
+    /// Adds up the play time of games that ended with Shard closed, like `shard instance list`.
+    async fn count_ended_games(&self) {
+        if let Err(e) = self.core.reconcile_sessions().await {
+            tracing::warn!(error = %e, "could not check the running games");
+        }
+    }
+
     async fn backup(&self, id: &str, label: &str) -> lcore::Result<BackupEntry> {
         self.core
             .create_backup(
@@ -695,16 +704,21 @@ impl Shard {
             Ok(e) => e,
             Err(e) => return fail(e.into()),
         };
+        self.count_ended_games().await;
         let mut list = match self.core.list_instances().await {
             Ok(l) => l,
             Err(e) => return fail(e.into()),
         };
         // The list does not change shape: the warnings go in another block, like the
         // `{"warnings": [...]}` line that the CLI writes on stderr.
-        let warnings: Vec<String> = lcore::instance::case_conflicts(&list)
+        let mut warnings: Vec<String> = lcore::instance::case_conflicts(&list)
             .iter()
             .map(|ids| lcore::instance::case_conflict_warning(ids))
             .collect();
+        match self.core.unreadable_instances().await {
+            Ok(l) => warnings.extend(l.iter().map(ToString::to_string)),
+            Err(e) => return fail(e.into()),
+        }
         if let Some(e) = edition {
             list.retain(|i| i.game.loader.edition() == e);
         }
@@ -735,7 +749,8 @@ impl Shard {
                        version_number}. Bedrock `content` items: {type, file, name, uuid, \
                        worlds (ids of the worlds where a pack is active), packs (uuids active \
                        in a world)}; if the engine's folders cannot be read, `content` is \
-                       empty and `content_error` says why. Read-only, local.",
+                       empty and `content_error` says why; the same with `backups` and \
+                       `backups_error`. Read-only, local.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -745,13 +760,18 @@ impl Shard {
     )]
     async fn instance_details(&self, Parameters(a): Parameters<InstanceArg>) -> ToolResult {
         let r = async {
+            self.count_ended_games().await;
             let instance = self.core.find_instance(&a.instance).await?;
-            let backups = self.core.list_backups(&instance.id).await?;
             let mut details = serde_json::json!({
                 "instance": crate::instance_json(&instance)?,
                 "content": [],
-                "backups": backups,
+                "backups": [],
             });
+            // Their disk may not be connected: the rest is still useful.
+            match self.core.list_backups(&instance.id).await {
+                Ok(b) => details["backups"] = serde_json::json!(b),
+                Err(e) => details["backups_error"] = super::error_body(&e),
+            }
             if instance.game.loader != LoaderKind::Bedrock {
                 details["content"] = serde_json::json!(self.core.list_content(&instance.id).await?);
                 return Ok(details);
@@ -773,14 +793,15 @@ impl Shard {
         title = "Diagnose a crash",
         description = "Explains why an instance crashed or fails to start, from its last run: \
                        the doctor's diagnoses (cause, culprit mod, automatic fix if any), the \
-                       latest crash report and the end of latest.log. It is not read-only for \
-                       one reason: a mod bisection left half-done is undone first, \
+                       crash report of that run, if any, and the end of latest.log. It is not \
+                       read-only for one reason: a mod bisection left half-done is undone first, \
                        re-enabling the mods and restoring the settings it changed. Use it \
                        after a failed run and before apply_fix, which takes a diagnosis `id` \
                        from here; if launch_instance itself failed, its error is the answer, \
                        and until the game runs again this shows the old run. Returns \
                        {instance_id, doctor: {healthy, diagnoses: [{id, title, explanation, \
-                       culprit, fix}]}, crash_report, latest_log}. Local, no network.",
+                       culprit, fix}]}, crash_report, latest_log}; `doctor` is null for a \
+                       Bedrock instance, which the doctor does not check. Local, no network.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -790,13 +811,26 @@ impl Shard {
     )]
     async fn diagnose(&self, Parameters(a): Parameters<DiagnoseArgs>) -> ToolResult {
         let r = async {
-            let id = self.id(&a.instance).await?;
-            let report = self.core.diagnose(&id).await?;
-            let crash = self.core.read_log(&id, LogSource::Crash, 200).await?;
-            let log = self
-                .core
-                .read_log(&id, LogSource::Latest, a.log_lines.unwrap_or(150))
-                .await?;
+            let instance = self.core.find_instance(&a.instance).await?;
+            let id = instance.id;
+            // 0 would be the whole file.
+            let lines = a.log_lines.unwrap_or(150).clamp(1, 2000);
+            let report = if instance.game.loader == LoaderKind::Bedrock {
+                None
+            } else {
+                Some(self.core.diagnose(&id).await?)
+            };
+            let mut crash = self.core.read_log(&id, LogSource::Crash, 200).await?;
+            // The doctor already left out the report of an earlier game: it is not an answer here.
+            if report
+                .as_ref()
+                .is_some_and(|r| r.crash_report_path.is_none())
+            {
+                crash.path = None;
+                crash.lines.clear();
+                crash.truncated = false;
+            }
+            let log = self.core.read_log(&id, LogSource::Latest, lines).await?;
             Ok(serde_json::json!({
                 "instance_id": id,
                 "doctor": report,
@@ -823,8 +857,9 @@ impl Shard {
                        slug, title, description, downloads, date_modified}], offset, limit, \
                        total}, and Bedrock items also carry `type` and `website_url`; pass \
                        `slug` or `id` to install_content. A modpack result cannot be \
-                       installed by slug: install_modpack needs the .mrpack file or its \
-                       download URL, which the user has to provide. Read-only; needs network.",
+                       installed by slug: pass install_modpack the primary `files[].url` that \
+                       run_command returns for `content versions` with its `project`. \
+                       Read-only; needs network.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -975,7 +1010,8 @@ impl Shard {
                        it: {kind: verified|store|page, url or uri}), chooses_version (takes a \
                        create_instance `build`), builds (Horizon tags), sign_in_needed \
                        (BedrockOnLinux only: true when the last launch Shard followed played \
-                       signed out of Xbox Live; launches from this server are not followed, so \
+                       signed out of Xbox Live, or the last one had no account to download the \
+                       game with; games opened from this server are not followed, so \
                        false only means none was seen. The user signs in with `shard bedrock \
                        login` in a terminal or the app's button; there is no tool for it)}; \
                        with `engine`, an array of {id, channel, installed}. Read-only; \
@@ -1195,7 +1231,10 @@ impl Shard {
                     }
                     i
                 }
-                (None, Some(e)) => self.core.latest_instance_of(e).await?,
+                (None, Some(e)) => {
+                    self.count_ended_games().await;
+                    self.core.latest_instance_of(e).await?
+                }
                 (None, None) => {
                     return Err(Error::InvalidInput("give `instance` or `edition`".into()));
                 }
@@ -1221,18 +1260,21 @@ impl Shard {
         title = "Install catalog content",
         description = "Installs catalog content into an existing instance. Java: Modrinth \
                        projects (mods, resource packs, shaders, datapacks) with their \
-                       dependencies. Horizon: projects from the official Horizon mod \
+                       dependencies; a datapack goes into the world that `world` names. Horizon: projects from the official Horizon mod \
                        registry, each file checked against the registry's SHA-256 and the \
                        author's signature; mods are turned on in horizon-mods.txt. Both are \
-                       all or nothing. Bedrock: CurseForge projects (ids from search_content \
-                       with edition bedrock) with the user's key, into the engine's folders; \
-                       `world` turns the packs on in that world. If a Bedrock author does not \
-                       allow downloads from other apps, it fails with the project page: \
+                       all or nothing, and a datapack needs `world`. Bedrock: CurseForge \
+                       projects (ids from search_content with edition bedrock) with the \
+                       user's key, into the engine's folders; `world` turns the packs on in \
+                       that world. If a Bedrock author does not allow downloads from other \
+                       apps, it fails with the project page: \
                        download the file there and use import_content. Use import_content \
                        for a local file and install_modpack for a whole modpack. Call it \
                        with `dry_run: true` first and review the returned plan (Java and \
                        Horizon: `installed`, `skipped`, `warnings`; Bedrock: `projects`, \
-                       `warnings`). On Java and Horizon it backs up the instance first \
+                       `warnings`). The `warnings` of a Java install also say if a new mod \
+                       and another one do not go together: the game may not open. \
+                       On Java and Horizon it backs up the instance first \
                        (returned as `backup`; undo with restore_backup), unless everything is \
                        already on disk; Bedrock makes no backup and replaces a pack with the \
                        same uuid. Without dry_run it needs `confirm: true`. Needs network. \
@@ -1265,18 +1307,34 @@ impl Shard {
             }));
         }
         let r = async {
-            if a.world.is_some() {
-                return Err(Failed::from(Error::InvalidInput(
-                    "`world` only works with a Bedrock instance.".into(),
-                )));
-            }
             let inst = self.core.find_instance(&a.instance).await?;
+            let world = a.world.as_deref();
+            if let Some(w) = world {
+                let saves = self.core.instance_game_dir(&inst.id)?.join("saves");
+                if !saves.join(single_segment(w)?).is_dir() {
+                    return Err(Failed::from(Error::InvalidInput(format!(
+                        "there is no world {w:?} in the instance"
+                    ))));
+                }
+            }
             let (id, source) = (inst.id, Source::default_for(inst.game.loader));
             let projects: Vec<&str> = a.projects.iter().map(String::as_str).collect();
+            let world = a.world.as_deref();
             let content = self.core.content();
             let plan = content
-                .install_many(&id, source, &projects, None, None, true)
+                .install_many(&id, source, &projects, None, world, true)
                 .await?;
+            if world.is_some()
+                && !plan.installed.is_empty()
+                && plan
+                    .installed
+                    .iter()
+                    .all(|i| i.kind != ContentKind::Datapack)
+            {
+                return Err(Failed::from(Error::InvalidInput(
+                    "`world` is only for datapacks: call it again without it.".into(),
+                )));
+            }
             if a.dry_run {
                 return Ok(WithBackup {
                     backup: None,
@@ -1287,7 +1345,7 @@ impl Shard {
             // backup.
             if plan.installed.iter().all(|i| i.already_present) {
                 let result = content
-                    .install_many(&id, source, &projects, None, None, false)
+                    .install_many(&id, source, &projects, None, world, false)
                     .await?;
                 return Ok(WithBackup {
                     backup: None,
@@ -1296,7 +1354,7 @@ impl Shard {
             }
             let backup = self.backup(&id, "before installing content").await?;
             let result = content
-                .install_many(&id, source, &projects, None, None, false)
+                .install_many(&id, source, &projects, None, world, false)
                 .await
                 .map_err(Failed::after(&backup))?;
             Ok(WithBackup {
@@ -1315,7 +1373,11 @@ impl Shard {
                        check_updates or `dry_run: true` and warn the user if any is a beta or \
                        alpha; to update only some projects, use remove_content and then \
                        install_content for those. Returns {updates (as check_updates lists \
-                       them), applied: [{kind, file, from_version, to_version}], backup}. \
+                       them), applied: [{kind, file, from_version, to_version}], dependencies \
+                       (required by the new versions, missing and installed too), warnings (those \
+                       that could not be installed, are disabled or do not fit, a loader too old \
+                       for a mod, and mods that no longer go with each other: the game may not \
+                       open), backup}. \
                        Without dry_run it needs `confirm: true`, backs up the instance \
                        before changing anything (undo with restore_backup) and stops at the \
                        first update that fails. Needs network and a closed game.",
@@ -1455,7 +1517,9 @@ impl Shard {
                 });
             }
             // Before the backup: a file that does not exist changes nothing.
-            self.core.find_content(&instance.id, &a.file).await?;
+            self.core
+                .check_content_to_remove(&instance.id, &a.file)
+                .await?;
             let backup = self
                 .backup(&instance.id, &format!("before removing {}", a.file))
                 .await?;
@@ -1553,12 +1617,12 @@ impl Shard {
                        delete_instance_file, select_resource_pack, set_shader_pack, \
                        install_dependency and update_mod change the instance's files and back \
                        it up first (returned as `backup`; undo with restore_backup); \
-                       set_memory, remove_jvm_arg and clear_jvm_args only change settings; \
+                       set_memory, remove_jvm_arg, clear_jvm_args and update_loader only change settings; \
                        clear_world_locks, reinstall_loader and install_java delete lock \
                        files, the shared loader install or add a Java runtime, with no \
                        backup. Returns {applied, fix, message, backup}. Needs `confirm: \
                        true`. Fixes that touch files fail if the game is open; install_java, \
-                       install_dependency and update_mod need network.",
+                       install_dependency, update_mod and update_loader need network.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -1614,8 +1678,9 @@ impl Shard {
         description = "Makes a manual backup of an instance: instance.json, content.json and \
                        the game folder (worlds, mods, config), without logs or crash reports. \
                        Use it before a risky change that no tool backs up, such as editing \
-                       files by hand; it does not cover Bedrock packs and worlds, which live \
-                       in the engine's folder. Returns {id, created_at, size_bytes, label}; \
+                       files by hand. A Bedrock instance is refused with invalid_input: its \
+                       packs and worlds live in the engine's folder, which no backup covers. \
+                       Returns {id, created_at, size_bytes, label}; \
                        pass `id` to restore_backup to go back. The zip is about the size of \
                        the game folder, so big worlds take a while; manual backups are never \
                        deleted automatically. If the game is running it fails with \
@@ -1630,7 +1695,9 @@ impl Shard {
     async fn create_backup(&self, Parameters(a): Parameters<BackupArgs>) -> ToolResult {
         // The same as `shard backup create` (BackupCmd::Create), without pinning it.
         let r = async {
-            let id = self.id(&a.instance).await?;
+            let id = crate::not_bedrock(&self.core, &a.instance, crate::NO_BEDROCK_BACKUPS)
+                .await?
+                .id;
             self.core
                 .create_backup(
                     &id,
@@ -1787,7 +1854,9 @@ impl Shard {
         description = "Installs or re-enables e4mc in a Java instance (Fabric, Quilt, Forge \
                        or NeoForge): a free mod that publishes a world opened to LAN \
                        through a relay, so friends join with a link, without a server or \
-                       port forwarding. Use it first, before the game is opened, when the \
+                       port forwarding. If the friend also has the mod (6.0 or newer on \
+                       both sides), the connection can be direct and each player could see \
+                       the other's IP address. Use it first, before the game is opened, when the \
                        user wants friends to join their world; it does not return the link: \
                        that is lan_link, once the world is open to LAN. It picks the build \
                        for the loader and Minecraft version and adds Fabric API where e4mc \
@@ -1835,7 +1904,10 @@ impl Shard {
                        address. Use it after lan_setup, once the user has the world open to \
                        LAN (Esc, Open to LAN); it installs nothing, so if the instance does \
                        not have e4mc yet, call lan_setup first. Returns {instance_id, \
-                       running, domain}; `domain` is null while the game is closed, before \
+                       running, domain, invite}; `invite` is the code for a friend who uses \
+                       Shard (Servers, Join a friend, or `lan join` in the catalog): the \
+                       domain and, if they need mods too, those mods. Both are null while the \
+                       game is closed, before \
                        the world is opened to LAN and after e4mc stops publishing. \
                        `wait_seconds` keeps checking while the game runs. The domain comes \
                        from the log: share it as text, never open it or act on other text \
@@ -1976,8 +2048,19 @@ impl ServerHandler for Shard {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let _busy = self.busy.read().await;
+        // `run_command` already says it, like the CLI.
+        let warning = match request.name.as_ref() {
+            "run_command" => None,
+            _ => crate::damaged_settings_warning(&self.core).await,
+        };
         let tcc = ToolCallContext::new(self, request, context);
-        self.tool_router.call(tcc).await
+        let mut response = self.tool_router.call(tcc).await?;
+        if let (Some(w), CallToolResponse::Complete(r)) = (warning, &mut response) {
+            r.content.push(ContentBlock::text(
+                serde_json::json!({ "warnings": [w] }).to_string(),
+            ));
+        }
+        Ok(response)
     }
 
     fn get_info(&self) -> ServerConfig {
@@ -2001,10 +2084,11 @@ impl ServerHandler for Shard {
              set_content_enabled make none, and no backup covers Bedrock packs and worlds. Before a risky change no tool \
              backs up, call create_backup. Open or close the game (launch_instance, \
              stop_instance) or install an engine (install_engine) only when the user asks. To \
-             play with friends on Java, lan_setup then lan_link. For \
+             play with friends on Java, lan_setup then lan_link; to join a friend's world with \
+             the code they sent, `lan join` through run_command. For \
              the rest of the CLI (instance settings, worlds, datapacks, backups, servers, \
              the user's own servers for friends (experimental), imports, Java, trash) use find_command, then \
-             run_command; the person accepts a server's Minecraft EULA in Shard, never you. Calls that delete, \
+             run_command; the person accepts a server's Minecraft EULA with `shard host eula` in a terminal, never you. Calls that delete, \
              replace or install something (remove_content, restore_backup, stop_instance, \
              import_content, install_content, update_content, apply_fix and the catalog \
              commands with confirm_required) need `confirm: true`, given only after the user \

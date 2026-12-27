@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use lcore::backup::{BACKUP_SCHEMA, BackupEntry, BackupIndex, BackupRequest};
+use lcore::events::Event;
 use lcore::instance::{BackupSettings, GameVersion, LoaderKind, NewInstance};
 use lcore::secrets::MemoryStore;
 use lcore::{Core, Options};
@@ -320,4 +321,38 @@ proptest! {
             Ok(())
         })?;
     }
+}
+
+/// The system timer of `shard backup run-scheduler` fires while the open app makes the copy of the
+/// interval: the second one waits for it and has nothing left to do.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_schedulers_at_once_make_one_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (app, id) = abrir(tmp.path(), None).await;
+    let region = app.instance_game_dir(&id).unwrap().join("saves/m/region");
+    std::fs::create_dir_all(&region).unwrap();
+    // More than one progress notice, so the first one arrives halfway.
+    for i in 0..2000 {
+        std::fs::write(region.join(format!("r.{i}.mca")), "x").unwrap();
+    }
+    let timer = Core::open(Options {
+        data_dir: Some(tmp.path().to_path_buf()),
+        secrets: Some(Arc::new(MemoryStore::default())),
+        offline: true,
+        ..Options::default()
+    })
+    .await
+    .unwrap();
+
+    let mut events = app.subscribe();
+    let first = {
+        let app = app.clone();
+        tokio::spawn(async move { app.run_backup_scheduler_once().await })
+    };
+    while !matches!(events.recv().await.unwrap(), Event::Progress { .. }) {}
+    let second = timer.run_backup_scheduler_once().await;
+    assert_eq!(first.await.unwrap().len(), 1);
+    assert!(second.iter().all(|(_, made)| made.is_ok()), "{second:?}");
+
+    assert_eq!(app.list_backups(&id).await.unwrap().len(), 1);
 }

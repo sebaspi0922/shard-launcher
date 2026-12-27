@@ -82,6 +82,31 @@ fn item(kind: &str, file: &str, enabled: bool) -> Item {
     }
 }
 
+/// «Añadir archivo» only opens packs and shaders. With «Mods» chosen the file still goes where its
+/// extension says, as with «Todo»: Horizon does not read `mods/`.
+fn add_file_with_the_mods_filter_does_not_add_a_mod() {
+    let ui = MainWindow::new().unwrap();
+    ui.set_animate_background(false);
+    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
+    let rec = Recorder::default();
+    let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(rec.clone()));
+    let content = InstContent::new(&ui, &detail, Box::new(rec.clone()));
+    ctl.set_instances(instances());
+    ui.show().unwrap();
+    detail.open("survival-amigos", Some(InstanceTab::Content));
+    content.listed("survival-amigos", Ok(vec![]));
+    let st = ui.global::<InstContentState>();
+    assert!(st.get_horizon());
+    rec.take();
+    st.invoke_add_file();
+    let with_all = rec.take();
+    assert_eq!(with_all, ["content-add-files survival-amigos -"]);
+    st.invoke_select_filter("mod".into());
+    st.invoke_add_file();
+    assert_eq!(rec.take(), with_all);
+    ui.hide().unwrap();
+}
+
 #[test]
 fn horizon_en_crear_y_en_contenido() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -177,4 +202,5 @@ fn horizon_en_crear_y_en_contenido() {
     ui.hide().unwrap();
 
     comun::la_partida_se_para(comun::mixta(), "skyblock-tecnico");
+    add_file_with_the_mods_filter_does_not_add_a_mod();
 }

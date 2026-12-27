@@ -217,6 +217,7 @@ pub const ESTADOS: &[Estado] = &[
     estrecha("instance_worlds_es"),
     estrecha("create_instance_es"),
     estrecha("server_dialog_en"),
+    estrecha("join_mods_es"),
     // Custom background: the veil is all that separates the text from the photo.
     foto("home_es", "foto clara", Fondo::Claro, 0.45),
     foto("home_es", "foto oscura", Fondo::Oscuro, 0.45),
@@ -791,6 +792,16 @@ pub const ESTADOS: &[Estado] = &[
         st.set_dialog_address("play.example.net".into());
         st.set_dialog_name("Example".into());
         st.set_dialog_busy(true);
+    }),
+    est("join_mods_es", "error", |c| {
+        let st = c.ui.global::<shard_ui::JoinState>();
+        st.invoke_edited();
+        st.set_error(que());
+    }),
+    est("join_mods_es", "preguntando al mundo", |c| {
+        let st = c.ui.global::<shard_ui::JoinState>();
+        st.invoke_edited();
+        st.set_busy(true);
     }),
     // Detalle de instancia.
     est("instance_worlds_es", "cargando la instancia", |c| {

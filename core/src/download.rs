@@ -1,8 +1,10 @@
 //! Parallel downloads with hash verification, `.part` + rename and retries.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use sha1::{Digest, Sha1};
 use tokio::io::AsyncWriteExt;
@@ -10,14 +12,13 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
 use crate::fsutil::blocking;
-use crate::net::{Http, check_status};
+use crate::net::{Http, Validators, check_status};
 use crate::{Error, Result};
 
 const ATTEMPTS: u32 = 3;
 /// Base wait between attempts (multiplied by the attempt number). Short in the tests so
 /// that retries do not lengthen them.
-const RETRY_DELAY: std::time::Duration =
-    std::time::Duration::from_millis(if cfg!(test) { 1 } else { 300 });
+const RETRY_DELAY: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 300 });
 /// How many bytes pass between progress reports in large downloads.
 const PROGRESS_STEP: u64 = 128 * 1024;
 
@@ -28,6 +29,9 @@ pub struct DownloadTask {
     pub sha1: Option<String>,
     pub size: Option<u64>,
 }
+
+/// Other addresses of the same file, by the `dest` of its task.
+pub(crate) type Mirrors = HashMap<PathBuf, Vec<String>>;
 
 /// How an existing file is judged to be valid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,11 +111,16 @@ pub async fn maven_sha1(http: &Http, url: &str) -> Result<Option<String>> {
 
 /// Downloads a file verifying the hash on the fly, and its size if known.
 pub async fn download_one(http: &Http, task: &DownloadTask) -> Result<()> {
-    download_one_with(http, task, Verify::Full).await
+    download_one_with(http, task, Verify::Full).await.map(drop)
 }
 
-/// [`download_one`], where [`Verify::Hash`] accepts another size if the SHA-1 matches.
-async fn download_one_with(http: &Http, task: &DownloadTask, verify: Verify) -> Result<()> {
+/// [`download_one`], where [`Verify::Hash`] accepts another size if the SHA-1 matches. It returns
+/// what [`Http::still_serves`] needs, if the server gives it.
+pub(crate) async fn download_one_with(
+    http: &Http,
+    task: &DownloadTask,
+    verify: Verify,
+) -> Result<Option<Validators>> {
     let (size, tope) = if manda_el_hash(task, verify) {
         (None, tope_holgado(task.size))
     } else {
@@ -125,6 +134,7 @@ async fn download_one_with(http: &Http, task: &DownloadTask, verify: Verify) -> 
             task.sha1.as_deref(),
             size,
             tope,
+            None,
             |_, _| {},
         )
     })
@@ -133,10 +143,10 @@ async fn download_one_with(http: &Http, task: &DownloadTask, verify: Verify) -> 
 
 /// Repeats `attempt` while it fails with an error from [`is_retryable`], up to `ATTEMPTS`
 /// times and waiting longer each time. Without network it does not try.
-async fn retrying<F, Fut>(http: &Http, url: &str, mut attempt: F) -> Result<()>
+pub(crate) async fn retrying<T, F, Fut>(http: &Http, url: &str, mut attempt: F) -> Result<T>
 where
     F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = Result<()>>,
+    Fut: std::future::Future<Output = Result<T>>,
 {
     if http.is_offline() {
         return Err(Error::Offline {
@@ -146,7 +156,7 @@ where
     let mut last_err = None;
     for n in 1..=ATTEMPTS {
         match attempt().await {
-            Ok(()) => return Ok(()),
+            Ok(done) => return Ok(done),
             Err(e) => {
                 let retry = is_retryable(&e);
                 tracing::debug!(url = %url, attempt = n, error = %e, "download failed");
@@ -164,8 +174,9 @@ where
 /// Downloads `url` to a `.part` next to `dest`, checks the hash (`expected`, in
 /// hexadecimal, if known) and then the size, and moves it to `dest`. It stops reading as
 /// soon as the body exceeds `tope` bytes (or announces more): an endless stream does not fill
-/// the disk.
+/// the disk. With `idle`, also when that long passes without an answer or without more data.
 /// `progress(escritos, total)` is called every `PROGRESS_STEP` bytes and at the end.
+#[allow(clippy::too_many_arguments)]
 async fn stream_to_part<D: Digest>(
     http: &Http,
     url: &str,
@@ -173,8 +184,9 @@ async fn stream_to_part<D: Digest>(
     expected: Option<&str>,
     size: Option<u64>,
     tope: u64,
+    idle: Option<Duration>,
     progress: impl Fn(u64, u64),
-) -> Result<()> {
+) -> Result<Option<Validators>> {
     let parent = dest
         .parent()
         .ok_or_else(|| Error::InvalidPath(dest.display().to_string()))?;
@@ -184,9 +196,9 @@ async fn stream_to_part<D: Digest>(
     let part = part_path(dest);
     // No garbage whether the download fails or is aborted halfway (`download_all` aborts
     // the others after the first error).
-    let _guard = crate::fsutil::BorraAlSoltar(part.clone());
+    let guard = crate::fsutil::BorraAlSoltar(part.clone());
 
-    let resp = http.send(|c| c.get(url)).await?;
+    let resp = within(idle, url, http.send(|c| c.get(url))).await?;
     let mut resp = check_status(resp)?;
     if let Some(anunciado) = resp.content_length()
         && anunciado > tope
@@ -194,6 +206,7 @@ async fn stream_to_part<D: Digest>(
         return Err(demasiado_grande(url, size, tope, anunciado));
     }
     let total = size.or(resp.content_length()).unwrap_or(0);
+    let validators = Validators::of(&resp);
 
     // No `.await` between the guard and the creation: with `tokio::fs::File::create` an abort
     // while the pool was creating the file deleted before it existed and the `.part` was left
@@ -204,7 +217,7 @@ async fn stream_to_part<D: Digest>(
     let mut written = 0u64;
     let mut reported = 0u64;
     async {
-        while let Some(chunk) = resp.chunk().await? {
+        while let Some(chunk) = within(idle, url, async { Ok(resp.chunk().await?) }).await? {
             written += chunk.len() as u64;
             if written > tope {
                 return Err(demasiado_grande(url, size, tope, written));
@@ -236,9 +249,8 @@ async fn stream_to_part<D: Digest>(
         {
             return Err(tamano_distinto(url, size, written));
         }
-        tokio::fs::rename(&part, dest)
-            .await
-            .map_err(|e| Error::io(dest, e))
+        crate::fsutil::rename_guarded(guard, dest).await?;
+        Ok(validators)
     }
     .await
 }
@@ -296,11 +308,16 @@ pub(crate) fn part_path(dest: &Path) -> PathBuf {
     // Unique per download: two downloads to the same destination at once do not overwrite
     // each other.
     let mut name = dest.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".{:08x}.part", fastrand::u32(..)));
+    let ending = format!(".{:08x}.part", fastrand::u32(..));
+    // Disks allow names of 255 bytes: a long one would not fit with the ending.
+    if name.len() + ending.len() > 255 {
+        name = "download".into();
+    }
+    name.push(ending);
     dest.with_file_name(name)
 }
 
-/// File with a known SHA-256 (Adoptium Java, updates).
+/// File with a known SHA-256 (Java, updates).
 #[derive(Debug, Clone, Copy)]
 pub struct Sha256File<'a> {
     pub url: &'a str,
@@ -318,17 +335,49 @@ pub async fn download_sha256(
     progress: impl Fn(u64, u64),
 ) -> Result<()> {
     retrying(http, file.url, || {
-        stream_to_part::<sha2::Sha256>(
-            http,
-            file.url,
-            dest,
-            Some(file.sha256),
-            file.size,
-            file.size.unwrap_or(MAX_SIN_TAMANO),
-            &progress,
-        )
+        download_sha256_once(http, file, dest, None, &progress)
     })
     .await
+}
+
+/// Like [`download_sha256`], without repeating it if it fails and giving up when nothing arrives
+/// for `idle`: for who has another place to download it from.
+pub(crate) async fn download_sha256_once(
+    http: &Http,
+    file: &Sha256File<'_>,
+    dest: &Path,
+    idle: Option<Duration>,
+    progress: impl Fn(u64, u64),
+) -> Result<()> {
+    stream_to_part::<sha2::Sha256>(
+        http,
+        file.url,
+        dest,
+        Some(file.sha256),
+        file.size,
+        file.size.unwrap_or(MAX_SIN_TAMANO),
+        idle,
+        progress,
+    )
+    .await
+    .map(drop)
+}
+
+/// `step` of the download of `url`, or an error if it takes more than `idle`.
+async fn within<T>(
+    idle: Option<Duration>,
+    url: &str,
+    step: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    let Some(idle) = idle else {
+        return step.await;
+    };
+    tokio::time::timeout(idle, step).await.unwrap_or_else(|_| {
+        Err(Error::InvalidInput(format!(
+            "nothing arrived from {url} for {} s",
+            idle.as_secs()
+        )))
+    })
 }
 
 /// Whether `task.dest` is considered valid just by looking at the disk (one `stat`): it
@@ -512,6 +561,19 @@ pub async fn download_all(
     verify: Verify,
     progress: impl Fn(u64, u64) + Send + Sync + 'static,
 ) -> Result<usize> {
+    download_all_with(http, tasks, Mirrors::new(), concurrency, verify, progress).await
+}
+
+/// [`download_all`], where a file that fails is downloaded from the next of its `mirrors`; it
+/// only fails if none works.
+pub(crate) async fn download_all_with(
+    http: &Http,
+    tasks: Vec<DownloadTask>,
+    mut mirrors: Mirrors,
+    concurrency: usize,
+    verify: Verify,
+    progress: impl Fn(u64, u64) + Send + Sync + 'static,
+) -> Result<usize> {
     let r = crate::settings::Settings::DESCARGAS_SIMULTANEAS;
     let concurrency = concurrency.clamp(*r.start(), *r.end());
     let mut tasks = tasks;
@@ -529,7 +591,8 @@ pub async fn download_all(
     let semaphore = Arc::new(Semaphore::new(concurrency));
     let mut set = JoinSet::new();
 
-    for task in pendientes {
+    for mut task in pendientes {
+        let others = mirrors.remove(&task.dest).unwrap_or_default();
         let http = http.clone();
         let semaphore = semaphore.clone();
         let done = done.clone();
@@ -539,7 +602,15 @@ pub async fn download_all(
             let downloaded = if is_valid(&task, verify).await {
                 false
             } else {
-                download_one_with(&http, &task, verify).await?;
+                let mut result = download_one_with(&http, &task, verify).await;
+                for url in others {
+                    if result.is_ok() {
+                        break;
+                    }
+                    task.url = url;
+                    result = download_one_with(&http, &task, verify).await;
+                }
+                result?;
                 true
             };
             let n = done.fetch_add(1, Ordering::Relaxed) + 1;
@@ -876,6 +947,34 @@ mod tests {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// A file whose name fits on the disk (255 bytes) is downloaded, however long it is.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_name_that_fits_on_the_disk_is_downloaded() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"hola"))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        for len in [241, 242, 255] {
+            // 3 bytes per character, as in Chinese.
+            let name = format!(
+                "{}{}.zip",
+                "材".repeat((len - 4) / 3),
+                "x".repeat((len - 4) % 3)
+            );
+            assert_eq!(name.len(), len);
+            let dest = dir.path().join(name);
+            std::fs::write(&dest, "fits").unwrap();
+            std::fs::remove_file(&dest).unwrap();
+            let task = tarea(&server, dest.clone(), Some(b"hola"));
+            let r = download_one(&http_sin_reintentos(dir.path()), &task).await;
+            assert!(r.is_ok(), "{len} bytes: {r:?}");
+            assert_eq!(std::fs::read(&dest).unwrap(), b"hola");
+        }
     }
 
     #[tokio::test]
@@ -1411,5 +1510,38 @@ mod tests {
         );
         assert_eq!(parts(&out), Vec::<String>::new());
         assert!(!out.join("a-lento.jar").exists());
+    }
+
+    /// Dropped in the middle of its `rename`, the download lands, and it has ended when the drop
+    /// returns: nobody deletes the `.part` under it.
+    #[test]
+    fn a_download_dropped_while_it_renames_still_lands() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(async {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(b"new"))
+                .mount(&server)
+                .await;
+            server
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("out/x.jar");
+        std::fs::create_dir(dest.parent().unwrap()).unwrap();
+        std::fs::write(&dest, b"old").unwrap();
+        let url = server.uri();
+        let file = Sha256File {
+            url: &url,
+            sha256: &hex::encode(sha2::Sha256::digest(b"new")),
+            size: Some(3),
+        };
+        let http = http_sin_reintentos(dir.path());
+        let (left, parts) = crate::testutil::drop_during_its_rename(
+            download_sha256_once(&http, &file, &dest, None, |_, _| {}),
+            &dest,
+            || (std::fs::read(&dest).unwrap(), parts(dest.parent().unwrap())),
+        );
+        assert_eq!(left, b"new");
+        assert_eq!(parts, Vec::<String>::new());
     }
 }

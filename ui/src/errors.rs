@@ -20,11 +20,18 @@ fn cause_key(kind: &str, cause: &str) -> Option<&'static str> {
         ("network", "connect") => "errNetConnect",
         ("network", "interrupted") => "errNetInterrupted",
         ("http_status", "server_error" | "rate_limited") => "errHttpServer",
+        ("http_status", "not_found") => "errHttpNotFound",
+        ("http_status", "forbidden") => "errHttpForbidden",
+        ("http_status", "curseforge_key") => "errCurseforgeKeyRejected",
         ("io", "disk_full" | "quota") => "errIoDiskFull",
         ("io", "permission_denied") => "errIoPermission",
         ("io", "read_only") => "errIoReadOnly",
         ("io", "not_found") => "errIoNotFound",
+        ("invalid_input", "already_exists") => "errAlreadyExists",
         ("auth_unexpected", "shard_account") => "errAuthShardUnexpected",
+        ("invalid_input", "bedrock_not_installed") => "errBedrockNotInstalled",
+        ("invalid_input", "bedrock_other_system") => "errBedrockOtherSystem",
+        ("invalid_input", "pack_file_gone") => "errPackFileGone",
         _ => return None,
     })
 }
@@ -46,6 +53,7 @@ fn kind_key(kind: &str) -> &'static str {
         "network" | "http_status" => "errNetwork",
         "offline" => "errOffline",
         "java_required" => "errJavaRequired",
+        "java_download_failed" => "errJavaDownload",
         "game_already_running" => "errGameAlreadyRunning",
         "instance_running" => "closeGameFirst",
         "instance_not_found" => "errInstanceNotFound",
@@ -63,6 +71,11 @@ fn kind_key(kind: &str) -> &'static str {
         "horizon_incompatible" => "errHorizonIncompatible",
         "horizon_prepare_failed" => "errHorizonPrepareFailed",
         "lan_unsupported" => "errLanUnsupported",
+        "invite_damaged" => "errInviteDamaged",
+        "invite_not_e4mc" => "errInviteNotE4mc",
+        "invite_world_closed" => "errInviteWorldClosed",
+        "invite_unreachable" => "errInviteUnreachable",
+        "invite_unknown_version" => "errInviteUnknownVersion",
         "server_not_found" => "errServerNotFound",
         "consent_required" => "errConsentRequired",
         "server_running" => "errServerRunning",
@@ -72,16 +85,33 @@ fn kind_key(kind: &str) -> &'static str {
     }
 }
 
-/// The cause the UI goes by: the core's (`Error::cause`) or, for an unexpected failure of the
+/// The cause the UI goes by: the core's (`Error::cause`) or, if CurseForge denies access,
+/// `curseforge_key` (all it asks for is the key) and, for an unexpected failure of the
 /// Shard account, `shard_account`. The service only travels in the variant, not in the
-/// `kind`, and that error is not a Microsoft one. Whatever keeps only the `kind` and the cause
-/// (a failed launch on the card) still tells them apart.
+/// `kind`, and that error is not a Microsoft one. A Minecraft Bedrock, or its engine, that is not
+/// there is `bedrock_not_installed`, and an engine of another system `bedrock_other_system`. A
+/// modpack that needs a file that is no longer on CurseForge is `pack_file_gone`: the person
+/// entered nothing wrong. Whatever keeps only the `kind` and the cause (a failed launch on the
+/// card) still tells them apart.
 pub fn cause(e: &lcore::Error) -> Option<&'static str> {
     match e {
         lcore::Error::Auth(lcore::auth::AuthError::Unexpected { service, .. })
             if *service == lcore::auth::SERVICIO_SHARD =>
         {
             Some("shard_account")
+        }
+        lcore::Error::HttpStatus {
+            status: 401 | 403,
+            url,
+        } if url.starts_with(lcore::content::curseforge::DEFAULT_BASE) => Some("curseforge_key"),
+        lcore::Error::InvalidInput(why) if why.contains(lcore::bedrock::NOT_INSTALLED) => {
+            Some("bedrock_not_installed")
+        }
+        lcore::Error::InvalidInput(why) if why.contains(lcore::bedrock::OTHER_SYSTEM) => {
+            Some("bedrock_other_system")
+        }
+        lcore::Error::InvalidInput(why) if why.contains(lcore::notice::GONE_FROM_CURSEFORGE) => {
+            Some("pack_file_gone")
         }
         _ => e.cause(),
     }
@@ -105,7 +135,7 @@ pub fn tech(kind: &str, cause: Option<&str>, detail: &str) -> String {
 }
 
 /// Core error already translated, to cross from tokio to the UI thread.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
     /// `lcore::Error::kind` (decides what the UI does: expired, canceled...).
     pub kind: String,
@@ -123,6 +153,18 @@ impl Failure {
             cause: cause(e).map(str::to_owned),
             message,
             detail,
+        }
+    }
+
+    /// The message in `lang`: what stays on the screen follows a change of language. A message
+    /// that is not the one of its key (`bedrock_content::failure`) stays as it was written.
+    pub fn text(&self, lang: &str) -> String {
+        let key = key(&self.kind, self.cause.as_deref());
+        let translated = |l: &&str| crate::i18n::text(l, key) == self.message;
+        if crate::i18n::LANGS.iter().any(translated) {
+            crate::i18n::text(lang, key)
+        } else {
+            self.message.clone()
         }
     }
 
@@ -171,6 +213,7 @@ mod tests {
             "network",
             "offline",
             "java_required",
+            "java_download_failed",
             "game_already_running",
             "instance_running",
             "instance_not_found",
@@ -205,6 +248,7 @@ mod tests {
 
     use lcore::Error;
     use lcore::auth::AuthError;
+    use lcore::lan::InviteError;
 
     /// One error of each variant of `lcore::Error` and `AuthError`. `Network` is not here: it
     /// needs a real request, and its `kind` goes separately.
@@ -251,6 +295,7 @@ mod tests {
                 status: 500,
                 url: "u".into(),
             },
+            Error::ProgramNetwork("n".into()),
             Error::Offline { url: "u".into() },
             Error::InvalidPath("p".into()),
             Error::Secrets("s".into()),
@@ -261,6 +306,10 @@ mod tests {
             },
             Error::VersionNotFound("1".into()),
             Error::JavaRequired { major: 21 },
+            Error::JavaDownloadFailed {
+                major: 21,
+                failures: vec![("Adoptium", "HTTP 403".into())],
+            },
             Error::GameAlreadyRunning,
             Error::InstanceRunning("a".into()),
             Error::InstanceNotFound("a".into()),
@@ -278,6 +327,7 @@ mod tests {
             Error::CurseForgeKeyMissing,
             Error::UpdateRejected("r".into()),
             Error::InvalidInput("i".into()),
+            Error::AlreadyExists("i".into()),
             Error::SignatureInvalid { what: "w".into() },
             Error::HorizonIncompatible("h".into()),
             Error::HorizonPrepareFailed("h".into()),
@@ -286,6 +336,11 @@ mod tests {
                 mc: "1.21.1".into(),
                 dependency: None,
             },
+            Error::Invite(InviteError::Damaged),
+            Error::Invite(InviteError::NotE4mc("a.example".into())),
+            Error::Invite(InviteError::WorldClosed),
+            Error::Invite(InviteError::Unreachable("x".into())),
+            Error::Invite(InviteError::UnknownVersion("x".into())),
             Error::ServerNotFound("s".into()),
             Error::ConsentRequired("s".into()),
             Error::ServerRunning("s".into()),
@@ -302,6 +357,7 @@ mod tests {
             Error::Io { .. }
             | Error::Json { .. }
             | Error::Network(_)
+            | Error::ProgramNetwork(_)
             | Error::HttpStatus { .. }
             | Error::Offline { .. } => {}
             Error::InvalidPath(_)
@@ -310,6 +366,7 @@ mod tests {
             | Error::HashMismatch { .. } => {}
             Error::VersionNotFound(_)
             | Error::JavaRequired { .. }
+            | Error::JavaDownloadFailed { .. }
             | Error::GameAlreadyRunning
             | Error::InstanceRunning(_) => {}
             Error::InstanceNotFound(_)
@@ -320,9 +377,10 @@ mod tests {
             Error::CurseForgeKeyMissing
             | Error::UpdateRejected(_)
             | Error::InvalidInput(_)
+            | Error::AlreadyExists(_)
             | Error::SignatureInvalid { .. } => {}
             Error::HorizonIncompatible(_) | Error::HorizonPrepareFailed(_) => {}
-            Error::LanUnsupported { .. } => {}
+            Error::LanUnsupported { .. } | Error::Invite(_) => {}
             Error::ServerNotFound(_)
             | Error::ConsentRequired(_)
             | Error::ServerRunning(_)
@@ -378,7 +436,7 @@ mod tests {
     }
 
     /// (kind, cause) → specific key; the causes come from `Error::cause`.
-    const POR_CAUSA: [(&str, &str, &str); 17] = [
+    const POR_CAUSA: [(&str, &str, &str); 19] = [
         ("network", "no_ca_certs", "errNetCerts"),
         ("network", "tls_cert_time", "errNetTlsCert"),
         ("network", "tls_cert_untrusted", "errNetTlsCert"),
@@ -389,15 +447,55 @@ mod tests {
         ("network", "interrupted", "errNetInterrupted"),
         ("http_status", "server_error", "errHttpServer"),
         ("http_status", "rate_limited", "errHttpServer"),
+        ("http_status", "not_found", "errHttpNotFound"),
+        ("http_status", "forbidden", "errHttpForbidden"),
         ("io", "disk_full", "errIoDiskFull"),
         ("io", "quota", "errIoDiskFull"),
         ("io", "permission_denied", "errIoPermission"),
         ("io", "read_only", "errIoReadOnly"),
         ("io", "not_found", "errIoNotFound"),
+        ("invalid_input", "already_exists", "errAlreadyExists"),
         // Without its own key: the kind's.
         ("io", "file_too_large", "errIo"),
-        ("http_status", "forbidden", "errNetwork"),
     ];
+
+    /// CurseForge answered: it is the key, not the connection. Elsewhere, the text of a refusal.
+    #[test]
+    fn a_key_that_curseforge_rejects_is_not_a_connection_problem() {
+        let shown = |status, base: &str| {
+            let url = format!("{base}/mods/search?gameId=432");
+            super::Failure::new("en", &Error::HttpStatus { status, url }).message
+        };
+        let curseforge = lcore::content::curseforge::DEFAULT_BASE;
+        for status in [401, 403] {
+            assert_eq!(
+                shown(status, curseforge),
+                "CurseForge didn’t accept the API key. Change it in Settings › Integrations."
+            );
+            assert_eq!(
+                shown(status, lcore::content::modrinth::DEFAULT_BASE),
+                crate::i18n::text("en", "errHttpForbidden")
+            );
+        }
+        assert_eq!(
+            shown(503, curseforge),
+            crate::i18n::text("en", "errHttpServer")
+        );
+    }
+
+    /// GitHub's API also says 403 when the request limit runs out: it passes by itself.
+    #[test]
+    fn the_request_limit_of_github_is_not_a_refusal() {
+        for url in [
+            lcore::horizon::release::DEFAULT_RELEASES_URL,
+            lcore::bedrock::bol::LATEST_RELEASE_URL,
+            lcore::update::RELEASES_URL,
+        ] {
+            let url = url.to_owned();
+            let f = super::Failure::new("en", &Error::HttpStatus { status: 403, url });
+            assert_eq!(f.message, crate::i18n::text("en", "errHttpServer"));
+        }
+    }
 
     #[test]
     fn la_causa_elige_una_clave_que_existe_en_los_arb() {
@@ -414,7 +512,10 @@ mod tests {
         assert_eq!(super::key("network", Some("nueva")), "errNetwork");
         assert_eq!(super::key("io", Some("dns")), "errIo");
         // HTTP's `not_found` is not the disk's.
-        assert_eq!(super::key("http_status", Some("not_found")), "errNetwork");
+        assert_eq!(
+            super::key("http_status", Some("not_found")),
+            "errHttpNotFound"
+        );
         assert_eq!(
             super::key("java_required", Some("timeout")),
             "errJavaRequired"
@@ -441,6 +542,13 @@ mod tests {
             "{}",
             f.detail
         );
+        // The same error in the other language; a message of its own is not changed.
+        assert_eq!(f.text("en"), crate::i18n::text("en", "errHttpServer"));
+        let own = super::Failure {
+            message: "Otro".into(),
+            ..f
+        };
+        assert_eq!(own.text("en"), "Otro");
         // Without a cause, the detail is «kind: …».
         let f = super::Failure::new("en", &lcore::Error::VersionNotFound("9.9".into()));
         assert_eq!(f.cause, None);

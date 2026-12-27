@@ -4,7 +4,7 @@
 //! only valid if it adds no new problems with the rest of the mods. If a candidate
 //! clashes with mods that pin its version (`=x.y`), those mods are swapped as a block.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
@@ -12,17 +12,18 @@ use std::time::{Duration, SystemTime};
 use serde::Serialize;
 
 use super::metadata::{
-    JarMeta, ModMeta, Target, check, forge_ignores_toml, is_present, read_jar,
-    read_jar_for_old_forge,
+    JarMeta, ModMeta, Target, check, forge_ignores_toml, is_present, override_dependencies,
+    read_jar, reader_for,
 };
 use super::{FixAction, ModFile, Severity, list_mods};
 use crate::backup::BackupEntry;
 use crate::content::{
-    Content, ContentKind, ContentVersion, ReleaseType, Source, UpdateAvailable, types::loader_names,
+    Content, ContentKind, ContentVersion, DependencyKind, ReleaseType, Source, UpdateAvailable,
+    types::loader_names,
 };
 use crate::download::{DownloadTask, download_one};
 use crate::fsutil::blocking;
-use crate::instance::Instance;
+use crate::instance::{Instance, LoaderKind};
 use crate::{Error, Result};
 
 /// Candidates that are tried per mod.
@@ -74,6 +75,7 @@ fn slugs_for(mod_id: &str) -> Vec<String> {
         "owo" => Some("owo-lib"),
         "yet_another_config_lib_v3" | "yet-another-config-lib" => Some("yacl"),
         "kotlinforforge" => Some("kotlin-for-forge"),
+        "yungsapi" => Some("yungs-api"),
         "puzzleslib" => Some("puzzles-lib"),
         "forgeconfigapiport" => Some("forge-config-api-port"),
         "resourcefullib" => Some("resourceful-lib"),
@@ -163,32 +165,33 @@ pub(crate) async fn read_jars(dir: &Path, mods: Vec<ModFile>) -> Result<Vec<JarM
     blocking(move || Ok(read_jars_sync(&dir, &mods, read_jar))).await
 }
 
-/// Like [`read_jars`], but as the loader of `inst` sees them (see [`reader_for`]).
+/// Like [`read_jars`], but as the loader of `inst` sees them.
 pub(crate) async fn read_jars_for(
     inst: &Instance,
     dir: &Path,
     mods: Vec<ModFile>,
 ) -> Result<Vec<JarMeta>> {
-    let read = reader_for(inst);
+    let read = reader_for(&target(inst));
+    let fabric = inst.game.loader == LoaderKind::Fabric;
     let dir = dir.to_path_buf();
-    blocking(move || Ok(read_jars_sync(&dir, &mods, read))).await
-}
-
-type ReadJar = fn(&Path, &str, bool) -> JarMeta;
-
-/// How to read a jar to judge it in the instance `inst`.
-fn reader_for(inst: &Instance) -> ReadJar {
-    if forge_ignores_toml(&target(inst)) {
-        read_jar_for_old_forge
-    } else {
-        read_jar
-    }
+    blocking(move || {
+        let mut jars = read_jars_sync(&dir, &mods, read);
+        if fabric && let Some(game_dir) = dir.parent() {
+            override_dependencies(&mut jars, game_dir);
+        }
+        Ok(jars)
+    })
+    .await
 }
 
 /// Spreads the jars among a few threads (each thread takes the next one that is
 /// missing, because some jars weigh much more than others) and returns the result in
 /// the order of `mods`.
-fn read_jars_sync(dir: &Path, mods: &[ModFile], read_jar: ReadJar) -> Vec<JarMeta> {
+fn read_jars_sync(
+    dir: &Path,
+    mods: &[ModFile],
+    read_jar: impl Fn(&Path, &str, bool) -> JarMeta + Sync,
+) -> Vec<JarMeta> {
     let read = |m: &ModFile| read_jar(&dir.join(&m.file_name), &m.file_name, m.enabled);
     let threads = std::thread::available_parallelism()
         .map_or(1, std::num::NonZero::get)
@@ -281,8 +284,17 @@ impl Content {
             .await?;
         }
         let name = f.filename.clone();
-        let read = reader_for(ctx.inst);
-        let meta = blocking(move || Ok(read(&dest, &name, true))).await?;
+        let read = reader_for(&target(ctx.inst));
+        let fabric = ctx.inst.game.loader == LoaderKind::Fabric;
+        let game_dir = self.core.instance_game_dir(&ctx.inst.id)?;
+        let meta = blocking(move || {
+            let mut meta = read(&dest, &name, true);
+            if fabric {
+                override_dependencies(std::slice::from_mut(&mut meta), &game_dir);
+            }
+            Ok(meta)
+        })
+        .await?;
         Ok(Some(meta))
     }
 
@@ -307,7 +319,7 @@ impl Content {
         let jars = read_jars_for(&inst, &mods_dir, list_mods(&mods_dir).await?).await?;
         let ctx = Ctx {
             inst: &inst,
-            loaders: loader_names(inst.game.loader)
+            loaders: loader_names(inst.game.loader, &inst.game.mc)
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),
@@ -322,6 +334,49 @@ impl Content {
             }
             _ => Ok(Vec::new()),
         }
+    }
+
+    /// The projects that the mods that need `mod_id` declare as required on Modrinth and that are
+    /// not installed.
+    async fn declared_dependencies(
+        &self,
+        ctx: &Ctx<'_>,
+        jars: &[JarMeta],
+        mod_id: &str,
+    ) -> Result<Vec<String>> {
+        let ident = self.identify_files(&ctx.inst.id, true).await?;
+        let mut out: Vec<String> = Vec::new();
+        for jar in jars {
+            let needs = |m: &ModMeta| m.enabled && m.depends.iter().any(|d| d.id == mod_id);
+            if !jar_mods(jar).iter().any(needs) {
+                continue;
+            }
+            let Some(origin) = ident
+                .by_file(jar_file(jar))
+                .and_then(|f| f.origin.as_ref())
+                .filter(|o| o.source == Source::Modrinth)
+            else {
+                continue;
+            };
+            let versions = self.versions_of(ctx, &origin.project_id).await?;
+            let Some(v) = versions.iter().find(|v| v.id == origin.version_id) else {
+                continue;
+            };
+            for project in v
+                .dependencies
+                .iter()
+                .filter(|d| d.kind == DependencyKind::Required)
+                .filter_map(|d| d.project_id.clone())
+            {
+                let installed = ident.files.iter().any(|f| {
+                    f.enabled && f.origin.as_ref().is_some_and(|o| o.project_id == project)
+                });
+                if !installed && !out.contains(&project) {
+                    out.push(project);
+                }
+            }
+        }
+        Ok(out)
     }
 
     async fn resolve_install(
@@ -340,7 +395,17 @@ impl Content {
             .filter(|r| r.id == mod_id)
             .cloned()
             .collect();
-        for slug in slugs_for(mod_id) {
+        let mut projects: VecDeque<String> = slugs_for(mod_id).into();
+        let mut asked = false;
+        loop {
+            // No project is called like the mod: the ones that ask for it declare theirs.
+            if projects.is_empty() && !asked {
+                asked = true;
+                projects = self.declared_dependencies(ctx, jars, mod_id).await?.into();
+            }
+            let Some(slug) = projects.pop_front() else {
+                break;
+            };
             let versions = match self.versions_of(ctx, &slug).await {
                 Ok(v) => v,
                 Err(Error::HttpStatus { status: 404, .. }) => continue,
@@ -373,7 +438,8 @@ impl Content {
                         continue;
                     }
                 }
-                return Ok(vec![PlannedChange::new(None, v)]);
+                let damaged = self.damaged_copy(ctx, jars, v).await?;
+                return Ok(vec![PlannedChange::new(damaged, v)]);
             }
         }
         Err(Error::InvalidInput(format!(
@@ -381,6 +447,35 @@ impl Content {
             ctx.inst.game.mc,
             ctx.inst.game.loader.as_str()
         )))
+    }
+
+    /// The file of that project that cannot be opened, if there is one: a good copy replaces it.
+    async fn damaged_copy(
+        &self,
+        ctx: &Ctx<'_>,
+        jars: &[JarMeta],
+        version: &ContentVersion,
+    ) -> Result<Option<String>> {
+        let installed = self.list(&ctx.inst.id).await?;
+        // One put in by hand is only known by its name.
+        let same = |file: &str| {
+            let file = file.strip_suffix(".disabled").unwrap_or(file);
+            version.primary_file().is_some_and(|f| f.filename == file)
+                || installed.iter().any(|c| {
+                    c.kind == ContentKind::Mod
+                        && c.file == file
+                        && c.project_id.as_deref() == Some(version.project_id.as_str())
+                })
+        };
+        let damaged = |active: bool| {
+            jars.iter().find_map(|j| match j {
+                JarMeta::Corrupt { file, enabled, .. } if *enabled == active && same(file) => {
+                    Some(file.clone())
+                }
+                _ => None,
+            })
+        };
+        Ok(damaged(true).or_else(|| damaged(false)))
     }
 
     async fn resolve_update(
@@ -533,20 +628,20 @@ impl Content {
         if backup.is_none() && !changes.is_empty() {
             *backup = Some(self.backup_before(&inst.id, "antes del doctor").await?);
         }
-        let mod_id = match fix {
-            FixAction::InstallDependency { mod_id } | FixAction::UpdateMod { mod_id, .. } => mod_id,
-            _ => "",
-        };
-        self.apply_changes(&inst.id, mod_id, &changes).await
+        self.apply_changes(&inst.id, fix, &changes).await
     }
 
     async fn apply_changes(
         &self,
         instance: &str,
-        mod_id: &str,
+        fix: &FixAction,
         changes: &[PlannedChange],
     ) -> Result<String> {
         let inst = self.core.find_instance(instance).await?;
+        let mod_id = match fix {
+            FixAction::InstallDependency { mod_id } | FixAction::UpdateMod { mod_id, .. } => mod_id,
+            _ => "",
+        };
         let mut done = Vec::new();
         for c in changes {
             let version = self.modrinth.version(&c.version_id).await?;
@@ -569,6 +664,9 @@ impl Content {
                         },
                     )
                     .await?;
+                    if let FixAction::InstallDependency { mod_id } = fix {
+                        self.activate_installed(&inst.id, mod_id, c, false).await?;
+                    }
                 }
                 None => {
                     let outcome = self
@@ -622,7 +720,16 @@ impl Content {
             // installs and the second is skipped, but it is already covered. It is always checked,
             // also after installing a new file: another active copy (e.g. loose and for another
             // Minecraft version) can take its place.
-            if self.dependency_is_active(instance, mod_id).await? {
+            // An old Forge has the ids in the classes, which are not read: there it is enough that
+            // the version that was chosen is the one enabled.
+            let inst = self.core.find_instance(instance).await?;
+            let chosen = Some(change.version_id.as_str());
+            if forge_ignores_toml(&target(&inst))
+                && copies
+                    .iter()
+                    .any(|f| f.enabled && f.version_id.as_deref() == chosen)
+                || self.dependency_is_active(instance, mod_id).await?
+            {
                 return Ok(());
             }
             return Err(Error::InvalidInput(if omitido {

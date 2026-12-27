@@ -77,6 +77,97 @@ fn png(path: &Path, w: u32, h: u32) {
         .unwrap();
 }
 
+/// A world whose folder was deleted in the file manager: deleting it in Shard takes it off the
+/// list.
+fn deleting_a_world_that_is_gone_takes_it_off_the_list(
+    ui: &MainWindow,
+    game: &Path,
+    worlds: &Worlds,
+) {
+    let world = game.join("saves/Suelto");
+    std::fs::create_dir_all(&world).unwrap();
+    std::fs::write(world.join("level.dat"), level_dat("Suelto")).unwrap();
+    let count = |w: &slint::Weak<MainWindow>, n: usize| {
+        w.unwrap().global::<WorldsState>().get_items().row_count() == n
+    };
+    worlds.load();
+    let w = ui.as_weak();
+    wait("the world", move || count(&w, 1));
+    std::fs::remove_dir_all(&world).unwrap();
+    ui.global::<WorldsState>().invoke_delete();
+    let w = ui.as_weak();
+    wait_hasta("the list without the world that is gone", 5, move || {
+        count(&w, 0)
+    });
+}
+
+/// The same with a screenshot.
+fn deleting_a_screenshot_that_is_gone_takes_it_off_the_list(
+    ui: &MainWindow,
+    game: &Path,
+    shots: &Screenshots,
+) {
+    let file = game.join("screenshots/suelta.png");
+    png(&file, 64, 36);
+    let count = |w: &slint::Weak<MainWindow>, n: usize| {
+        let ui = w.unwrap();
+        ui.global::<ScreenshotsState>().get_items().row_count() == n
+    };
+    shots.load();
+    let w = ui.as_weak();
+    wait("the screenshot", move || count(&w, 1));
+    shots.view(0);
+    std::fs::remove_file(&file).unwrap();
+    ui.global::<ScreenshotsState>().invoke_delete();
+    let w = ui.as_weak();
+    wait_hasta(
+        "the list without the screenshot that is gone",
+        5,
+        move || count(&w, 0),
+    );
+}
+
+/// The instance goes to the trash while the deletion of one of its worlds waits for a backup: the
+/// person has already deleted all of it, so there is nothing to say about the world.
+fn a_world_of_an_instance_already_deleted_is_not_an_error(
+    ui: &MainWindow,
+    core: &Core,
+    game: &Path,
+    worlds: &Worlds,
+) {
+    let world = game.join("saves/Suelto");
+    std::fs::create_dir_all(&world).unwrap();
+    std::fs::write(world.join("level.dat"), level_dat("Suelto")).unwrap();
+    worlds.load();
+    let w = ui.as_weak();
+    wait("the world", move || {
+        w.unwrap().global::<WorldsState>().get_items().row_count() == 1
+    });
+    // A backup of this instance is being made.
+    let locks = core.paths().root().join("locks");
+    std::fs::create_dir_all(&locks).unwrap();
+    let turn = std::fs::File::create(locks.join(format!("backup-{ID}.lock"))).unwrap();
+    turn.lock().unwrap();
+    ui.global::<WorldsState>().invoke_delete();
+    ui.global::<shard_ui::InstanceState>().invoke_delete();
+    let w = ui.as_weak();
+    wait("the instance in the trash", move || {
+        w.unwrap().get_toast_message().contains("papelera")
+    });
+    let said = ui.get_toast_message();
+    drop(turn);
+    let (w, first) = (ui.as_weak(), said.clone());
+    let later = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    wait("the answer of the world", move || {
+        std::time::Instant::now() > later || w.unwrap().get_toast_message() != first
+    });
+    assert_eq!(
+        (ui.get_toast_message(), ui.get_toast_error()),
+        (said, false),
+        "the notice after deleting the instance"
+    );
+}
+
 #[test]
 fn mundos_y_capturas_con_el_nucleo_real() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -125,13 +216,13 @@ fn mundos_y_capturas_con_el_nucleo_real() {
     let ctl = Controller::new(&ui, "es", Box::new(now), Box::new(NoActions));
     ctl.set_instances(fixtures::sample_instances());
     let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(CoreInstance(backend.clone())));
-    let _worlds = Worlds::new(
+    let worlds = Worlds::new(
         &ui,
         &detail,
         Box::new(CoreWorlds(backend.clone())),
         Box::new(now),
     );
-    let _shots = Screenshots::new(
+    let shots = Screenshots::new(
         &ui,
         &detail,
         Box::new(CoreScreenshots(backend.clone())),
@@ -271,6 +362,8 @@ fn mundos_y_capturas_con_el_nucleo_real() {
         "b.zip se copia igual"
     );
 
+    a_repeated_datapack_is_not_invalid_input(&rt, &core, &zips[0]);
+
     // Delete the world for good.
     click(&by_id(&ui, "delete-world")[0]);
     click(&button(&ui, "Borrar para siempre"));
@@ -291,6 +384,8 @@ fn mundos_y_capturas_con_el_nucleo_real() {
             .row_data(0)
             .is_some_and(|i| i.image.size().width == 600)
     });
+    #[cfg(target_os = "linux")]
+    a_folder_that_nothing_opens_is_said(&ui, ctl.clone(), dir.path());
     click(&by_id(&ui, "shot")[0]);
     let s = ui.as_weak();
     wait("imagen completa", move || {
@@ -314,4 +409,66 @@ fn mundos_y_capturas_con_el_nucleo_real() {
         st.get_items().row_count() == 0 && !st.get_viewer_open()
     });
     assert!(!game.join("screenshots/uno.png").exists());
+
+    deleting_a_screenshot_that_is_gone_takes_it_off_the_list(&ui, &game, &shots);
+    detail.select_tab(InstanceTab::Worlds);
+    deleting_a_world_that_is_gone_takes_it_off_the_list(&ui, &game, &worlds);
+    a_world_of_an_instance_already_deleted_is_not_an_error(&ui, &core, &game, &worlds);
+}
+
+/// Without a file manager, or without xdg-open: the notice says where the folder is.
+#[cfg(target_os = "linux")]
+fn a_folder_that_nothing_opens_is_said(ui: &MainWindow, ctl: std::rc::Rc<Controller>, dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    shard_ui::backend::install(ctl);
+    let bin = dir.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    // SAFETY: the only test of this process, and nothing else reads the variables here.
+    unsafe { std::env::set_var("PATH", &bin) };
+    let (program, opened) = (bin.join("xdg-open"), dir.join("opened"));
+    let answer = |code: u8| {
+        let script = format!(
+            "#!/bin/sh\necho \"$1\" >> '{}'\nexit {code}\n",
+            opened.display()
+        );
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let press = || {
+        ui.set_toast_message("".into());
+        ui.set_toast_error(false);
+        click(&by_id(ui, "shots-folder")[0]);
+    };
+    let said = |what: &str| {
+        let s = ui.as_weak();
+        wait(what, move || {
+            let ui = s.unwrap();
+            ui.get_toast_error() && ui.get_toast_message().contains("screenshots")
+        });
+    };
+
+    press();
+    said("the notice without xdg-open");
+    answer(3);
+    press();
+    said("the notice when xdg-open finds no program");
+    answer(0);
+    press();
+    let list = opened.clone();
+    wait("the folder opened", move || {
+        std::fs::read_to_string(&list).is_ok_and(|t| t.lines().count() == 2)
+    });
+    let later = std::time::Instant::now() + std::time::Duration::from_millis(400);
+    wait("a late notice", move || std::time::Instant::now() > later);
+    assert_eq!(ui.get_toast_message(), "");
+}
+
+/// Adding a datapack the world already has: the notice does not say that some input is wrong.
+fn a_repeated_datapack_is_not_invalid_input(rt: &tokio::runtime::Runtime, core: &Core, zip: &Path) {
+    let e = rt
+        .block_on(core.add_datapack(ID, "Mundo A", zip))
+        .unwrap_err();
+    assert!(e.to_string().contains("already exists"), "{e}");
+    let f = shard_ui::errors::Failure::new("es", &e);
+    assert_ne!(f.message, shard_ui::i18n::text("es", "errInvalidInput"));
 }

@@ -749,6 +749,14 @@ fn capas() -> Vec<Capa> {
             |a| a.servers.dialog_open(),
         ),
         c(
+            "unirme a un amigo",
+            |a| {
+                a_servidores(a);
+                a.ui.global::<JoinState>().invoke_show();
+            },
+            |a| a.ui.global::<JoinState>().get_open(),
+        ),
+        c(
             "menú ⋮ de servidor",
             |a| {
                 a_servidores(a);
@@ -874,6 +882,16 @@ fn capas() -> Vec<Capa> {
                 |a| a.ui.global::<FriendsState>().get_confirm_open(),
             )
         },
+        c(
+            "visor de capturas",
+            |a| {
+                let st = a.ui.global::<ScreenshotsState>();
+                let shots = vec![shard_ui::ShotItem::default(); 3];
+                st.set_items(slint::ModelRc::new(slint::VecModel::from(shots)));
+                st.set_viewer_open(true);
+            },
+            |a| a.ui.global::<ScreenshotsState>().get_viewer_open(),
+        ),
         borrar(
             "borrar captura",
             |a| a.ui.global::<ScreenshotsState>().set_confirm_delete(true),

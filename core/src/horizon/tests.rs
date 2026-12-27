@@ -197,6 +197,32 @@ async fn descarga_la_ultima_build_firmada_y_la_registra() {
     descarga_y_registra(ARCHIVE).await;
 }
 
+/// What the window offers to update to: never an older build, although its list is not of now, and
+/// nothing if which one is newer is not known. The list of a moment ago is used again.
+#[tokio::test]
+async fn only_a_newer_build_is_offered_and_the_list_is_asked_once() {
+    let Some(archive) = release::platform_archive() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), false).await;
+    let server = release_server(archive, b"", None).await;
+    point_to(&core, &server).await;
+    let published = "nightly-2026-12-04-abc1234";
+    for (tag, offered) in [
+        ("nightly-2026-11-13-9f42064", Some(published)),
+        (published, None),
+        ("nightly-2026-12-13-7ec3f5b", None),
+        ("launcher@0.2.110", None),
+        ("my-build", None),
+    ] {
+        let newer = core.newer_horizon_build(tag).await.unwrap();
+        assert_eq!(newer.as_deref(), offered, "{tag}");
+        core.http().esperar_escrituras().await;
+    }
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
 /// The package of macOS: `horizon-client --launch-api` only runs if the zip gives back the
 /// executable bit (issue #544).
 #[tokio::test]
@@ -252,6 +278,175 @@ async fn descarga_y_registra(archive: &str) {
         .await
         .unwrap();
     assert!(again.already_installed);
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Two Shard processes (the app and the CLI) install the same build at once: one downloads it
+/// and the other finds it installed.
+#[tokio::test]
+async fn two_processes_installing_the_same_build_download_it_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, cli) = (core(dir.path(), false).await, core(dir.path(), false).await);
+    let server = release_server(ARCHIVE, &fake_archive(ARCHIVE), None).await;
+    point_to(&app, &server).await;
+    let (_, public) = test_key();
+    let keys = [public.as_str()];
+    let (a, b) = tokio::join!(
+        app.install_horizon_build_with("latest", false, Some(ARCHIVE), &keys),
+        cli.install_horizon_build_with("latest", false, Some(ARCHIVE), &keys),
+    );
+    let (a, b) = (a.unwrap(), b.unwrap());
+    assert!(a.already_installed != b.already_installed, "{a:?}\n{b:?}");
+    for install in [a, b] {
+        assert!(install.build.unwrap().dir.join("horizon-client").is_file());
+    }
+    let archive = format!("/dl/{ARCHIVE}");
+    let requests = server.received_requests().await.unwrap();
+    let downloads = requests.iter().filter(|r| r.url.path() == archive).count();
+    assert_eq!(downloads, 1);
+}
+
+/// An install dropped while it unpacks neither breaks the next one nor leaves anything behind.
+#[tokio::test]
+async fn an_install_dropped_while_unpacking_leaves_the_build_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), false).await;
+    let server = release_server(ARCHIVE, &fake_archive(ARCHIVE), None).await;
+    point_to(&core, &server).await;
+    let (_, public) = test_key();
+    let keys = [public.as_str()];
+    let builds = dir.path().join("horizon/builds");
+    let unpacking = async {
+        while !builds.exists() || names(&builds).is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    tokio::select! {
+        _ = core.install_horizon_build_with("latest", false, Some(ARCHIVE), &keys) => {}
+        () = unpacking => {}
+    }
+    let next = core
+        .install_horizon_build_with("latest", false, Some(ARCHIVE), &keys)
+        .await
+        .unwrap();
+    assert!(next.already_installed);
+    let json = format!("{}.json", next.tag);
+    assert_eq!(names(&builds), [next.tag, json]);
+    assert!(names(&dir.path().join("horizon/downloads")).is_empty());
+}
+
+/// Shard is killed while it unpacks a build: a later start deletes the archive and what was
+/// unpacked, and leaves the installed builds alone.
+#[tokio::test]
+async fn an_install_killed_while_unpacking_is_swept_by_a_later_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = core(&dir.path().join("live"), false).await;
+    let server = release_server(ARCHIVE, &fake_archive(ARCHIVE), None).await;
+    point_to(&live, &server).await;
+    let (_, public) = test_key();
+    let keys = [public.as_str()];
+    let (horizon, killed) = (dir.path().join("live/horizon"), dir.path().join("killed"));
+    let builds = horizon.join("builds");
+    let unpacking = async {
+        while !builds.exists() || names(&builds).is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        // What the disk has if Shard is killed now.
+        let copied = std::process::Command::new("cp")
+            .arg("-R")
+            .arg(&horizon)
+            .arg(dir.path().join("cut"))
+            .status();
+        assert!(copied.is_ok());
+    };
+    tokio::select! {
+        _ = live.install_horizon_build_with("latest", false, Some(ARCHIVE), &keys) => {}
+        () = unpacking => {}
+    }
+    let left = |sub: &str| names(&killed.join("horizon").join(sub));
+    std::fs::create_dir_all(&killed).unwrap();
+    std::fs::rename(dir.path().join("cut"), killed.join("horizon")).unwrap();
+    assert!(left("builds")[0].ends_with(".tmp"), "{:?}", left("builds"));
+    assert_eq!(left("downloads").len(), 1);
+    std::fs::create_dir(killed.join("horizon/builds/installed")).unwrap();
+
+    // Days later, another start.
+    let old = std::process::Command::new("find")
+        .arg(killed.join("horizon"))
+        .args(["-exec", "touch", "-t", "202001010000", "{}", "+"])
+        .status();
+    assert!(old.unwrap().success());
+    core(&killed, true).await;
+    assert_eq!(
+        (left("builds"), left("downloads")),
+        (vec!["installed".to_owned()], vec![])
+    );
+}
+
+/// Dates everything in `dir` years ago.
+fn age(dir: &Path) {
+    let old = std::process::Command::new("find")
+        .arg(dir)
+        .args(["-exec", "touch", "-t", "202001010000", "{}", "+"])
+        .status();
+    assert!(old.unwrap().success());
+}
+
+/// The computer slept for days halfway through an install, or the folder is a link to one of the
+/// person: only what an install that was killed left is deleted.
+#[tokio::test]
+async fn the_sweep_leaves_what_is_in_use_and_what_is_not_of_shard() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = core(dir.path(), true).await;
+    let horizon = dir.path().join("horizon");
+    let (downloads, builds) = (horizon.join("downloads"), horizon.join("builds"));
+    let archive = format!("nightly-1-{ARCHIVE}");
+    std::fs::create_dir_all(builds.join(".nightly-1.0badf00d.tmp")).unwrap();
+    std::fs::create_dir_all(builds.join(".mine.tmp")).unwrap();
+    std::fs::create_dir_all(downloads.join("photos")).unwrap();
+    let mine = ["holidays.zip", ARCHIVE, "my-horizon-notes.zip"];
+    for name in mine.iter().chain([&archive.as_str()]) {
+        std::fs::write(downloads.join(name), "x").unwrap();
+    }
+    age(&horizon);
+    let left = || {
+        let mut all = [names(&downloads), names(&builds)].concat();
+        all.sort();
+        all
+    };
+    let all = left();
+
+    let turn = first.horizon_build_turn("nightly-1").await;
+    core(dir.path(), true).await;
+    assert_eq!(left(), all, "an install is using it");
+
+    drop(turn);
+    core(dir.path(), true).await;
+    let mut kept = vec![".mine.tmp", "photos"];
+    kept.extend(mine);
+    kept.sort();
+    assert_eq!(left(), kept);
+}
+
+#[tokio::test]
+async fn of_two_imports_with_the_same_tag_at_once_only_one_goes_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), true).await;
+    let src = tempfile::tempdir().unwrap();
+    fake_build(src.path());
+    let import = || core.import_horizon_build(src.path(), Some("mine".into()), false);
+    let (a, b) = tokio::join!(import(), import());
+    let (good, bad) = if a.is_ok() { (a, b) } else { (b, a) };
+    assert!(good.unwrap().dir.join("horizon-client").is_file());
+    assert_eq!(bad.unwrap_err().kind(), "invalid_input");
 }
 
 #[tokio::test]
@@ -373,7 +568,7 @@ async fn dejar_todo_local_para_preparar(core: &Core, dir: &Path) {
     std::fs::write(
         vanilla.join("26.3.json"),
         r#"{"id":"26.3","assetIndex":{"id":"x","url":"https://x/i.json"},"downloads":{
-            "client":{"url":"https://x/client.jar","sha1":"","size":4},
+            "client":{"url":"https://x/client.jar","sha1":"74457fb7976d21da80da959849ab11ed34a28e52","size":4},
             "server":{"url":"https://x/server.jar","size":4}}}"#,
     )
     .unwrap();
@@ -724,6 +919,67 @@ async fn el_json_republicado_por_mojang_se_cambia_por_el_que_fija_la_build() {
     assert!(!args(&core).contains("--version-json"));
 }
 
+/// `horizon-prepare` checks the SHA-1 of each Minecraft file: one that is damaged but keeps its
+/// size is downloaded again before running it, or it would refuse it every time.
+#[tokio::test]
+async fn preparing_replaces_a_damaged_minecraft_file_of_the_right_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), false).await;
+    let (build, _) = instancia_horizon(&core, dir.path()).await;
+    dejar_todo_local_para_preparar(&core, dir.path()).await;
+    core.http()
+        .seed_cache(
+            crate::meta::MANIFEST_URL,
+            r#"{"latest":{"release":"x","snapshot":"x"},"versions":[]}"#,
+        )
+        .await;
+
+    // Mojang serves the good jar; the one on disk has its size and other bytes.
+    let (good, damaged) = (b"good jar", b"\0\0\0\0\0\0\0\0");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/client.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(good.to_vec()))
+        .mount(&server)
+        .await;
+    let json = core.paths().versions_dir().join("26.3/26.3.json");
+    let mut version: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
+    version["downloads"]["client"] = serde_json::json!({
+        "url": format!("{}/client.jar", server.uri()),
+        "sha1": crate::testutil::sha1_hex(good),
+        "size": good.len(),
+    });
+    std::fs::write(&json, version.to_string()).unwrap();
+    let jar = core.paths().versions_dir().join("26.3/26.3.jar");
+    std::fs::write(&jar, damaged).unwrap();
+
+    // Like the real one, `horizon-prepare` does not take a jar that is not the one it knows.
+    write_exe(
+        &build.dir.join("horizon-prepare"),
+        r#"#!/bin/sh
+out=""; mc=""; prev=""
+for a in "$@"; do
+  [ "$prev" = "--output" ] && out="$a"
+  [ "$prev" = "--minecraft-dir" ] && mc="$a"
+  prev="$a"
+done
+case "$1" in
+  --check) [ -f "$out/ok" ] ;;
+  --prepare)
+    grep -q "good jar" "$mc/versions/26.3/26.3.jar" || {
+      echo '{"error": "26.3.jar: checksum mismatch"}'; exit 1
+    }
+    mkdir -p "$out"; touch "$out/ok" ;;
+esac
+"#,
+    );
+
+    let report = core.prepare_horizon(&build.tag, None, false).await;
+    assert!(report.is_ok(), "{:?}", report.err());
+    assert_eq!(std::fs::read(&jar).unwrap(), good);
+}
+
 #[tokio::test]
 async fn progreso_y_error_de_horizon_prepare() {
     let dir = tempfile::tempdir().unwrap();
@@ -858,4 +1114,235 @@ async fn the_probe_waits_out_a_binary_still_open_for_writing() {
     let out = run_launch_api(&exe).await;
     release.join().unwrap();
     assert_eq!(out.unwrap().trim(), "launch-api");
+}
+
+/// The newest build can be of another Minecraft, and a world opened there does not go back: there
+/// is a backup from before, as in every other version change.
+#[tokio::test]
+async fn updating_horizon_makes_a_backup_first() {
+    let Some(archive) = release::platform_archive() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), false).await;
+    let (_, instance) = instancia_horizon(&core, dir.path()).await;
+    let game = core.instance_game_dir(&instance.id).unwrap();
+    std::fs::create_dir_all(game.join("saves/Aldea")).unwrap();
+    std::fs::write(game.join("saves/Aldea/level.dat"), "x").unwrap();
+    // The newest one is on disk, for another Minecraft: nothing to download.
+    let server = release_server(archive, b"not downloaded", None).await;
+    point_to(&core, &server).await;
+    let newest = dir.path().join("nightly-2026-12-04-abc1234");
+    fake_build(&newest);
+    for exe in ["horizon-client", "horizon-prepare"] {
+        let path = newest.join(exe);
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        write_exe(&path, &text.replace("\"26.3\"", "\"26.4\""));
+    }
+    core.import_horizon_build(&newest, None, false)
+        .await
+        .unwrap();
+
+    let plan = core
+        .update_horizon_instance(&instance.id, true)
+        .await
+        .unwrap();
+    assert!(plan.updated);
+    assert_eq!(
+        (plan.mc_from.as_str(), plan.mc_to.as_deref()),
+        ("26.3", Some("26.4"))
+    );
+    assert!(core.list_backups(&instance.id).await.unwrap().is_empty());
+
+    let done = core
+        .update_horizon_instance(&instance.id, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        core.get_instance(&instance.id).await.unwrap().game.mc,
+        "26.4"
+    );
+    let backups = core.list_backups(&instance.id).await.unwrap();
+    assert_eq!(backups.len(), 1, "{backups:?}");
+    assert_eq!(done.backup.unwrap().id, backups[0].id);
+    core.restore_backup(
+        &instance.id,
+        &backups[0].id,
+        crate::backup::RestoreMode::Full,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        core.get_instance(&instance.id).await.unwrap().game.mc,
+        "26.3"
+    );
+
+    // On the newest one already: nothing to do, no backup.
+    core.update_horizon_instance(&instance.id, false)
+        .await
+        .unwrap();
+    let before = core.list_backups(&instance.id).await.unwrap().len();
+    let again = core
+        .update_horizon_instance(&instance.id, false)
+        .await
+        .unwrap();
+    assert!(!again.updated);
+    assert_eq!(core.list_backups(&instance.id).await.unwrap().len(), before);
+}
+
+/// A power cut right after an install could leave a program of the build empty, with its JSON
+/// whole. That build is not installed: installing it again downloads it.
+#[tokio::test]
+async fn a_build_left_empty_by_a_power_cut_is_installed_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = release_server(ARCHIVE, &fake_archive(ARCHIVE), None).await;
+    let (_, public) = test_key();
+    let core = core(dir.path(), false).await;
+    point_to(&core, &server).await;
+    let install = async |wanted| {
+        core.install_horizon_build_with(wanted, false, Some(ARCHIVE), &[&public])
+            .await
+            .unwrap()
+    };
+    let build = install("latest").await.build.unwrap();
+    assert!(install("latest").await.already_installed);
+
+    for (program, wanted) in [
+        ("horizon-client", "latest"),
+        ("horizon-prepare", build.tag.as_str()),
+    ] {
+        std::fs::write(build.dir.join(program), b"").unwrap();
+        assert!(core.horizon_builds().await.unwrap().is_empty(), "{program}");
+        assert!(!install(wanted).await.already_installed, "{program}");
+        core.probe_horizon(&build.dir).await.unwrap();
+    }
+}
+
+/// The data folder came from another computer: through a disk that keeps no execute permission, or
+/// from another system. Its build does not run here: installing or importing it again replaces it.
+#[tokio::test]
+async fn a_build_that_does_not_run_on_this_computer_is_installed_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let server = release_server(ARCHIVE, &fake_archive(ARCHIVE), None).await;
+    let (_, public) = test_key();
+    let core = core(dir.path(), false).await;
+    point_to(&core, &server).await;
+    let install = async |wanted| {
+        core.install_horizon_build_with(wanted, false, Some(ARCHIVE), &[&public])
+            .await
+            .unwrap()
+    };
+    let build = install("latest").await.build.unwrap();
+    let tag = build.tag.as_str();
+    let local = tempfile::tempdir().unwrap();
+    fake_build(local.path());
+    let import = || core.import_horizon_build(local.path(), Some(tag.into()), false);
+
+    for case in ["no execute permission", "another system"] {
+        let break_it = |program: &str| {
+            let path = build.dir.join(program);
+            if case == "another system" {
+                // Neither Linux nor macOS runs a program that starts like this one.
+                std::fs::write(path, [0x7f, 0, 0, 0].repeat(1024)).unwrap();
+            } else {
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+            }
+        };
+        for (program, wanted) in [("horizon-client", "latest"), ("horizon-prepare", tag)] {
+            break_it(program);
+            let again = install(wanted).await;
+            assert!(!again.already_installed, "{case}, {program}");
+            core.probe_horizon(&build.dir).await.unwrap();
+            assert!(install(wanted).await.already_installed, "{case}, {program}");
+        }
+        break_it("horizon-client");
+        import().await.unwrap();
+        core.probe_horizon(&build.dir).await.unwrap();
+        assert_eq!(import().await.unwrap_err().kind(), "invalid_input");
+    }
+}
+
+/// An instance played on a build for Minecraft 26.3, with a world, when the latest nightly is
+/// already for 26.4.1 (installed with `horizon install`, so `latest` only asks for the list).
+async fn played_before_a_new_minecraft(core: &Core, dir: &Path) -> (Instance, MockServer) {
+    let (_, instance) = instancia_horizon(core, dir).await;
+    let world = core.instance_game_dir(&instance.id).unwrap();
+    std::fs::create_dir_all(world.join("saves/World")).unwrap();
+    std::fs::write(world.join("saves/World/level.dat"), "26.3").unwrap();
+
+    let new = dir.join("nightly-2026-12-04-abc1234");
+    fake_build(&new);
+    let on = |text: &str| text.replace(r#""minecraft": "26.3""#, r#""minecraft": "26.4.1""#);
+    let client = client_script(&on(api::tests_fixtures::CLIENT));
+    let prepare = prepare_script(&on(api::tests_fixtures::PREPARE));
+    write_exe(&new.join("horizon-client"), &client);
+    write_exe(&new.join("horizon-prepare"), &prepare);
+    let build = core.import_horizon_build(&new, None, false).await.unwrap();
+    assert_eq!(build.info.minecraft, "26.4.1");
+    let archive = release::platform_archive().unwrap();
+    let server = release_server(archive, b"not downloaded", None).await;
+    point_to(core, &server).await;
+    (instance, server)
+}
+
+/// Another Minecraft converts the worlds for good: `horizon update` makes a backup first, like
+/// `instance update-loader` and the version change.
+#[tokio::test]
+async fn an_update_to_another_minecraft_makes_a_backup_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), false).await;
+    let (instance, _server) = played_before_a_new_minecraft(&core, dir.path()).await;
+
+    let r = core
+        .update_horizon_instance(&instance.id, false)
+        .await
+        .unwrap();
+    assert!(r.updated);
+    let now = core.get_instance(&instance.id).await.unwrap();
+    assert_eq!(now.game.mc, "26.4.1");
+    let backups = core.list_backups(&instance.id).await.unwrap();
+    assert_eq!(backups.len(), 1, "no backup from before the update");
+    let backup = r.backup.unwrap();
+    assert_eq!(backup.id, backups[0].id);
+
+    // The backup gives back the world and the build it was played on.
+    let level = core.instance_game_dir(&instance.id).unwrap();
+    let level = level.join("saves/World/level.dat");
+    std::fs::write(&level, "26.4.1").unwrap();
+    core.restore_backup(&instance.id, &backup.id, crate::backup::RestoreMode::Full)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&level).unwrap(), "26.3");
+    let back = core.get_instance(&instance.id).await.unwrap();
+    assert_eq!(back.game, instance.game);
+}
+
+/// With the game open the update is refused and changes nothing, like the other version changes.
+#[tokio::test]
+async fn an_update_with_the_game_open_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), false).await;
+    let (instance, _server) = played_before_a_new_minecraft(&core, dir.path()).await;
+    let game_dir = core.instance_game_dir(&instance.id).unwrap();
+    let game = crate::sessions::tests::juego_con(&game_dir, "echo listo; read _");
+    let record = crate::sessions::LaunchRecord {
+        started_at: now_secs(),
+        pid: Some(game.0.id()),
+        running: true,
+        ended_at: None,
+        stop_requested: false,
+        game: None,
+        ending: None,
+    };
+    core.write_launch_record(&instance.id, &record)
+        .await
+        .unwrap();
+    assert!(core.is_instance_running(&instance.id).await);
+
+    let r = core.update_horizon_instance(&instance.id, false).await;
+    let now = core.get_instance(&instance.id).await.unwrap();
+    assert_eq!(now.game, instance.game, "changed under the open game");
+    assert_eq!(r.unwrap_err().kind(), "instance_running");
 }

@@ -1171,3 +1171,123 @@ async fn importa_atlauncher() {
                 .is_some_and(|r| r.contains("already imported")))
     );
 }
+
+/// Instances that the import leaves out are said, in the dry run too: a link to another disk or to
+/// one that is not there, and a folder whose name is not taken. Otherwise whoever deletes the other
+/// launcher afterwards loses their worlds. A link to another instance of the list leaves nothing out.
+#[cfg(unix)]
+#[tokio::test]
+async fn what_is_left_out_of_prism_and_atlauncher_is_said() {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::symlink;
+    // macOS does not take names that are not UTF-8.
+    let odd = cfg!(target_os = "linux").then(|| std::ffi::OsStr::from_bytes(b"caf\xe9"));
+    let instance = |dir: &Path| {
+        write(dir.join("instance.cfg"), "name=Some\n");
+        write(
+            dir.join("mmc-pack.json"),
+            r#"{"components":[{"uid":"net.minecraft","version":"1.20.1"}]}"#,
+        );
+        write(dir.join("instance.json"), r#"{"id":"1.20.1"}"#);
+    };
+    let e = env(|root| {
+        let disk = root.parent().unwrap().join("other-disk");
+        instance(&disk.join("away"));
+        // In Prism the instances folder is itself a link.
+        for (launcher, list) in [
+            ("prism", disk.join("prism-list")),
+            ("atlauncher", root.join("atlauncher/instances")),
+        ] {
+            instance(&list.join("one"));
+            instance(&list.join("_old"));
+            instance(&list.join(".old"));
+            if let Some(odd) = odd {
+                instance(&list.join(odd));
+            }
+            // The launcher's own folders hold no instance.
+            write(list.join(".tmp/x/instance.cfg"), "");
+            symlink(disk.join("away"), list.join("linked")).unwrap();
+            symlink(disk.join("unplugged"), list.join("gone")).unwrap();
+            symlink(list.join("one"), list.join("alias")).unwrap();
+            symlink("one", list.join("alias-relative")).unwrap();
+            fs::create_dir_all(root.join(launcher)).unwrap();
+        }
+        symlink(disk.join("prism-list"), root.join("prism/instances")).unwrap();
+        // Nothing but links: what is left out is still said.
+        fs::create_dir_all(root.join("links/instances")).unwrap();
+        symlink(disk.join("away"), root.join("links/instances/linked")).unwrap();
+        for list in ["unplugged/instances", "not-a-launcher"] {
+            fs::create_dir_all(root.join(list).join("photos")).unwrap();
+            symlink(disk.join("unplugged"), root.join(list).join("gone")).unwrap();
+        }
+    })
+    .await;
+    let opts = |launcher: &str, dry_run| PrismImport {
+        source: e.src.join(launcher),
+        dry_run,
+        ..PrismImport::default()
+    };
+    let check = |launcher: &str, report: lcore::import::PrismReport| {
+        // Which notice there is about the entry `name`. The whole path is not looked at: the
+        // temporary folder of the test is itself a `.tmp…`.
+        let about = |name: &str| {
+            let about_it = |p: &String| Path::new(p).ends_with(name);
+            let mut all = report.warnings.iter();
+            all.find(|w| w.params.get("path").is_some_and(about_it))
+                .map(|w| w.kind)
+        };
+        let folders: Vec<_> = report.instances.iter().map(|i| i.folder.as_str()).collect();
+        // ATLauncher only keeps to itself the names with a dot.
+        if launcher == "prism" {
+            assert_eq!(folders, ["one"]);
+            assert_eq!(about("_old"), Some("invalid_name_skipped"));
+        } else {
+            assert_eq!(folders, ["_old", "one"]);
+            assert_eq!(about("_old"), None);
+        }
+        assert_eq!(about("linked"), Some("symlink_skipped"), "{launcher}");
+        assert_eq!(about("gone"), Some("broken_symlink_skipped"), "{launcher}");
+        assert_eq!(about(".old"), Some("invalid_name_skipped"), "{launcher}");
+        if odd.is_some() {
+            let odd = about("caf\u{fffd}");
+            assert_eq!(odd, Some("invalid_name_skipped"), "{launcher}");
+        }
+        for name in ["alias", "alias-relative", ".tmp"] {
+            assert_eq!(about(name), None, "{launcher}: {name}");
+        }
+    };
+    for dry_run in [true, false] {
+        check(
+            "prism",
+            e.core.import_prism(&opts("prism", dry_run)).await.unwrap(),
+        );
+        check(
+            "atlauncher",
+            e.core
+                .import_atlauncher(&opts("atlauncher", dry_run))
+                .await
+                .unwrap(),
+        );
+    }
+    for (folder, name) in [
+        ("links", "linked"),
+        ("links/instances", "linked"),
+        ("unplugged", "gone"),
+    ] {
+        for report in [
+            e.core.import_prism(&opts(folder, false)).await.unwrap(),
+            e.core
+                .import_atlauncher(&opts(folder, false))
+                .await
+                .unwrap(),
+        ] {
+            assert!(report.instances.is_empty(), "{report:?}");
+            let path = &report.warnings[0].params["path"];
+            assert!(Path::new(path).ends_with(name), "{path}");
+        }
+    }
+    // A broken link does not make a launcher of any folder.
+    let wrong = opts("not-a-launcher", false);
+    assert!(e.core.import_prism(&wrong).await.is_err());
+    assert!(e.core.import_atlauncher(&wrong).await.is_err());
+}

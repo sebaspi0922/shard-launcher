@@ -1,0 +1,23 @@
+{
+  "name": "forge-1.12.2-java-17-by-hand",
+  "family": "java",
+  "story": "The player sets the newest Java he has for all his instances, the old one included.",
+  "mc": "1.12.2",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "jei"
+    }
+  ],
+  "set": {
+    "java-path": "17"
+  },
+  "truth": {
+    "causes": [
+      "java"
+    ],
+    "culprits": [],
+    "why": "Forge 1.12.2 starts through LaunchWrapper, which casts the system class loader to `URLClassLoader`. That is only true up to Java 8.",
+    "repair": "use Java 8"
+  }
+}

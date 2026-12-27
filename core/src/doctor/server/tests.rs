@@ -97,10 +97,10 @@ fn servidor_que_arranca_no_tiene_fallo() {
 /// The server stops without a crash report: at least the error is shown.
 #[test]
 fn servidor_que_se_cae_sin_informe() {
-    let error = "net.minecraftforge.fml.config.ConfigFileTypeHandler$ConfigLoadingException: Failed loading config file alpha-server.toml of type SERVER for modid alpha";
+    let error = "java.lang.IllegalStateException: the store could not be opened";
     let d = analyze(&server(
         &format!(
-            "[Server thread/ERROR]: Encountered an unexpected exception\n{error}\n\tat net.minecraftforge.fml.config.ConfigTracker.openConfig(ConfigTracker.java:60)\nCaused by: ParsingException: Not enough data available\n"
+            "[Server thread/ERROR]: Encountered an unexpected exception\n{error}\n\tat net.minecraftforge.server.ServerLifecycleHooks.handleServerAboutToStart(ServerLifecycleHooks.java:60)\n"
         ),
         &["alpha-1.0.jar"],
     ));
@@ -143,5 +143,7 @@ fn optifine_de_paso_no_es_culpable() {
         "[Server thread/ERROR]: Encountered an unexpected exception\nConfigLoadingException: Failed loading config file alpha-server.toml of type SERVER for modid alpha\n\tat net.minecraftforge.fml.config.ConfigTracker.openConfig(ConfigTracker.java:74)\n\tat net.optifine.reflect.Reflector.callBoolean(Reflector.java:705)\n",
         &["OptiFine_1.18.2_HD_U_H6.jar"],
     ));
-    assert_eq!(d[0].kind, "unknown_crash");
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, "corrupted_config");
+    assert_eq!(d[0].params["file"], "alpha-server.toml");
 }

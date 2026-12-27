@@ -1,0 +1,26 @@
+{
+  "name": "fabric-1.20.1-java-8-by-hand",
+  "family": "java",
+  "story": "The player still has Java 8 from an old version and points the instance to it.",
+  "mc": "1.20.1",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    },
+    {
+      "p": "sodium"
+    }
+  ],
+  "set": {
+    "java-path": "8"
+  },
+  "truth": {
+    "causes": [
+      "java"
+    ],
+    "culprits": [],
+    "why": "Minecraft 1.20.1 is compiled for Java 17 and the instance points to Java 8.",
+    "repair": "use Java 17"
+  }
+}

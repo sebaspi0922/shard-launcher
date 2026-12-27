@@ -1,0 +1,35 @@
+{
+  "name": "fabric-1.20.1-iris-and-old-distant-horizons",
+  "family": "clash",
+  "story": "The player updates Iris and keeps the Distant Horizons 2.0.1 of an old pack.",
+  "mc": "1.20.1",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    },
+    {
+      "p": "sodium"
+    },
+    {
+      "p": "iris",
+      "v": "1.7.6+1.20.1"
+    },
+    {
+      "p": "distanthorizons",
+      "v": "2.0.1-a-1.20.1"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "mods_clash",
+      "wrong_version"
+    ],
+    "culprits": [
+      "iris",
+      "distanthorizons"
+    ],
+    "why": "Iris declares `breaks: distanthorizons <=2.0.1`, and the page of Distant Horizons says that version 2.0 and older do not work with Iris: https://github.com/IrisShaders/Iris/blob/1.20.1/src/main/resources/fabric.mod.json and https://modrinth.com/mod/distanthorizons",
+    "repair": "update distant horizons, or remove one of the two"
+  }
+}

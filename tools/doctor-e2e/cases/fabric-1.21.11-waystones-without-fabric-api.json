@@ -1,0 +1,27 @@
+{
+  "name": "fabric-1.21.11-waystones-without-fabric-api",
+  "family": "missing_dependency",
+  "story": "The player installs Waystones and its library Balm but does not know that Fabric API is a separate download.",
+  "mc": "1.21.11",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "balm"
+    },
+    {
+      "p": "waystones"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "missing_dependency"
+    ],
+    "culprits": [
+      "fabric-api",
+      "waystones",
+      "balm"
+    ],
+    "why": "Waystones and Balm for Fabric both declare `depends: fabric-api`, and it is the only thing missing.",
+    "repair": "install fabric-api"
+  }
+}

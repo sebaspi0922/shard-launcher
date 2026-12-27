@@ -1,0 +1,29 @@
+{
+  "name": "fabric-1.16.5-cut-client-jar",
+  "family": "half_install",
+  "story": "The connection dropped while Minecraft was being downloaded.",
+  "mc": "1.16.5",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    },
+    {
+      "p": "sodium"
+    }
+  ],
+  "shared_files": [
+    {
+      "path": "versions/1.16.5/1.16.5.jar",
+      "truncate": 0.3
+    }
+  ],
+  "truth": {
+    "causes": [
+      "damaged_install"
+    ],
+    "culprits": [],
+    "why": "The jar of the game keeps only its first 30 %, so it has no index and cannot be opened as a zip.",
+    "repair": "download the jar of the game again"
+  }
+}
