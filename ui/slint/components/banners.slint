@@ -132,8 +132,9 @@ export component UpdateProgress inherits Rectangle {
 }
 
 // The strips there are, two at most: how the last game closed on top (the question of a stopped one
-// covers the crash of an earlier one while it lasts) and, under it, the modpack or else the new version (still in Ajustes; restarting would cut the installation). Its height comes
-// from the flags and never from a layout: the page is what this leaves.
+// covers the crash of an earlier one while it lasts) and, under it, the modpack or else the new
+// version (still in Ajustes; restarting would cut the installation). Its height comes from the flags
+// and never from a layout: the page is what this leaves.
 export component NoticeDock inherits Rectangle {
     in property <length> content-max;
     height: (Notices.crash-shown || Notices.stopped-shown ? 52px : 0px) + (Notices.modpack != ModpackNotice.none || Notices.update-shown ? 52px : 0px);
