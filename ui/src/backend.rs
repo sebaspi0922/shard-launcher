@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use lcore::Core;
 use lcore::events::Event;
+use lcore::instance::LoaderKind;
 use lcore::launch::LaunchOptions;
 use lcore::update::{Package, UpdateInfo};
 use tokio::runtime::Handle;
@@ -33,6 +34,16 @@ static SAVES: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
 
 fn saves() -> MutexGuard<'static, usize> {
     SAVES.0.lock().expect("saves")
+}
+
+/// Extensions for a file chooser, also in capitals (`IMG_2041.JPG`): on Linux it tells them apart.
+pub fn both_cases(extensions: &[&str]) -> Vec<String> {
+    let upper = extensions.iter().map(|e| e.to_uppercase());
+    extensions
+        .iter()
+        .map(|e| e.to_string())
+        .chain(upper)
+        .collect()
 }
 
 /// A save in progress, from when it is requested until this is dropped: its task holds it. The
@@ -90,8 +101,7 @@ pub(crate) async fn read_instances(core: &Core, show_error: bool) {
             post(move |c| c.set_instances_read(seq, list, conflicts));
         }
         Err(e) if show_error => post(move |c| {
-            let (msg, detail) = errors::describe(&c.lang(), &e);
-            c.set_failed_read(seq, msg, detail);
+            c.set_failed_read(seq, errors::Failure::new(&c.lang(), &e));
         }),
         Err(e) => tracing::warn!(error = %e, "no se pudo recargar la lista de instancias"),
     }
@@ -178,6 +188,17 @@ impl Backend {
         p
     }
 
+    /// With a damaged `settings.json` the app opens with the default settings: it says so.
+    pub fn warn_damaged_settings(&self) {
+        let core = self.core.clone();
+        self.rt.spawn(async move {
+            if let Some(e) = core.damaged_settings().await {
+                tracing::warn!(error = %e, "settings.json is not in use");
+                post(|c| c.toast(&crate::i18n::text(&c.lang(), "settingsDamaged"), true));
+            }
+        });
+    }
+
     /// Saves `ui.json`. It is done on the UI thread: it is a small file and this way the
     /// writes do not overlap or arrive out of order.
     pub fn save_ui_prefs(&self, p: &UiPrefs) {
@@ -189,7 +210,10 @@ impl Backend {
         };
         match saved {
             Ok(()) => *known = Some(p.clone()),
-            Err(e) => tracing::warn!(error = %e, "no se pudo guardar ui.json"),
+            Err(e) => {
+                tracing::warn!(error = %e, "no se pudo guardar ui.json");
+                post(Controller::settings_not_saved);
+            }
         }
     }
 
@@ -314,8 +338,10 @@ impl Backend {
                 Err(e) => tracing::warn!(error = %e, "no se pudo purgar la papelera"),
             }
             // One pass now and another every `cada`; each instance's setting decides whether there
-            // is a backup.
-            core.spawn_backup_scheduler(cada);
+            // is a backup. Each pass that fails says so: the window may be hidden during the first.
+            core.spawn_backup_scheduler(cada, |errors| {
+                post(move |c| c.automatic_backups_failed(&errors));
+            });
         });
     }
 
@@ -363,7 +389,7 @@ impl Backend {
             Err(e) => {
                 tracing::info!(error = %e, "no se pudo consultar si hay versión nueva");
                 post(move |c| {
-                    let err = errors::describe(&c.lang(), &e);
+                    let err = errors::Failure::new(&c.lang(), &e);
                     c.update_check_failed(err, manual);
                 });
             }
@@ -483,6 +509,9 @@ pub async fn relay<F, Fut>(
                     continue;
                 }
                 tandas.cerrar();
+                if matches!(e, Event::TaskFinished { .. }) {
+                    crate::backups::post(|b| b.task_finished());
+                }
                 post(move |c| c.on_event(&e));
                 if recargar {
                     // Time played, last game or account changed.
@@ -619,21 +648,23 @@ impl CoreActions {
     fn launch(&self, id: &str, mut opts: LaunchOptions) {
         let id = id.to_owned();
         let core = self.0.core.clone();
+        let mut holder = 0;
+        with_controller(|c| holder = c.model.borrow().launches.holder(&id));
         self.0.rt.spawn(async move {
             let result = async {
-                let account = launch_account(&core, opts.account.as_deref()).await?;
-                opts.account = Some(account.id.clone());
+                // Bedrock signs in inside its engine, without a Shard account.
+                if core.get_instance(&id).await?.game.loader != LoaderKind::Bedrock {
+                    let account = launch_account(&core, opts.account.as_deref()).await?;
+                    opts.account = Some(account.id);
+                }
                 core.launch(&id, opts).await
             }
             .await;
-            match result {
-                Ok(game) => post(move |c| c.launched(&id, &game)),
-                Err(e) => {
-                    tracing::warn!(id, error = %e, "no se pudo lanzar");
-                    let failure = Failure::from_error(&e);
-                    post(move |c| c.launch_done(&id, Err(failure)));
-                }
-            }
+            let result = result.map_err(|e| {
+                tracing::warn!(id, error = %e, "no se pudo lanzar");
+                Failure::from_error(&e)
+            });
+            post(move |c| c.launch_answered(&id, holder, result));
         });
     }
 }
@@ -684,8 +715,9 @@ impl Actions for CoreActions {
         );
     }
 
-    fn load_instances(&self) {
+    fn load_instances(&self) -> bool {
         self.0.load();
+        true
     }
 
     fn add_server(&self) {
@@ -709,7 +741,7 @@ impl Actions for CoreActions {
                 Err(e) => {
                     tracing::warn!(error = %e, "no se pudo instalar la versión nueva");
                     post(move |c| {
-                        let err = errors::describe(&c.lang(), &e);
+                        let err = errors::Failure::new(&c.lang(), &e);
                         c.update_installed(Err(err));
                     })
                 }

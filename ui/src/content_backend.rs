@@ -288,7 +288,7 @@ impl ContentActions for CoreContent {
         let label = filter_label.to_owned();
         self.backend.rt.spawn(async move {
             let f = rfd::AsyncFileDialog::new()
-                .add_filter(label, &["mrpack", "zip"])
+                .add_filter(label, &crate::backend::both_cases(&["mrpack", "zip"]))
                 .pick_file()
                 .await;
             let path = f.map(|h| h.path().display().to_string());
