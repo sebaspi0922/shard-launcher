@@ -8,11 +8,13 @@ use serde::Serialize;
 
 use super::types::ContentKind;
 use super::{Content, SOURCE_UNKNOWN, horizon, load_index, update_index};
+use crate::doctor::{SHADER_SETTINGS, shader_line, shader_of_line};
 use crate::fsutil::{blocking, copy_whole};
 use crate::instance::LoaderKind;
 use crate::paths::{safe_join, single_segment};
 use crate::world::{
-    DISABLED_DIR as DATAPACK_DISABLED_DIR, datapack_disabled_paths, datapack_off, move_datapack,
+    DISABLED_DIR as DATAPACK_DISABLED_DIR, datapack_disabled_paths, datapack_off, lower_zip,
+    move_datapack,
 };
 use crate::{Error, Result};
 
@@ -365,21 +367,105 @@ pub(crate) fn resolve_one<'a>(
             .filter(|c| c.file == q || format!("{}/{}", c.kind.as_str(), c.file) == q)
             .collect()
     };
-    let mut q = query;
-    let mut found = find(q);
+    let mut found = find(query);
     if let (true, Some(base)) = (found.is_empty(), query.strip_suffix(DISABLED_SUFFIX)) {
-        q = base;
-        found = find(q);
+        found = find(base);
     }
     match found.as_slice() {
         [one] => Ok(one),
         [] => Err(Error::InvalidInput(format!(
             "no content named '{query}' in the instance"
         ))),
-        _ => Err(Error::InvalidInput(format!(
-            "'{query}' is ambiguous: give the type (e.g. mod/{q})"
-        ))),
+        several => {
+            let names: Vec<_> = several
+                .iter()
+                .map(|c| format!("{}/{}", c.kind.as_str(), c.file))
+                .collect();
+            Err(Error::InvalidInput(format!(
+                "'{query}' is ambiguous: it could be {}",
+                names.join(", ")
+            )))
+        }
     }
+}
+
+/// If the game's settings choose the shader or resource pack `old`, they choose `new` instead,
+/// in the same place. The rest of each file stays as it was.
+pub(super) async fn follow_pack_choice(
+    game_dir: &Path,
+    kind: ContentKind,
+    old: &str,
+    new: &str,
+) -> Result<()> {
+    let files: &[&str] = match kind {
+        ContentKind::Shader => &SHADER_SETTINGS,
+        ContentKind::ResourcePack => &["options.txt"],
+        _ => return Ok(()),
+    };
+    for file in files {
+        let path = game_dir.join(file);
+        let Ok(text) = tokio::fs::read_to_string(&path).await else {
+            continue;
+        };
+        let mut changed = false;
+        let mut out = String::with_capacity(text.len());
+        for full in text.split_inclusive('\n') {
+            let line = full.trim_end_matches(['\r', '\n']);
+            let followed = match kind {
+                ContentKind::Shader => {
+                    (shader_of_line(line).as_deref() == Some(old)).then(|| shader_line(new))
+                }
+                _ => follow_in_pack_list(line, old, new),
+            };
+            changed |= followed.is_some();
+            out.push_str(followed.as_deref().unwrap_or(line));
+            out.push_str(&full[line.len()..]);
+        }
+        if changed {
+            // If it is a link (settings shared by several instances), the file it leads to is
+            // written.
+            let path = tokio::fs::canonicalize(&path).await.unwrap_or(path);
+            crate::fsutil::write_atomic(&path, out.as_bytes()).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Iris, Oculus and OptiFine keep the options of a shader in `<its file>.txt`: those of `old` are
+/// now of `new`, unless it already has its own. If they cannot be renamed, returns what to say.
+pub(super) async fn follow_shader_options(game_dir: &Path, old: &str, new: &str) -> Option<String> {
+    let path = |pack: &str| game_dir.join("shaderpacks").join(format!("{pack}.txt"));
+    let (from, to) = (path(old), path(new));
+    if tokio::fs::symlink_metadata(&to).await.is_ok() {
+        return None;
+    }
+    let e = tokio::fs::rename(&from, &to).await.err()?;
+    (e.kind() != std::io::ErrorKind::NotFound).then(|| {
+        format!("{new}: its options could not follow it, they are still in {old}.txt ({e})")
+    })
+}
+
+/// The line of `options.txt` with `new` instead of `old`, if it is a list of packs that has it.
+/// The game writes `file/<name>`, and only `<name>` up to 1.12.
+fn follow_in_pack_list(line: &str, old: &str, new: &str) -> Option<String> {
+    let (key, list) = line.split_once(':')?;
+    if !matches!(key, "resourcePacks" | "incompatibleResourcePacks") {
+        return None;
+    }
+    let mut packs: Vec<String> = serde_json::from_str(list).ok()?;
+    let mut changed = false;
+    for pack in &mut packs {
+        let prefix = if pack.starts_with("file/") {
+            "file/"
+        } else {
+            ""
+        };
+        if pack[prefix.len()..] == *old {
+            *pack = format!("{prefix}{new}");
+            changed = true;
+        }
+    }
+    changed.then(|| format!("{key}:{}", serde_json::json!(packs)))
 }
 
 impl Content {
@@ -479,7 +565,7 @@ impl Content {
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or_else(|| Error::InvalidPath(format!("invalid name: {}", source.display())))?;
-        let name = single_segment(name)?.to_owned();
+        let name = lower_zip(single_segment(name)?);
         let kind = match kind {
             Some(k) => k,
             None if name.to_ascii_lowercase().ends_with(".hshader") => ContentKind::Shader,
@@ -499,7 +585,7 @@ impl Content {
         let dest = content_path(&game_dir, kind, &name)?;
         for p in [&dest, &disabled_path(&dest)] {
             if tokio::fs::try_exists(p).await.unwrap_or(false) {
-                return Err(Error::InvalidInput(format!("{name} already exists")));
+                return Err(Error::AlreadyExists(format!("{name} already exists")));
             }
         }
         if let Some(dir) = dest.parent() {
@@ -509,8 +595,19 @@ impl Content {
         }
         let from = source.to_path_buf();
         blocking(move || copy_whole(&from, &dest).map_err(|e| Error::io(&from, e))).await?;
+        self.forget(&inst.id, kind, &name).await?;
         let list = self.list(&inst.id).await?;
         Ok(resolve_one(&list, &format!("{}/{name}", kind.as_str()))?.clone())
+    }
+
+    /// Removes the `content.json` entry that a deleted file left behind: another file added by
+    /// hand with its name is not that project.
+    pub(crate) async fn forget(&self, instance: &str, kind: ContentKind, file: &str) -> Result<()> {
+        update_index(self, instance, |idx| {
+            idx.remove(kind.as_str(), file);
+            Ok(())
+        })
+        .await
     }
 
     /// Enables or disables a file (`<f>` ↔ `<f>.disabled`). In Horizon, a shader is chosen in
@@ -579,7 +676,7 @@ impl Content {
             (to, existing_off(item.kind, &from))
         };
         if let Some(p) = taken {
-            return Err(Error::InvalidInput(format!(
+            return Err(Error::AlreadyExists(format!(
                 "cannot rename: {} already exists",
                 p.display()
             )));
@@ -702,12 +799,17 @@ impl Content {
         Ok((copy, true))
     }
 
-    /// Deletes the file and its `content.json` entry (and, for a `.hmod`, its line in
-    /// `horizon-mods.txt`).
+    /// Deletes the file and its `content.json` entry (and, for the only `.hmod` of a mod, its line
+    /// in `horizon-mods.txt`).
     pub async fn remove(&self, instance: &str, file: &str) -> Result<InstalledContent> {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let (item, beside_active) = self.find_to_remove(&inst.id, file).await?;
+        // A datapack is in a world: as `Core::remove_datapack`, not while the game has it open.
+        if let Some(world) = &item.world {
+            let world = game_dir.join("saves").join(world);
+            self.core.ensure_worlds_free(&inst.id, &[world]).await?;
+        }
         if beside_active {
             let path = disk_path(&game_dir, item.kind, &item.file, false)?;
             let removed = if item.is_dir {
@@ -740,8 +842,17 @@ impl Content {
         self.follow_horizon_shader(&inst, item.kind, &item.file, None)
             .await?;
         // Last: if it fails, only a line for a mod that is no longer there is left, which Horizon
-        // ignores.
+        // ignores. Another copy of the mod, with another file name, still needs the line.
         if let Some(id) = mod_id {
+            let left = self.list_disk(&inst.id).await?;
+            for other in left
+                .iter()
+                .filter(|c| c.kind == ContentKind::Mod && is_hmod(&c.file))
+            {
+                if horizon::hmod_mod_id(&game_dir, &other.file).await.as_ref() == Some(&id) {
+                    return Ok(item);
+                }
+            }
             horizon::set_mod(&self.core, &game_dir, &id, false).await?;
         }
         Ok(item)

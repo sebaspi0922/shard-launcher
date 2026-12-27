@@ -30,6 +30,8 @@ export global InstSettingsState {
     in property <int> total-mb;
     // There are unsaved changes / saving.
     in property <bool> dirty;
+    // The name is not empty.
+    in property <bool> can-save: true;
     in property <bool> saving;
     // Error on save ("" = none).
     in property <string> error;
@@ -94,14 +96,14 @@ component InheritRow inherits VerticalLayout {
     @children
 }
 
-// Arguments field (2 to 4 line TextField, JetBrains Mono 12.5, with
-// hint and no label): padding 14 × 12 and theme border.
+// Arguments field (TextField of 2 lines or as many as the text needs,
+// since it does not scroll; JetBrains Mono 12.5, with hint and no label): padding 14 × 12 and theme border.
 component ArgsField inherits Rectangle {
     in-out property <string> text <=> input.text;
     in property <string> hint;
     callback edited();
     property <length> line: 19px;
-    property <int> lines: clamp(round(input.preferred-height / (12.5px * 1.32)), 2, 4);
+    property <int> lines: max(2, round(input.preferred-height / (12.5px * 1.32)));
     height: 24px + lines * line;
     border-radius: Theme.radius-control;
     background: Palette.card(Palette.surface1);
@@ -117,7 +119,7 @@ component ArgsField inherits Rectangle {
         root.edited();
     }
     forward-focus: input;
-    if root.text == "": Text {
+    if root.text == "" && input.preedit-text == "": Text {
         x: 14px;
         y: 12px + 1.25px;
         width: parent.width - 28px;
@@ -128,6 +130,7 @@ component ArgsField inherits Rectangle {
         wrap: word-wrap;
         accessible-role: none;
     }
+    TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
     input := TextInput {
         x: 14px;
         y: 12px + 1.25px;
@@ -158,6 +161,8 @@ export component SettingsTab inherits Rectangle {
         // The whole width: the wheel also works beside the column.
         Flickable {
             vertical-stretch: 1;
+            // Dragging moves the slider, not the page.
+            mouse-drag-pan-enabled: false;
             content-height: rows.preferred-height;
             // Not the layout directly: a Flickable takes the `max-height` of a layout inside it,
             // and with a short form (Bedrock) the unsaved bar would climb under the last row.
@@ -303,7 +308,7 @@ export component SettingsTab inherits Rectangle {
                     padding-top: 9px;
                     padding-bottom: 9px;
                     spacing: 8px;
-                    Txt { y: (parent.height - self.height) / 2; horizontal-stretch: 1; text: @tr("unsavedChanges"); }
+                    Txt { y: (parent.height - self.height) / 2; horizontal-stretch: 1; text: InstSettingsState.can-save ? @tr("unsavedChanges") : @tr("createNameRequired"); }
                     TextButton {
                         y: (parent.height - self.height) / 2;
                         text: @tr("discard");
@@ -313,7 +318,7 @@ export component SettingsTab inherits Rectangle {
                     FilledButton {
                         y: (parent.height - self.height) / 2;
                         text: @tr("save");
-                        enabled: !InstSettingsState.saving;
+                        enabled: InstSettingsState.can-save && !InstSettingsState.saving;
                         accessible-id: "save";
                         clicked => { InstSettingsState.save(); }
                     }

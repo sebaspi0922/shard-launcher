@@ -84,6 +84,7 @@ fn muestras() -> Vec<Error> {
             context: "x.json".into(),
             source: json,
         },
+        Error::ProgramNetwork("n".into()),
         Error::Offline { url: "u".into() },
         Error::InvalidPath("p".into()),
         Error::Secrets("s".into()),
@@ -115,6 +116,7 @@ fn muestras() -> Vec<Error> {
         Error::CurseForgeKeyMissing,
         Error::UpdateRejected("r".into()),
         Error::InvalidInput("i".into()),
+        Error::AlreadyExists("i".into()),
         Error::SignatureInvalid { what: "w".into() },
         Error::HorizonIncompatible("h".into()),
         Error::HorizonPrepareFailed("h".into()),
@@ -181,6 +183,7 @@ fn sin_variantes_olvidadas(e: &Error, a: &AuthError) {
         Error::Io { .. }
         | Error::Json { .. }
         | Error::Network(_)
+        | Error::ProgramNetwork(_)
         | Error::HttpStatus { .. }
         | Error::Offline { .. }
         | Error::InvalidPath(_)
@@ -200,6 +203,7 @@ fn sin_variantes_olvidadas(e: &Error, a: &AuthError) {
         | Error::CurseForgeKeyMissing
         | Error::UpdateRejected(_)
         | Error::InvalidInput(_)
+        | Error::AlreadyExists(_)
         | Error::SignatureInvalid { .. }
         | Error::HorizonIncompatible(_)
         | Error::HorizonPrepareFailed(_)

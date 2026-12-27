@@ -7,15 +7,16 @@
 //! app, `fixtures::Recorder` in the tests) that delivers the results with [`post`].
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use lcore::meta::is_version;
 use lcore::world::{DatapackInfo, Difficulty, GameMode, WorldInfo, WorldPatch};
 use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
 
 use crate::backend::Backend;
-use crate::controller::sync;
+use crate::controller::{fill, sync};
 use crate::core_notice;
 use crate::errors::Failure;
 use crate::instance::{DetailEvent, InstanceDetail};
@@ -59,7 +60,7 @@ pub fn last_ago(now: i64, last_played_ms: Option<i64>) -> i32 {
 /// Version a world was saved with, if it is not the one the instance runs.
 pub fn other_version(world: Option<&str>, instance: Option<&str>) -> String {
     world
-        .filter(|v| Some(*v) != instance)
+        .filter(|v| !instance.is_some_and(|id| is_version(id, v)))
         .unwrap_or_default()
         .to_owned()
 }
@@ -113,6 +114,8 @@ pub struct Worlds {
     list: RefCell<Vec<WorldInfo>>,
     /// Folder of the chosen world.
     selected: RefCell<Option<String>>,
+    /// Worlds being deleted (instance, folder): it can wait for a backup of the instance.
+    deleting: RefCell<HashSet<(String, String)>>,
     running: Cell<bool>,
     /// Number of the last read requested: only its answer is applied.
     list_seq: Cell<u64>,
@@ -141,6 +144,7 @@ impl Worlds {
             instance: RefCell::default(),
             list: RefCell::default(),
             selected: RefCell::default(),
+            deleting: RefCell::default(),
             running: Cell::new(false),
             list_seq: Cell::new(0),
             list_seen: Cell::new(0),
@@ -363,11 +367,8 @@ impl Worlds {
 
     fn item(&self, w: &WorldInfo, lang: &str, now: i64) -> WorldItem {
         let ctl = self.detail.controller();
-        let mc = self
-            .instance
-            .borrow()
-            .as_deref()
-            .and_then(|id| ctl.model.borrow().by_id(id).map(|r| r.mc.clone()));
+        let instance = self.instance.borrow().clone().unwrap_or_default();
+        let mc = ctl.model.borrow().by_id(&instance).map(|r| r.mc.clone());
         let (icon, icon_large) = match self.icon(w.icon.as_deref()) {
             Some(img) => (img.clone(), img),
             None => {
@@ -397,6 +398,10 @@ impl Worlds {
                 .into(),
             icon,
             icon_large,
+            deleting: self
+                .deleting
+                .borrow()
+                .contains(&(instance, w.folder.clone())),
         }
     }
 
@@ -466,8 +471,13 @@ impl Worlds {
     }
 
     fn delete(&self) {
-        if let Some((id, w)) = self.current() {
+        let Some((id, w)) = self.current() else {
+            return;
+        };
+        let key = (id.clone(), w.folder.clone());
+        if self.deleting.borrow_mut().insert(key) {
             self.actions.delete(&id, &w.folder, &w.name);
+            self.refresh(false);
         }
     }
 
@@ -506,7 +516,14 @@ impl Worlds {
 
     /// Resultado de [`WorldActions::delete`].
     pub fn deleted(&self, instance: &str, folder: &str, name: &str, result: Result<(), Failure>) {
+        self.deleting
+            .borrow_mut()
+            .remove(&(instance.to_owned(), folder.to_owned()));
         if self.instance.borrow().as_deref() != Some(instance) {
+            // It may have waited for minutes: a failure is also said on another page.
+            if let Err(f) = result {
+                self.not_deleted_elsewhere(name, &f);
+            }
             return;
         }
         match result {
@@ -518,8 +535,28 @@ impl Worlds {
                 self.refresh(true);
                 self.discard_read_under_way(instance);
             }
-            Err(f) => self.detail.controller().toast(&f.message, true),
+            Err(f) => {
+                self.detail.controller().toast(&f.message, true);
+                self.refresh(false);
+                // Its folder may be gone (deleted in the file manager).
+                self.load();
+            }
         }
+    }
+
+    /// The world `name` was not deleted, and its instance is not the one in view.
+    fn not_deleted_elsewhere(&self, name: &str, f: &Failure) {
+        let lang = self.lang();
+        let reason = match f.kind.as_str() {
+            // The world went to the trash with its instance.
+            "instance_not_found" => return,
+            // The usual text says "this instance".
+            "instance_running" => i18n::text(&lang, "worldLockedRunning"),
+            _ => f.message.clone(),
+        };
+        let msg = i18n::text(&lang, "worldNotDeleted");
+        let msg = fill(msg, &[("reason", &reason), ("name", name)]);
+        self.detail.controller().toast(&msg, true);
     }
 
     /// Resultado de [`WorldActions::list_datapacks`].
@@ -548,7 +585,8 @@ impl Worlds {
                         size: i18n::format_bytes(&lang, p.size_bytes).into(),
                     })
                     .collect();
-                self.packs.set_vec(items);
+                // Not all of them again: the switch in use would lose the focus.
+                sync(&self.packs, items);
                 self.bump();
             }
             Err(f) => {
@@ -803,6 +841,22 @@ mod tests {
         assert_eq!(other_version(None, Some("1.21.4")), "");
         // Without the instance there is nothing to compare with: it is said.
         assert_eq!(other_version(Some("1.21.1"), None), "1.21.1");
+    }
+
+    /// `level.dat` has the name of the version and the instance its id: in snapshots,
+    /// pre-releases and release candidates they are written differently.
+    #[test]
+    fn a_world_of_the_same_snapshot_is_not_of_another_version() {
+        for (name, id) in [
+            ("25w14a", "25w14a"),
+            ("26.1 Snapshot 3", "26.1-snapshot-3"),
+            ("1.21.11 Release Candidate 1", "1.21.11-rc1"),
+            ("1.21.11 Pre-Release 3", "1.21.11-pre3"),
+        ] {
+            assert_eq!(other_version(Some(name), Some(id)), "", "{id}");
+        }
+        let other = "26.1 Snapshot 3";
+        assert_eq!(other_version(Some(other), Some("26.1-snapshot-4")), other);
     }
 
     #[test]

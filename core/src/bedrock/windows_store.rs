@@ -13,7 +13,10 @@
 use std::path::{Path, PathBuf};
 
 use super::host::Host;
-use super::{Detected, Handoff, Launch, PREVIEW, PREVIEW_STORE_PRODUCT_ID, STORE_PRODUCT_ID, Via};
+use super::{
+    Detected, Handoff, Launch, NOT_INSTALLED, PREVIEW, PREVIEW_STORE_PRODUCT_ID, STORE_PRODUCT_ID,
+    Via,
+};
 use crate::instance::Instance;
 use crate::notice::{self, Notice};
 use crate::{Error, Result};
@@ -173,7 +176,7 @@ pub async fn detect_for(host: &Host, instance: &Instance) -> Result<Detected> {
     match found.detected().filter(|_| has.is_installed()) {
         Some(d) => Ok(d),
         None => Err(Error::InvalidInput(format!(
-            "{} is not installed or its files are missing. \
+            "{} {NOT_INSTALLED} or its files are missing. \
              Install or reinstall it from the Microsoft Store: {}",
             if preview {
                 "Minecraft Preview"

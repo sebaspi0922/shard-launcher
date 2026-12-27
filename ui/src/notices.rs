@@ -4,6 +4,8 @@ use std::collections::HashSet;
 
 use lcore::events::Event;
 
+use crate::errors::Failure;
+
 /// New version (what the notice shows; `lcore::update::UpdateInfo`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateView {
@@ -67,8 +69,8 @@ pub enum UpdateStatus {
 pub struct Update {
     pub status: UpdateStatus,
     pub info: Option<UpdateView>,
-    /// (text, detail) of the last failure.
-    pub error: Option<(String, String)>,
+    /// The last failure.
+    pub error: Option<Failure>,
     /// AppImage already updated (`Ready`).
     pub path: Option<std::path::PathBuf>,
     /// The notice was closed; Settings still shows the status.
@@ -121,7 +123,7 @@ impl Update {
     }
 
     /// A check failed: automatic ones are not shown.
-    pub fn check_failed(&mut self, error: (String, String), manual: bool) {
+    pub fn check_failed(&mut self, error: Failure, manual: bool) {
         if matches!(self.status, UpdateStatus::Installing | UpdateStatus::Ready) {
             return;
         }
@@ -253,6 +255,10 @@ mod tests {
         }
     }
 
+    fn offline() -> Failure {
+        Failure::new("es", &lcore::Error::Offline { url: "x".into() })
+    }
+
     #[test]
     fn versiones_sin_la_revision_del_paquete() {
         for (version, current, shown) in [
@@ -322,7 +328,7 @@ mod tests {
             assert_eq!(u.info.as_ref().map(|i| i.version.as_str()), Some("0.2"));
             assert_eq!(u.path.as_deref(), Some(std::path::Path::new("/x")));
         }
-        u.check_failed(("sin red".into(), "network".into()), true);
+        u.check_failed(offline(), true);
         assert_eq!((u.status, u.error.as_ref()), (UpdateStatus::Ready, None));
         // With the install under way, the same.
         u.status = UpdateStatus::Installing;
@@ -339,7 +345,7 @@ mod tests {
         assert_eq!(u.status, UpdateStatus::Idle);
         // If the new channel's check fails, the old channel's offer does not come back.
         u.status = UpdateStatus::Checking;
-        u.check_failed(("sin red".into(), "network".into()), true);
+        u.check_failed(offline(), true);
         assert!(u.info.is_none());
         u.checked(Some(info("0.2.0-beta.2")), true);
         u.begin_install();
@@ -354,9 +360,9 @@ mod tests {
             status: UpdateStatus::Checking,
             ..Default::default()
         };
-        u.check_failed(("sin red".into(), "network".into()), false);
+        u.check_failed(offline(), false);
         assert_eq!(u.status, UpdateStatus::Idle);
-        u.check_failed(("sin red".into(), "network".into()), true);
+        u.check_failed(offline(), true);
         assert_eq!(u.status, UpdateStatus::Failed);
     }
 

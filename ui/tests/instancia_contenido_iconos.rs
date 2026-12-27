@@ -248,4 +248,47 @@ fn iconos_150() {
     assert_eq!(e.content.images_bytes(), 0, "otra instancia");
     e.content.icon_loaded(&url(0), Some(icono(0)));
     assert_eq!(e.content.images_bytes(), 0, "imagen tardía de la anterior");
+
+    // An image that could not be downloaded is asked for again by the Refresh button ("new
+    // versions and icons") and on coming back to the tab; the ones that are there are not.
+    let f = app();
+    let icons = || {
+        let of = |(i, c): (usize, &Item)| (c.key(), url(i));
+        items().iter().enumerate().map(of).collect()
+    };
+    for i in 0..N {
+        f.content.icon_loaded(&url(i), (i != 77).then(|| icono(i)));
+    }
+    f.rec.take();
+    f.ui.global::<InstContentState>().invoke_refresh();
+    assert!(f.rec.take().contains(&format!("content-icons {ID}")));
+    f.content.icons_loaded(ID, icons());
+    assert_eq!(f.rec.take(), [format!("content-icon {}", url(77))]);
+    f.content.icons_loaded(ID, icons());
+    assert!(f.rec.take().is_empty(), "it is already on its way");
+    f.content.icon_loaded(&url(77), None);
+    f.detail.select_tab(InstanceTab::Settings);
+    f.detail.select_tab(InstanceTab::Content);
+    f.content.listed(ID, Ok(items()));
+    f.rec.take();
+    f.content.icons_loaded(ID, icons());
+    assert_eq!(f.rec.take(), [format!("content-icon {}", url(77))]);
+
+    // Leaving for another instance and coming back asks again for the icons that were on their
+    // way: the failure of one of the two requests does not take away the image of the other.
+    let g = app();
+    g.detail
+        .open("create-aeronautica", Some(InstanceTab::Content));
+    g.detail.open(ID, Some(InstanceTab::Content));
+    g.content.listed(ID, Ok(items()));
+    g.rec.take();
+    g.content.icons_loaded(ID, icons());
+    assert_eq!(g.rec.take().len(), N);
+    g.content.icon_loaded(&url(5), None);
+    g.content.icon_loaded(&url(5), Some(icono(5)));
+    g.content.icon_loaded(&url(6), Some(icono(6)));
+    g.content.icon_loaded(&url(6), None);
+    let rows = filas(&g);
+    assert_eq!([rojo(&rows[5]), rojo(&rows[6])], [Some(5), Some(6)]);
+    mismas(&rows, &rehecha(&g));
 }

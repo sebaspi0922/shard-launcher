@@ -606,7 +606,10 @@ proptest! {
 fn salida(j: &JarMeta) -> (usize, usize) {
     let mut texto = 0;
     let mut reglas = 0;
-    for m in mods_de(j) {
+    for m in mods_de(j)
+        .iter()
+        .flat_map(|m| std::iter::once(m).chain(&m.nested))
+    {
         texto += m.id.len() + m.version.len() + m.name.as_ref().map_or(0, String::len);
         texto += m
             .provides
