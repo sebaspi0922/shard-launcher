@@ -14,6 +14,7 @@ pub mod identify;
 mod loading;
 pub mod metadata;
 mod next_step;
+mod played;
 mod resolve;
 mod rules;
 mod server;
@@ -166,6 +167,13 @@ pub struct DoctorInput {
     pub log_tail: Option<String>,
     /// How the process ended, if the launcher saw it.
     pub ending: Option<Ending>,
+    /// The launcher was asked to close it, and then there is no `ending`.
+    pub stop_requested: bool,
+    /// The log, before the part in `log_tail` too, says that a player joined a world, and no mark
+    /// of a crash comes after.
+    pub joined: bool,
+    /// The mods, Minecraft and the loader are still the ones that the last game started with.
+    pub same_setup: bool,
     pub mods: Vec<ModFile>,
     pub loader: LoaderKind,
     /// Memoria efectiva de la instancia.
@@ -206,6 +214,9 @@ impl Default for DoctorInput {
             hs_err_text: None,
             log_tail: None,
             ending: None,
+            stop_requested: false,
+            joined: false,
+            same_setup: false,
             mods: Vec::new(),
             loader: LoaderKind::Vanilla,
             memory_mb: 4096,
@@ -244,7 +255,8 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
     let mut found = signatures::run_text(&ctx);
     server::client_code_on_server(input, &mut found);
     rules::mod_compiled_for_newer_java(input, &mut found);
-    if signatures::played(&ctx) {
+    let played = played::played(input, ctx.crashed);
+    if played {
         found.retain(|d| {
             use Category::{Java, JvmArgs, Loader, MissingDependency, ModConflict};
             let starting = [Java, JvmArgs, Loader, MissingDependency, ModConflict];
@@ -315,6 +327,13 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
     if found.is_empty() && closed_badly && !settled {
         found.push(ending::unexplained(input));
     }
+    // Whatever else is wrong, the player saw it freeze.
+    if input.ending.is_some_and(|e| e.froze)
+        && !settled
+        && !found.iter().any(|d| d.kind == "closed_while_frozen")
+    {
+        found.push(ending::frozen());
+    }
     rules::resource_packs(input, &mut found);
     rules::shaders(input, &mut found);
     found.extend(signatures::run_static(input));
@@ -324,8 +343,10 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
             loader: input.loader,
             loader_version: input.loader_version.as_deref(),
         };
+        let refute = played && input.same_setup;
+        let check = metadata::check(jars, &target, &input.identified).into_iter();
         // What the log already explains is not repeated.
-        for d in metadata::check(jars, &target, &input.identified) {
+        for d in check.filter_map(|d| if refute { played::refuted(d) } else { Some(d) }) {
             let repeated = found.iter().any(|f| {
                 same_cause(&f.kind, &d.kind)
                     && (f.culprit.is_none() || f.culprit == d.culprit || d.culprit.is_none())
@@ -655,9 +676,13 @@ impl Core {
         };
         let mut log_tail = None;
         let mut mods_changed = false;
+        let mut joined = false;
+        let (ending, stop_requested) =
+            (last.as_ref()).map_or((None, false), |r| (r.ending, r.stop_requested));
         if let Some(log) = latest_log(&instance_dir, &game_dir).await {
             log_tail = Some(without_specs(read_tail(&log, LOG_TAIL_BYTES).await?));
             mods_changed = is_newer(&game_dir.join("mods"), &log).await;
+            joined = played::closed_well(ending, stop_requested) && played::joined_in(&log).await;
         }
 
         let mods = list_mods(&game_dir.join("mods")).await?;
@@ -687,6 +712,10 @@ impl Core {
             Some(r) => self.doctor_fixes(instance_id, r.started_at).await,
             None => settled::Fixes::default(),
         };
+        let same_setup = match &last {
+            Some(r) => played::same_setup(r, since, &instance.game, &game_dir.join("mods")).await,
+            None => false,
+        };
         let input = DoctorInput {
             applied,
             tried,
@@ -704,7 +733,10 @@ impl Core {
             crash_text,
             hs_err_text,
             log_tail,
-            ending: last.and_then(|r| r.ending),
+            ending,
+            stop_requested,
+            joined,
+            same_setup,
             mods,
             loader: instance.game.loader,
             memory_mb: instance.memory_mb(settings.default_memory_mb),

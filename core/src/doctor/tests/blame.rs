@@ -96,13 +96,13 @@ fn the_last_error_of_the_log() {
     ship(&mut input, &[TREES]);
     input.ending = Some(crate::sessions::Ending {
         code: Some(1),
-        signal: None,
+        ..Default::default()
     });
     assert_eq!(blamed(&input).as_deref(), Some("trees-1.0.jar"));
     // One that closed well has nothing to explain.
     input.ending = Some(crate::sessions::Ending {
         code: Some(0),
-        signal: None,
+        ..Default::default()
     });
     assert!(analyze(&input).is_empty());
 }
@@ -164,7 +164,7 @@ fn an_error_that_did_not_close_the_game() {
         ship(&mut input, &[TREES]);
         input.ending = Some(crate::sessions::Ending {
             code: Some(code as i32),
-            signal: None,
+            ..Default::default()
         });
         blamed(&input).is_some()
     };
@@ -175,6 +175,21 @@ fn an_error_that_did_not_close_the_game() {
     // Windows closed it because it did not respond; the driver failed.
     assert!(!blames(error, 0xCFFF_FFFF));
     assert!(!blames(error, 0xC000_0005));
+    // Shard did, for the same reason: it says that, and does not show the error as its cause.
+    let mut input = log(error);
+    ship(&mut input, &[TREES]);
+    input.ending = Some(crate::sessions::Ending {
+        froze: true,
+        ..Default::default()
+    });
+    assert_eq!(kinds(&analyze(&input)), ["closed_while_frozen"]);
+    assert_eq!(crash_excerpt(&input), None);
+    // Unless it is what killed the main thread: other threads can keep the game open after it.
+    let died = "[13:14:06] [main/WARN]: No seeds\nException in thread \"main\" java.lang.IllegalStateException: No soil\n\tat org.trees.Trees.<init>(Trees.java:5)\n";
+    input.log_tail = Some(died.into());
+    let d = analyze(&input);
+    assert_eq!(d[0].culprit.as_deref(), Some("trees"), "{d:?}");
+    assert!(kinds(&d).contains(&"closed_while_frozen"));
 }
 
 /// Mods write their id in front of the methods that they add to a class of another one.
@@ -197,7 +212,7 @@ fn an_error_after_the_player_left() {
         ship(&mut input, &[TREES]);
         input.ending = Some(crate::sessions::Ending {
             code: Some(1),
-            signal: None,
+            ..Default::default()
         });
         blamed(&input).is_some()
     };
@@ -221,7 +236,7 @@ fn the_entry_that_an_error_is_in() {
         ship(&mut input, &[TREES]);
         input.ending = Some(crate::sessions::Ending {
             code: Some(1),
-            signal: None,
+            ..Default::default()
         });
         blamed(&input).is_some()
     };
