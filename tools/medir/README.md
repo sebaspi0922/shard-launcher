@@ -45,6 +45,17 @@ two binaries (interleaved A/B) up to `primer_frame`, that is, up to `show` and n
 up to a painted frame. Runs that do not reach `primer_frame` within
 `LIMITE` seconds (5) are discarded and the summary says how many valid ones remain.
 
+## Startup, memory and size of a release binary
+
+`weigh.py` compares binaries as they ship, without instrumenting them: time to the first useful
+frame with a warm and a cold cache, PSS at rest on Home, in the library and after browsing, and
+size. It opens its own weston and Xvnc, with a tray and without network, waits until the
+machine is quiet (load under `CARGA_MAX`, 3 by default, and 3 GB available) and interleaves the runs. Its header explains each number.
+
+```
+python3 tools/medir/weigh.py --data $F/i17 out before=/path/shard-ui after=target/release/shard-ui
+```
+
 ## Own compositor (never `DISPLAY=:1`)
 
 ```
