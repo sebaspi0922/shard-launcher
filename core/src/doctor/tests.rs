@@ -2705,10 +2705,10 @@ async fn a_newer_java_is_not_the_one_that_a_loader_asked_for() {
     fake_java(dir.path(), 21);
     std::fs::rename(dir.path().join("java-21"), &managed).unwrap();
     for loader in [LoaderKind::Fabric, LoaderKind::Vanilla] {
-        let game = GameVersion {
-            loader,
-            ..fabric()
-        };
+        let mut game = fabric();
+        if loader == LoaderKind::Vanilla {
+            (game.loader, game.loader_version) = (loader, None);
+        }
         let name = "Java".into();
         let inst = core.create_instance(NewInstance { name, game }).await;
         let id = inst.unwrap().id;
