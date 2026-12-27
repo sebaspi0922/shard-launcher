@@ -376,7 +376,8 @@ def cut(exe):
         app.box("Principal")
         x, y, w, h = app.box(app.t("firstRunImportAction"), lambda b: -(b[0] + b[1]))
         host.click(x + w / 2, y + h / 2)
-        time.sleep(0.25)
+        until("the first one arrives", lambda: any((app.data / "instances").glob("*")), 20, 0.005)
+        app.proc.suspend()  # so that it does not end while the picture is taken
         host.shot(OUT / "cut-1-copying.png")
         app.kill()
         return f"killed with {app.instances()}; done = {app.prefs().get('first_run_done')}"
