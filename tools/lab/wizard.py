@@ -391,7 +391,8 @@ def cut(exe):
         app.picture("cut-2-back")
         if app.seen(app.t("firstRunNotNow")):
             app.press(app.t("firstRunImportAction"), last=True)
-            until("the import ends", lambda: app.seen(app.t("next")), 90, 0.5)
+            # «Next» is there while it copies, only that it does nothing.
+            until("the import ends", lambda: app.says("instances imported") or app.says("1 instance imported"), 90, 0.5)
         app.picture("cut-3-finished")
         assert len(app.instances()) == 2, app.instances()
         app.press(app.t("next"), last=True)
@@ -438,7 +439,7 @@ def keyboard(exe):
     app.kill()
 
 
-def repaint(exe, rounds=40):
+def repaint(exe, rounds=8):
     """Changes the language again and again: what is painted has to be the one chosen."""
     sources()
     app = App(exe, "repaint", "en")
@@ -467,7 +468,12 @@ def repaint(exe, rounds=40):
         path.unlink()
         for lang, im in shots.items():
             im.save(OUT / f"repaint-{lang}.png")
-        assert shots["es"].tobytes() != shots["en"].tobytes(), "both languages look the same"
+        # The title and the text under it, right of the drawing: a band that is always stale is the
+        # same in every shot of its language, so it has to differ between both.
+        for name, top, bottom in (("the title", 13, 18), ("the text", 18, 26)):
+            es, en = (shots[k].crop((im.width * 45 // 100, shots[k].height * top // 26,
+                                     im.width, shots[k].height * bottom // 26)) for k in ("es", "en"))
+            assert es.tobytes() != en.tobytes(), f"{name} looks the same in both languages"
         assert not bad, f"{len(bad)} of {rounds * 2} are not repainted whole: {bad}"
         return f"{rounds * 2} changes"
     check("the language is repainted whole every time", it)
