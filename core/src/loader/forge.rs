@@ -7,7 +7,6 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -19,7 +18,7 @@ use sha2::{Digest, Sha256};
 use super::LoaderVersion;
 use super::forge_client::ClientInstall;
 use crate::download::{DownloadTask, Verify, download_one, is_valid, maven_sha1, sha1_file};
-use crate::file_lock::take_turn;
+use crate::file_lock::{stdin_with, take_turn};
 use crate::fsutil::{blocking, write_atomic};
 use crate::instance::LoaderKind;
 use crate::launcher::Core;
@@ -30,7 +29,9 @@ use crate::paths::{safe_join, single_segment};
 use crate::{Error, Result};
 
 const LIST_TTL: Duration = Duration::from_secs(30 * 60);
-const INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// Only for an installer that hangs: it downloads its libraries on its own, and with a slow connection
+/// they take long.
+const INSTALL_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
 const FORGE_MAVEN: &str = "https://maven.minecraftforge.net";
 const FORGE_PROMOTIONS: &str =
@@ -244,7 +245,9 @@ fn filter_versions(src: &Source, all: &[String]) -> Vec<String> {
         let prefix = format!("{}-", src.mc);
         all.iter()
             .filter_map(|v| v.strip_prefix(&prefix))
-            .filter(|v| !v.is_empty())
+            // Before 7.8 (Minecraft 1.5.2) no Forge has an installer, and these do not either.
+            .filter(|v| sort_key(v).0 >= vec![7, 8])
+            .filter(|v| !["8.9.0.749", "8.9.0.751", "9.11.1.960"].contains(v))
             .map(str::to_owned)
             .collect()
     } else {
@@ -261,6 +264,15 @@ fn filter_versions(src: &Source, all: &[String]) -> Vec<String> {
     out
 }
 
+/// The versions of `src.mc` in a `maven-metadata.xml`, or `None` if it lists none. An empty list
+/// is that there are builds, but none can be installed.
+fn known_versions(src: &Source, xml: &str) -> Option<Vec<String>> {
+    let all = parse_maven_versions(xml);
+    let list = filter_versions(src, &all);
+    let prefix = format!("{}-", src.mc);
+    (!list.is_empty() || all.iter().any(|v| v.starts_with(&prefix))).then_some(list)
+}
+
 fn is_stable(flavor: Flavor, version: &str, promos: &Promos) -> bool {
     match flavor {
         Flavor::NeoForge => !version.contains(['-', '+']),
@@ -271,8 +283,9 @@ fn is_stable(flavor: Flavor, version: &str, promos: &Promos) -> bool {
     }
 }
 
-/// List (newest first) and promotions of the loader. Error if there is no version at all.
-async fn load(core: &Core, src: &Source) -> Result<(Vec<String>, Promos)> {
+/// List (newest first) and promotions of the loader, which can fail on their own (another server).
+/// Error if there is no version at all.
+async fn load(core: &Core, src: &Source) -> Result<(Vec<String>, Result<Promos>)> {
     if src.flavor == Flavor::NeoForge && !src.mc_prefixed && neoforge_prefix(&src.mc).is_none() {
         return Err(Error::VersionNotFound(format!(
             "{} with NeoForge (builds exist only for released versions)",
@@ -289,19 +302,12 @@ async fn load(core: &Core, src: &Source) -> Result<(Vec<String>, Promos)> {
         )));
     }
     let promos = if src.flavor == Flavor::Forge {
-        match core
-            .http()
+        core.http()
             .get_json_cached::<PromotionsFile>(FORGE_PROMOTIONS, LIST_TTL)
             .await
-        {
-            Ok(file) => promos_for(&file, &src.mc),
-            Err(e) => {
-                tracing::warn!(error = %e, "no Forge promotions; none is marked stable");
-                Promos::default()
-            }
-        }
+            .map(|file| promos_for(&file, &src.mc))
     } else {
-        Promos::default()
+        Ok(Promos::default())
     };
     Ok((list, promos))
 }
@@ -309,6 +315,10 @@ async fn load(core: &Core, src: &Source) -> Result<(Vec<String>, Promos)> {
 pub async fn versions(core: &Core, flavor: Flavor, mc: &str) -> Result<Vec<LoaderVersion>> {
     let src = Source::new(flavor, mc)?;
     let (list, promos) = load(core, &src).await?;
+    let promos = promos.unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "no Forge promotions; none is marked stable");
+        Promos::default()
+    });
     Ok(list
         .into_iter()
         .map(|version| LoaderVersion {
@@ -320,10 +330,21 @@ pub async fn versions(core: &Core, flavor: Flavor, mc: &str) -> Result<Vec<Loade
 
 /// Forge: the recommended one, otherwise the latest promoted, otherwise the newest.
 /// NeoForge: the newest that is not a beta.
-pub async fn latest_stable(core: &Core, flavor: Flavor, mc: &str) -> Result<String> {
+///
+/// With an error next to it, the promotions did not arrive and the version is only a guess (the
+/// newest).
+pub async fn latest_stable(
+    core: &Core,
+    flavor: Flavor,
+    mc: &str,
+) -> Result<(String, Option<Error>)> {
     let src = Source::new(flavor, mc)?;
     let (list, promos) = load(core, &src).await?;
-    Ok(pick_default(flavor, &list, &promos))
+    let (promos, unknown) = match promos {
+        Ok(promos) => (promos, None),
+        Err(e) => (Promos::default(), Some(e)),
+    };
+    Ok((pick_default(flavor, &list, &promos), unknown))
 }
 
 fn pick_default(flavor: Flavor, list: &[String], promos: &Promos) -> String {
@@ -408,8 +429,7 @@ pub(crate) async fn cached_versions(core: &Core, flavor: Flavor, mc: &str) -> Op
     if !cache_vale(core, &path).await {
         return None;
     }
-    let list = filter_versions(&src, &parse_maven_versions(&xml));
-    (!list.is_empty()).then_some(list)
+    known_versions(&src, &xml)
 }
 
 /// For tests: leaves in the cache a Forge `maven-metadata.xml` with these versions
@@ -488,8 +508,7 @@ pub(crate) async fn refreshed_versions(
     let xml = descargar_y_guardar(core, &url, &xml_cache_path(core, &url))
         .await
         .ok()?;
-    let list = filter_versions(&src, &parse_maven_versions(&xml));
-    (!list.is_empty()).then_some(list)
+    known_versions(&src, &xml)
 }
 
 // ---------------------------------------------------------------------------
@@ -510,19 +529,13 @@ pub async fn install(
     let src = Source::new(flavor, mc)?;
     let loader_version = published_name(core, &src, single_segment(loader_version)?).await;
     let full = src.full_version(&loader_version);
-    // One install per loader version at a time (#414): two launches with the same loader
-    // version would download the installer and run it and its processors at once over the
-    // same files. The second waits and finds everything done. This lock comes before the
-    // vanilla version's, which `run_installer` takes, never after.
-    let _loader = core
-        .inner
-        .candados_instalacion
-        .tomar(&format!(
-            "loader:{}/{}",
-            src.group,
-            src.installer_name(&full)
-        ))
-        .await;
+    // One install at a time (#414): two launches would download the installer and run it and its
+    // processors at once over the same files. The client's are the same for every build of one
+    // Minecraft, and builds for different ones share tools, which the official installer writes
+    // straight to their final name. The second waits and, if it is the same build, finds
+    // everything done. This lock comes before the vanilla version's, which `run_installer` takes,
+    // never after.
+    let _loader = core.inner.candados_instalacion.tomar("loader").await;
     let installer = ensure_installer(core, &src, &full).await?;
     install_from_jar(core, &src, &full, &installer, java).await
 }
@@ -559,7 +572,7 @@ pub async fn installed_id(
             return Ok(None);
         }
     };
-    let complete = matches!(missing_generated(core, &info.id).await?, Some(m) if m.is_empty());
+    let complete = matches!(missing_files(core, &info).await?, Some(m) if m.is_empty());
     Ok(complete.then_some(info.id))
 }
 
@@ -570,9 +583,17 @@ async fn install_from_jar(
     installer: &Path,
     java: &Path,
 ) -> Result<String> {
-    // Between processes too, the second waits and finds it done: the installer writes the version
-    // JSON and the client again, and whoever reads them meanwhile finds them half-written.
-    let _turn = take_turn(core.paths().root(), &src.installer_name(full), None).await;
+    // Between processes too, the second waits: the installer writes the version JSON and the client
+    // again, and whoever reads them meanwhile finds them half-written.
+    let root = core.paths().root();
+    let _shard = take_turn(root, "loader-shard", None).await;
+    // The installer keeps this one too. With the turn above, only one whose Shard was killed can
+    // have it, and nobody stops it if it hangs.
+    let turn = take_turn(root, "loader", Some(INSTALL_TIMEOUT)).await;
+    if turn.is_err() {
+        tracing::warn!("the installer of a killed Shard does not end; going on without it");
+    }
+    let turn = turn.ok().flatten();
     let jar = installer.to_path_buf();
     let info = blocking(move || inspect_installer(&jar)).await?;
 
@@ -583,20 +604,20 @@ async fn install_from_jar(
     }
 
     if !is_unfinished(installer).await
-        && matches!(missing_generated(core, &info.id).await?, Some(m) if m.is_empty())
+        && matches!(missing_files(core, &info).await?, Some(m) if m.is_empty())
     {
         return Ok(info.id);
     }
     let mark = unfinished_mark(installer);
     write_atomic(&mark, b"").await?;
-    run_installer(core, src, full, installer, java).await?;
+    run_installer(core, src, full, installer, java, turn.as_ref()).await?;
     match tokio::fs::remove_file(&mark).await {
         // On a disk without locks, another process installed it too and ended first.
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(Error::io(&mark, e)),
         _ => {}
     }
 
-    match missing_generated(core, &info.id).await? {
+    match missing_files(core, &info).await? {
         None => Err(Error::InvalidInput(format!(
             "the {} installer finished but did not create version {} (check {})",
             src.flavor.name(),
@@ -701,6 +722,9 @@ struct InstallerInfo {
     /// Id of the version it is going to create.
     id: String,
     legacy: Option<Legacy>,
+    /// Paths in `libraries/` of the Minecraft client that the installer patches and of the other
+    /// files it makes from Minecraft that the game loads.
+    client: Vec<String>,
 }
 
 /// Old installer: `install_profile.json` carries the profile (`versionInfo`) and
@@ -785,6 +809,7 @@ fn inspect_installer(archive: &Path) -> Result<InstallerInfo> {
                 file_path,
                 lib_path: coord.path(),
             }),
+            client: Vec::new(),
         });
     }
 
@@ -811,11 +836,41 @@ fn inspect_installer(archive: &Path) -> Result<InstallerInfo> {
                 archive.display()
             ))
         })?;
-    Ok(InstallerInfo { id, legacy: None })
+    // The others (`MC_UNPACKED`...) are only for its steps, and not all of them stay on disk.
+    let client = ["PATCHED", "MC_EXTRA", "MC_SRG"]
+        .iter()
+        .filter_map(|key| {
+            let value = profile.as_ref()?.pointer(&format!("/data/{key}/client"))?;
+            let name = value.as_str()?.strip_prefix('[')?.strip_suffix(']')?;
+            Some(Coordinate::parse(name)?.path())
+        })
+        .collect();
+    Ok(InstallerInfo {
+        id,
+        legacy: None,
+        client,
+    })
+}
+
+/// `missing_generated` and the jars that the version JSON does not give as generated: the universal
+/// one of an old installer, which it gives as a download although its Maven does not have it, or
+/// the client files, which most of the others do not name.
+async fn missing_files(core: &Core, info: &InstallerInfo) -> Result<Option<Vec<String>>> {
+    let Some(mut missing) = missing_generated(core, &info.id).await? else {
+        return Ok(None);
+    };
+    let universal = info.legacy.iter().map(|l| &l.lib_path);
+    for path in universal.chain(&info.client) {
+        if !has_content(&safe_join(&core.paths().libraries_dir(), path)?).await {
+            missing.push(path.clone());
+        }
+    }
+    Ok(Some(missing))
 }
 
 /// Libraries of the installed profile that the installer generates (`url: None`) and
-/// that are missing on disk. `None` if `versions/<id>/<id>.json` does not exist or is damaged.
+/// that are missing or empty on disk. `None` if `versions/<id>/<id>.json` does not exist or is
+/// damaged.
 async fn missing_generated(core: &Core, id: &str) -> Result<Option<Vec<String>>> {
     let Some(info) = core.readable_version_json(id).await? else {
         return Ok(None);
@@ -830,18 +885,21 @@ async fn missing_generated(core: &Core, id: &str) -> Result<Option<Vec<String>>>
         .filter(|l| l.url.is_none())
     {
         let dest = safe_join(&libs_dir, &lib.path)?;
-        if !tokio::fs::try_exists(&dest).await.unwrap_or(false) {
+        if !has_content(&dest).await {
             missing.push(lib.name);
         }
     }
     Ok(Some(missing))
 }
 
+/// An empty file is what a power cut leaves: it counts as missing.
+async fn has_content(path: &Path) -> bool {
+    tokio::fs::metadata(path).await.is_ok_and(|m| m.len() > 0)
+}
+
 async fn install_legacy(core: &Core, installer: &Path, id: &str, legacy: &Legacy) -> Result<()> {
     let universal = safe_join(&core.paths().libraries_dir(), &legacy.lib_path)?;
-    let have_universal = tokio::fs::metadata(&universal)
-        .await
-        .is_ok_and(|m| m.len() > 0);
+    let have_universal = has_content(&universal).await;
     if have_universal && core.readable_version_json(id).await?.is_some() {
         return Ok(());
     }
@@ -891,6 +949,7 @@ async fn run_installer(
     full: &str,
     installer: &Path,
     java: &Path,
+    turn: Option<&std::fs::File>,
 ) -> Result<()> {
     // The installer downloads libraries on its own, outside the HTTP client: with
     // `offline` it cannot be run even with everything else on disk.
@@ -927,8 +986,13 @@ async fn run_installer(
         }
     }
 
+    // The installer writes this file again without flushing it, and fails with one that a power cut
+    // left empty or cut. Nobody else uses it.
     let profiles = paths.root().join("launcher_profiles.json");
-    if !tokio::fs::try_exists(&profiles).await.unwrap_or(false) {
+    let sound = tokio::fs::read(&profiles)
+        .await
+        .is_ok_and(|b| serde_json::from_slice::<serde_json::Map<String, Value>>(&b).is_ok());
+    if !sound {
         write_atomic(&profiles, PROFILES_STUB.as_bytes()).await?;
     }
 
@@ -951,7 +1015,7 @@ async fn run_installer(
         .arg("--installClient")
         .arg(&root)
         .current_dir(&installers)
-        .stdin(Stdio::null())
+        .stdin(stdin_with(turn))
         .stdout(out)
         .stderr(err)
         .kill_on_drop(true)
@@ -983,17 +1047,23 @@ async fn run_installer(
                 java,
                 log: &log,
                 timeout: INSTALL_TIMEOUT,
+                turn,
             }
             .run()
             .await;
         }
         let lines: Vec<&str> = output.lines().rev().take(5).collect();
         let tail = lines.into_iter().rev().collect::<Vec<_>>().join(" | ");
-        return Err(Error::InvalidInput(format!(
+        let message = format!(
             "the {} installer failed ({status}): {tail} (log at {})",
             src.flavor.name(),
             log.display()
-        )));
+        );
+        return Err(if lost_connection(&output) {
+            Error::ProgramNetwork(message)
+        } else {
+            Error::InvalidInput(message)
+        });
     }
     Ok(())
 }
@@ -1004,6 +1074,33 @@ fn without_client_option(output: &str) -> bool {
     output
         .lines()
         .any(|l| l.contains("UnrecognizedOptionException") && l.contains("installClient"))
+}
+
+/// The installer gave up because of the connection: it could not download its libraries, or one of
+/// its steps could not download a file. The exception alone is not enough: it also prints the ones
+/// of a mirror that it does without.
+fn lost_connection(output: &str) -> bool {
+    let libraries = output.contains("libraries failed to download");
+    output
+        .lines()
+        .any(|l| connection_exception(l) && (libraries || l.contains("Failed to run processor")))
+}
+
+/// A line of Java's output with the exception of a lost connection. A download cut halfway may give
+/// none, only a short file, and then it cannot be told from a bad mirror.
+pub(super) fn connection_exception(line: &str) -> bool {
+    [
+        "java.net.UnknownHostException",
+        "java.net.ConnectException",
+        "java.net.NoRouteToHostException",
+        "java.net.SocketException",
+        "java.net.SocketTimeoutException",
+        // Closed by the other side, which is not an exception of its own.
+        "Remote host terminated the handshake",
+        "SSL peer shut down incorrectly",
+    ]
+    .iter()
+    .any(|e| line.contains(e))
 }
 
 /// `fuzz_json_red`: `promotions_slim.json`. The promotions of a Minecraft come from
@@ -1156,6 +1253,44 @@ mod tests {
         assert_eq!(err.kind(), "invalid_input", "{err}");
         assert!(err.to_string().contains(&url), "{err}");
         assert!(!xml_cache_path(&core, &url).exists());
+    }
+
+    /// The Maven also lists the builds from before the installer existed (Minecraft 1.5.1 and
+    /// older) and three later ones without it, which cannot be installed.
+    #[tokio::test]
+    async fn a_forge_without_an_installer_is_not_offered() {
+        let list = "<version>1.5.2-7.8.0.684</version><version>1.5.1-7.7.2.682</version>\
+                    <version>1.4.7-6.6.2.534</version><version>1.2.5-3.4.9.171</version>\
+                    <version>1.6.1-8.9.0.749</version><version>1.6.1-8.9.0.751</version>\
+                    <version>1.6.1-8.9.0.775</version><version>1.6.4-9.11.1.960</version>\
+                    <version>1.6.4-9.11.1.1345</version>";
+        let (_server, _) = maven_answering(list).await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_un_intento(dir.path(), false).await;
+
+        for (mc, build) in [
+            ("1.5.2", "7.8.0.684"),
+            ("1.6.1", "8.9.0.775"),
+            ("1.6.4", "9.11.1.1345"),
+        ] {
+            let offered = versions(&core, Flavor::Forge, mc).await.unwrap();
+            let offered: Vec<_> = offered.iter().map(|v| v.version.as_str()).collect();
+            assert_eq!(offered, [build], "{mc}");
+        }
+        for mc in ["1.5.1", "1.4.7", "1.2.5"] {
+            let offered = versions(&core, Flavor::Forge, mc).await;
+            assert!(
+                matches!(offered, Err(Error::VersionNotFound(_))),
+                "{mc}: {offered:?}"
+            );
+        }
+        // For `validate_game`, no build that can be installed is not the same as no data.
+        let known = async |mc| cached_versions(&core, Flavor::Forge, mc).await;
+        assert_eq!(known("1.4.7").await, Some(vec![]));
+        assert_eq!(known("1.3.9").await, None);
+        let asked = async |mc| refreshed_versions(&core, Flavor::Forge, mc).await;
+        assert_eq!(asked("1.4.7").await, Some(vec![]));
+        assert_eq!(asked("1.3.9").await, None);
     }
 
     /// An older Shard saved whatever came with a 200.
@@ -1537,6 +1672,126 @@ mod tests {
         assert_eq!(descargas, 1);
     }
 
+    /// A Forge of 1.6.4 (9.11.1.1345): its profile repeats the libraries of Minecraft without
+    /// `downloads`. Nobody publishes a main jar for `lwjgl-platform` and `jinput-platform`,
+    /// only their natives, so with every published file on disk the version is complete.
+    #[tokio::test]
+    async fn an_old_forge_does_not_ask_for_the_main_jar_of_the_natives() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let paths = core.paths();
+        let write = |path: PathBuf, bytes: &[u8]| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        let names = serde_json::json!({
+            "linux": "natives-linux", "windows": "natives-windows", "osx": "natives-osx"
+        });
+        let url = "http://sin-red.invalid/x";
+        let native = zip_bytes(&[("nativo.so", b"nativo")]);
+
+        // Minecraft 1.6.4, with everything that Mojang publishes already downloaded.
+        let index = br#"{"objects":{}}"#;
+        write(paths.assets_dir().join("indexes/legacy.json"), index);
+        write(paths.versions_dir().join("1.6.4/1.6.4.jar"), b"jar!");
+        let mut vanilla_libs = Vec::new();
+        for (name, folder) in [
+            (
+                "org.lwjgl.lwjgl:lwjgl-platform:2.9.0",
+                "org/lwjgl/lwjgl/lwjgl-platform/2.9.0/lwjgl-platform-2.9.0",
+            ),
+            (
+                "net.java.jinput:jinput-platform:2.0.5",
+                "net/java/jinput/jinput-platform/2.0.5/jinput-platform-2.0.5",
+            ),
+        ] {
+            let mut classifiers = serde_json::Map::new();
+            for os in ["linux", "windows", "osx"] {
+                let path = format!("{folder}-natives-{os}.jar");
+                write(paths.libraries_dir().join(&path), &native);
+                classifiers.insert(
+                    format!("natives-{os}"),
+                    serde_json::json!({"path": path, "url": url, "sha1": sha1_hex(&native), "size": native.len()}),
+                );
+            }
+            vanilla_libs.push(serde_json::json!({
+                "name": name, "natives": names, "extract": {"exclude": ["META-INF/"]},
+                "downloads": {"classifiers": classifiers},
+            }));
+        }
+        let vanilla = serde_json::json!({
+            "id": "1.6.4",
+            "downloads": {"client": {"url": url, "sha1": sha1_hex(b"jar!"), "size": 4}},
+            "assetIndex": {"id": "legacy", "url": url, "sha1": sha1_hex(index), "size": index.len()},
+            "libraries": vanilla_libs,
+        });
+        write(
+            paths.versions_dir().join("1.6.4/1.6.4.json"),
+            &serde_json::to_vec(&vanilla).unwrap(),
+        );
+        core.install_version("1.6.4", Verify::Size)
+            .await
+            .expect("vanilla is complete");
+
+        let profile = serde_json::json!({
+            "install": {
+                "path": "net.minecraftforge:minecraftforge:9.11.1.1345",
+                "filePath": "minecraftforge-universal-1.6.4-9.11.1.1345.jar",
+                "minecraft": "1.6.4",
+            },
+            "versionInfo": {
+                "id": "1.6.4-Forge9.11.1.1345",
+                "type": "release",
+                "minecraftArguments": "--username ${auth_player_name} --tweakClass cpw.mods.fml.common.launcher.FMLTweaker",
+                "mainClass": "net.minecraft.launchwrapper.Launch",
+                "libraries": [
+                    {"name": "net.minecraftforge:minecraftforge:9.11.1.1345",
+                     "url": "http://files.minecraftforge.net/maven/"},
+                    {"name": "org.lwjgl.lwjgl:lwjgl-platform:2.9.0",
+                     "natives": names, "extract": {"exclude": ["META-INF/"]}},
+                    {"name": "net.java.jinput:jinput-platform:2.0.5",
+                     "natives": names, "extract": {"exclude": ["META-INF/"]}},
+                ],
+            },
+        });
+        let src = Source::new(Flavor::Forge, "1.6.4").unwrap();
+        let full = "1.6.4-9.11.1.1345";
+        let jar = paths.installers_dir().join(src.installer_name(full));
+        write(
+            jar.clone(),
+            &zip_bytes(&[
+                (
+                    "install_profile.json",
+                    &serde_json::to_vec(&profile).unwrap(),
+                ),
+                (
+                    "minecraftforge-universal-1.6.4-9.11.1.1345.jar",
+                    b"universal",
+                ),
+            ]),
+        );
+        let id = install(
+            &core,
+            Flavor::Forge,
+            "1.6.4",
+            "9.11.1.1345",
+            Path::new("/no/existe/java"),
+        )
+        .await
+        .unwrap();
+
+        let installed = core
+            .install_version(&id, Verify::Size)
+            .await
+            .expect("every published file is on disk");
+        assert!(installed.natives_dir.join("nativo.so").is_file());
+        assert!(
+            installed.classpath.iter().all(|p| p.is_file()),
+            "{:?}",
+            installed.classpath
+        );
+    }
+
     #[tokio::test]
     async fn librerias_generadas_que_faltan() {
         let dir = tempfile::tempdir().unwrap();
@@ -1557,7 +1812,14 @@ mod tests {
             .libraries_dir()
             .join("net/minecraftforge/forge/1.20.1-47.3.0/forge-1.20.1-47.3.0-client.jar");
         std::fs::create_dir_all(generated.parent().unwrap()).unwrap();
-        std::fs::write(generated, b"x").unwrap();
+        // A power cut can leave it empty: the installer does not flush what it writes.
+        std::fs::write(&generated, b"").unwrap();
+        assert_eq!(
+            missing_generated(&core, "x-1").await.unwrap().unwrap(),
+            ["net.minecraftforge:forge:1.20.1-47.3.0:client"],
+            "an empty library passes for a good one"
+        );
+        std::fs::write(&generated, b"x").unwrap();
         assert!(
             missing_generated(&core, "x-1")
                 .await
@@ -1652,6 +1914,122 @@ mod tests {
         assert_eq!(count(), 3);
     }
 
+    /// The installer downloads the libraries of the loader on its own. When the connection drops
+    /// meanwhile, the error is one of the download, not "Some input is not valid.": nobody entered
+    /// anything.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_installer_without_network_does_not_blame_the_input() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core_un_intento(dir.path(), false).await;
+        let write = |path: PathBuf, bytes: &[u8]| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        let src = Source::new(Flavor::NeoForge, "1.21.1").unwrap();
+        let installer = core
+            .paths()
+            .installers_dir()
+            .join(src.installer_name("21.1.77"));
+        let version = r#"{"id":"neoforge-21.1.77","inheritsFrom":"1.21.1","libraries":[]}"#;
+        write(
+            installer.clone(),
+            &zip_bytes(&[("version.json", version.as_bytes())]),
+        );
+        let vanilla = core.paths().versions_dir().join("1.21.1");
+        write(
+            vanilla.join("1.21.1.json"),
+            br#"{"id":"1.21.1","downloads":{"client":{"url":"http://no-network.invalid/c.jar","size":4}}}"#,
+        );
+        write(vanilla.join("1.21.1.jar"), b"jar!");
+        let manifest = serde_json::json!({
+            "latest": {"release": "1.21.1", "snapshot": "1.21.1"},
+            "versions": [{"id": "1.21.1", "type": "release", "url": "http://no-network.invalid/v"}],
+        });
+        core.http()
+            .seed_cache(crate::meta::MANIFEST_URL, &manifest.to_string())
+            .await;
+        let java = dir.path().join("java");
+        write(
+            java.clone(),
+            b"#!/bin/sh\n\
+              echo 'Downloading library from https://maven.neoforged.net/releases/a/b/1/b-1.jar'\n\
+              echo 'java.net.UnknownHostException: maven.neoforged.net'\n\
+              echo 'These libraries failed to download. Try again.'\n\
+              echo 'a:b:1'\n\
+              echo 'There was an error during installation'\n\
+              exit 1\n",
+        );
+        std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut tries = 0;
+        let err = loop {
+            match install_from_jar(&core, &src, "21.1.77", &installer, &java).await {
+                // ETXTBSY: another test has forked with the file open for writing.
+                Err(Error::Io { source, .. }) if source.raw_os_error() == Some(26) => {
+                    tries += 1;
+                    assert!(tries < 40, "java busy");
+                    tokio::time::sleep(Duration::from_millis(25)).await
+                }
+                result => break result.unwrap_err(),
+            }
+        };
+        assert!(err.to_string().contains("UnknownHostException"), "{err}");
+        assert_eq!(err.kind(), "network", "{err}");
+        assert_eq!(err.cause(), Some("interrupted"), "{err}");
+    }
+
+    #[test]
+    fn only_a_lost_connection_is_taken_as_one() {
+        let libraries = "These libraries failed to download. Try again.\na:b:1";
+        for (output, expected) in [
+            (
+                format!("java.net.SocketException: Connection reset\n{libraries}"),
+                true,
+            ),
+            (
+                "Failed to run processor: java.net.UnknownHostException:piston-meta.mojang.com"
+                    .into(),
+                true,
+            ),
+            // Closed by the other side during the handshake.
+            (
+                format!(
+                    "javax.net.ssl.SSLHandshakeException: Remote host terminated the handshake\n\
+                     Caused by: java.io.EOFException: SSL peer shut down incorrectly\n{libraries}"
+                ),
+                true,
+            ),
+            (
+                "Failed to run processor: javax.net.ssl.SSLHandshakeException:Remote host \
+                 terminated the handshake"
+                    .into(),
+                true,
+            ),
+            // A certificate that is not accepted: trying again gives the same.
+            (
+                format!(
+                    "javax.net.ssl.SSLHandshakeException: PKIX path building failed\n{libraries}"
+                ),
+                false,
+            ),
+            // A full disk.
+            (
+                format!("java.io.IOException: No space left on device\n{libraries}"),
+                false,
+            ),
+            // It went on without the mirrors, and a step failed later.
+            (
+                "java.net.ConnectException: Connection refused\n\
+                 Failed to run processor: java.lang.OutOfMemoryError"
+                    .into(),
+                false,
+            ),
+        ] {
+            assert_eq!(lost_connection(&output), expected, "{output}");
+        }
+    }
+
     const OLD_ID: &str = "1.7.10-Forge10.13.4.1614-1.7.10";
 
     /// A fake Maven with the old installer of `OLD_ID`. Returns where it is saved and its bytes.
@@ -1735,6 +2113,32 @@ mod tests {
         }
     }
 
+    /// The Maven has no old Forge jar without "-universal", so a lost or empty one cannot be
+    /// downloaded with the other libraries: it is taken again from the installer.
+    #[tokio::test]
+    async fn a_lost_universal_jar_is_placed_again() {
+        let server = wiremock::MockServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core_un_intento(dir.path(), false).await;
+        old_installer(&core, &server).await;
+        assert_eq!(prepare_old(&core).await.unwrap(), OLD_ID);
+        let universal = core.paths().libraries_dir().join(
+            "net/minecraftforge/forge/1.7.10-10.13.4.1614-1.7.10/forge-1.7.10-10.13.4.1614-1.7.10.jar",
+        );
+        let good = std::fs::read(&universal).unwrap();
+
+        for empty in [false, true] {
+            if empty {
+                std::fs::write(&universal, b"").unwrap();
+            } else {
+                std::fs::remove_file(&universal).unwrap();
+            }
+            assert_eq!(prepare_old(&core).await.unwrap(), OLD_ID);
+            let now = std::fs::read(&universal).ok();
+            assert_eq!(now.as_ref(), Some(&good), "empty: {empty}");
+        }
+    }
+
     /// Two Shard processes (the app and the CLI) launch the same new NeoForge at once: the second
     /// waits for the first and finds it done. If both ran the installer, one would read the
     /// version while the other writes it again.
@@ -1812,6 +2216,287 @@ mod tests {
             "{a:?} {b:?}"
         );
         assert!(!core.paths().root().join("second").exists(), "it ran twice");
+    }
+
+    #[cfg(unix)]
+    const KILLED_SHARD: &str = "SHARD_TEST_KILLED_WHILE_INSTALLING";
+
+    /// A script with a time limit, or an AI app that closes `shard mcp`, kills Shard while the
+    /// installer works, and Play is pressed again at once: the new install does not run beside
+    /// the installer of the killed one.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn play_again_after_a_kill_does_not_meet_the_first_installer() {
+        use std::os::unix::fs::PermissionsExt;
+        let src = Source::new(Flavor::NeoForge, "1.21.1").unwrap();
+        let id = "neoforge-21.1.77";
+        // Not a test: the Shard that is killed.
+        if let Some(dir) = std::env::var_os(KILLED_SHARD) {
+            let dir = Path::new(&dir);
+            let core = crate::testutil::core_un_intento(dir, false).await;
+            let installers = core.paths().installers_dir();
+            let installer = installers.join(src.installer_name("21.1.77"));
+            let _ = install_from_jar(&core, &src, "21.1.77", &installer, &dir.join("java")).await;
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core_un_intento(dir.path(), false).await;
+        let write = |path: PathBuf, bytes: &[u8]| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        let installers = core.paths().installers_dir();
+        let installer = installers.join(src.installer_name("21.1.77"));
+        let version = format!(r#"{{"id":"{id}","inheritsFrom":"1.21.1","libraries":[]}}"#);
+        write(
+            installer.clone(),
+            &zip_bytes(&[("version.json", version.as_bytes())]),
+        );
+        let vanilla = core.paths().versions_dir().join("1.21.1");
+        write(
+            vanilla.join("1.21.1.json"),
+            br#"{"id":"1.21.1","downloads":{"client":{"url":"http://no-network.invalid/c.jar","size":4}}}"#,
+        );
+        write(vanilla.join("1.21.1.jar"), b"jar!");
+        let manifest = serde_json::json!({
+            "latest": {"release": "1.21.1", "snapshot": "1.21.1"},
+            "versions": [{"id": "1.21.1", "type": "release", "url": "http://no-network.invalid/v"}],
+        });
+        core.http()
+            .seed_cache(crate::meta::MANIFEST_URL, &manifest.to_string())
+            .await;
+        // Fake installer. Like the official one, it keeps a sound library, deletes a bad one to
+        // download it again (1 s), checks it afterwards and stops if it is not sound.
+        let java = dir.path().join("java");
+        write(
+            java.clone(),
+            format!(
+                "#!/bin/sh\ncd \"$4\" || exit 1\nmkdir -p libraries versions/{id}\n\
+                 lib=libraries/shared.jar\nsound() {{ test \"$(cat $lib 2>/dev/null)\" = 'whole library'; }}\n\
+                 if ! sound; then\nrm -f $lib\n\
+                 {{ printf 'whole '; sleep 1; printf library; }} > $lib\n\
+                 if ! sound; then\nrm -f $lib\necho 'Checksums did not match'\nexit 1\nfi\nfi\n\
+                 echo '{version}' > versions/{id}/{id}.json\n"
+            )
+            .as_bytes(),
+        );
+        std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // ETXTBSY: wait until no other test has the script open for writing.
+        while std::process::Command::new(&java)
+            .args(["", "", "", "/no/such/folder"])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+
+        let mut shard = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "loader::forge::tests::play_again_after_a_kill_does_not_meet_the_first_installer",
+            ])
+            .env(KILLED_SHARD, dir.path())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let library = core.paths().root().join("libraries/shared.jar");
+        while !library.exists() {
+            assert!(shard.try_wait().unwrap().is_none(), "it did not install");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        shard.kill().unwrap();
+        shard.wait().unwrap();
+
+        let again = install_from_jar(&core, &src, "21.1.77", &installer, &java).await;
+        assert_eq!(again.as_deref().ok(), Some(id), "{again:?}");
+    }
+
+    /// The installer of a killed Shard is stuck and never ends. The next installs wait for it as
+    /// long as a slow one may take (11 minutes here) and go on without it. For a Shard that is still
+    /// open they wait as long as it takes: it stops its installer itself. The clock is simulated.
+    #[tokio::test(start_paused = true)]
+    async fn an_installer_left_stuck_does_not_block_the_next_installs() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let jar = dir.path().join("installer.jar");
+        let zip = zip_bytes(&[
+            ("install_profile.json", LEGACY_PROFILE.as_bytes()),
+            ("forge-1.7.10-10.13.4.1614-1.7.10-universal.jar", b"jar"),
+        ]);
+        std::fs::write(&jar, zip).unwrap();
+        let src = Source::new(Flavor::Forge, "1.7.10").unwrap();
+        let full = "1.7.10-10.13.4.1614-1.7.10";
+        let _stuck = take_turn(core.paths().root(), "loader", None)
+            .await
+            .unwrap();
+        let install = async |minutes: u64| {
+            let install = install_from_jar(&core, &src, full, &jar, Path::new("/no/java"));
+            tokio::time::timeout(Duration::from_secs(minutes * 60), install).await
+        };
+        assert!(install(11).await.is_err(), "it may only be slow");
+        let open = take_turn(core.paths().root(), "loader-shard", None).await;
+        assert!(install(61).await.is_err(), "it did not wait for the other");
+        drop(open);
+        let installed = install(61).await.expect("it waits for ever");
+        assert_eq!(installed.unwrap(), OLD_ID);
+    }
+
+    /// On a slow connection the installer takes 11 minutes, with a new library every 30 s: it is
+    /// left to finish. The clock is simulated: it moves 30 s for each line of the installer.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_installer_that_keeps_downloading_is_not_stopped() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core_un_intento(dir.path(), false).await;
+        let write = |path: PathBuf, bytes: &[u8]| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        let src = Source::new(Flavor::NeoForge, "1.21.1").unwrap();
+        let installer = core
+            .paths()
+            .installers_dir()
+            .join(src.installer_name("21.1.77"));
+        let id = "neoforge-21.1.77";
+        let version = format!(r#"{{"id":"{id}","inheritsFrom":"1.21.1","libraries":[]}}"#);
+        write(
+            installer.clone(),
+            &zip_bytes(&[("version.json", version.as_bytes())]),
+        );
+        let vanilla = core.paths().versions_dir().join("1.21.1");
+        write(
+            vanilla.join("1.21.1.json"),
+            br#"{"id":"1.21.1","downloads":{"client":{"url":"http://no-network.invalid/c.jar","size":4}}}"#,
+        );
+        write(vanilla.join("1.21.1.jar"), b"jar!");
+        let manifest = serde_json::json!({
+            "latest": {"release": "1.21.1", "snapshot": "1.21.1"},
+            "versions": [{"id": "1.21.1", "type": "release", "url": "http://no-network.invalid/v"}],
+        });
+        core.http()
+            .seed_cache(crate::meta::MANIFEST_URL, &manifest.to_string())
+            .await;
+        const LIBRARIES: u32 = 22;
+        let java = dir.path().join("java");
+        write(
+            java.clone(),
+            format!(
+                "#!/bin/sh\ncd \"$4\" || exit 1\nmkdir -p libraries versions/{id}\ni=1\n\
+                 while test $i -le {LIBRARIES}; do\n\
+                 echo \"Downloading library $i\"\necho lib > libraries/$i.jar\n\
+                 while ! test -e next-$i; do sleep 0.01; done\ni=$((i+1))\ndone\n\
+                 echo '{version}' > versions/{id}/{id}.json\n"
+            )
+            .as_bytes(),
+        );
+        std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let _clock = crate::testutil::clock_by_hand();
+        let root = core.paths().root().to_path_buf();
+        let install = install_from_jar(&core, &src, "21.1.77", &installer, &java);
+        let network = async {
+            for i in 1..=LIBRARIES {
+                while !root.join(format!("libraries/{i}.jar")).exists() {
+                    std::thread::sleep(Duration::from_millis(2));
+                    tokio::task::yield_now().await;
+                }
+                tokio::time::advance(Duration::from_secs(30)).await;
+                std::fs::write(root.join(format!("next-{i}")), b"").unwrap();
+            }
+            std::future::pending::<()>().await;
+        };
+        let r = tokio::select! {
+            r = install => r,
+            () = network => unreachable!(),
+        };
+        assert_eq!(r.unwrap(), id);
+    }
+
+    /// The last step of the official installer reads `launcher_profiles.json` and writes it over,
+    /// without flushing it. One that a power cut left empty or cut would make every later install
+    /// fail, so it is written again; a sound one stays.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_cut_launcher_profiles_does_not_stop_the_installs() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core_un_intento(dir.path(), false).await;
+        let write = |path: PathBuf, bytes: &[u8]| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        let src = Source::new(Flavor::NeoForge, "1.21.1").unwrap();
+        let vanilla = core.paths().versions_dir().join("1.21.1");
+        write(
+            vanilla.join("1.21.1.json"),
+            br#"{"id":"1.21.1","downloads":{"client":{"url":"http://no-network.invalid/c.jar","size":4}}}"#,
+        );
+        write(vanilla.join("1.21.1.jar"), b"jar!");
+        let manifest = serde_json::json!({
+            "latest": {"release": "1.21.1", "snapshot": "1.21.1"},
+            "versions": [{"id": "1.21.1", "type": "release", "url": "http://no-network.invalid/v"}],
+        });
+        core.http()
+            .seed_cache(crate::meta::MANIFEST_URL, &manifest.to_string())
+            .await;
+        // Fake installer: like the official one (`injectProfile`), it ends by reading the file as
+        // a JSON object and writing it over.
+        let java = dir.path().join("java");
+        write(
+            java.clone(),
+            b"#!/bin/sh\ncd \"$4\" || exit 1\n\
+              id=neoforge-$(basename \"$2\" -installer.jar | sed 's/^neoforge-//')\n\
+              mkdir -p versions/$id\n\
+              echo \"{\\\"id\\\":\\\"$id\\\",\\\"inheritsFrom\\\":\\\"1.21.1\\\",\\\"libraries\\\":[]}\" > versions/$id/$id.json\n\
+              old=$(cat launcher_profiles.json) || exit 1\n\
+              case \"$old\" in '{'*'}') ;; *) echo 'IllegalStateException: Not a JSON Object'; exit 1;; esac\n\
+              echo \"$old\" > launcher_profiles.json\n",
+        );
+        std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let install = async |version: &str| {
+            let id = format!("neoforge-{version}");
+            let installer = core
+                .paths()
+                .installers_dir()
+                .join(src.installer_name(version));
+            let json = format!(r#"{{"id":"{id}","inheritsFrom":"1.21.1","libraries":[]}}"#);
+            write(
+                installer.clone(),
+                &zip_bytes(&[("version.json", json.as_bytes())]),
+            );
+            for _ in 0..40 {
+                match install_from_jar(&core, &src, version, &installer, &java).await {
+                    // ETXTBSY: another test has forked with the file open for writing.
+                    Err(Error::Io { source, .. }) if source.raw_os_error() == Some(26) => {
+                        tokio::time::sleep(Duration::from_millis(25)).await
+                    }
+                    result => return result,
+                }
+            }
+            panic!("java is busy")
+        };
+        assert_eq!(install("21.1.77").await.unwrap(), "neoforge-21.1.77");
+
+        let profiles = core.paths().root().join("launcher_profiles.json");
+        let whole = std::fs::read(&profiles).unwrap();
+        for (left, version) in [(&whole[..0], "21.1.78"), (&whole[..40], "21.1.79")] {
+            std::fs::write(&profiles, left).unwrap();
+            let installed = install(version).await;
+            assert_eq!(
+                installed.as_deref().ok(),
+                Some(format!("neoforge-{version}").as_str()),
+                "{} bytes left: {installed:?}",
+                left.len()
+            );
+        }
+
+        let sound = "{\"profiles\":{\"forge\":{}}}\n";
+        std::fs::write(&profiles, sound).unwrap();
+        install("21.1.80").await.unwrap();
+        assert_eq!(std::fs::read_to_string(&profiles).unwrap(), sound);
     }
 
     /// The official installer downloads Maven libraries on its own, outside the HTTP
@@ -1922,6 +2607,7 @@ mod tests {
     /// and the patches in the output.
     #[cfg(unix)]
     const JAVA_SIN_OPCION: &str = r#"#!/bin/sh
+readlink /proc/self/fd/0 >> "$0.stdin"
 if [ "$1" = -jar ]; then
   echo 'Exception in thread "main" joptsimple.UnrecognizedOptionException: installClient is not a recognized option'
   exit 1
@@ -1933,6 +2619,16 @@ cat "$5" "$7" > "$9"
 
     #[cfg(unix)]
     async fn instala_sin_opcion(core: &Core, dir: &Path, patched: &str) -> Result<String> {
+        instala_con_java(core, dir, patched, JAVA_SIN_OPCION).await
+    }
+
+    #[cfg(unix)]
+    async fn instala_con_java(
+        core: &Core,
+        dir: &Path,
+        patched: &str,
+        script: &str,
+    ) -> Result<String> {
         use std::os::unix::fs::PermissionsExt;
         let installer = instalador_sin_opcion(core, patched);
         let vanilla = core.paths().versions_dir().join("1.20.1");
@@ -1951,7 +2647,7 @@ cat "$5" "$7" > "$9"
             .seed_cache(crate::meta::MANIFEST_URL, &manifest.to_string())
             .await;
         let java = dir.join("java");
-        std::fs::write(&java, JAVA_SIN_OPCION).unwrap();
+        std::fs::write(&java, script).unwrap();
         std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
         let src = Source::new(Flavor::Forge, "1.20.1").unwrap();
         for _ in 0..40 {
@@ -1992,6 +2688,214 @@ cat "$5" "$7" > "$9"
         assert!(left.is_empty(), "{left:?}");
     }
 
+    /// The installer and its steps keep the turn too: if Shard is killed, nobody else installs
+    /// until they end.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn the_installer_and_its_steps_keep_the_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_un_intento(dir.path(), false).await;
+        instala_sin_opcion(&core, dir.path(), &sha1_hex(b"jar!parches"))
+            .await
+            .unwrap();
+        let stdin = std::fs::read_to_string(dir.path().join("java.stdin")).unwrap();
+        let stdin: Vec<&str> = stdin.lines().collect();
+        assert!(stdin.len() >= 2, "{stdin:?}");
+        assert!(
+            stdin.iter().all(|f| f.ends_with("/locks/loader.lock")),
+            "{stdin:?}"
+        );
+    }
+
+    /// Two instances with different Forge builds, 1.20.1-47.2.0 and the one of `other`, played one
+    /// after the other. Both installers write the same file in `libraries/`, as they do with their
+    /// tools and, for one Minecraft, with the client. The second one is asked for on `second` while
+    /// the first is still writing that file.
+    #[cfg(unix)]
+    async fn two_forge_builds_at_once(core: &Core, second: &Core, dir: &Path, other: (&str, &str)) {
+        use std::os::unix::fs::PermissionsExt;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        const SLIM: &str =
+            "net/minecraft/client/1.20.1-20230612.114412/client-1.20.1-20230612.114412-slim.jar";
+        let content: String = (10..20).map(|i| format!("part {i}\n")).collect();
+        let server = MockServer::start().await;
+        maven_de_prueba(&server.uri());
+        for (mc, build) in [("1.20.1", "47.2.0"), other] {
+            let src = Source::new(Flavor::Forge, mc).unwrap();
+            let full = src.full_version(build);
+            let profile = serde_json::json!({
+                "spec": 1,
+                "minecraft": mc,
+                "json": "/version.json",
+                "data": {
+                    "MC_SLIM": {
+                        "client": "[net.minecraft:client:1.20.1-20230612.114412:slim]",
+                        "server": "[net.minecraft:server:1.20.1-20230612.114412:slim]",
+                    },
+                    "MC_SLIM_SHA": {
+                        "client": format!("'{}'", sha1_hex(content.as_bytes())),
+                        "server": "'no'",
+                    },
+                },
+                "processors": [{
+                    "jar": "net.minecraftforge:jarsplitter:1.1.4",
+                    "args": ["--input", "{MINECRAFT_JAR}", "--slim", "{MC_SLIM}"],
+                    "outputs": {"{MC_SLIM}": "{MC_SLIM_SHA}"},
+                }],
+                "libraries": [{
+                    "name": "net.minecraftforge:jarsplitter:1.1.4",
+                    "downloads": {"artifact": {
+                        "path": "net/minecraftforge/jarsplitter/1.1.4/jarsplitter-1.1.4.jar",
+                        "url": "",
+                    }},
+                }],
+            });
+            let version =
+                format!(r#"{{"id":"{mc}-forge-{build}","inheritsFrom":"{mc}","libraries":[]}}"#);
+            let tool = zip_bytes(&[("META-INF/MANIFEST.MF", b"Main-Class: a.Splitter\r\n")]);
+            let jar = zip_bytes(&[
+                (
+                    "install_profile.json",
+                    &serde_json::to_vec(&profile).unwrap(),
+                ),
+                ("version.json", version.as_bytes()),
+                (
+                    "maven/net/minecraftforge/jarsplitter/1.1.4/jarsplitter-1.1.4.jar",
+                    &tool,
+                ),
+            ]);
+            let url = src.installer_url(&full);
+            let route = url.strip_prefix(&server.uri()).unwrap();
+            for (route, body) in [
+                (format!("{route}.sha1"), sha1_hex(&jar).into_bytes()),
+                (route.to_owned(), jar),
+            ] {
+                Mock::given(method("GET"))
+                    .and(path(route))
+                    .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
+                    .mount(&server)
+                    .await;
+            }
+        }
+
+        // Both Minecraft versions, already installed.
+        for mc in ["1.20.1", other.0] {
+            let vanilla = core.paths().versions_dir().join(mc);
+            std::fs::create_dir_all(&vanilla).unwrap();
+            std::fs::write(
+                vanilla.join(format!("{mc}.json")),
+                format!(
+                    r#"{{"id":"{mc}","downloads":{{"client":{{"url":"http://sin-red.invalid/c.jar","size":4}}}}}}"#
+                ),
+            )
+            .unwrap();
+            std::fs::write(vanilla.join(format!("{mc}.jar")), b"jar!").unwrap();
+        }
+        let versions = ["1.20.1", other.0].map(
+            |mc| serde_json::json!({"id": mc, "type": "release", "url": "http://sin-red.invalid/v"}),
+        );
+        let manifest = serde_json::json!({
+            "latest": {"release": "1.20.1", "snapshot": "1.20.1"},
+            "versions": versions,
+        });
+        for core in [core, second] {
+            core.http()
+                .seed_cache(crate::meta::MANIFEST_URL, &manifest.to_string())
+                .await;
+        }
+
+        // Java: these installers have no `--installClient`, and the step writes its file bit by
+        // bit during a second.
+        let java = dir.join("java");
+        std::fs::write(
+            &java,
+            r#"#!/bin/sh
+if [ "$1" = -jar ]; then
+  echo 'Exception in thread "main" joptsimple.UnrecognizedOptionException: installClient is not a recognized option'
+  exit 1
+fi
+[ "$1" = -cp ] || exit 0
+mkdir -p "$(dirname "$7")"
+for i in 10 11 12 13 14 15 16 17 18 19; do echo "part $i"; sleep 0.1; done > "$7"
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // ETXTBSY: wait until no other test has the script open for writing.
+        while std::process::Command::new(&java).status().is_err() {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+
+        let slim = core.paths().libraries_dir().join(SLIM);
+        let (a, b) = tokio::join!(
+            install(core, Flavor::Forge, "1.20.1", "47.2.0", &java),
+            async {
+                let half = content.len() as u64 / 2;
+                while std::fs::metadata(&slim).map_or(0, |m| m.len()) <= half {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                install(second, Flavor::Forge, other.0, other.1, &java).await
+            },
+        );
+        let id = format!("{}-forge-{}", other.0, other.1);
+        assert_eq!(
+            (a.as_deref().ok(), b.as_deref().ok()),
+            (Some("1.20.1-forge-47.2.0"), Some(id.as_str())),
+            "{a:?} {b:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&slim).unwrap(), content);
+    }
+
+    /// In one Shard they wait for each other also where the turns between processes do not work.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn two_builds_of_forge_at_once_both_install() {
+        for other in [("1.20.1", "47.2.20"), ("1.20.2", "48.1.0")] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = core_un_intento(dir.path(), false).await;
+            std::fs::write(core.paths().root().join("locks"), "not a folder").unwrap();
+            two_forge_builds_at_once(&core, &core, dir.path(), other).await;
+        }
+    }
+
+    /// And in two, the app and the CLI.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn two_processes_installing_two_builds_of_forge_both_finish() {
+        for other in [("1.20.1", "47.2.20"), ("1.20.2", "48.1.0")] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = core_un_intento(dir.path(), false).await;
+            let second = core_un_intento(dir.path(), false).await;
+            two_forge_builds_at_once(&core, &second, dir.path(), other).await;
+        }
+    }
+
+    /// Forge 1.17 to 1.20.3 have a step that downloads Mojang's mappings. Without a connection, the
+    /// error does not blame the input either; one of an earlier step does not count.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_step_without_network_does_not_blame_the_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_un_intento(dir.path(), false).await;
+        let lost =
+            "Exception in thread \"main\" java.net.UnknownHostException: piston-meta.mojang.com";
+        for (before, step, kind) in [
+            ("", lost, "network"),
+            (lost, "java.lang.OutOfMemoryError", "invalid_input"),
+        ] {
+            let java = JAVA_SIN_OPCION
+                .replace("  exit 1", &format!("  echo '{before}'\n  exit 1"))
+                .replace("mkdir -p", &format!("echo '{step}'\nexit 1\nmkdir -p"));
+            let err = instala_con_java(&core, dir.path(), "", &java)
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("a:parches:1:fatjar"), "{err}");
+            assert_eq!(err.kind(), kind, "{err}");
+        }
+    }
+
     /// A step that leaves a wrong file is an error, and the loader does not stay as installed.
     #[cfg(unix)]
     #[tokio::test]
@@ -2015,6 +2919,92 @@ cat "$5" "$7" > "$9"
         assert!(!path.to_string_lossy().starts_with(r"\\?\"), "{path:?}");
     }
 
+    /// The version JSON does not name the patched client. If it is gone (someone deletes
+    /// `libraries/`), the installer makes it again instead of starting a game without its client.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_lost_patched_client_is_made_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_un_intento(dir.path(), false).await;
+        let sha1 = sha1_hex(b"jar!parches");
+        let id = instala_sin_opcion(&core, dir.path(), &sha1).await.unwrap();
+        let patched = core
+            .paths()
+            .libraries_dir()
+            .join("net/minecraftforge/forge/1.20.1-47.2.0/forge-1.20.1-47.2.0-client.jar");
+        assert_eq!(std::fs::read(&patched).unwrap(), b"jar!parches");
+        let installed = async || {
+            installed_id(&core, Flavor::Forge, "1.20.1", "47.2.0")
+                .await
+                .unwrap()
+        };
+        assert_eq!(installed().await, Some(id));
+
+        std::fs::remove_dir_all(core.paths().libraries_dir()).unwrap();
+        assert_eq!(installed().await, None, "installed without its client");
+        instala_sin_opcion(&core, dir.path(), &sha1).await.unwrap();
+        assert_eq!(std::fs::read(&patched).unwrap(), b"jar!parches");
+    }
+
+    /// The installer also leaves the rest of Minecraft in two files that the version JSON does not
+    /// name. Without one, or with one that a power cut left empty, the loader is not installed.
+    #[tokio::test]
+    async fn a_lost_client_file_of_the_installer_is_not_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_un_intento(dir.path(), true).await;
+        let client = "net.minecraft:client:1.20.1-20230612.114412";
+        let profile = serde_json::json!({"data": {
+            "MC_EXTRA": {"client": format!("[{client}:extra]"), "server": "[a:server:1:extra]"},
+            "MC_EXTRA_SHA": {"client": "'x'", "server": "'x'"},
+            "MC_SRG": {"client": format!("[{client}:srg]"), "server": "[a:server:1:srg]"},
+            // Real installs do not leave this one.
+            "MC_UNPACKED": {"client": format!("[{client}:unpacked]"), "server": "[a:b:1]"},
+            "PATCHED": {
+                "client": "[net.minecraftforge:forge:1.20.1-47.4.10:client]",
+                "server": "[net.minecraftforge:forge:1.20.1-47.4.10:server]",
+            },
+        }});
+        let version = br#"{"id":"1.20.1-forge-47.4.10","inheritsFrom":"1.20.1","libraries":[]}"#;
+        core.save_version_json(version).await.unwrap();
+        let installers = core.paths().installers_dir();
+        std::fs::create_dir_all(&installers).unwrap();
+        std::fs::write(
+            installers.join("forge-1.20.1-47.4.10-installer.jar"),
+            zip_bytes(&[
+                (
+                    "install_profile.json",
+                    &serde_json::to_vec(&profile).unwrap(),
+                ),
+                ("version.json", version),
+            ]),
+        )
+        .unwrap();
+        let mc = "net/minecraft/client/1.20.1-20230612.114412/client-1.20.1-20230612.114412";
+        let files = [
+            format!("{mc}-extra.jar"),
+            format!("{mc}-srg.jar"),
+            "net/minecraftforge/forge/1.20.1-47.4.10/forge-1.20.1-47.4.10-client.jar".into(),
+        ]
+        .map(|f| core.paths().libraries_dir().join(f));
+        for file in &files {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"jar").unwrap();
+        }
+        let installed = async || {
+            let id = installed_id(&core, Flavor::Forge, "1.20.1", "47.4.10").await;
+            id.unwrap().is_some()
+        };
+        assert!(installed().await);
+        for file in &files {
+            std::fs::write(file, b"").unwrap();
+            assert!(!installed().await, "empty: {}", file.display());
+            std::fs::remove_file(file).unwrap();
+            assert!(!installed().await, "lost: {}", file.display());
+            std::fs::write(file, b"jar").unwrap();
+        }
+        assert!(installed().await);
+    }
+
     /// Real install with the system Java (Java 21 in the PATH). It downloads the client,
     /// the installer and the loader libraries, and then the assets.
     async fn real_install(flavor: Flavor, mc: &str, expect_prefix: &str) {
@@ -2027,7 +3017,7 @@ cat "$5" "$7" > "$9"
         .await
         .unwrap();
         let java = PathBuf::from("java");
-        let version = latest_stable(&core, flavor, mc).await.unwrap();
+        let (version, _) = latest_stable(&core, flavor, mc).await.unwrap();
         eprintln!("{flavor:?} {mc}: instalando {version}");
         let id = install(&core, flavor, mc, &version, &java).await.unwrap();
         eprintln!("id instalado: {id}");
@@ -2074,7 +3064,7 @@ cat "$5" "$7" > "$9"
         .await
         .unwrap();
         for mc in ["1.7.10", "1.12.2"] {
-            let version = latest_stable(&core, Flavor::Forge, mc).await.unwrap();
+            let (version, _) = latest_stable(&core, Flavor::Forge, mc).await.unwrap();
             let id = install(&core, Flavor::Forge, mc, &version, Path::new("java"))
                 .await
                 .unwrap();
