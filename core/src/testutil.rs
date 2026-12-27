@@ -12,8 +12,8 @@ use crate::meta::VersionInfo;
 use crate::net::RetryPolicy;
 use crate::secrets::MemoryStore;
 use std::io::Write;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// An offline `Core`, with the data in `dir` and the keychain in memory.
@@ -286,5 +286,59 @@ pub(crate) fn drop_before_the_pool_starts<T>(
         // It runs in order: this is the last one.
         tokio::task::spawn_blocking(|| ()).await.unwrap();
         output
+    })
+}
+
+/// A `rename` that a test wants to stop halfway: where it goes, whom to tell that it began and
+/// until when it waits.
+type RenamePause = (
+    PathBuf,
+    tokio::sync::oneshot::Sender<()>,
+    std::sync::mpsc::Receiver<()>,
+);
+static RENAME_PAUSES: Mutex<Vec<RenamePause>> = Mutex::new(Vec::new());
+
+/// `rename_guarded` calls it on its thread, right before renaming to `to`.
+pub(crate) fn pause_rename(to: &Path) {
+    let pause = {
+        let mut pauses = RENAME_PAUSES.lock().unwrap();
+        let i = pauses.iter().position(|(path, ..)| path == to);
+        i.map(|i| pauses.remove(i))
+    };
+    if let Some((_, began, go_on)) = pause {
+        let _ = began.send(());
+        let _ = go_on.recv();
+    }
+}
+
+/// Drops `fut` with a thread halfway through its `rename` to `to`, which goes on a moment later,
+/// and returns what `look` sees right after the drop.
+pub(crate) fn drop_during_its_rename<T: std::fmt::Debug, R>(
+    fut: impl Future<Output = T>,
+    to: &Path,
+    look: impl FnOnce() -> R,
+) -> R {
+    let (began, has_begun) = tokio::sync::oneshot::channel();
+    let (go_on, wait) = std::sync::mpsc::channel::<()>();
+    RENAME_PAUSES
+        .lock()
+        .unwrap()
+        .push((to.to_path_buf(), began, wait));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let mut fut = Box::pin(fut);
+        tokio::select! {
+            output = &mut fut => panic!("it ended without the pause: {output:?}"),
+            began = has_begun => began.unwrap(),
+        }
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(go_on);
+        });
+        drop(fut);
+        look()
     })
 }
