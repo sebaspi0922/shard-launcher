@@ -30,7 +30,7 @@ const STAGING_MIN_AGE: Duration = Duration::from_secs(24 * 3600);
 
 /// `game/` folders that content is downloaded into (`.part` next to each file). Datapacks
 /// go into `saves/<world>/datapacks`.
-const CONTENIDO: [&str; 3] = ["mods", "resourcepacks", "shaderpacks"];
+const CONTENIDO: [&str; 4] = ["mods", "horizon-mods", "resourcepacks", "shaderpacks"];
 
 /// Prefix of the file that a restore has in the instance folder while it runs.
 const RESTORE_MARKER: &str = ".restoring-";
@@ -645,6 +645,7 @@ mod tests {
             r.join("instances/mi/game/mods/m.jar.cafebabe.part"),
             r.join("instances/mi/game/resourcepacks/p.zip.cafebabe.part"),
             r.join("instances/mi/game/shaderpacks/s.zip.cafebabe.part"),
+            r.join("instances/mi/game/horizon-mods/.m.hmod.0a0b0c0d.download.cafebabe.part"),
             r.join("instances/mi/game/saves/m/datapacks/d.zip.cafebabe.part"),
         ];
         for p in &restos {

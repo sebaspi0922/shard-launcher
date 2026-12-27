@@ -971,9 +971,11 @@ fn instalar_build_falsa(data: &Path, tag: &str) {
     let builds = data.join("horizon/builds");
     let dir = builds.join(tag);
     std::fs::create_dir_all(&dir).unwrap();
-    let exe = dir.join("horizon-client");
-    std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for program in ["horizon-client", "horizon-prepare"] {
+        let exe = dir.join(program);
+        std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let meta = json!({
         "tag": tag, "source": "import", "sha256": null, "installed_at": 1,
         "info": {
@@ -2699,8 +2701,14 @@ fn relaunching_an_open_bedrock_on_linux_game_keeps_the_time_of_the_first() {
     assert_eq!(first.code, 0, "{} {}", first.json, first.stderr);
     std::thread::sleep(std::time::Duration::from_secs(6));
     let second = run(data, &["launch", "roca", "--detach"], Some(&bin));
-    assert_eq!(second.code, 0, "{} {}", second.json, second.stderr);
-    let played = shard(data, &["instance", "show", "roca"]).json["playtime_seconds"].clone();
+    // The game that another Shard opened counts as open, also with this engine.
+    assert_eq!(second.json["error"], "instance_running", "{}", second.json);
+    let ended = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let mut played = Value::Null;
+    while played.as_u64().unwrap_or(0) < 4 && std::time::Instant::now() < ended {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        played = shard(data, &["instance", "show", "roca"]).json["playtime_seconds"].clone();
+    }
     assert!(
         played.as_u64().unwrap() >= 4,
         "the first game had 6 s: {played}"

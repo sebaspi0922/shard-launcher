@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use lcore::events::Event;
 use lcore::instance::{Edition, GameVersion, LoaderKind};
-use shard_ui::bedrock_content::{BedrockContent, Listing};
+use shard_ui::bedrock_content::{BedrockContent, Imported, Listing};
 use shard_ui::content::{
     self, Content, ContentActions, Filters, InstallRequest, Version, VersionsQuery,
 };
@@ -788,6 +788,23 @@ fn contenido_bedrock(a: &App, out: &Path, lang: &str) {
     click(&by_id(&a.ui, "bedrock-import")[0]);
     assert_eq!(a.rec.take()[0], format!("bedrock-import {BEDROCK}"));
     a.bedrock.import_cancelled();
+    // An add-on with a pack that could not be installed: the notice does not hide it.
+    let mut import = Imported {
+        installed: vec!["Furniture BP".into()],
+        failed: 0,
+    };
+    a.bedrock.imported(BEDROCK, Ok(import.clone()));
+    assert!(a.ui.get_toast_message().contains("Furniture BP"));
+    assert!(!a.ui.get_toast_error());
+    import.failed = 1;
+    a.bedrock.imported(BEDROCK, Ok(import));
+    let partial = if lang == "es" {
+        "No se instaló todo: falló 1 elemento del archivo"
+    } else {
+        "Not everything was installed: 1 item in the file failed"
+    };
+    assert_eq!(a.ui.get_toast_message(), partial);
+    assert!(a.ui.get_toast_error());
     click(&by_id(&a.ui, "bedrock-add-play")[0]);
     assert_eq!(a.ui.get_route(), Route::Content);
     assert_eq!(
