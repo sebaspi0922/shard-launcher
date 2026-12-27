@@ -83,7 +83,10 @@ fn app_id(
     #[cfg(target_os = "macos")]
     {
         use slint::winit_030::winit::platform::macos::WindowAttributesExtMacOS;
+        // Dark like Shard: in fullscreen the system draws the title bar again when the pointer
+        // goes up, and on a light Mac it came down white.
         attrs
+            .with_theme(Some(slint::winit_030::winit::window::Theme::Dark))
             .with_titlebar_transparent(true)
             .with_fullsize_content_view(true)
             .with_title_hidden(true)
