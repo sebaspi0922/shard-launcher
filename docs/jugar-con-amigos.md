@@ -230,7 +230,7 @@ Today `stop_game` kills the group with `SIGKILL` and there is no gentle shutdown
   - `Stopping server`, which the integrated server writes when the player leaves the world. It is missing when Shard stops the game, because log4j closes first.
   - The end of the game.
 - `error in e4mc` does not clear it. e4mc writes the same line when only its direct connection fails, and there the link still works through the relay. If the relay itself drops the session, the log may say nothing and the link stays until the world closes.
-- On Windows with Java 17 or older (Minecraft up to 1.20.4) the game's console is not UTF-8, and `launch.rs` drops the lines with accents of a game opened from the app. There, after `/e4mc stop` in a language with accents, the link also stays until the world closes.
+- On Windows with Java 17 or older (Minecraft up to 1.20.4) the game's console is not UTF-8, and the letters Shard cannot read arrive as `�`. The answer to `/e4mc stop` is still recognized with one of them in place of each accent. In languages where a letter takes several bytes, such as Chinese or Korean, it may not be, and the link stays until the world closes.
 - What the text of the log cannot tell apart: a mod that writes a player's text with its line breaks could forge a whole line, header included. Minecraft escapes them in the chat.
 
 ### Players and world copy

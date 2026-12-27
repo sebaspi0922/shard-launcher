@@ -21,8 +21,9 @@ use crate::content::{
     Content, ContentFile, ContentKind, ContentVersion, InstallOutcome, InstalledContent, Source,
     disk_path, is_compatible, load_index, pick_best, update_index,
 };
+use crate::doctor::read_tail;
 use crate::instance::{GameVersion, Instance, LoaderKind};
-use crate::logs::{LogSource, strip_ansi};
+use crate::logs::{LogSource, READ_LOG_MAX_BYTES, strip_ansi};
 use crate::{Core, Error, Result};
 
 mod join;
@@ -591,7 +592,16 @@ impl Core {
             return Ok(Some(LanLogLine::Ended));
         }
         let log = self.read_log(&inst.id, LogSource::Latest, 0).await?;
-        let lines = || log.lines.iter().map(String::as_str);
+        // The game starts its own log again at midnight: if that is the one read, the domain may
+        // be only in Shard's copy, which stopped before.
+        let copy = self.instance_dir(&inst.id)?.join("logs/latest.log");
+        let before = match &log.path {
+            Some(own) if *own != copy => read_tail(&copy, READ_LOG_MAX_BYTES)
+                .await
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
+        let lines = || before.lines().chain(log.lines.iter().map(String::as_str));
         Ok(match link_in(lines()) {
             Some(domain) => Some(LanLogLine::Link(domain)),
             None if log.truncated && lines().all(|l| parse_log_line(l).is_none()) => None,

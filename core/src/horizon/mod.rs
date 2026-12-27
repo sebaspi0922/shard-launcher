@@ -33,6 +33,7 @@ use crate::install::next_task_id;
 use crate::instance::{
     GameVersion, Instance, LoaderKind, NewInstance, one_line_name, rename_waiting,
 };
+use crate::launch::hide_console;
 use crate::launcher::Core;
 use crate::paths::single_segment;
 use crate::{Error, Result};
@@ -592,7 +593,7 @@ impl Core {
     /// `horizon-prepare --check`: the build resources are complete and up to date.
     pub async fn horizon_prepared(&self, build: &InstalledBuild) -> Result<bool> {
         let output = self.horizon_prepared_dir(&build.tag)?;
-        let status = Command::new(build.dir.join(exe("horizon-prepare")))
+        let status = hide_console(&mut Command::new(build.dir.join(exe("horizon-prepare"))))
             .arg("--check")
             .arg("--output")
             .arg(&output)
@@ -794,7 +795,7 @@ impl Core {
         task_id: u64,
     ) -> Result<Vec<String>> {
         tracing::info!(cmd = ?cmd.as_std(), "horizon-prepare");
-        let mut child = cmd
+        let mut child = hide_console(&mut cmd)
             .current_dir(cwd)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -879,7 +880,8 @@ async fn run_launch_api(exe_path: &Path) -> Result<String> {
     let exe_path = &std::path::absolute(exe_path).map_err(|e| Error::io(exe_path, e))?;
     let dir = exe_path.parent().unwrap_or(Path::new("."));
     let mut cmd = Command::new(exe_path);
-    cmd.arg("--launch-api")
+    hide_console(&mut cmd)
+        .arg("--launch-api")
         .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

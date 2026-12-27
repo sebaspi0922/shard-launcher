@@ -181,7 +181,7 @@ impl Servers {
     // --- Acciones ---
 
     /// The page was opened: the list is read again, since another Shard process may have changed
-    /// it (the core keeps each ping for 30 s).
+    /// it (the core keeps each answer for 30 s).
     pub fn shown(&self) {
         if self.pinging.get() {
             return;

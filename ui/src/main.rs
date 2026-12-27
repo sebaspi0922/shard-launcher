@@ -9,6 +9,9 @@
 //! `SHARD_FIRST_FRAME` (stdout, for `tools/medir.sh`) and the `SHARD_T` stamps per phase
 //! (stderr, `timing.rs`).
 
+// Without a console: otherwise Windows opens one with the app, and closing it ends Shard.
+#![windows_subsystem = "windows"]
+
 use std::path::PathBuf;
 use std::time::Instant;
 
