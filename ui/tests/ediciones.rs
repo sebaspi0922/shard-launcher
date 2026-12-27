@@ -200,17 +200,18 @@ fn la_cabecera_no_se_mueve(ui: &MainWindow, ctl: &Controller, detail: &InstanceD
     }
     resize(ui, 1280.0, 800.0);
 
-    // The folder is in the menu and nowhere else. Bedrock has neither versions nor Doctor.
+    // The folder is in the menu and nowhere else. Bedrock has neither versions nor Doctor, and
+    // the build of a Horizon instance decides its version.
     ctl.set_instances(mixta());
     let has = |text: &str| {
         ElementHandle::find_by_accessible_label(ui, text)
             .next()
             .is_some()
     };
-    for (id, java) in [
-        ("create-aeronautica", true),
-        ("skyblock-tecnico", true),
-        ("survival-amigos", false),
+    for (id, versions, doctor) in [
+        ("create-aeronautica", true, true),
+        ("skyblock-tecnico", false, true),
+        ("survival-amigos", false, false),
     ] {
         detail.open(id, Some(InstanceTab::Settings));
         settle();
@@ -220,7 +221,7 @@ fn la_cabecera_no_se_mueve(ui: &MainWindow, ctl: &Controller, detail: &InstanceD
         assert!(has("Abrir carpeta") && has("Eliminar instancia"), "{id}");
         assert_eq!(
             (has("Cambiar versión"), has("Diagnosticar")),
-            (java, java),
+            (versions, doctor),
             "{id}"
         );
         ui.global::<InstanceState>().set_menu_open(false);

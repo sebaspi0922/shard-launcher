@@ -25,6 +25,8 @@ export component FilledButton inherits Rectangle {
     in property <bool> busy;
     callback clicked;
     out property <bool> has-focus: fr.has-focus;
+    // As in OutlinedButton.
+    public function grab() { fr.grab(); }
     property <length> visible-height: max(root.min-visible, 2 * root.pad-v + max(root.icon != "" ? root.icon-size : 0px, 18px));
     height: max(48px, visible-height);
     // Sin ancho mínimo (minimumSize: Size(0, 40) en app_theme.dart).
@@ -298,6 +300,8 @@ export component PlayButton inherits Rectangle {
     in property <string> label;
     in property <bool> large;
     in property <bool> medium;
+    // The instance it plays (see `FocusRing`).
+    in property <string> subject;
     // Play and retry.
     callback clicked;
     // The game is running and its Stop was pressed.
@@ -390,6 +394,7 @@ export component PlayButton inherits Rectangle {
     }
     fr := FocusRing {
         enabled: root.live;
+        subject: root.subject;
         ring-radius: root.border-radius;
         activated => { root.press(); }
     }

@@ -28,6 +28,11 @@ pub enum Error {
     #[error("{}", net_message(.0))]
     Network(#[from] reqwest::Error),
 
+    /// A program that Shard ran lost the connection: there is no `reqwest::Error`. Same `kind` as
+    /// `Network`.
+    #[error("{0}")]
+    ProgramNetwork(String),
+
     #[error("{}", http_message(*.status, .url))]
     HttpStatus { status: u16, url: String },
 
@@ -80,7 +85,10 @@ pub enum Error {
     InstanceNotFound(String),
 
     /// `launch --edition` with no instance of that edition. Same `kind` as `InstanceNotFound`.
-    #[error("No {0} instances. Create one with `shard instance create <name> --edition {0}`.")]
+    #[error(
+        "No {0} instances. Create one with `shard instance create <name> --edition {0}{mc}`.",
+        mc = if *.0 == "java" { " --mc <version>" } else { "" }
+    )]
     NoInstanceOfEdition(&'static str),
 
     #[error("'{query}' is ambiguous: it could be {}; use the id", candidates.join(", "))]
@@ -108,7 +116,8 @@ pub enum Error {
     #[error("another import is running in this data folder: wait for it to finish and try again")]
     ImportRunning,
 
-    #[error("account {0} does not exist")]
+    /// Empty: no account was asked for and none is active.
+    #[error("{}", account_not_found(.0))]
     AccountNotFound(String),
 
     #[error("the CurseForge API key is missing: save it with `shard settings set-curseforge-key`")]
@@ -119,6 +128,11 @@ pub enum Error {
 
     #[error("{0}")]
     InvalidInput(String),
+
+    /// What was going to be added or renamed would take the name of another one. Same `kind` as
+    /// `InvalidInput`.
+    #[error("{0}")]
+    AlreadyExists(String),
 
     #[error("the signature of {what} is not valid: not installed")]
     SignatureInvalid { what: String },
@@ -151,7 +165,9 @@ pub enum Error {
 
     /// Turning on an own server without the EULA accepted by the person in Shard. Neither the
     /// CLI without a terminal nor the MCP can accept it: the person is asked.
-    #[error("The user must accept the Minecraft EULA in Shard before server {0} can start")]
+    #[error(
+        "The user must accept the Minecraft EULA in Shard before server {0} can start: they run `shard host eula {0}` in a terminal"
+    )]
     ConsentRequired(String),
 
     #[error("server {0} is already running")]
@@ -167,7 +183,7 @@ impl Error {
         match self {
             Error::Io { .. } => "io",
             Error::Json { .. } => "json",
-            Error::Network(_) => "network",
+            Error::Network(_) | Error::ProgramNetwork(_) => "network",
             Error::HttpStatus { .. } => "http_status",
             Error::Offline { .. } => "offline",
             Error::InvalidPath(_) => "invalid_path",
@@ -186,7 +202,7 @@ impl Error {
             Error::AccountNotFound(_) => "account_not_found",
             Error::CurseForgeKeyMissing => "curseforge_key_missing",
             Error::UpdateRejected(_) => "update_rejected",
-            Error::InvalidInput(_) => "invalid_input",
+            Error::InvalidInput(_) | Error::AlreadyExists(_) => "invalid_input",
             Error::SignatureInvalid { .. } => "signature_invalid",
             Error::HorizonIncompatible(_) => "horizon_incompatible",
             Error::HorizonPrepareFailed(_) => "horizon_prepare_failed",
@@ -205,8 +221,10 @@ impl Error {
     pub fn cause(&self) -> Option<&'static str> {
         match self {
             Error::Network(e) => classify_net(e).map(NetCause::as_str),
+            Error::ProgramNetwork(_) => Some(NetCause::Interrupted.as_str()),
             Error::HttpStatus { status, .. } => http_cause(*status),
             Error::Io { source, .. } => classify_io(source).map(IoCause::as_str),
+            Error::AlreadyExists(_) => Some("already_exists"),
             _ => None,
         }
     }
@@ -531,6 +549,16 @@ fn os_cause(code: i32) -> Option<IoCause> {
 #[cfg(not(any(unix, windows)))]
 fn os_cause(_code: i32) -> Option<IoCause> {
     None
+}
+
+fn account_not_found(query: &str) -> String {
+    if query.is_empty() {
+        "no account is selected: add one with `shard account login` or `shard account add-offline \
+         <name>`"
+            .into()
+    } else {
+        format!("account {query} does not exist")
+    }
 }
 
 /// Neutral: it is not known whether the operation was reading or writing, nor whether `path`

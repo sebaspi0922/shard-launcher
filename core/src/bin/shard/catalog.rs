@@ -390,7 +390,7 @@ pub const TABLE: &[Entry] = &[
     read("host status", r#"{"server": "my-pack"}"#),
     excluded(
         "host eula",
-        "the person has to read and accept the Minecraft EULA in Shard or in a terminal",
+        "the person has to read and accept the Minecraft EULA in a terminal",
     ),
     write("host start", r#"{"server": "my-pack"}"#)
         .confirm("it starts a server that keeps running, also after Shard closes"),
@@ -470,7 +470,7 @@ pub const ARG_RULES: &[ArgRule] = &[
         Some("java-path"),
         Rule::Excluded(
             "it points the instance at a program that launch_instance then runs: the user \
-             sets the Java path in the app or a terminal",
+             sets the Java path in a terminal",
         ),
     ),
     arg_rule(
@@ -1206,6 +1206,69 @@ mod tests {
                 Cover::Tool(_) | Cover::Run { .. } => {}
             }
         }
+    }
+
+    /// `docs/cli-json.md` names every command that asks for `confirm` and every one left out.
+    #[test]
+    fn the_docs_list_what_asks_for_confirm_and_what_is_left_out() {
+        let doc = include_str!("../../../../docs/cli-json.md");
+        let (_, section) = doc
+            .split_once("\n### `find_command` and `run_command`\n")
+            .unwrap();
+        let (section, _) = section.split_once("\nPending: ").unwrap();
+        let section = section.split_whitespace().collect::<Vec<_>>().join(" ");
+        let named = |path: &str| {
+            let group = path.split(' ').next().unwrap();
+            section.contains(&format!("`{path}")) || section.contains(&format!("`{group} *`"))
+        };
+        let mut missing: Vec<String> = TABLE
+            .iter()
+            .filter(|e| match e.cover {
+                Cover::Run {
+                    access, confirm, ..
+                } => matches!(access, Access::Destructive) || confirm.is_some(),
+                Cover::Excluded(_) => true,
+                Cover::Tool(_) | Cover::Pending(_) => false,
+            })
+            .map(|e| e.path)
+            .chain(ARG_RULES.iter().map(|r| r.path))
+            .filter(|path| !named(path))
+            .map(str::to_owned)
+            .collect();
+        for (path, arg, _) in EXCLUDED_ARGS {
+            if !named(path) || !section.contains(&format!("--{arg}")) {
+                missing.push(format!("{path} --{arg}"));
+            }
+        }
+        assert!(missing.is_empty(), "not in docs/cli-json.md: {missing:?}");
+    }
+
+    /// What `find_command` says it covers, "instance settings (memory, Java, JVM args, window)",
+    /// is found with those words.
+    #[test]
+    fn instance_settings_are_found_by_their_names() {
+        let missing: Vec<&str> = ["instance settings", "memory", "jvm args", "window"]
+            .into_iter()
+            .filter(|q| {
+                let found = find(Some(q), None).unwrap();
+                !found["commands"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|c| c["command"] == "instance set")
+            })
+            .collect();
+        assert!(missing.is_empty(), "`instance set` not found: {missing:?}");
+    }
+
+    /// Only the open app makes the automatic backups: the command that turns them on says so.
+    #[test]
+    fn backup_auto_says_when_the_backups_are_made() {
+        let found = find(Some("backup auto"), None).unwrap();
+        let auto = &found["commands"][0];
+        assert_eq!(auto["command"], "backup auto");
+        let text = auto["description"].as_str().unwrap();
+        assert!(text.contains("open"), "{text}");
     }
 
     /// A new command that nobody decided makes the test above fail.

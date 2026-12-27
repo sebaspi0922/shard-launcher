@@ -257,3 +257,55 @@ async fn en_texto_los_nombres_del_registro_no_llevan_escapes() {
         );
     }
 }
+
+/// An update that fails after the backup says how to go back with a command that can be
+/// copied, also when the instance was given by a name with spaces.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_command_to_roll_back_works_with_spaces_in_the_name() {
+    let server = MockServer::start().await;
+    let old = hmod("lights", "1.0.0");
+    let version = |v: &str, name: &str| {
+        json!({
+            "version": v, "published": "2026-11-09", "api": "0.2",
+            "capabilities": ["registries"], "game": "26.3",
+            "file": {"name": name, "url": format!("{}/files/{name}", server.uri()),
+                     "size": old.len(), "sha256": hex::encode(sha2::Sha256::digest(&old))},
+        })
+    };
+    let index = json!({
+        "schema": 1,
+        "projects": [{"id": "lights", "kind": "mod", "name": "Luces", "summary": "x",
+                      "versions": [version("2.0.0", "gone.hmod"), version("1.0.0", "lights.hmod")]}],
+        "revoked": [],
+    });
+    Mock::given(method("GET"))
+        .and(path("/index.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(index))
+        .mount(&server)
+        .await;
+    // `gone.hmod` is not served: the update fails with the backup already made.
+    Mock::given(method("GET"))
+        .and(path("/files/lights.hmod"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(old.clone()))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let id = preparar(d, format!("{}/index.json", server.uri())).await;
+    ok(&run(d, &["instance", "set", &id, "name", "Mi pack"]).await);
+    ok(&run(
+        d,
+        &["content", "install", &id, "lights", "--version", "1.0.0"],
+    )
+    .await);
+
+    let r = run(d, &["content", "updates", "Mi pack", "--apply"]).await;
+    assert_ne!(r.code, 0, "{}", r.json);
+    let backup = r.json["backup"]["id"].as_str().expect("a backup was made");
+    let warnings = r.json["warnings"].to_string();
+    assert!(
+        warnings.contains(&format!("`shard backup restore {id} {backup}`")),
+        "{warnings}"
+    );
+}

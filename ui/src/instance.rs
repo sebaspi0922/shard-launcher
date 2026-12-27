@@ -10,16 +10,19 @@
 //! results with [`post`].
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use lcore::instance::{GameVersion, LoaderKind};
 use slint::ComponentHandle;
 
 use crate::accounts::fill;
 use crate::backend::Backend;
 use crate::controller::Controller;
-use crate::create_instance::version_line;
+use crate::create_instance::{reload_instances, version_line};
 use crate::errors::Failure;
+use crate::instances::horizon_build;
 use crate::{InstanceState, InstanceTab, MainWindow, Route, i18n};
 
 /// What the detail needs from an instance besides `instances::Record` (which already has
@@ -101,6 +104,9 @@ pub struct InstanceDetail {
     /// BedrockOnLinux's `login` is running. It is the engine's, not the instance's: it is
     /// not reset when another instance opens, so a second one cannot start.
     xbox_signing_in: Cell<bool>,
+    /// Instances whose loader is being updated: it is not requested twice, whatever is read from
+    /// disk meanwhile.
+    updating_loader: RefCell<HashSet<String>>,
 }
 
 impl InstanceDetail {
@@ -120,6 +126,7 @@ impl InstanceDetail {
             art_timer: slint::Timer::default(),
             listeners: RefCell::default(),
             xbox_signing_in: Cell::new(false),
+            updating_loader: RefCell::default(),
         });
         DETAIL.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<InstanceState>();
@@ -248,6 +255,7 @@ impl InstanceDetail {
                 ui.global::<InstanceState>().set_loader_version("".into());
                 ui.global::<InstanceState>().set_loader_update("".into());
                 ui.global::<InstanceState>().set_bedrock_worlds("".into());
+                ui.global::<InstanceState>().set_bedrock_handoff(false);
                 ui.global::<InstanceState>().set_xbox_signed_out(false);
             }
         }
@@ -313,6 +321,7 @@ impl InstanceDetail {
 
     /// Resultado de [`InstanceActions::load`].
     pub fn loaded(&self, id: &str, result: Result<Detail, Failure>) {
+        self.forget_if_gone(id, &result);
         if self.id().as_deref() != Some(id) {
             return;
         }
@@ -336,6 +345,7 @@ impl InstanceDetail {
                         .map(|p| p.display().to_string())
                         .unwrap_or_default();
                     st.set_bedrock_worlds(worlds.into());
+                    st.set_bedrock_handoff(is_handoff(&d));
                     st.set_xbox_signed_out(d.xbox_signed_out && is_bol(&d));
                     st.set_xbox_signing_in(self.xbox_signing_in.get());
                 }
@@ -350,6 +360,7 @@ impl InstanceDetail {
     /// «Actualizar loader» ("Update loader") appears in the menu.
     pub fn loader_checked(&self, id: &str, to: &str) {
         if self.id().as_deref() == Some(id)
+            && !self.updating_loader.borrow().contains(id)
             && let Some(ui) = self.ui.upgrade()
         {
             ui.global::<InstanceState>().set_loader_update(to.into());
@@ -361,6 +372,10 @@ impl InstanceDetail {
     fn update_loader(&self) {
         let Some(d) = self.detail() else { return };
         let Some(ui) = self.ui.upgrade() else { return };
+        let id = d.instance.id.clone();
+        if !self.updating_loader.borrow_mut().insert(id) {
+            return;
+        }
         let lang = self.lang();
         let game = &d.instance.game;
         let mut old = version_line(&lang, &game.mc, game.loader.as_str());
@@ -368,13 +383,14 @@ impl InstanceDetail {
             old = format!("{old} {v}");
         }
         let label = fill(&i18n::text(&lang, "changeVersionBackupLabel"), &old);
-        // Out of the menu while it updates: it is not requested twice.
+        // Out of the menu while it updates.
         ui.global::<InstanceState>().set_loader_update("".into());
         self.actions.update_loader(&d.instance.id, &label);
     }
 
     /// Result of [`InstanceActions::update_loader`]: the new version or the failure.
     pub fn loader_updated(&self, id: &str, result: Result<String, Failure>) {
+        self.updating_loader.borrow_mut().remove(id);
         match result {
             Ok(to) => {
                 let msg = fill(&i18n::text(&self.lang(), "instanceLoaderUpdated"), &to);
@@ -477,16 +493,28 @@ impl InstanceDetail {
         true
     }
 
+    /// The id of a deleted instance is free: nothing of it is left for the next one.
+    fn forget(&self, id: &str) {
+        // Not in the controller: there the id may already be of a modpack that has just ended.
+        crate::content::with(|c| c.instance_deleted(id));
+        self.ctl.instance_deleted(id);
+    }
+
+    fn forget_if_gone<T>(&self, id: &str, result: &Result<T, Failure>) {
+        if matches!(result, Err(f) if f.kind == "instance_not_found") {
+            self.forget(id);
+        }
+    }
+
     /// Resultado de [`InstanceActions::delete`]: aviso y vuelta a la lista.
     pub fn deleted(&self, id: &str, name: &str, result: Result<(), Failure>) {
-        let lang = self.lang();
+        // Also if it was already gone (deleted from outside).
+        self.forget_if_gone(id, &result);
         match result {
             Ok(()) => {
-                let msg = i18n::text(&lang, "instanceDeleted").replace("{name}", name);
+                self.forget(id);
+                let msg = i18n::text(&self.lang(), "instanceDeleted").replace("{name}", name);
                 self.ctl.toast(&msg, false);
-                crate::content::with(|c| c.instance_deleted(id));
-                crate::console::with(|c| c.instance_deleted(id));
-                self.ctl.instance_deleted(id);
                 if self.id().as_deref() == Some(id) {
                     self.close();
                 }
@@ -535,6 +563,12 @@ fn is_bol(d: &Detail) -> bool {
         == Some(lcore::bedrock::EngineId::BedrockOnLinux)
 }
 
+/// A Bedrock instance whose engine opens the game on its own: Shard does not follow it.
+fn is_handoff(d: &Detail) -> bool {
+    lcore::bedrock::engine_of(&d.instance.game)
+        .is_ok_and(|e| e.launch_kind() == lcore::bedrock::LaunchKind::Handoff)
+}
+
 /// Name of the tab in the `timing` stamps.
 pub fn tab_name(tab: InstanceTab) -> &'static str {
     match tab {
@@ -548,17 +582,73 @@ pub fn tab_name(tab: InstanceTab) -> &'static str {
     }
 }
 
-/// Opens `path` in the system file manager (`launchUrl(Uri.file)`).
+/// Opens `path` with what the system has for it: a folder in its file manager, a file in its
+/// program. If nothing opens it, the notice says where it is.
 pub fn open_path(path: &Path) {
-    #[cfg(target_os = "windows")]
-    let r = std::process::Command::new("explorer").arg(path).spawn();
-    #[cfg(target_os = "macos")]
-    let r = std::process::Command::new("open").arg(path).spawn();
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let r = std::process::Command::new("xdg-open").arg(path).spawn();
-    if let Err(e) = r {
-        tracing::warn!(path = %path.display(), error = %e, "no se pudo abrir la carpeta");
+    let path = path.to_owned();
+    // It waits a moment to see whether it fails.
+    std::thread::spawn(move || {
+        // explorer ends with an error even when it works.
+        #[cfg(target_os = "windows")]
+        let r = std::process::Command::new("explorer").arg(&path).spawn();
+        #[cfg(not(target_os = "windows"))]
+        let r = open::that_detached(&path);
+        if let Err(e) = r {
+            tracing::warn!(path = %path.display(), error = %e, "no se pudo abrir");
+            crate::backend::post(move |c| {
+                let text = i18n::text(&c.lang(), "openPathFailed");
+                c.toast(&fill(&text, &path.display().to_string()), true);
+            });
+        }
+    });
+}
+
+/// What «Actualizar loader» ("Update loader") would move `id` to, as it is shown ("" = nothing):
+/// only if its loader is already pinned and there is a newer stable one, or in Horizon a newer
+/// build. The lists come from the cache if they are recent.
+async fn newer_loader(core: &lcore::Core, id: &str) -> lcore::Result<String> {
+    let game = core.get_instance(id).await?.game;
+    if game.loader == LoaderKind::Horizon {
+        let newer = core
+            .newer_horizon_build(game.loader_version.as_deref().unwrap_or_default())
+            .await?;
+        return Ok(newer.map(|tag| horizon_build(&tag)).unwrap_or_default());
     }
+    let u = core.update_loader(id, true, None).await?;
+    Ok(if u.updated && u.from.is_some() {
+        u.to
+    } else {
+        String::new()
+    })
+}
+
+/// «Actualizar loader» ("Update loader"), with a backup `label` first; returns the new version as
+/// it is shown. In Horizon it is the newest build, which brings its Minecraft version.
+async fn update_loader_in_core(
+    core: &lcore::Core,
+    id: &str,
+    label: String,
+) -> lcore::Result<String> {
+    if core.get_instance(id).await?.game.loader != LoaderKind::Horizon {
+        return Ok(core.update_loader(id, false, Some(label)).await?.to);
+    }
+    let install = core.install_horizon_build("latest", false).await?;
+    let build = install
+        .build
+        .ok_or_else(|| lcore::Error::InvalidInput("the build was not installed".into()))?;
+    let to = horizon_build(&build.tag);
+    // Read after the download, which can be long: another update may have finished.
+    let game = core.get_instance(id).await?.game;
+    if game.loader_version.as_deref() != Some(build.tag.as_str()) {
+        let game = GameVersion {
+            mc: build.info.minecraft,
+            loader: LoaderKind::Horizon,
+            loader_version: Some(build.tag),
+            ..game
+        };
+        core.change_instance_version(id, game, Some(label)).await?;
+    }
+    Ok(to)
 }
 
 /// [`InstanceActions`] against the core.
@@ -599,22 +689,21 @@ impl InstanceActions for CoreInstance {
                 }
                 .await;
             let ok = r.is_ok();
+            let gone = matches!(r, Err(lcore::Error::InstanceNotFound(_)));
             let id2 = id.clone();
             post(move |d| d.loaded(&id2, r.map_err(|e| Failure::new(&d.lang(), &e))));
+            if gone {
+                // Deleted from outside: without its card, the page says that it no longer exists.
+                crate::create_instance::reload_instances(&core).await;
+            }
             if !ok {
                 return;
             }
-            // «Actualizar loader» ("Update loader") only if it is already pinned and there is a
-            // newer stable one (the list comes from the cache if it is recent; if it cannot be
-            // known, it is not offered).
-            let to = match core.update_loader(&id, true, None).await {
-                Ok(u) if u.updated && u.from.is_some() => u.to,
-                Ok(_) => String::new(),
-                Err(e) => {
-                    tracing::debug!(id, error = %e, "no se pudo mirar si hay un loader más nuevo");
-                    String::new()
-                }
-            };
+            // If it cannot be known, it is not offered.
+            let to = newer_loader(&core, &id).await.unwrap_or_else(|e| {
+                tracing::debug!(id, error = %e, "no se pudo mirar si hay un loader más nuevo");
+                String::new()
+            });
             post(move |d| d.loader_checked(&id, &to));
         });
     }
@@ -635,6 +724,9 @@ impl InstanceActions for CoreInstance {
                 tokio::task::spawn_blocking(move || {
                     crate::screenshots::ThumbCache::forget_instance(&paths, &id)
                 });
+            }
+            // Also if it was already gone (deleted from outside): its card goes away.
+            if matches!(r, Ok(()) | Err(lcore::Error::InstanceNotFound(_))) {
                 b.load();
             }
             post(move |d| d.deleted(&id, &name, r.map_err(|e| Failure::new(&d.lang(), &e))));
@@ -645,10 +737,11 @@ impl InstanceActions for CoreInstance {
         let core = self.0.core.clone();
         let (id, label) = (id.to_owned(), label.to_owned());
         self.0.rt.spawn(async move {
-            let r = core
-                .update_loader(&id, false, Some(label))
-                .await
-                .map(|u| u.to);
+            let r = update_loader_in_core(&core, &id, label).await;
+            if r.is_ok() {
+                // The header's version comes from the list, and a Horizon build changes it.
+                reload_instances(&core).await;
+            }
             post(move |d| d.loader_updated(&id, r.map_err(|e| Failure::new(&d.lang(), &e))));
         });
     }

@@ -16,7 +16,8 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 
 use lcore::bedrock::content::{BedrockContent as CoreItem, ContentType};
 
-use crate::backend::Backend;
+use crate::backend::{Backend, both_cases};
+use crate::content::world_labels;
 use crate::controller::{Controller, fill, sync};
 use crate::errors::Failure;
 use crate::inst_content::plural;
@@ -112,6 +113,23 @@ pub fn matches(c: &Item, filter: &str) -> bool {
         "worlds" => c.is_world(),
         _ => true,
     }
+}
+
+/// The worlds of the list, each with the name that tells it apart ([`world_labels`]).
+fn worlds_told_apart(items: &[Item]) -> Vec<Item> {
+    let mut worlds: Vec<Item> = items
+        .iter()
+        .filter(|c| c.kind == "world")
+        .cloned()
+        .collect();
+    let names: Vec<(String, String)> = worlds
+        .iter()
+        .map(|w| (w.file.clone(), w.name.clone()))
+        .collect();
+    for (w, label) in worlds.iter_mut().zip(world_labels(&names)) {
+        w.name = label;
+    }
+    worlds
 }
 
 /// Second line of the row: its type, the version and, for a pack, in which worlds it is active
@@ -284,6 +302,31 @@ impl BedrockContent {
         self.refresh();
     }
 
+    /// A game of `id` ended. If its page is the open one, its folder and its content are read
+    /// again, with the rows and the filter as they are meanwhile.
+    pub fn game_ended(&self, id: &str) {
+        if self.ctl.loader_of(id).as_deref() != Some("bedrock") {
+            return;
+        }
+        crate::instance::with(|d| {
+            if d.id().as_deref() == Some(id) {
+                d.reload();
+            }
+        });
+        if self.is_current(id) {
+            self.request_list(id);
+        }
+    }
+
+    /// The Store and mcpelauncher open the game on their own and nobody says when it closes: its
+    /// folder may be there only now.
+    pub fn came_back(&self) {
+        let id = self.id.borrow().clone();
+        if let Some(id) = id {
+            self.request_list(&id);
+        }
+    }
+
     fn request_list(&self, id: &str) {
         self.seq.set(self.seq.get() + 1);
         self.actions.list(id, self.seq.get());
@@ -400,9 +443,8 @@ impl BedrockContent {
         let Some(pack) = items.iter().find(|c| c.file == file && c.activable()) else {
             return;
         };
-        let worlds: Vec<BedrockWorld> = items
+        let worlds: Vec<BedrockWorld> = worlds_told_apart(&items)
             .iter()
-            .filter(|w| w.kind == "world")
             .map(|w| BedrockWorld {
                 id: w.file.as_str().into(),
                 name: w.name.as_str().into(),
@@ -429,11 +471,7 @@ impl BedrockContent {
         let lang = self.lang();
         let t = |k: &str| i18n::text(&lang, k);
         let items = self.items();
-        let worlds: Vec<Item> = items
-            .iter()
-            .filter(|c| c.kind == "world")
-            .cloned()
-            .collect();
+        let worlds = worlds_told_apart(&items);
         let filter = self.filter.borrow().clone();
         let rows: Vec<BedrockRow> = items
             .iter()
@@ -559,7 +597,7 @@ impl BedrockActions for CoreBedrock {
             let Some(file) = rfd::AsyncFileDialog::new()
                 .add_filter(
                     label,
-                    &["mcpack", "mcaddon", "mcworld", "mctemplate", "zip"],
+                    &both_cases(&["mcpack", "mcaddon", "mcworld", "mctemplate", "zip"]),
                 )
                 .pick_file()
                 .await

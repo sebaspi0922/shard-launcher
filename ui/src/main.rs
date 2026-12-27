@@ -87,6 +87,7 @@ fn app_id(
 fn sin_ventana(error: &str, nucleo: impl FnOnce()) -> ! {
     eprintln!("no se pudo iniciar la ventana: {error}");
     nucleo();
+    shard_ui::crash_log::record("the window could not open", error);
     #[cfg(target_os = "linux")]
     if let Some(d) = shard_ui::libs_linux::diagnosticar_error(error, shard_ui::libs_linux::sonda) {
         shard_ui::libs_linux::avisar_y_salir(&d)
@@ -124,6 +125,13 @@ fn main() {
         eprintln!("{e}");
         std::process::exit(2)
     });
+    if let Some(root) = args
+        .data_dir
+        .clone()
+        .or_else(|| lcore::paths::Paths::default_root().ok())
+    {
+        shard_ui::crash_log::install(lcore::paths::Paths::new(root).logs_dir());
+    }
     stamp!("args");
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -201,6 +209,8 @@ fn main() {
             }
             d => {
                 let _ = rt.block_on(&mut abrir);
+                let why = format!("{d:?}").replace('"', "");
+                shard_ui::crash_log::record("the window could not open", &why);
                 libs_linux::avisar_y_salir(&d)
             }
         }
@@ -468,6 +478,7 @@ fn main() {
     match &backend {
         Some(b) => {
             b.load();
+            b.warn_damaged_settings();
             b.pump_events();
             b.schedule_update_checks();
             b.schedule_maintenance();

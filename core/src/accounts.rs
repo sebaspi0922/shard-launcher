@@ -114,6 +114,10 @@ impl Core {
     /// Looks up by exact local identifier, name or identifier prefix. The exact id wins
     /// over the name: the Shard server sets the names and one may match another account's id.
     pub async fn find_account(&self, query: &str) -> Result<Account> {
+        // An empty `AccountNotFound` means that none was asked for and none is selected.
+        if query.trim().is_empty() {
+            return Err(Error::InvalidInput("the account cannot be empty".into()));
+        }
         let file = self.accounts().await?;
         if let Some(a) = file.find(query) {
             return Ok(a.clone());
@@ -174,6 +178,11 @@ impl Core {
     /// Step 1 of the SISU login: returns the code and leaves the polling in a task that is
     /// cancelled when `DeviceCode` is dropped.
     pub async fn begin_msa_login(&self) -> Result<DeviceCode> {
+        // Without a keyring the account could not be saved at the end: it is told before the person
+        // goes to Microsoft's page. With `--offline` nobody goes there, and that is what is told.
+        if !self.http().is_offline() {
+            self.secret_get(sisu_service(), "sign-in".into()).await?;
+        }
         msa::begin_login(self.http().client()?.clone())
             .await
             .map_err(|e| self.http().offline_error(e))
@@ -364,7 +373,7 @@ impl Core {
         let id = offline::offline_uuid(name).simple().to_string();
         self.update_accounts(|file| {
             if file.find(&id).is_some() {
-                return Err(Error::InvalidInput(format!(
+                return Err(Error::AlreadyExists(format!(
                     "offline account {name} already exists"
                 )));
             }
@@ -605,7 +614,7 @@ impl Core {
                 .await?
                 .active_account()
                 .cloned()
-                .ok_or_else(|| Error::AccountNotFound("(activa)".into())),
+                .ok_or_else(|| Error::AccountNotFound(String::new())),
         }
     }
 

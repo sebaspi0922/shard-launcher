@@ -414,6 +414,17 @@ async fn instala_un_mod_y_lo_deja_activo() {
 }
 
 #[tokio::test]
+async fn another_file_with_its_name_is_not_replaced() {
+    let r = registro().await;
+    let taken = r.game().join("horizon-mods/lights.hmod");
+    std::fs::create_dir_all(taken.parent().unwrap()).unwrap();
+    std::fs::write(&taken, b"mine").unwrap();
+    let err = r.install(&["lights"]).await.unwrap_err();
+    assert_eq!(err.cause(), Some("already_exists"), "{err}");
+    assert_eq!(std::fs::read(&taken).unwrap(), b"mine");
+}
+
+#[tokio::test]
 async fn firma_valida_se_instala() {
     let r = registro().await;
     let out = r.install(&["signed"]).await.unwrap();

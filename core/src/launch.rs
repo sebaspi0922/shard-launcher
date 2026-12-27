@@ -442,9 +442,14 @@ impl Core {
             Some(p) if missing.is_none() => p.clone(),
             _ => {
                 let major = missing.unwrap_or(asked);
-                self.java_for_game(instance.game.loader, major, Some(&instance.id))
-                    .await?
-                    .path
+                self.java_for_game(
+                    instance.game.loader,
+                    &instance.game.mc,
+                    major,
+                    Some(&instance.id),
+                )
+                .await?
+                .path
             }
         };
 
@@ -657,12 +662,13 @@ impl Core {
     /// `config/` and logs, even if multiple games are allowed or another process opened it
     /// (`--detach`, another CLI, a previous session of the app).
     async fn check_instance_free(&self, instance_id: &str) -> Result<()> {
+        // First its own game: allowing several, the advice of the other error, does not open it.
+        if self.is_instance_running(instance_id).await {
+            return Err(Error::InstanceRunning(instance_id.to_owned()));
+        }
         let allow_multiple = self.settings().await.allow_multiple_games;
         if !allow_multiple && !self.inner.games.lock().await.is_empty() {
             return Err(Error::GameAlreadyRunning);
-        }
-        if self.is_instance_running(instance_id).await {
-            return Err(Error::InstanceRunning(instance_id.to_owned()));
         }
         Ok(())
     }
@@ -673,6 +679,11 @@ impl Core {
         instance_id: &str,
         opts: LaunchOptions,
     ) -> Result<GameInfo> {
+        let deletions = || {
+            let all = self.inner.deletions.lock().unwrap();
+            all.get(instance_id).copied()
+        };
+        let deleted_before = deletions();
         self.check_instance_free(instance_id).await?;
         let (instance, cmd, account_id) =
             match self.prepare_launch_with_account(instance_id, &opts).await? {
@@ -691,11 +702,17 @@ impl Core {
         // the same time, the second one sees the game of the first. If another Shard hangs with
         // the turn, the game opens all the same.
         let turn = self.sessions_turn().await;
-        let now = self.get_instance(&instance.id).await?.game;
+        let now = self.get_instance(&instance.id).await?;
         self.check_instance_free(&instance.id).await?;
+        // A deleted id is free: this one may be another instance, in which nobody pressed Play. Or
+        // the same one, recovered from the trash: deleting it ended this launch. The date also
+        // tells the deletions of another process.
+        if deletions() != deleted_before || now.created_at != instance.created_at {
+            return Err(Error::InstanceNotFound(instance.id));
+        }
         // Nor with another version: restoring a backup may have just brought back both the worlds
         // and the older Minecraft they are from, and this one would convert them for good.
-        if (&now.mc, now.loader) != (&instance.game.mc, instance.game.loader) {
+        if (&now.game.mc, now.game.loader) != (&instance.game.mc, instance.game.loader) {
             return Err(Error::InvalidInput(
                 "the instance changed version or loader while it was being prepared: open it again"
                     .into(),
