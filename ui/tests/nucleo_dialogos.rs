@@ -23,7 +23,9 @@ use shard_ui::controller::Controller;
 use shard_ui::create_instance::{CoreCreate, CreateInstance, Version};
 use shard_ui::instance::{CoreInstance, InstanceDetail};
 use shard_ui::trash::{CoreTrash, Trash};
-use shard_ui::{ChangeVersionState, CreateInstanceState, MainWindow, Route, TrashState};
+use shard_ui::{
+    ChangeVersionState, CreateInstanceState, InstanceState, MainWindow, Route, TrashState,
+};
 use slint::platform::PointerEventButton;
 use slint::{ComponentHandle, Model};
 
@@ -41,6 +43,116 @@ fn click_label(ui: &MainWindow, label: &str) {
 
 fn click_id(ui: &MainWindow, id: &str, n: usize) {
     by_id(ui, id)[n].mock_single_click(PointerEventButton::Left);
+}
+
+/// The app with one instance, «Suelta», that the CLI deletes while the app is open.
+struct Outside {
+    ui: MainWindow,
+    ctl: std::rc::Rc<Controller>,
+    detail: std::rc::Rc<InstanceDetail>,
+    id: String,
+    core: Core,
+    rt: tokio::runtime::Runtime,
+    _dir: tempfile::TempDir,
+}
+
+impl Outside {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let core = rt
+            .block_on(Core::open(Options {
+                data_dir: Some(dir.path().to_path_buf()),
+                offline: true,
+                secrets: Some(Arc::new(lcore::secrets::MemoryStore::default())),
+                ..Default::default()
+            }))
+            .unwrap();
+        let new = lcore::instance::NewInstance {
+            name: "Suelta".into(),
+            game: comun::game(lcore::instance::LoaderKind::Vanilla, "1.21.4", None),
+        };
+        let id = rt.block_on(core.create_instance(new)).unwrap().id;
+        let b = Backend::new(core.clone(), rt.handle().clone());
+        let ui = MainWindow::new().unwrap();
+        ui.set_animate_background(false);
+        let ctl = Controller::new(&ui, "es", Box::new(|| 0), Box::new(NoActions));
+        backend::install(ctl.clone());
+        let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(CoreInstance(b.clone())));
+        b.load();
+        let (c, i) = (ctl.clone(), id.clone());
+        wait("the instance", move || c.instance_item(&i).is_some());
+        ui.show().unwrap();
+        Self {
+            ui,
+            ctl,
+            detail,
+            id,
+            core,
+            rt,
+            _dir: dir,
+        }
+    }
+
+    fn delete_outside(&self) {
+        self.rt
+            .block_on(self.core.delete_instance(&self.id))
+            .unwrap();
+    }
+}
+
+/// «Eliminar instancia» on one that is already gone: it leaves the list, it does not stay as a
+/// card that nothing can remove, and another one with its name starts without its error.
+fn deleting_an_instance_that_is_gone_takes_it_off_the_list() {
+    let a = Outside::new();
+    a.detail.open(&a.id, None);
+    let d = a.detail.clone();
+    wait("the detail", move || d.detail().is_some());
+    let failure = shard_ui::launch::Failure::Launch {
+        kind: "network".into(),
+        cause: None,
+        message: String::new(),
+    };
+    a.ctl.launch_done(&a.id, Err(failure));
+    a.ui.set_toast_message("".into());
+    a.delete_outside();
+    a.ui.global::<InstanceState>().invoke_delete();
+    let w = a.ui.as_weak();
+    wait("an answer", move || {
+        !w.unwrap().get_toast_message().is_empty()
+    });
+    let (c, id) = (a.ctl.clone(), a.id.clone());
+    comun::wait_hasta("the list without the deleted instance", 5, move || {
+        c.instance_item(&id).is_none()
+    });
+    let (c, id) = (a.ctl.clone(), a.id.clone());
+    comun::wait_hasta("its id without the old error", 5, move || {
+        c.model.borrow().phase(&id) == shard_ui::instances::Phase::Idle
+    });
+}
+
+/// Opening one that is already gone says «Esta instancia ya no existe», not a page without data,
+/// and another one with its name starts without its error.
+fn opening_an_instance_that_is_gone_says_so() {
+    let a = Outside::new();
+    let failure = shard_ui::launch::Failure::Launch {
+        kind: "network".into(),
+        cause: None,
+        message: String::new(),
+    };
+    a.ctl.launch_done(&a.id, Err(failure));
+    a.delete_outside();
+    a.detail.open(&a.id, None);
+    let w = a.ui.as_weak();
+    comun::wait_hasta("the notice that it no longer exists", 5, move || {
+        let ui = w.unwrap();
+        let st = ui.global::<InstanceState>();
+        st.get_id().is_empty() || !st.get_found()
+    });
+    let (c, id) = (a.ctl.clone(), a.id.clone());
+    comun::wait_hasta("its id without the old error", 5, move || {
+        c.model.borrow().phase(&id) == shard_ui::instances::Phase::Idle
+    });
 }
 
 #[test]
@@ -151,6 +263,7 @@ fn dialogos_con_el_nucleo_real() {
     // --- Change version (with a previous backup) ------------------------------
     let d = detail.clone();
     wait("detalle cargado", move || d.detail().is_some());
+    opening_change_version_shows_what_is_on_disk(&ui, &detail, &core, &rt, &id);
     click_label(&ui, "Más opciones");
     let w = ui.as_weak();
     wait("menú", move || !by_id(&w.unwrap(), "menu").is_empty());
@@ -250,4 +363,35 @@ fn dialogos_con_el_nucleo_real() {
         "nada en trash/"
     );
     assert!(rt.block_on(core.list_instances()).unwrap().is_empty());
+    deleting_an_instance_that_is_gone_takes_it_off_the_list();
+    opening_an_instance_that_is_gone_says_so();
+}
+
+/// The CLI changes the version with the instance open: «Cambiar versión» starts from what is on
+/// disk, so that applying another change does not bring the old one back.
+fn opening_change_version_shows_what_is_on_disk(
+    ui: &MainWindow,
+    detail: &InstanceDetail,
+    core: &Core,
+    rt: &tokio::runtime::Runtime,
+    id: &str,
+) {
+    let st = ui.global::<ChangeVersionState>();
+    let set_mc = |mc: &str| {
+        rt.block_on(core.update_instance(id, |i| i.game.mc = mc.into()))
+            .unwrap();
+    };
+    set_mc("1.21.4");
+    ui.global::<InstanceState>().invoke_change_version();
+    assert!(st.get_open());
+    let w = ui.as_weak();
+    wait("the version on disk", move || {
+        let ui = w.unwrap();
+        let st = ui.global::<ChangeVersionState>();
+        st.get_current() == "1.21.4 · Vanilla" && !st.get_changed()
+    });
+    st.invoke_cancel();
+
+    set_mc("1.21.5");
+    detail.reload();
 }
