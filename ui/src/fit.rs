@@ -241,6 +241,22 @@ pub fn open(ui: &MainWindow, show: bool) -> Result<(), slint::EventLoopError> {
 pub fn hide(ui: &MainWindow) -> Result<(), slint::PlatformError> {
     ui.window().with_winit_window(monitors_changed);
     HIDDEN.set(true);
+    // macOS leaves a black screen in the Space of a fullscreen window that hides: it leaves
+    // fullscreen first. winit does not tell when that ends, and it takes less than a second.
+    if crate::window::native_frame() && ui.window().is_fullscreen() {
+        ui.window().set_fullscreen(false);
+        let ui = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_secs(1), move || {
+            // Asked for again meanwhile, it stays.
+            if let Some(ui) = ui.upgrade()
+                && HIDDEN.get()
+                && let Err(e) = ui.hide()
+            {
+                tracing::warn!(error = %e, "could not hide the window");
+            }
+        });
+        return Ok(());
+    }
     ui.hide()
 }
 
