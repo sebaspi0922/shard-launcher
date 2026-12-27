@@ -13,7 +13,6 @@ license = "GPL-3.0-only"
 [profile.release]
 lto = "thin"
 codegen-units = 1
-strip = true
 
 # The tests paint whole windows (parity, contrast): without optimizing, the software
 # renderer takes most of their time.
