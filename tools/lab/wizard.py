@@ -646,6 +646,21 @@ def macos(exe):
     app.kill()
 
 
+def sample_home(exe):
+    """Home with the sample data, for the picture of the pull request."""
+    data = OUT / "data-sample"
+    shutil.rmtree(data, ignore_errors=True)
+    subprocess.run([str(exe / host.EXE), "--seed", str(data)], check=True, timeout=60)
+    app = App(exe, "sample", "es", (1024, 640), keep=True)
+
+    def it():
+        app.box(app.t("homeRecent"))
+        time.sleep(2)
+        app.picture("sample-home")
+    check("Home with the sample data", it)
+    app.kill()
+
+
 def main():
     global OUT
     p = argparse.ArgumentParser()
@@ -658,7 +673,7 @@ def main():
     exe = a.app.resolve()
     if not check("the desktop can be driven", lambda: str(host.setup())):
         return finish()
-    runs = {"mac": lambda: macos(exe)} if MAC else {}
+    runs = {"mac": lambda: macos(exe), "sample": lambda: sample_home(exe)} if MAC else {}
     runs |= {"es": lambda: whole(exe, "es"), "en": lambda: whole(exe, "en"),
              "small-es": lambda: whole(exe, "es", SMALL(), "-small"), "small-en": lambda: whole(exe, "en", SMALL(), "-small"),
              "fail": lambda: failing(exe), "skip": lambda: skip(exe), "cut": lambda: cut(exe),
