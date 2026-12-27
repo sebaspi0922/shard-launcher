@@ -572,6 +572,10 @@ fn acciones_de_avisos_skins_registros_y_aspecto() {
     a.ui.global::<Notices>().set_crash_shown(true);
     settle();
     revisar("Inicio con avisos", &a.ui);
+    a.ui.global::<Notices>().set_crash_shown(false);
+    a.ui.global::<Notices>().set_stopped_shown(true);
+    settle();
+    revisar("Inicio tras Parar", &a.ui);
 
     let b = app(Route::Skins);
     let st = b.ui.global::<SkinsState>();

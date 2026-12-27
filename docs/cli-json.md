@@ -651,6 +651,9 @@ anything. If it fails after the backup, the error carries `backup`.
 If the last game opened a world and closed well with the same mods, Minecraft
 and loader, what the loader checks by itself (missing dependencies, versions
 and `breaks`) is not reported, and the duplicates of Forge go down to `info`.
+A game that `instance stop` had to force did not close well. Neither did one that
+the player says had frozen, which only the app asks («¿Se congeló?», "Did it
+freeze?", after Stop).
 
 ### Evidence
 

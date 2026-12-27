@@ -828,6 +828,8 @@
   "doctorUndo": "Undo",
   "doctorUndone": "The mods and settings are back to how they were before the fix",
   "crashBannerTitle": "The game closed unexpectedly",
+  "stoppedBannerTitle": "The game closed",
+  "stoppedBannerFroze": "Did it freeze?",
   "trayOpen": "Open {app}",
   "trayPlay": "Play “{name}”",
   "trayQuit": "Quit",

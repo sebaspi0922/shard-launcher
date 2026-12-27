@@ -130,6 +130,7 @@ export component TextButton inherits Rectangle {
     in property <length> pad: 12px;
     in property <length> icon-size: 18px;
     in property <bool> enabled: true;
+    out property <bool> has-focus: fr.has-focus;
     callback clicked;
     height: 36px;
     width: lay.preferred-width;

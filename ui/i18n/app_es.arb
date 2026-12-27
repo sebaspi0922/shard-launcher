@@ -1617,6 +1617,8 @@
   "doctorUndo": "Deshacer",
   "doctorUndone": "Los mods y los ajustes quedaron como estaban antes del arreglo",
   "crashBannerTitle": "El juego se cerró inesperadamente",
+  "stoppedBannerTitle": "El juego se cerró",
+  "stoppedBannerFroze": "¿Se congeló?",
   "trayOpen": "Abrir {app}",
   "@trayOpen": {
     "placeholders": {
