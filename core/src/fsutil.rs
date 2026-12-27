@@ -1,6 +1,7 @@
 //! Reading and writing JSON with atomic writes.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -71,17 +72,37 @@ impl Drop for BorraAlSoltar {
     }
 }
 
-/// Renames the file of `guard` to `to` on a blocking thread, which keeps the guard: if the future
-/// is dropped, the rename goes on and nobody deletes the file meanwhile. Windows opens a file by
-/// its name and then deletes what it opened: renamed in between, `to` was the one deleted.
+/// Renames the file of `guard` to `to` on a blocking thread. If the future is dropped before that
+/// thread begins, the file is deleted there and then and nothing is renamed; if it had begun, the
+/// drop waits for it. So nothing is left for later, when whoever cancelled has already cleaned up,
+/// and nobody deletes the file meanwhile: Windows opens a file by its name and then deletes what
+/// it opened, and renamed in between, `to` was the one deleted.
 pub(crate) async fn rename_guarded(guard: BorraAlSoltar, to: &Path) -> Result<()> {
-    let to = to.to_owned();
+    let pending = PendingRename(Arc::new(Mutex::new(Some(guard))));
+    let (turn, to) = (pending.0.clone(), to.to_owned());
     blocking(move || {
+        let mut turn = turn.lock().unwrap_or_else(|e| e.into_inner());
+        // Taken by the drop: nobody is waiting for the answer.
+        let Some(guard) = turn.take() else {
+            return Ok(());
+        };
+        #[cfg(test)]
+        crate::testutil::pause_rename(&to);
         let renamed = std::fs::rename(&guard.0, &to).map_err(|e| Error::io(&to, e));
+        // Still in its turn.
         drop(guard);
         renamed
     })
     .await
+}
+
+/// The file of [`rename_guarded`], until its thread takes it. Dropping this deletes it.
+struct PendingRename(Arc<Mutex<Option<BorraAlSoltar>>>);
+
+impl Drop for PendingRename {
+    fn drop(&mut self) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
 }
 
 /// `fs::copy` that never leaves a half-written `to`: it copies to a `.part` next to it and
@@ -400,11 +421,10 @@ mod tests {
         );
     }
 
-    /// Dropped while its `rename` waits for a thread, the write still ends, with the new content:
-    /// nobody deletes the `.tmp` under it. On Windows, both at once lost the destination too.
+    /// Dropped at any wait, the last one being the one of its `rename`, the write changes nothing,
+    /// not even later, and leaves no `.tmp`.
     #[test]
-    fn a_write_dropped_while_it_renames_still_lands() {
-        let mut before = None;
+    fn a_write_dropped_before_it_renames_changes_nothing() {
         for n in 1..=40 {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("x.json");
@@ -420,14 +440,27 @@ mod tests {
             if let Some(r) = ended {
                 r.unwrap();
                 assert_eq!(left, "new");
-                // The last wait is the one of the `rename`.
-                assert_eq!(before.as_deref(), Some("new"), "dropped at the last wait");
+                assert!(n > 1, "it never waited");
                 return;
             }
-            assert!(left == "old" || left == "new", "wait {n}: {left:?}");
-            before = Some(left);
+            assert_eq!(left, "old", "dropped at wait {n}");
         }
         panic!("no write ended in 40 waits");
+    }
+
+    /// Dropped in the middle of its `rename`, the write lands, and it has ended when the drop
+    /// returns. Nobody deletes the `.tmp` meanwhile: on Windows that lost the destination too.
+    #[test]
+    fn a_write_dropped_while_it_renames_still_lands() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.json");
+        std::fs::write(&path, b"old").unwrap();
+        let (left, names) =
+            crate::testutil::drop_during_its_rename(write_atomic(&path, b"new"), &path, || {
+                (std::fs::read_to_string(&path).unwrap(), nombres(dir.path()))
+            });
+        assert_eq!(left, "new");
+        assert_eq!(names, ["x.json"]);
     }
 
     /// Set in the child process of `a_full_disk_keeps_the_previous_file`: the file to write over.
