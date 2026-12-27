@@ -278,7 +278,7 @@ impl Core {
             Ok(msg) => msg,
             Err(e) => {
                 // Without a network it can be retried; without a version that fits, it cannot.
-                if fix.needs_modrinth() && matches!(e, Error::InvalidInput(_)) {
+                if fix.needs_modrinth() && e.kind() == "invalid_input" {
                     self.note_fix(instance_id, fix, true).await;
                 }
                 return Err(e);
@@ -313,7 +313,7 @@ impl Core {
                 }
                 let to = disabled_path(&from);
                 if tokio::fs::try_exists(&to).await.unwrap_or(false) {
-                    return Err(Error::InvalidInput(format!(
+                    return Err(Error::AlreadyExists(format!(
                         "{name}.disabled already exists"
                     )));
                 }
@@ -436,7 +436,12 @@ impl Core {
             }
             FixAction::InstallJava { major } => {
                 let java = match self
-                    .java_for_game(instance.game.loader, *major, Some(instance_id))
+                    .java_for_game(
+                        instance.game.loader,
+                        &instance.game.mc,
+                        *major,
+                        Some(instance_id),
+                    )
                     .await
                 {
                     // «You need Java N» is what is being fixed: say why it cannot be installed.

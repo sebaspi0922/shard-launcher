@@ -568,6 +568,7 @@ async fn no_sobrescribe_archivos_ajenos_salvo_que_sean_identicos() {
         .await
         .unwrap_err();
     assert!(err.to_string().contains("already exists"), "{err}");
+    assert_eq!(err.cause(), Some("already_exists"));
     assert_eq!(
         std::fs::read(mods.join("a.jar")).unwrap(),
         b"otro contenido"
@@ -1426,6 +1427,52 @@ async fn modpack_con_loader_de_otro_minecraft_se_rechaza_sin_descargar_nada() {
         .unwrap_err();
     assert_eq!(err.kind(), "invalid_input", "{err:?}");
     assert!(env.core.list_instances().await.unwrap().is_empty());
+}
+
+/// `install_modpack` rejects the pack: the preview gives the same error.
+async fn preview_fails_like_the_install(env: &Env, index: &Value, name: Option<&str>) {
+    let path = env.dir.path().join("refused.mrpack");
+    let index = serde_json::to_vec(index).unwrap();
+    std::fs::write(&path, build_zip(&[("modrinth.index.json", &index)])).unwrap();
+    let source = path.to_str().unwrap();
+    let real = env
+        .content
+        .install_modpack(source, name.map(str::to_owned))
+        .await
+        .unwrap_err();
+    let preview = env
+        .content
+        .preview_modpack(source, name.map(str::to_owned))
+        .await;
+    match preview {
+        Ok(p) => panic!("the preview says it would create {:?}: {real}", p.name),
+        Err(e) => assert_eq!(e.to_string(), real.to_string()),
+    }
+}
+
+#[tokio::test]
+async fn preview_rejects_a_loader_for_another_minecraft() {
+    let env = env().await;
+    let index = json!({
+        "formatVersion": 1, "game": "minecraft", "versionId": "1.0", "name": "Casa", "files": [],
+        "dependencies": {"minecraft": "1.21.1", "neoforge": "20.4.1"},
+    });
+    preview_fails_like_the_install(&env, &index, None).await;
+}
+
+#[tokio::test]
+async fn preview_rejects_an_empty_name() {
+    let env = env().await;
+    let index: Value = serde_json::from_slice(&mr_index(vec![])).unwrap();
+    preview_fails_like_the_install(&env, &index, Some("   ")).await;
+}
+
+#[tokio::test]
+async fn preview_rejects_an_id_that_differs_only_in_case() {
+    let env = env().await;
+    std::fs::create_dir_all(env.dir.path().join("instances/Casa")).unwrap();
+    let index: Value = serde_json::from_slice(&mr_index(vec![])).unwrap();
+    preview_fails_like_the_install(&env, &index, Some("casa")).await;
 }
 
 #[tokio::test]
@@ -4439,6 +4486,53 @@ async fn con_el_juego_abierto_se_activa_y_se_desactiva_sin_backup() {
     sin_carpeta_de_backups(&env, &inst);
 }
 
+/// A datapack is in a world: while the game has it open it is not deleted, as in the Worlds tab
+/// (`Core::remove_datapack`). There is no backup or trash to get it back from.
+#[tokio::test]
+async fn a_datapack_of_an_open_world_is_not_deleted_from_content() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let packs = game_dir(&env, &inst).join("saves/w1/datapacks");
+    std::fs::create_dir_all(&packs).unwrap();
+    std::fs::write(packs.join("dp.zip"), b"pack").unwrap();
+    con_el_juego_abierto(&env, &inst);
+
+    let worlds = env.core.remove_datapack(&inst.id, "w1", "dp.zip").await;
+    assert_eq!(worlds.unwrap_err().kind(), "instance_running");
+    let content = env.content.remove(&inst.id, "w1/dp.zip").await;
+    assert_eq!(
+        content.err().map(|e| e.kind()),
+        Some("instance_running"),
+        "Worlds refuses it and Content deletes it"
+    );
+    assert_eq!(std::fs::read(packs.join("dp.zip")).unwrap(), b"pack");
+}
+
+/// The error for a modpack given to `content install` can be followed: `modpack install` reads the
+/// name of the project as a file and the URL of its page as the modpack, so it says which file and
+/// which URL it takes.
+#[tokio::test]
+async fn the_error_of_installing_a_modpack_as_content_says_what_modpack_install_takes() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    mount_simple(&env.server, "cozy", "modpack", "cozy-1.0.mrpack", b"pack").await;
+    let err = env
+        .content
+        .install(&inst.id, Source::Modrinth, "cozy", None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "invalid_input");
+    let said = err.to_string();
+    // What the person has at hand does not work there: the name and the page of the project.
+    env.content.preview_modpack("cozy", None).await.unwrap_err();
+    mount_file(&env.server, "cozy", b"<!DOCTYPE html><title>Cozy</title>").await;
+    let page = format!("{}/files/cozy", env.server.uri());
+    env.content.preview_modpack(&page, None).await.unwrap_err();
+    for what in [".mrpack", "download URL", "not its page"] {
+        assert!(said.contains(what), "{what}: {said:?}");
+    }
+}
+
 /// With the backup already made, the check that the game is closed is not skipped:
 /// the game may have opened between the backup and the change.
 #[tokio::test]
@@ -4602,6 +4696,42 @@ async fn a_content_install_closes_its_task_once() {
     assert_eq!(closes(&vaciar(&mut rx)), [(true, None)]);
 }
 
+/// The record of where each mod came from is lost, not the mods: they are listed as they are
+/// without a `content.json`, and the damaged file is set aside like `backups.json`.
+#[tokio::test]
+async fn a_damaged_content_json_does_not_hide_the_mods() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let mods = game_dir(&env, &inst).join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(mods.join("sodium.jar"), b"jar").unwrap();
+    let dir = env.core.instance_dir(&inst.id).unwrap();
+    let damaged = r#"{"schema":1,"fil"#;
+    std::fs::write(dir.join("content.json"), damaged).unwrap();
+
+    let list = env
+        .content
+        .list(&inst.id)
+        .await
+        .unwrap_or_else(|e| panic!("the mods are not listed: {e}"));
+    let seen: Vec<_> = list
+        .iter()
+        .map(|c| (c.file.as_str(), c.source.as_str()))
+        .collect();
+    assert_eq!(seen, [("sodium.jar", "unknown")]);
+    env.content
+        .set_enabled(&inst.id, "sodium.jar", false)
+        .await
+        .unwrap();
+    assert!(mods.join("sodium.jar.disabled").is_file());
+    let kept = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("content.json"))
+        .any(|e| std::fs::read_to_string(e.path()).is_ok_and(|t| t == damaged));
+    assert!(kept, "the damaged content.json is gone");
+}
+
 mod actualizar_cortado;
 mod after_changing_minecraft;
 mod capital_zip;
@@ -4647,3 +4777,4 @@ mod unavailable_dependency;
 mod update_changes_only_case;
 mod update_followed_choice;
 mod update_new_dependency;
+mod while_updating;

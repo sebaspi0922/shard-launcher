@@ -17,11 +17,12 @@ use crate::content::{
     VersionsQuery,
 };
 use crate::errors::Failure;
+use crate::i18n::Lang;
 use crate::instances::Record;
 
 pub struct CoreContent {
     pub backend: Backend,
-    pub lang: String,
+    pub lang: Lang,
 }
 
 fn source(s: &str) -> Source {
@@ -173,7 +174,7 @@ impl ContentActions for CoreContent {
                     total: p.total,
                 }),
             }
-            .map_err(|e| Failure::new(&lang, &e));
+            .map_err(|e| Failure::new(&lang.get(), &e));
             content::post(move |c| c.page(generation, r));
         });
     }
@@ -195,7 +196,7 @@ impl ContentActions for CoreContent {
                     .map(|v| of_datapack(&q, v)),
             }
             .map(|v| v.into_iter().map(Into::into).collect())
-            .map_err(|e| Failure::new(&lang, &e));
+            .map_err(|e| Failure::new(&lang.get(), &e));
             content::post(move |c| c.versions_loaded(seq, r));
         });
     }
@@ -214,7 +215,7 @@ impl ContentActions for CoreContent {
                         updated_to: Some(done.to_version),
                         ..Default::default()
                     })
-                    .map_err(|e| Failure::new(&lang, &e))
+                    .map_err(|e| Failure::new(&lang.get(), &e))
             } else {
                 core.install_content(
                     &r.instance_id,
@@ -225,7 +226,7 @@ impl ContentActions for CoreContent {
                 )
                 .await
                 .map(|o| outcome(&o, &r.project))
-                .map_err(|e| Failure::new(&lang, &e))
+                .map_err(|e| Failure::new(&lang.get(), &e))
             };
             content::post(move |c| c.install_done(&r, out));
         });
@@ -279,7 +280,10 @@ impl ContentActions for CoreContent {
                         .collect();
                     content::post(move |c| c.releases_loaded(list));
                 }
-                Err(e) => tracing::warn!(error = %e, "no se pudo leer la lista de versiones"),
+                Err(e) => {
+                    tracing::warn!(error = %e, "no se pudo leer la lista de versiones");
+                    content::post(|c| c.releases_failed());
+                }
             }
         });
     }
@@ -306,7 +310,7 @@ impl ContentActions for CoreContent {
         let label = filter_label.to_owned();
         self.backend.rt.spawn(async move {
             let f = rfd::AsyncFileDialog::new()
-                .add_filter(label, &["mrpack", "zip"])
+                .add_filter(label, &crate::backend::both_cases(&["mrpack", "zip"]))
                 .pick_file()
                 .await;
             let path = f.map(|h| h.path().display().to_string());
@@ -333,7 +337,7 @@ impl ContentActions for CoreContent {
                     files_downloaded: m.files_downloaded as u32,
                     warnings: m.warnings.into_iter().collect(),
                 })
-                .map_err(|e| Failure::new(&lang, &e));
+                .map_err(|e| Failure::new(&lang.get(), &e));
             // La instancia nueva aparece en la lista.
             if r.is_ok() {
                 backend.load();
@@ -381,14 +385,14 @@ async fn bedrock_worlds(core: &lcore::Core, id: &str) -> Vec<(String, String)> {
 /// error that leads to their page.
 async fn install_bedrock(
     core: &lcore::Core,
-    lang: &str,
+    lang: &Lang,
     r: &InstallRequest,
 ) -> Result<Outcome, Failure> {
-    let fail = |e: lcore::Error| Failure::new(lang, &e);
+    let fail = |e: lcore::Error| Failure::new(&lang.get(), &e);
     let inst = core.find_instance(&r.instance_id).await.map_err(fail)?;
     let version = match &r.version {
         Some(v) => Some(v.clone()),
-        None => bedrock_pick(core, lang, &r.project, &r.project_title).await?,
+        None => bedrock_pick(core, &lang.get(), &r.project, &r.project_title).await?,
     };
     let out = match core
         .bedrock_install_content(
@@ -403,7 +407,7 @@ async fn install_bedrock(
         Ok(o) => o,
         Err(e) => {
             let missing = bedrock_content::data_folder_missing(core, &inst, &e).await;
-            return Err(bedrock_content::failure(lang, &e, missing));
+            return Err(bedrock_content::failure(&lang.get(), &e, missing));
         }
     };
     Ok(bedrock_outcome(out.projects.iter().map(|p| &p.report)))

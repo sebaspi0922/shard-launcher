@@ -29,6 +29,7 @@ use crate::download::{DownloadTask, Verify, download_all, download_one, part_pat
 use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::install::next_task_id;
 use crate::instance::Instance;
+use crate::launcher::RestoreCount;
 use crate::paths::single_segment;
 use crate::{Error, Result};
 
@@ -677,12 +678,16 @@ async fn check_update(
     let cut = renamed
         && active != off.is_some()
         && off.as_ref().unwrap_or(&new_active) == &new_disk
-        && matches!(
-            check_dest(update.kind, &new_active, new_file.sha1.as_deref()).await,
-            Ok(DestState::Identical { .. })
-        );
+        && match &new_file.sha256 {
+            // Horizon: the registry gives no SHA-1.
+            Some(sha256) => super::horizon::has_sha256(&new_disk, sha256).await,
+            None => matches!(
+                check_dest(update.kind, &new_active, new_file.sha1.as_deref()).await,
+                Ok(DestState::Identical { .. })
+            ),
+        };
     if renamed && !cut && (active || off.is_some()) {
-        return Err(Error::InvalidInput(format!(
+        return Err(Error::AlreadyExists(format!(
             "cannot update: {} already exists",
             new_active.display()
         )));
@@ -852,7 +857,7 @@ async fn check_dest(
         if identical {
             return Ok(DestState::Identical { disabled });
         }
-        return Err(Error::InvalidInput(format!(
+        return Err(Error::AlreadyExists(format!(
             "{} already exists and is a different file; remove or move it first (`shard content remove`)",
             path.display()
         )));
@@ -1260,7 +1265,9 @@ impl Content {
             return plan.soft(
                 root,
                 format!(
-                    "'{}' is a modpack: install it with `shard modpack install`",
+                    "'{}' is a modpack: install it with \
+                     `shard modpack install <file or URL>`, with its .mrpack or zip or the \
+                     download URL of that file, not its page",
                     project.title
                 ),
             );
@@ -1421,7 +1428,7 @@ impl Content {
         let dest = content_path(game_dir, kind, &entry_file)?;
         let state = match check_dest(kind, &dest, file.sha1.as_deref()).await {
             // Another build of the dependency, put by hand: it is left as it is.
-            Err(Error::InvalidInput(_)) if !root => {
+            Err(Error::AlreadyExists(_)) if !root => {
                 if !dest.exists() {
                     if given_by_another(inst, game_dir, &plan.replacing, vec![entry_file]).await {
                         return Ok(());
@@ -1772,7 +1779,7 @@ impl Content {
         run: &Run<'_>,
         backup: &mut Option<BackupEntry>,
     ) -> Result<UpdatedContent> {
-        self.backup_once(&inst.id, "antes de actualizar contenido", backup)
+        self.backup_once_for(&inst.id, u.kind, "antes de actualizar contenido", backup)
             .await?;
         // The game does not load a disabled file: it needs nothing yet.
         let (done, _) = self.replace_file(inst, u, u.enabled.then_some(run)).await?;
@@ -1965,18 +1972,69 @@ impl Content {
 
     /// Leaves in `backup` the one from before touching the instance: it makes it if there is
     /// none and, if it is already made (it is reused), it only checks that the game is still
-    /// closed, because `create_backup` is what checks that. It fails without anything touched.
+    /// closed, because `create_backup` is what checks that, and that no backup was restored
+    /// since. It fails without anything touched.
+    async fn backup_once_for(
+        &self,
+        instance_id: &str,
+        kind: ContentKind,
+        label: &str,
+        backup: &mut Option<BackupEntry>,
+    ) -> Result<()> {
+        if let Some(made) = backup {
+            self.core.ensure_instance_stopped(instance_id).await?;
+            let key = (instance_id.to_owned(), made.id.clone());
+            let before = {
+                let restores = self.core.inner.restores.lock().unwrap();
+                restores.at_backup.get(&key).copied()
+            };
+            return match before {
+                Some(before) => self.ensure_not_restored(instance_id, kind, before),
+                None => Ok(()),
+            };
+        }
+        let made = self.backup_before(instance_id, label).await?;
+        // After it, because it waits for a restore under way: that one comes before the update.
+        let before = self.restores(instance_id);
+        let key = (instance_id.to_owned(), made.id.clone());
+        let mut restores = self.core.inner.restores.lock().unwrap();
+        restores.at_backup.insert(key, before);
+        *backup = Some(made);
+        Ok(())
+    }
+
+    /// Like `backup_once_for`, for whoever changes mods.
     pub(crate) async fn backup_once(
         &self,
         instance_id: &str,
         label: &str,
         backup: &mut Option<BackupEntry>,
     ) -> Result<()> {
-        if backup.is_some() {
-            return self.core.ensure_instance_stopped(instance_id).await;
+        self.backup_once_for(instance_id, ContentKind::Mod, label, backup)
+            .await
+    }
+
+    fn restores(&self, instance_id: &str) -> RestoreCount {
+        let restores = self.core.inner.restores.lock().unwrap();
+        restores.count.get(instance_id).copied().unwrap_or_default()
+    }
+
+    /// Going back to a backup is the last thing the person asked for: what was being updated
+    /// does not change it.
+    fn ensure_not_restored(
+        &self,
+        instance_id: &str,
+        kind: ContentKind,
+        before: RestoreCount,
+    ) -> Result<()> {
+        let now = self.restores(instance_id);
+        let worlds = kind == ContentKind::Datapack && now.worlds != before.worlds;
+        if now.files == before.files && !worlds {
+            return Ok(());
         }
-        *backup = Some(self.backup_before(instance_id, label).await?);
-        Ok(())
+        Err(Error::InvalidInput(
+            "a backup was being restored during the update: the rest was not updated".into(),
+        ))
     }
 
     /// Applies all the instance's updates with a backup first (fails without touching anything
@@ -2011,19 +2069,16 @@ impl Content {
         }
         let key = |u: &UpdateAvailable| format!("{}/{}", u.kind.as_str(), u.file);
         let files: Vec<String> = report.updates.iter().map(key).collect();
-        let made = backup.insert(
-            self.backup_before(&inst.id, "antes de actualizar contenido")
-                .await?,
-        );
-        report.backup = Some(made.clone());
+        *backup = None;
         let run = Run {
             files: &files,
             ..Run::default()
         };
         let jars = active_jars(&inst, &game_dir).await;
         for u in &report.updates {
-            // The game may have been opened since the backup, as in `backup_once`.
-            self.core.ensure_instance_stopped(&inst.id).await?;
+            // Each time: the one before can take minutes to download, and the game may have opened.
+            self.backup_once_for(&inst.id, u.kind, "antes de actualizar contenido", backup)
+                .await?;
             let (done, added) = self
                 .replace_file(&inst, u, u.enabled.then_some(&run))
                 .await?;
@@ -2033,6 +2088,7 @@ impl Content {
             }
             report.applied.push(done);
         }
+        report.backup = backup.clone();
         let refused = warn_refused(&inst, &game_dir, jars, &run, report.applied.iter_mut()).await;
         report.warnings.extend(refused);
         Ok(report)
@@ -2059,6 +2115,7 @@ impl Content {
         update: &UpdateAvailable,
         dependencies: Option<&Run<'_>>,
     ) -> Result<(UpdatedContent, Option<InstallOutcome>)> {
+        let restores = self.restores(&inst.id);
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let UpdatePlan {
             new_file,
@@ -2080,6 +2137,9 @@ impl Content {
             };
             download_one(self.core.http(), &task).await
         };
+        // It can take minutes. If a backup was restored meanwhile, that is not undone.
+        let downloaded =
+            downloaded.and_then(|()| self.ensure_not_restored(&inst.id, update.kind, restores));
         let ready = match (downloaded, dependencies) {
             (Ok(()), Some(run)) => self.install_new_dependencies(inst, update, &tmp, run).await,
             (r, _) => r.map(|()| None),
@@ -2097,6 +2157,7 @@ impl Content {
             // old one at the start and copies it later. Not before the download, which would make
             // the backups wait for the network.
             let (_, turn) = self.core.copy_turn(&inst.id).await?;
+            self.ensure_not_restored(&inst.id, update.kind, restores)?;
             // The backup and the download take a while: the file may be on or off since then.
             let now = UpdateAvailable {
                 enabled: enabled_now(&game_dir, update)?,

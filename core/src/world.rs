@@ -141,7 +141,7 @@ impl Difficulty {
 pub struct WorldInfo {
     /// Folder inside `saves/` (identifies the world).
     pub folder: String,
-    /// `LevelName`; the folder if missing.
+    /// `LevelName`; the folder if missing or empty.
     pub name: String,
     pub game_mode: Option<GameMode>,
     pub difficulty: Option<Difficulty>,
@@ -316,7 +316,7 @@ impl Core {
                 // capitalization (macOS, Windows) they are two and it cannot be enabled without
                 // overwriting.
                 (true, true, Some(_)) if has_entry(&packs, &name) => Ok(()),
-                (true, true, Some(_)) => Err(Error::InvalidInput(format!(
+                (true, true, Some(_)) => Err(Error::AlreadyExists(format!(
                     "a datapack named {name} already exists at the destination"
                 ))),
                 (true, false, Some(from)) => {
@@ -324,7 +324,7 @@ impl Core {
                 }
                 (false, false, Some(_)) => Ok(()),
                 (_, false, None) => Err(no_datapack(&name)),
-                (false, true, Some(_)) => Err(Error::InvalidInput(format!(
+                (false, true, Some(_)) => Err(Error::AlreadyExists(format!(
                     "a disabled copy of datapack {name} already exists"
                 ))),
                 (false, true, None) => {
@@ -396,7 +396,7 @@ impl Core {
                 )));
             }
             if exists(&packs.join(&name)) || datapack_off(&packs, name.as_ref()).is_some() {
-                return Err(Error::InvalidInput(format!(
+                return Err(Error::AlreadyExists(format!(
                     "a datapack named {name} already exists"
                 )));
             }
@@ -856,7 +856,9 @@ fn world_info(folder: &str, dir: &Path, with_size: bool) -> WorldInfo {
         info.error_notice = Some(why);
         return info;
     };
-    if let Some(Value::String(name)) = data.get("LevelName") {
+    if let Some(Value::String(name)) = data.get("LevelName")
+        && !name.trim().is_empty()
+    {
         info.name = name.clone();
     }
     info.game_mode = data.get("GameType").and_then(mode_of);
@@ -1135,6 +1137,24 @@ mod tests {
         // No instance with saves, empty list.
         let otra = instance(&core, "Sin saves").await;
         assert!(core.list_world_names(&otra).await.unwrap().is_empty());
+    }
+
+    /// A world saved with the name empty is called like its folder, as one without a name.
+    #[tokio::test]
+    async fn a_world_with_an_empty_name_shows_its_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let saves = core.instance_game_dir(&id).unwrap().join("saves");
+        for (folder, name) in [("New World", ""), ("New World (1)", "  ")] {
+            put_level(&saves.join(folder), &classic_level(name, 1));
+        }
+        for w in core.list_worlds(&id).await.unwrap() {
+            assert_eq!(w.name, w.folder);
+        }
+        for (folder, name) in core.list_world_names(&id).await.unwrap() {
+            assert_eq!(name, folder);
+        }
     }
 
     #[tokio::test]

@@ -9,14 +9,14 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use lcore::content::types::loader_names;
-use lcore::instance::LoaderKind;
+use lcore::instance::{Edition, LoaderKind};
 use slint::ComponentHandle;
 
 use crate::accounts::fill;
 use crate::backend::Backend;
 use crate::create_instance::{
-    LOADERS, Picker, Request, Version, core_loader_versions, core_versions, reload_instances,
-    version_line,
+    LOADERS, Picker, Request, Version, core_loader_versions, core_versions, keep_rows,
+    reload_instances, version_line,
 };
 use crate::errors::Failure;
 use crate::instance::{Detail, DetailEvent, InstanceDetail};
@@ -34,7 +34,10 @@ pub struct Current {
 
 impl Current {
     pub fn from_detail(d: &Detail) -> Self {
-        let i = &d.instance;
+        Self::from_instance(&d.instance)
+    }
+
+    fn from_instance(i: &lcore::instance::Instance) -> Self {
         Self {
             id: i.id.clone(),
             name: i.name.clone(),
@@ -130,6 +133,9 @@ pub trait ChangeVersionActions {
     /// → [`ChangeVersion::loader_versions_loaded`], through [`ChangeVersion::answer`] with the
     /// same `attempt`.
     fn loader_versions(&self, loader: &str, mc: &str, attempt: u64);
+    /// The version on disk when the dialog opens → [`ChangeVersion::current_read`], through
+    /// [`ChangeVersion::answer`] with the same `attempt`. Without a core there is nothing to read.
+    fn read_current(&self, _id: &str, _attempt: u64) {}
     /// Backs up (if requested), changes, reloads the list and → [`ChangeVersion::done`].
     fn change(&self, change: &Change, attempt: u64);
 }
@@ -180,7 +186,11 @@ impl ChangeVersion {
         CHANGE.with(|c| *c.borrow_mut() = Some(me.clone()));
         let weak = Rc::downgrade(&me);
         detail.on(move |e| {
-            if let (Some(c), DetailEvent::ChangeVersion(d)) = (weak.upgrade(), e) {
+            // Bedrock and Horizon bring their own Minecraft and none of these loaders is theirs: the
+            // dialog would open with Vanilla chosen and turn them into Java instances.
+            if let (Some(c), DetailEvent::ChangeVersion(d)) = (weak.upgrade(), e)
+                && d.instance.game.loader.edition() == Edition::Java
+            {
                 c.open(Current::from_detail(d));
             }
         });
@@ -215,6 +225,7 @@ impl ChangeVersion {
     pub fn open(&self, current: Current) {
         self.attempt.set(self.attempt.get() + 1);
         let picker = current.picker();
+        let id = current.id.clone();
         *self.session.borrow_mut() = Some(Session {
             current,
             picker,
@@ -228,6 +239,23 @@ impl ChangeVersion {
             st.set_open(true);
         }
         self.update(|_| {});
+        self.actions.read_current(&id, self.attempt.get());
+    }
+
+    /// The CLI or an agent may have changed the version since the instance was opened: the dialog
+    /// starts from what is on disk, unless something else was already chosen in it.
+    pub fn current_read(&self, current: Current) {
+        self.update(|s| {
+            if s.busy || s.current == current {
+                return;
+            }
+            if !changed(&s.current, &s.picker) {
+                let query = std::mem::take(&mut s.picker.query);
+                s.picker = current.picker();
+                s.picker.query = query;
+            }
+            s.current = current;
+        });
     }
 
     pub fn close(&self) {
@@ -290,10 +318,12 @@ impl ChangeVersion {
             (&s.current.loader, &s.current.mc),
             (&s.picker.loader, s.picker.mc.as_deref().unwrap_or_default()),
         ));
-        st.set_picker(s.picker.view(&lang));
+        st.set_picker(keep_rows(st.get_picker(), s.picker.view(&lang)));
         st.set_backup(s.backup);
         st.set_busy(s.busy);
-        st.set_can_apply(!s.busy && s.picker.mc.is_some() && is_changed);
+        st.set_can_apply(
+            !s.busy && s.picker.mc.is_some() && is_changed && !s.picker.without_loader_versions(),
+        );
         st.set_error(
             s.error
                 .as_ref()
@@ -315,7 +345,7 @@ impl ChangeVersion {
         let guard = self.session.borrow();
         let s = guard.as_ref()?;
         let mc = s.picker.mc.clone()?;
-        if s.busy || !changed(&s.current, &s.picker) {
+        if s.busy || !changed(&s.current, &s.picker) || s.picker.without_loader_versions() {
             return None;
         }
         let lang = self.lang();
@@ -420,6 +450,16 @@ impl ChangeVersionActions for CoreChangeVersion {
                     )
                 })
             });
+        });
+    }
+
+    fn read_current(&self, id: &str, attempt: u64) {
+        let (core, id) = (self.0.core.clone(), id.to_owned());
+        self.0.rt.spawn(async move {
+            if let Ok(i) = core.get_instance(&id).await {
+                let current = Current::from_instance(&i);
+                post(move |c| c.answer(attempt, |c| c.current_read(current)));
+            }
         });
     }
 

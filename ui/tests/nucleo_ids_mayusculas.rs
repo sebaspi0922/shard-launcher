@@ -83,4 +83,13 @@ fn la_lista_avisa_de_ids_que_solo_cambian_en_mayusculas() {
         aviso.contains("Mundo / mundo") && !aviso.contains("Otra"),
         "{aviso}"
     );
+
+    // A damaged `settings.json` is said too: the app opens, but without those settings.
+    std::fs::write(dir.path().join("settings.json"), "{").unwrap();
+    backend.warn_damaged_settings();
+    let w = ui.as_weak();
+    wait_hasta("aviso de los ajustes", 20, move || {
+        w.unwrap().get_toast_message().contains("settings.json")
+    });
+    assert!(ui.get_toast_shown() && ui.get_toast_error());
 }

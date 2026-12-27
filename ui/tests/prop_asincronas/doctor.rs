@@ -103,7 +103,7 @@ fn plan(tag: &str, applied: bool) -> Plan {
             title: tag.into(),
             description: String::new(),
             error: None,
-            result: None,
+            result: applied.then(|| (true, String::new())),
         }],
         applied,
         offline: false,
@@ -112,7 +112,9 @@ fn plan(tag: &str, applied: bool) -> Plan {
 
 /// For any mix of openings (of one instance or the other), analyses, plans and responses in
 /// any order: only the response to the last request requested changes what is seen (also
-/// if it is an error: the notice and the «Falló» only appear for the current one); the
+/// if it is an error: the notice and the «Falló» only appear for the current one), except that
+/// of applying the plan, which is always told, analyzes its instance again if it is open and until
+/// then lets nothing else start; the
 /// report of one instance is never shown with the other open; and while searching or
 /// applying there is a current request on its way (the screen does not stay waiting for a
 /// response that was already discarded).
@@ -134,6 +136,8 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
     let mut failed = false;
     let mut asked: Vec<Ask> = Vec::new();
     let mut pending: Vec<usize> = Vec::new();
+    // The plan being applied: request and instance.
+    let mut applying: Option<(usize, usize)> = None;
     let mut tags = 0u64;
     for op in ops {
         ui.set_toast_message("".into());
@@ -145,7 +149,7 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
                     (Some(k as usize), 0, None, None, false);
             }
             // Also with «Identificar y arreglar» searching or applying: analyzing again discards
-            // that response and leaves «Identificar y arreglar» idle (#148).
+            // the plan and leaves «Identificar y arreglar» idle (#148).
             Op::Rerun if inst.is_some() && st.get_state() != LoadState::Loading => {
                 st.invoke_rerun();
                 (report_tag, failed) = (None, false);
@@ -157,7 +161,8 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
                 if inst.is_some()
                     && st.get_state() == LoadState::Ready
                     && st.get_diagnoses().row_count() > 0
-                    && stage == 0 =>
+                    && stage == 0
+                    && applying.is_none() =>
             {
                 st.invoke_auto_fix();
                 (stage, failed) = (1, false);
@@ -165,6 +170,7 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
             Op::Auto(true) if inst.is_some() && stage == 2 => {
                 st.invoke_auto_apply();
                 (stage, failed) = (3, false);
+                applying = inst.map(|i| (asked.len(), i));
             }
             Op::Cancel if stage == 2 => {
                 st.invoke_auto_cancel();
@@ -222,6 +228,14 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
                             } else {
                                 (None, 0)
                             };
+                        } else if apply {
+                            toast_expected = true;
+                            if applying.is_some_and(|(_, i)| inst == Some(i)) {
+                                (report_tag, plan_tag, stage, failed) = (None, None, 0, false);
+                            }
+                        }
+                        if apply {
+                            applying = None;
                         }
                     }
                 }
@@ -279,6 +293,9 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
                 "informe de otra instancia ({tag}) con {} abierta",
                 INSTANCES[i]
             );
+        }
+        if let Some((n, _)) = applying {
+            prop_assert!(pending.contains(&n) && st.get_applying(), "{:?}", op);
         }
         if matches!(stage, 1 | 3) {
             let last = asked.len() - 1;

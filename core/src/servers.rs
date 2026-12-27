@@ -3,14 +3,14 @@
 //!
 //! The ping uses no authentication or accounts: it is the same exchange that the
 //! multiplayer screen does (handshake, status request, ping/pong). If the address
-//! carries no port, the SRV `_minecraft._tcp.<host>` is queried and, if it does not
-//! exist, port 25565 is used.
+//! carries no port, or 25565, the SRV `_minecraft._tcp.<host>` is queried and, if it does
+//! not exist, port 25565 is used.
 //!
 //! The legacy 1.6 ping (`0xFE 0x01`) is not implemented: only servers older than 1.7
 //! speak it.
 
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex as StdMutex};
 use std::time::{Duration, Instant};
@@ -43,9 +43,11 @@ pub const MAX_MOTD_BYTES: usize = 4 * 1024;
 pub const MAX_VERSION_BYTES: usize = 256;
 /// Bytes of the base64 favicon (a 64×64 one is a few KiB).
 pub const MAX_FAVICON_BASE64_BYTES: usize = 256 * 1024;
-const DEFAULT_PORT: u16 = 25565;
+pub(crate) const DEFAULT_PORT: u16 = 25565;
 const PING_CONCURRENCY: usize = 8;
 const SRV_TIMEOUT: Duration = Duration::from_secs(4);
+/// How long an address of a server has to connect before the next one is tried too.
+const NEXT_ADDRESS: Duration = Duration::from_millis(250);
 /// Maximum wait for the pong once the status has been received.
 const PONG_GRACE: Duration = Duration::from_secs(2);
 /// Maximum size of `servers.dat` that is accepted.
@@ -386,7 +388,8 @@ pub fn split_address(address: &str) -> Result<(String, Option<u16>)> {
     Ok((host.to_owned(), port))
 }
 
-fn display_endpoint(host: &str, port: u16) -> String {
+/// `host:port`, with the brackets that [`split_address`] asks of an IPv6 address.
+pub(crate) fn display_endpoint(host: &str, port: u16) -> String {
     if host.contains(':') {
         format!("[{host}]:{port}")
     } else {
@@ -569,29 +572,35 @@ fn cache_put(key: String, status: &ServerStatus) {
 }
 
 /// Queries the status of a server, with a 30 s cache. A server that is down gives
-/// `online: false` with the reason in `error`; only a badly written address is an
-/// error.
+/// `online: false` with the reason in `error`, and is asked again the next time; only a
+/// badly written address is an error.
 pub async fn ping_server(address: &str) -> Result<ServerStatus> {
     split_address(address)?;
     let key = cache_key(address);
     if let Some(hit) = cache_get(&key, PING_CACHE_TTL) {
-        return Ok(hit);
+        return Ok(ServerStatus {
+            address: address.to_owned(),
+            ..hit
+        });
     }
     let status = ping_server_with(address, &PingOptions::default()).await?;
-    cache_put(key, &status);
+    if status.online {
+        cache_put(key, &status);
+    }
     Ok(status)
 }
 
 /// Like [`ping_server`], without a cache and with options.
 pub async fn ping_server_with(address: &str, opts: &PingOptions) -> Result<ServerStatus> {
     let (host, port) = split_address(address)?;
+    let host = ascii_host(host);
     let (target_host, target_port) = resolve_endpoint(&host, port).await;
     let resolved = display_endpoint(&target_host, target_port);
     let started = Instant::now();
-    let connect = tokio::time::timeout(
-        opts.connect_timeout,
-        TcpStream::connect((target_host.as_str(), target_port)),
-    )
+    let connect = tokio::time::timeout(opts.connect_timeout, async {
+        let addresses = tokio::net::lookup_host((target_host.as_str(), target_port)).await?;
+        connect_first(addresses).await
+    })
     .await;
     let mut stream = match connect {
         Ok(Ok(s)) => s,
@@ -616,7 +625,7 @@ pub async fn ping_server_with(address: &str, opts: &PingOptions) -> Result<Serve
     let _ = stream.set_nodelay(true);
     let connect_ms = started.elapsed().as_millis() as u64;
 
-    // The handshake carries the host the user wrote and the real port.
+    // The handshake carries the host the user wrote (not the one of the SRV) and the real port.
     match exchange(&mut stream, &host, target_port, opts).await {
         Ok((json, latency)) => {
             let mut status = status_from_json(&json, address, resolved);
@@ -624,6 +633,28 @@ pub async fn ping_server_with(address: &str, opts: &PingOptions) -> Result<Serve
             Ok(status)
         }
         Err(e) => Ok(ServerStatus::failed(address, resolved, e)),
+    }
+}
+
+/// The first address that connects. Each one starts when the one before fails or has not answered
+/// in [`NEXT_ADDRESS`]: one that stays silent does not use up the time of the others.
+async fn connect_first(
+    mut addresses: impl Iterator<Item = SocketAddr>,
+) -> std::io::Result<TcpStream> {
+    let mut tries = tokio::task::JoinSet::new();
+    let mut failed = std::io::Error::other("the name has no addresses");
+    loop {
+        if let Some(address) = addresses.next() {
+            tries.spawn(TcpStream::connect(address));
+        } else if tries.is_empty() {
+            return Err(failed);
+        }
+        match tokio::time::timeout(NEXT_ADDRESS, tries.join_next()).await {
+            Ok(Some(Ok(Ok(stream)))) => return Ok(stream),
+            Ok(Some(Ok(Err(e)))) => failed = e,
+            Ok(Some(Err(e))) => failed = e.into(),
+            Ok(None) | Err(_) => {}
+        }
     }
 }
 
@@ -817,9 +848,19 @@ fn push_chat(v: &Value, out: &mut String, depth: u32) {
 // Resolution (SRV)
 // ---------------------------------------------------------------------------
 
-/// Without a port: SRV `_minecraft._tcp.<host>`; if there is none, `host:25565`.
-async fn resolve_endpoint(host: &str, port: Option<u16>) -> (String, u16) {
-    if let Some(port) = port {
+/// Not every system resolves an international name (`müller.example`): its ASCII form (`xn--…`)
+/// works in all of them.
+pub(crate) fn ascii_host(host: String) -> String {
+    if host.is_ascii() {
+        return host;
+    }
+    url::Host::parse(&host).map_or(host, |ascii| ascii.to_string())
+}
+
+/// Without a port, or with 25565 written, as in the game: SRV `_minecraft._tcp.<host>`; if there is
+/// none, `host:25565`.
+pub(crate) async fn resolve_endpoint(host: &str, port: Option<u16>) -> (String, u16) {
+    if let Some(port) = port.filter(|p| *p != DEFAULT_PORT) {
         return (host.to_owned(), port);
     }
     if host.parse::<IpAddr>().is_err()
@@ -831,6 +872,10 @@ async fn resolve_endpoint(host: &str, port: Option<u16>) -> (String, u16) {
 }
 
 async fn lookup_srv(host: &str) -> Option<(String, u16)> {
+    #[cfg(test)]
+    if let Ok(resolver) = tests::RESOLVER.try_with(Clone::clone) {
+        return srv_with(&resolver, host).await;
+    }
     let resolver = TokioResolver::builder_tokio().ok()?.build().ok()?;
     srv_with(&resolver, host).await
 }
@@ -846,7 +891,7 @@ async fn srv_with(resolver: &TokioResolver, host: &str) -> Option<(String, u16)>
             priority: srv.priority,
             weight: srv.weight,
             port: srv.port,
-            target: srv.target.to_utf8(),
+            target: srv.target.to_ascii(),
         }),
         _ => None,
     });
@@ -918,6 +963,11 @@ mod tests {
     use crate::instance::{GameVersion, LoaderKind, NewInstance};
     use crate::secrets::MemoryStore;
     use crate::testutil::core;
+
+    tokio::task_local! {
+        /// Asked instead of the system's one by what runs in its scope.
+        pub(super) static RESOLVER: TokioResolver;
+    }
 
     // -- VarInt -------------------------------------------------------------
 
@@ -1087,7 +1137,12 @@ mod tests {
                 } else {
                     reply[7] = 2; // two answers
                     reply.extend(dns_srv(20, 1, 1, "backup.example.com"));
-                    reply.extend(dns_srv(10, 5, 25570, "mc-eu.example.com"));
+                    let target = if qname.contains("xn--") {
+                        "xn--mller-kva.example"
+                    } else {
+                        "mc-eu.example.com"
+                    };
+                    reply.extend(dns_srv(10, 5, 25570, target));
                 }
                 let _ = socket.send_to(&reply, peer).await;
             }
@@ -1095,25 +1150,147 @@ mod tests {
         addr
     }
 
-    #[tokio::test]
-    async fn srv_con_dns_falso() {
+    /// A resolver that asks [`fake_dns`].
+    async fn fake_resolver() -> TokioResolver {
         use hickory_resolver::config::{NameServerConfig, ResolverConfig};
         use hickory_resolver::net::runtime::TokioRuntimeProvider;
 
         let addr = fake_dns().await;
         let mut ns = NameServerConfig::udp(addr.ip());
         ns.connections[0].port = addr.port();
-        let resolver = TokioResolver::builder_with_config(
+        TokioResolver::builder_with_config(
             ResolverConfig::from_name_servers(vec![ns]),
             TokioRuntimeProvider::default(),
         )
         .build()
-        .unwrap();
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn srv_con_dns_falso() {
+        let resolver = fake_resolver().await;
         assert_eq!(
             srv_with(&resolver, "play.example.com").await,
             Some(("mc-eu.example.com".to_owned(), 25570))
         );
         assert_eq!(srv_with(&resolver, "missing.example.com").await, None);
+        // An international name stays in the ASCII form that every system resolves.
+        assert_eq!(
+            srv_with(&resolver, "xn--mller-kva.example").await,
+            Some(("xn--mller-kva.example".to_owned(), 25570))
+        );
+    }
+
+    /// The game looks up the record when the port is 25565, written or not.
+    #[tokio::test]
+    async fn the_default_port_written_follows_the_srv_record() {
+        let resolver = fake_resolver().await;
+        for (port, expected) in [
+            (None, ("mc-eu.example.com", 25570)),
+            (Some(25565), ("mc-eu.example.com", 25570)),
+            (Some(25566), ("play.example.com", 25566)),
+        ] {
+            let endpoint = resolve_endpoint("play.example.com", port);
+            let (host, found) = RESOLVER.scope(resolver.clone(), endpoint).await;
+            assert_eq!((host.as_str(), found), expected, "{port:?}");
+        }
+    }
+
+    /// Up to 1.16.5 the game connects to `--server` and `--port` as they are: Join has to give it
+    /// the place that the ping reached. With quick play the game looks up the record itself.
+    #[tokio::test]
+    async fn join_without_quick_play_goes_where_the_ping_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let online = crate::testutil::core_un_intento(dir.path(), false).await;
+        let offline = crate::testutil::core_un_intento(dir.path(), true).await;
+        online.add_offline_account("Alex").await.unwrap();
+        // Two installed versions: nothing to download.
+        let paths = online.paths();
+        let write = |path: std::path::PathBuf, bytes: &[u8]| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        let index = br#"{"objects": {}}"#;
+        write(paths.assets_dir().join("indexes/i.json"), index);
+        let file = |bytes: &[u8]| {
+            json!({"id": "i", "url": "http://127.0.0.1:9/x", "size": bytes.len(),
+                   "sha1": crate::testutil::sha1_hex(bytes)})
+        };
+        let quick_play = json!({"game": [{
+            "rules": [{"action": "allow", "features": {"is_quick_play_multiplayer": true}}],
+            "value": ["--quickPlayMultiplayer", "${quickPlayMultiplayer}"],
+        }]});
+        let mut ids = Vec::new();
+        let mut manifest = json!({"latest": {"release": "new", "snapshot": "new"}, "versions": []});
+        for (mc, key, args) in [
+            ("old", "minecraftArguments", json!("--version old")),
+            ("new", "arguments", quick_play),
+        ] {
+            let version = json!({"id": mc, "assetIndex": file(index), "libraries": [],
+                                 "downloads": {"client": file(b"client")}, key: args})
+            .to_string();
+            let mut listed = file(version.as_bytes());
+            listed["id"] = mc.into();
+            manifest["versions"].as_array_mut().unwrap().push(listed);
+            let version_dir = paths.versions_dir().join(mc);
+            write(version_dir.join(format!("{mc}.json")), version.as_bytes());
+            write(version_dir.join(format!("{mc}.jar")), b"client");
+            let new = NewInstance {
+                name: mc.into(),
+                game: GameVersion {
+                    mc: mc.into(),
+                    loader: LoaderKind::Vanilla,
+                    loader_version: None,
+                    extra: Default::default(),
+                },
+            };
+            let id = online.create_instance(new).await.unwrap().id;
+            let java = std::env::current_exe().unwrap();
+            online
+                .update_instance(&id, |i| i.java.path = Some(java))
+                .await
+                .unwrap();
+            ids.push(id);
+        }
+        online
+            .http()
+            .seed_cache(crate::meta::MANIFEST_URL, &manifest.to_string())
+            .await;
+
+        let resolver = fake_resolver().await;
+        let (old, new) = (&ids[0], &ids[1]);
+        let mapped = "--server mc-eu.example.com --port 25570";
+        let named = "--server play.example.com --port 25565";
+        let other_port = "--server play.example.com --port 25566";
+        let missing = "--server missing.example.com --port 25565";
+        let ascii = "--server xn--mller-kva.missing.example --port 25565";
+        let quick = "--quickPlayMultiplayer play.example.com";
+        let quick_port = "--quickPlayMultiplayer play.example.com:25565";
+        for (core, id, address, expected) in [
+            (&online, old, "play.example.com", mapped),
+            (&online, old, "play.example.com:25565", mapped),
+            // Without a record, or with another port written, the address stays.
+            (&online, old, "missing.example.com", missing),
+            (&online, old, "play.example.com:25566", other_port),
+            // The game does not resolve an international name as it is written.
+            (&online, old, "müller.missing.example", ascii),
+            (&online, old, "müller.missing.example:25565", ascii),
+            // `--offline` asks nobody.
+            (&offline, old, "play.example.com", named),
+            (&offline, old, "play.example.com:25565", named),
+            (&offline, old, "müller.missing.example", ascii),
+            // The game has the server in its list as the person wrote it.
+            (&online, new, "play.example.com", quick),
+            (&online, new, "play.example.com:25565", quick_port),
+        ] {
+            let opts = crate::launch::LaunchOptions {
+                server: Some(address.into()),
+                ..Default::default()
+            };
+            let launch = RESOLVER.scope(resolver.clone(), core.prepare_launch(id, &opts));
+            let args = launch.await.unwrap().1.args.join(" ");
+            assert!(args.ends_with(expected), "{address}: {args}");
+        }
     }
 
     // -- Servidor SLP falso ---------------------------------------------------
@@ -1361,6 +1538,78 @@ mod tests {
         // Expired: it is not used.
         assert!(cache_get(&cache_key(&fake.address), Duration::ZERO).is_none());
         assert!(cache_get(&cache_key(&fake.address), PING_CACHE_TTL).is_some());
+    }
+
+    /// The UI files each status under its `address`: an answer from the cache carries the one
+    /// that was asked for, not the spelling of whoever asked first.
+    #[tokio::test]
+    async fn the_cache_answers_with_the_address_that_was_asked_for() {
+        let fake = fake_server(Mode::Normal, status_json(), Duration::ZERO).await;
+        let port = fake.address.rsplit(':').next().unwrap();
+        for address in [format!("Localhost:{port}"), format!("localhost:{port}")] {
+            let status = ping_server(&address).await.unwrap();
+            assert!(status.online, "{:?}", status.error);
+            assert_eq!(status.address, address);
+        }
+        assert_eq!(fake.connections.load(Ordering::SeqCst), 1);
+    }
+
+    /// "Refresh status" right after starting the server: the failure before it is not kept.
+    #[tokio::test]
+    async fn a_server_that_did_not_answer_is_asked_again() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move {
+            // The first query is hung up on; the second one gets its answer.
+            drop(listener.accept().await.unwrap());
+            let (mut s, _) = listener.accept().await.unwrap();
+            let (text, seen) = (status_json().to_string(), StdMutex::new(None));
+            let _ = serve(&mut s, Mode::Normal, &text, Duration::ZERO, &seen).await;
+        });
+        assert!(!ping_server(&address).await.unwrap().online);
+        let status = ping_server(&address).await.unwrap();
+        assert!(status.online, "{:?}", status.error);
+    }
+
+    /// Full-width letters are the only international name that leads to this machine without a
+    /// DNS: their ASCII form is `localhost`.
+    #[tokio::test]
+    async fn an_international_name_is_resolved_in_its_ascii_form() {
+        let fake = fake_server(Mode::Normal, status_json(), Duration::ZERO).await;
+        let port = fake.address.rsplit(':').next().unwrap();
+        let address = format!("ｌｏｃａｌｈｏｓｔ:{port}");
+        let status = ping_server_with(&address, &PingOptions::default())
+            .await
+            .unwrap();
+        assert!(status.online, "{:?}", status.error);
+        assert_eq!(status.address, address);
+        let (_, host, _, _) = fake.handshake.lock().unwrap().clone().unwrap();
+        assert_eq!(host, "localhost");
+    }
+
+    /// A name often has an IPv6 address that the router drops without a word and an IPv4 one where
+    /// the server is.
+    #[tokio::test]
+    async fn a_silent_first_address_does_not_hide_the_server() {
+        // Nobody accepts here: once its queue is full, a new connection gets no answer.
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let silent = socket.local_addr().unwrap();
+        let _listener = socket.listen(0).unwrap();
+        let wait = Duration::from_millis(200);
+        let mut queue = Vec::new();
+        while let Ok(Ok(s)) = tokio::time::timeout(wait, TcpStream::connect(silent)).await {
+            queue.push(s);
+        }
+
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up = server.local_addr().unwrap();
+        let connect = connect_first([silent, up].into_iter());
+        let connected = tokio::time::timeout(Duration::from_secs(5), connect).await;
+        let stream = connected
+            .expect("only the first address was tried")
+            .unwrap();
+        assert_eq!(stream.peer_addr().unwrap(), up);
     }
 
     #[tokio::test]

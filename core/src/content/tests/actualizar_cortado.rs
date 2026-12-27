@@ -46,7 +46,8 @@ async fn an_update_does_not_replace_another_file_with_its_name() {
         ("a-2.jar.disabled", "a-2.jar"),
     ] {
         std::fs::write(mods.join(file), content).unwrap();
-        assert!(env.content.update(&inst.id, "a-1.jar").await.is_err());
+        let err = env.content.update(&inst.id, "a-1.jar").await.unwrap_err();
+        assert_eq!(err.cause(), Some("already_exists"), "{err}");
         assert_eq!(std::fs::read(mods.join(file)).unwrap(), content.as_bytes());
         assert!(mods.join("a-1.jar").is_file());
         std::fs::remove_file(mods.join(file)).unwrap();

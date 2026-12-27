@@ -21,6 +21,7 @@ use crate::doctor::metadata::{
 };
 use crate::fsutil::blocking;
 use crate::instance::{GameVersion, Instance, LoaderKind, NewInstance};
+use crate::meta::is_version;
 use crate::servers::{PingOptions, ServerStatus, ping_server_with, split_address};
 use crate::{Core, Error, Result};
 
@@ -261,7 +262,7 @@ pub struct JoinInstance {
 pub struct JoinPlan {
     /// e4mc address of the world.
     pub address: String,
-    /// Minecraft version, as the world says it.
+    /// Id of the world's Minecraft version.
     pub mc: String,
     /// Loader that the instance needs: `vanilla` when the world does not need mods.
     pub loader: LoaderKind,
@@ -290,7 +291,7 @@ impl JoinPlan {
     }
 }
 
-/// The world's answer: its version, or why it cannot be joined.
+/// The world's answer: the name of its version, or why it cannot be joined.
 fn world_version(status: ServerStatus) -> std::result::Result<String, InviteError> {
     if !status.online {
         return Err(InviteError::Unreachable(status.error.unwrap_or_default()));
@@ -326,22 +327,23 @@ impl Core {
             protocol: 0,
             ..PingOptions::default()
         };
-        let mc = world_version(ping_server_with(&invite.domain, &opts).await?)?;
-        self.join_plan_for(invite, mc).await
+        let world = world_version(ping_server_with(&invite.domain, &opts).await?)?;
+        self.join_plan_for(invite, world).await
     }
 
-    async fn join_plan_for(&self, invite: Invite, mc: String) -> Result<JoinPlan> {
+    async fn join_plan_for(&self, invite: Invite, world: String) -> Result<JoinPlan> {
         let more = usize::from(invite.more);
         // Mods missing, own mods with content and how recently it was played: the lowest wins.
         type Rank = (usize, usize, i64);
         let mut best: Option<(Rank, JoinInstance, Vec<String>, usize)> = None;
+        let mut mc = None;
         for inst in self.list_instances().await? {
             let loader = inst.game.loader;
             let fits = match invite.loader {
                 Some(needed) => family(needed) == family(loader),
                 None => loader == LoaderKind::Vanilla || family(loader).is_some(),
             };
-            if inst.game.mc != mc || !fits {
+            if !is_version(&inst.game.mc, &world) || !fits {
                 continue;
             }
             let dir = self.instance_game_dir(&inst.id)?.join("mods");
@@ -370,12 +372,18 @@ impl Core {
                     name: inst.name,
                 };
                 best = Some((rank, found, missing, unnamed));
+                mc = Some(inst.game.mc);
             }
         }
         // Without an instance one has to be prepared, and only with a version that exists.
-        if best.is_none() && self.version_manifest().await?.find(&mc).is_none() {
-            return Err(InviteError::UnknownVersion(mc).into());
-        }
+        let mc = match mc {
+            Some(mc) => mc,
+            None => {
+                let versions = self.version_manifest().await?.versions;
+                let known = versions.into_iter().find(|v| is_version(&v.id, &world));
+                known.ok_or(InviteError::UnknownVersion(world))?.id
+            }
+        };
         let accounts = self.accounts().await?;
         let account = accounts
             .active_account()
