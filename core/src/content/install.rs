@@ -22,7 +22,8 @@ use super::{
 };
 use crate::backup::{BackupEntry, BackupRequest};
 use crate::doctor::metadata::{
-    JarMeta, ModMeta, Target, check, does_not_serve, is_present, only_loaded, own_provides,
+    JarMeta, ModMeta, Target, check, described_mods, does_not_serve, forge_ignores_toml,
+    is_present, only_loaded, own_provides,
 };
 use crate::doctor::{Diagnosis, ModFile, Severity, list_mods, read_jars, read_jars_for};
 use crate::download::{DownloadTask, Verify, download_all, download_one, part_path, sha1_file};
@@ -357,14 +358,23 @@ async fn quitar_puestas_a_mano(
             enabled: true,
         })
         .collect();
-    let (Ok(presentes), Ok(bajadas)) = (
-        read_jars_for(inst, &dir, presentes).await,
-        read_jars(&dir, bajadas).await,
+    let (Ok(present_jars), Ok(new_jars)) = (
+        read_jars_for(inst, &dir, presentes.clone()).await,
+        read_jars(&dir, bajadas.clone()).await,
     ) else {
         return;
     };
-    let mut presentes = only_loaded(mods_de(presentes).concat(), &target(inst));
-    let bajadas = mods_de(bajadas);
+    let ids_of = |files: &[ModFile], jars| {
+        let mut mods = mods_de(jars);
+        if forge_ignores_toml(&target(inst)) {
+            for (file, mods) in files.iter().zip(&mut mods).filter(|(_, m)| m.is_empty()) {
+                *mods = described_mods(&dir.join(&file.file_name), &file.file_name);
+            }
+        }
+        mods
+    };
+    let mut presentes = only_loaded(ids_of(&presentes, present_jars).concat(), &target(inst));
+    let bajadas = ids_of(&bajadas, new_jars);
     // A jar that stands for the dependency (Quilted Fabric API gives `fabric-api`) is a copy of it.
     let wanted = |id: &String| bajadas.iter().flatten().any(|m| m.id == *id);
     let mut stand_ins = Vec::new();

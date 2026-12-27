@@ -221,3 +221,65 @@ async fn choosing_the_version_of_a_pack_still_installs_its_mods() {
     assert_eq!(changed.unwrap().1[0].file, "m.jar");
     assert!(game_dir(&env, &inst).join("mods/m.jar").is_file());
 }
+
+/// `mods/` after updating A in a Forge instance that has `by_hand` in `lib-old.jar`. The new A
+/// requires LIB, whose file is `lib-new.jar`.
+async fn update_on_forge(mc: &str, a: [&[u8]; 2], by_hand: &[u8], library: &[u8]) -> Vec<String> {
+    let env = env().await;
+    let inst = instance(&env, mc, LoaderKind::Forge).await;
+    let mut v1 = Ver::new("v1", "A", "a-1.jar", a[0]);
+    let mut v2 = Ver::new("v2", "A", "a-2.jar", a[1]);
+    let mut lib = Ver::new("v-LIB", "LIB", "lib-new.jar", library);
+    v2.deps = vec![("LIB", "required")];
+    for v in [&mut v1, &mut v2, &mut lib] {
+        (v.loader, v.game) = ("forge", mc);
+        mount_file(&env.server, v.file, v.data).await;
+    }
+    for v in [&v1, &lib] {
+        mount_project(&env.server, v.project, "mod").await;
+        mount_versions(&env.server, v.project, vec![v.json(&env.server)]).await;
+    }
+    let latest = json!({ sha1_hex(a[0]): v2.json(&env.server) });
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(latest))
+        .mount(&env.server)
+        .await;
+    env.content
+        .install(&inst.id, Source::Modrinth, "A", None, None)
+        .await
+        .unwrap();
+    let mods = game_dir(&env, &inst).join("mods");
+    std::fs::write(mods.join("lib-old.jar"), by_hand).unwrap();
+    env.content.update(&inst.id, "a-1.jar").await.unwrap();
+    let mut names: Vec<String> = std::fs::read_dir(&mods)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Forge up to 1.12.2 does not open with two copies of a mod, and its jars only say their id in
+/// `mcmod.info`, in any of its two forms.
+#[tokio::test]
+async fn updating_on_old_forge_keeps_the_library_put_by_hand() {
+    let jar = |info: Value| build_zip(&[("mcmod.info", info.to_string().as_bytes())]);
+    let one = |id: &str, version: &str| jar(json!([{"modid": id, "version": version}]));
+    let a = [&one("a", "1.0")[..], &one("a", "2.0")];
+    let library = one("lib", "12.8");
+    let list = json!({"modListVersion": 2, "modList": [{"modid": "lib", "version": "8.9"}]});
+    for by_hand in [one("lib", "8.9"), jar(list)] {
+        for mc in ["1.12.2", "1.7.10"] {
+            let mods = update_on_forge(mc, a, &by_hand, &library).await;
+            assert_eq!(mods, ["a-2.jar", "lib-old.jar"], "{mc}");
+        }
+    }
+    let both = ["a-2.jar", "lib-new.jar", "lib-old.jar"];
+    let mods = update_on_forge("1.12.2", a, &one("other", "1.0"), &library).await;
+    assert_eq!(mods, both, "another mod is no copy");
+    // Many authors left the id of the Forge template there.
+    let template = one("examplemod", "1.0");
+    let mods = update_on_forge("1.12.2", a, &template, &template).await;
+    assert_eq!(mods, both, "the id of the template says nothing");
+}

@@ -961,6 +961,35 @@ pub(crate) fn own_provides(path: &Path, format: MetaFormat) -> Vec<(String, Stri
     read().map_or_else(Vec::new, |(m, _)| m.provides)
 }
 
+/// The mods that the `mcmod.info` of a jar names, for a Forge that ignores `mods.toml`. It only
+/// describes them: the id that counts is the one of their `@Mod` class. It is good to recognize two
+/// copies of a mod, not to say what is wrong with one.
+pub(crate) fn described_mods(path: &Path, file: &str) -> Vec<ModMeta> {
+    let budget = &mut Budget::new();
+    let text = std::fs::File::open(path)
+        .ok()
+        .and_then(|f| zip::ZipArchive::new(f).ok())
+        .and_then(|mut zip| read_text(&mut zip, "mcmod.info", 0, budget));
+    let Some(info) = text.and_then(|t| lenient_json(&t)) else {
+        return Vec::new();
+    };
+    // Its first form is only the list.
+    let list = info.as_array().or_else(|| info["modList"].as_array());
+    list.into_iter()
+        .flatten()
+        .filter_map(|m| Some((m["modid"].as_str()?, m["version"].as_str().unwrap_or(""))))
+        // The one of the Forge template, which many authors left there.
+        .filter(|(id, _)| !id.is_empty() && *id != "examplemod")
+        .map_while(|(id, version)| {
+            let fits = budget.cobrar_mod(id, version, None);
+            fits.then(|| ModMeta {
+                file: file.to_owned(),
+                ..new_meta(MetaFormat::Forge, id, version)
+            })
+        })
+        .collect()
+}
+
 /// Changes in `jars` what `config/fabric_loader_dependencies.json` changes in Fabric: a pack uses
 /// it so that a mod does not ask for another one, or goes with one that it rejects.
 pub(crate) fn override_dependencies(jars: &mut [JarMeta], game_dir: &Path) {
