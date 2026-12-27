@@ -68,6 +68,17 @@ fn done_text(lang: &str, fix: &FixAction, removed: &[String]) -> String {
     format!("{done} {args}")
 }
 
+/// The fix that was applied, to say what it did: Vanilla also starts with a newer Java, and then
+/// the one that was asked for is not installed.
+async fn applied(core: &lcore::Core, fix: &FixAction) -> FixAction {
+    if let FixAction::InstallJava { major } = fix
+        && let Ok(Some(java)) = core.find_java(*major).await
+    {
+        return FixAction::InstallJava { major: java.major };
+    }
+    fix.clone()
+}
+
 /// A diagnosis (`DiagnosisView`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Diagnosis {
@@ -817,7 +828,7 @@ impl DoctorActions for CoreDoctor {
                 b.core.apply_fix(&id, fix).await?;
                 let kept = memory_args(&b.core, &id).await;
                 removed.retain(|a| !kept.contains(a));
-                Ok((fix.clone(), removed))
+                Ok((applied(&b.core, fix).await, removed))
             }
             .await
             .map_err(|e| Failure::new(&lang.get(), &e));
@@ -886,6 +897,35 @@ impl DoctorActions for CoreDoctor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Vanilla also starts with a newer Java than the one that was asked for: the notice names it.
+    #[cfg(unix)]
+    #[test]
+    fn the_notice_names_the_java_that_is_there() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let core = lcore::Core::open(lcore::Options {
+                data_dir: Some(dir.path().to_path_buf()),
+                offline: true,
+                secrets: Some(std::sync::Arc::new(lcore::secrets::MemoryStore::default())),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+            let bin = core.paths().java_dir().join("21/bin/java");
+            std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+            let script = "#!/bin/sh\necho '    java.version = 21.0.1' >&2\n";
+            std::fs::write(&bin, script).unwrap();
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+            for asked in [18, 21] {
+                let fix = applied(&core, &FixAction::InstallJava { major: asked }).await;
+                let text = done_text("es", &fix, &[]);
+                assert_eq!(text, "Java 21 ya está disponible.");
+            }
+        });
+    }
 
     #[test]
     fn detalle_sin_repetir_lo_que_ya_se_ve() {

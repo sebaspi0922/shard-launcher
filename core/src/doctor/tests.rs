@@ -2690,6 +2690,38 @@ async fn installing_java_makes_the_instance_use_it() {
     assert_eq!(path_after(17).await, None);
 }
 
+/// With a newer Java there and no way to download the one asked for, a loader is left as it was:
+/// the fix does not say that it is ready. Vanilla does start with the newer one.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_newer_java_is_not_the_one_that_a_loader_asked_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let managed = core.paths().java_dir().join("21");
+    std::fs::create_dir_all(managed.parent().unwrap()).unwrap();
+    fake_java(dir.path(), 21);
+    std::fs::rename(dir.path().join("java-21"), &managed).unwrap();
+    for loader in [LoaderKind::Fabric, LoaderKind::Vanilla] {
+        let game = GameVersion {
+            loader,
+            ..fabric()
+        };
+        let name = "Java".into();
+        let inst = core.create_instance(NewInstance { name, game }).await;
+        let id = inst.unwrap().id;
+        let done = core
+            .apply_fix(&id, &FixAction::InstallJava { major: 18 })
+            .await;
+        if loader == LoaderKind::Vanilla {
+            assert!(done.unwrap().starts_with("Java 21 "));
+        } else {
+            assert_eq!(done.unwrap_err().kind(), "offline");
+            let java = core.get_instance(&id).await.unwrap().java;
+            assert_eq!(java.path, None);
+        }
+    }
+}
+
 #[tokio::test]
 async fn instalar_java_y_reinstalar_loader() {
     let dir = tempfile::tempdir().unwrap();
