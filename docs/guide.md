@@ -34,6 +34,8 @@ For **Bedrock**, choose that card instead. Shard opens it with another program, 
 
 When a Java game crashes, press **Diagnose** in the notice. You can also open the instance and choose **More options (…) → Diagnose**. The Doctor reads the logs, the mods and the settings. Read the proposal before you press **Apply**. In the screenshot, for example, a mod needs `fabric-language-kotlin` and the Doctor would install it.
 
+If a Java game freezes after you entered a world and you close it with **Stop**, press **Did it freeze?** in the notice that appears for 30 seconds. The Doctor then checks the mods again as if you had not played. If Shard had to force the game to close, it already knows and does not ask.
+
 **Review fixes** prepares a plan. Read the actions. If you decide to apply them, Shard first saves a copy of the instance. **Undo** puts back the mods and settings from that copy. Worlds are not touched. Use it before you change the Minecraft version or loader: after that, those mods are for the other version and Undo leaves everything as it is.
 
 ![Doctor report: a missing dependency, the line from the log and the fix](screenshots/doctor.webp)

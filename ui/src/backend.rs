@@ -24,7 +24,7 @@ use crate::errors;
 use crate::home::{Server, Status};
 use crate::instances::Record;
 use crate::launch::{Failure, is_ready_line};
-use crate::notices::UpdateView;
+use crate::notices::{StoppedGame, UpdateView};
 use crate::prefs::{self, UiPrefs};
 use crate::tanda::Tanda;
 
@@ -765,7 +765,35 @@ impl Actions for CoreActions {
             {
                 post(move |c| c.sync_external_games(&ids));
             }
-            post(move |c| c.stop_done(&id, result));
+            let stopped = id.clone();
+            post(move |c| c.stop_done(&stopped, result));
+            if result == Ok(true)
+                && let Ok(Some(started_at)) = core.stopped_in_a_world(&id).await
+            {
+                post(move |c| {
+                    c.ask_froze(StoppedGame {
+                        instance_id: id,
+                        started_at,
+                    })
+                });
+            }
+        });
+    }
+
+    fn game_froze(&self, game: &StoppedGame) {
+        let StoppedGame {
+            instance_id: id,
+            started_at,
+        } = game.clone();
+        let core = self.0.core.clone();
+        self.0.rt.spawn(async move {
+            match core.game_froze(&id, started_at).await {
+                Ok(()) => crate::doctor::post(move |d| d.open(&id)),
+                Err(e) => {
+                    tracing::warn!(id, error = %e, "could not save that the game froze");
+                    post(move |c| c.toast(&errors::describe(&c.lang(), &e).0, true));
+                }
+            }
         });
     }
 

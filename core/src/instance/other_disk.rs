@@ -210,6 +210,7 @@ async fn a_copy_that_cannot_be_used_leaves_the_original() {
             running: false,
             ended_at: Some(now_secs()),
             stop_requested: false,
+            game: None,
             ending: None,
         };
         // Nothing can be taken out of `instances/`.

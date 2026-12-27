@@ -547,7 +547,9 @@ Closes the running game of the instance, including one opened by another Shard
 process (the app, `launch --detach`, another CLI). It asks the game to save and
 close (SIGTERM to its process group; on Windows it closes its window) and waits,
 so it can take a minute. If the game is still open after 60 s it is force-closed
-and what it had not saved is lost. The game is marked as closed by Shard
+and what it had not saved is lost; `.last_launch.json` then keeps `froze: true` in
+`ending`, and the doctor says that the game was not responding
+(`closed_while_frozen`). The game is marked as closed by Shard
 (`stop_requested` in `.last_launch.json`) so that whoever watches it does not
 report it as a failure and it gets no second SIGTERM. It only closes a process that
 is the game of that instance (its command line carries the game folder; the pid
@@ -747,6 +749,13 @@ doctor», "before the doctor") right before the first change, and the message
 gives its id for `shard backup restore`. A fix that is invalid, or was already
 applied, makes no backup. With the game open it fails without touching
 anything. If it fails after the backup, the error carries `backup`.
+
+If the last game opened a world and closed well with the same mods, Minecraft
+and loader, what the loader checks by itself (missing dependencies, versions
+and `breaks`) is not reported, and the duplicates of Forge go down to `info`.
+A game that `instance stop` had to force did not close well. Neither did one that
+the player says had frozen, which only the app asks («¿Se congeló?», "Did it
+freeze?", after Stop).
 
 ### Evidence
 

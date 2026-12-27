@@ -13,6 +13,7 @@ use comun::{
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use i_slint_backend_testing::testing_backend::mock_elapsed_time;
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use lcore::events::{Event, LogStream, ProgressUnit};
 use lcore::settings::CloseBehavior;
@@ -20,7 +21,7 @@ use shard_ui::controller::{Actions, Controller};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Phase;
 use shard_ui::launch::Failure;
-use shard_ui::notices::{CrashNotice, UpdateView};
+use shard_ui::notices::{CrashNotice, StoppedGame, UpdateView};
 use shard_ui::prefs::UiPrefs;
 use shard_ui::theme::Style;
 use shard_ui::window::{Shell, scale_changed};
@@ -61,6 +62,11 @@ impl Actions for Log {
     }
     fn diagnose(&self, id: &str) {
         self.0.borrow_mut().push(format!("diagnose {id}"));
+    }
+    fn game_froze(&self, game: &StoppedGame) {
+        self.0
+            .borrow_mut()
+            .push(format!("froze {} {}", game.instance_id, game.started_at));
     }
     fn show_logs(&self, id: &str) {
         self.0.borrow_mut().push(format!("logs {id}"));
@@ -1161,6 +1167,176 @@ fn aviso_de_cierre_inesperado() {
     assert!(n.get_crash_shown());
     click(&by_id(&a.ui, "crash-logs")[0]);
     assert_eq!(a.log.0.borrow().last().unwrap(), "logs vanilla-puro");
+}
+
+/// The event that says that the game `game_id` started, and the one that says that Stop closed it.
+fn game_events(game_id: u64, id: &str) -> [Event; 2] {
+    [
+        Event::GameStarted {
+            game_id,
+            instance_id: id.into(),
+            pid: Some(1),
+        },
+        Event::GameExited {
+            game_id,
+            instance_id: id.into(),
+            code: None,
+            seconds_played: 60,
+        },
+    ]
+}
+
+/// «¿Se congeló?» after Stop: in its strip, without a dialog, with its name for a screen reader.
+/// It is answered once, and it goes away by itself, when it is closed or when the player plays
+/// again.
+fn a_stopped_game_may_have_frozen() {
+    let (id, name) = ("create-aeronautica", "Create: Aeronáutica");
+    let ask = |a: &App, started_at| {
+        a.ctl.ask_froze(StoppedGame {
+            instance_id: id.into(),
+            started_at,
+        });
+        settle();
+    };
+    let there = |a: &App| !by_id(&a.ui, "stopped-banner").is_empty();
+    for (lang, title, question) in [
+        ("es", "El juego se cerró", "¿Se congeló?"),
+        ("en", "The game closed", "Did it freeze?"),
+    ] {
+        let a = home_app(lang);
+        resize_physical(&a.ui, 1280.0, 720.0);
+        let froze = || by_id(&a.ui, "stopped-froze")[0].clone();
+        let answers = || {
+            let log = a.log.0.borrow();
+            log.iter().filter(|l| l.starts_with("froze ")).count()
+        };
+        assert!(!there(&a), "{lang}");
+
+        ask(&a, 5);
+        let strip = by_id(&a.ui, "stopped-banner")[0].clone();
+        assert_eq!(strip.accessible_label().as_deref(), Some(title));
+        assert_eq!(a.ui.global::<Notices>().get_stopped_line(), name);
+        assert_eq!(froze().accessible_label().as_deref(), Some(question));
+        assert_eq!(froze().accessible_role(), Some(AccessibleRole::Button));
+        assert!(by_id(&a.ui, "dialog").is_empty(), "{lang}");
+        click(&froze());
+        assert_eq!(a.log.0.borrow().last().unwrap(), &format!("froze {id} 5"));
+        assert!(!there(&a) && answers() == 1, "{lang}: once per game");
+        // Nothing of the same game brings it back.
+        a.ctl.refresh();
+        mock_elapsed_time(60_000);
+        settle();
+        assert!(!there(&a) && answers() == 1, "{lang}");
+
+        ask(&a, 6);
+        let strip = by_id(&a.ui, "stopped-banner")[0].clone();
+        click(&inside(
+            &strip,
+            if lang == "es" { "Cerrar" } else { "Close" },
+        ));
+        assert!(!there(&a) && answers() == 1, "{lang}: closed is no answer");
+
+        // By itself, unless the keyboard is on it.
+        ask(&a, 7);
+        mock_elapsed_time(28_000);
+        assert!(there(&a), "{lang}: too soon");
+        mock_elapsed_time(3_000);
+        settle();
+        assert!(!there(&a), "{lang}: it stays");
+        ask(&a, 8);
+        let reached = (0..80).any(|_| {
+            teclado::tab(&a.ui);
+            teclado::focused(&a.ui).is_some_and(|f| f.id == "stopped-froze")
+        });
+        assert!(reached, "{lang}: Tab does not reach it");
+        mock_elapsed_time(60_000);
+        settle();
+        assert!(there(&a), "{lang}: it goes away under the keyboard");
+        teclado::enter(&a.ui);
+        assert_eq!(a.log.0.borrow().last().unwrap(), &format!("froze {id} 8"));
+        assert!(!there(&a) && answers() == 2, "{lang}");
+    }
+
+    // The answer of Stop may come before or after the event that says that the game ended.
+    for stop_first in [true, false] {
+        let a = home_app("es");
+        let [_, exited] = game_events(20, id);
+        a.ctl.restore_game(id, 20);
+        a.ctl.ask_stop(id);
+        a.ctl.accept_stop();
+        if stop_first {
+            a.ctl.stop_done(id, Ok(true));
+            ask(&a, 9);
+            a.ctl.on_event(&exited);
+        } else {
+            a.ctl.on_event(&exited);
+            a.ctl.stop_done(id, Ok(true));
+            ask(&a, 9);
+        }
+        settle();
+        assert!(there(&a), "stop first: {stop_first}");
+
+        // The next game takes it away, and with it the answer.
+        a.ctl.on_event(&game_events(21, id)[0]);
+        settle();
+        assert!(!there(&a), "stop first: {stop_first}");
+        // Too late: the game that it is about is not the last one any more.
+        ask(&a, 9);
+        assert!(!there(&a), "stop first: {stop_first}");
+    }
+
+    // Play takes it away at once, another instance does not, and a deleted one does.
+    let a = home_app("es");
+    ask(&a, 10);
+    a.ctl.on_event(&game_events(30, "vanilla-puro")[0]);
+    settle();
+    assert!(there(&a), "the game of another instance");
+    a.ctl.play(id);
+    settle();
+    assert!(!there(&a), "Play");
+    let a = home_app("es");
+    ask(&a, 11);
+    a.ctl.instance_deleted(id);
+    settle();
+    assert!(!there(&a), "deleted");
+
+    // There is one strip for how a game closed, and it is for the last one: the question covers an
+    // earlier crash while it lasts, and a new crash ends it.
+    let a = home_app("es");
+    let crash = |a: &App| !by_id(&a.ui, "crash-banner").is_empty();
+    let crashes = |a: &App, game_id| {
+        a.ctl.on_event(&Event::GameCrashed {
+            game_id,
+            instance_id: "vanilla-puro".into(),
+            crash_report: None,
+            signal: None,
+        });
+        settle();
+    };
+    crashes(&a, 40);
+    assert!(crash(&a));
+    ask(&a, 12);
+    assert!(there(&a) && !crash(&a));
+    mock_elapsed_time(31_000);
+    settle();
+    assert!(!there(&a) && crash(&a));
+    ask(&a, 13);
+    crashes(&a, 41);
+    assert!(!there(&a) && crash(&a));
+    click(&inside(&by_id(&a.ui, "crash-banner")[0], "Cerrar"));
+    assert!(!there(&a) && !crash(&a), "it came back");
+
+    // Each game has its own time, also with the same name.
+    let a = home_app("es");
+    ask(&a, 14);
+    mock_elapsed_time(20_000);
+    ask(&a, 15);
+    mock_elapsed_time(20_000);
+    settle();
+    assert!(there(&a), "the time of the game before");
+    mock_elapsed_time(11_000);
+    settle();
+    assert!(!there(&a));
 }
 
 /// A game that dies from a signal (SIGSEGV from the driver, OOM killer): the notice and the
@@ -2567,6 +2743,7 @@ fn interacciones() {
     el_sol_se_apaga_bajo_el_aviso();
     cierre_segun_la_edicion();
     aviso_de_cierre_inesperado();
+    a_stopped_game_may_have_frozen();
     cierre_por_senal();
     aviso_de_version_nueva();
     los_avisos_ocupan_su_sitio();

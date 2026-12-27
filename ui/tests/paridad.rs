@@ -83,6 +83,8 @@ fn boxes(ui: &MainWindow, wanted: &[String]) -> BTreeMap<String, [f32; 4]> {
         "servers",
         "update-banner",
         "crash-banner",
+        "stopped-banner",
+        "stopped-froze",
         "modpack-banner",
         "modpack-background",
         // Fase 2.

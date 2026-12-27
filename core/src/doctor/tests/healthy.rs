@@ -9,7 +9,7 @@ fn a_game_that_opened_a_world_has_nothing_that_stops_it() {
         let mut input = log(text);
         input.ending = Some(crate::sessions::Ending {
             code: Some(code),
-            signal: None,
+            ..Default::default()
         });
         analyze(&input)
     };

@@ -41,6 +41,14 @@ export global Notices {
     callback crash-diagnose;
     callback crash-logs;
 
+    // A game that Stop closed well with a world open: did it freeze?
+    in property <bool> stopped-shown;
+    // Another value, another game: its time starts again.
+    in property <string> stopped-game;
+    in property <string> stopped-line;
+    callback stopped-dismiss;
+    callback stopped-froze;
+
     // Modpack with its dialog closed.
     in property <ModpackNotice> modpack;
     in property <string> modpack-title;
@@ -123,13 +131,14 @@ export component UpdateProgress inherits Rectangle {
     }
 }
 
-// The strips there are, two at most: the crash on top and, under it, the modpack or else the new
-// version (still in Ajustes; restarting would cut the installation). Its height comes from the
-// flags and never from a layout: the page is what this leaves.
+// The strips there are, two at most: how the last game closed on top (the question of a stopped one
+// covers the crash of an earlier one while it lasts) and, under it, the modpack or else the new
+// version (still in Ajustes; restarting would cut the installation). Its height comes from the flags
+// and never from a layout: the page is what this leaves.
 export component NoticeDock inherits Rectangle {
     in property <length> content-max;
-    height: (Notices.crash-shown ? 52px : 0px) + (Notices.modpack != ModpackNotice.none || Notices.update-shown ? 52px : 0px);
-    if Notices.crash-shown: NoticeStrip {
+    height: (Notices.crash-shown || Notices.stopped-shown ? 52px : 0px) + (Notices.modpack != ModpackNotice.none || Notices.update-shown ? 52px : 0px);
+    if Notices.crash-shown && !Notices.stopped-shown: NoticeStrip {
         y: 0;
         width: root.width;
         content-max: root.content-max;
@@ -149,6 +158,28 @@ export component NoticeDock inherits Rectangle {
         VerticalLayout {
             alignment: center;
             TextButton { text: @tr("launchSeeLogs"); accessible-id: "crash-logs"; clicked => { Notices.crash-logs(); } }
+        }
+    }
+    if Notices.stopped-shown: NoticeStrip {
+        y: 0;
+        width: root.width;
+        content-max: root.content-max;
+        glyph: Icons.help;
+        title: @tr("stoppedBannerTitle");
+        line: Notices.stopped-line;
+        accessible-id: "stopped-banner";
+        dismissed => { Notices.stopped-dismiss(); }
+        VerticalLayout {
+            alignment: center;
+            property <string> game: Notices.stopped-game;
+            changed game => { if !froze.has-focus { leave.restart(); } }
+            froze := TextButton { text: @tr("stoppedBannerFroze"); accessible-id: "stopped-froze"; clicked => { Notices.stopped-froze(); } }
+            // It leaves by itself, but not while the keyboard is on it.
+            leave := Timer {
+                interval: 30s;
+                running: !froze.has-focus;
+                triggered => { Notices.stopped-dismiss(); }
+            }
         }
     }
     if Notices.modpack != ModpackNotice.none: NoticeStrip {
