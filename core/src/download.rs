@@ -1478,8 +1478,8 @@ mod tests {
         assert!(!out.join("a-lento.jar").exists());
     }
 
-    /// Dropped while its `rename` waits for a thread, the download still ends, with the new
-    /// content: nobody deletes the `.part` under it.
+    /// Dropped in the middle of its `rename`, the download lands, and it has ended when the drop
+    /// returns: nobody deletes the `.part` under it.
     #[test]
     fn a_download_dropped_while_it_renames_still_lands() {
         let rt = tokio::runtime::Runtime::new().unwrap();
@@ -1501,20 +1501,13 @@ mod tests {
             sha256: &hex::encode(sha2::Sha256::digest(b"new")),
             size: Some(3),
         };
-        // Everything is on the disk at the last notice: the `rename` is the only wait left.
-        let written = std::cell::Cell::new(0);
-        let ended = crate::testutil::drop_before_the_pool_starts(
-            download_sha256_once(
-                &http_sin_reintentos(dir.path()),
-                &file,
-                &dest,
-                None,
-                |done, _| written.set(done),
-            ),
-            || written.get() == 3,
+        let http = http_sin_reintentos(dir.path());
+        let (left, parts) = crate::testutil::drop_during_its_rename(
+            download_sha256_once(&http, &file, &dest, None, |_, _| {}),
+            &dest,
+            || (std::fs::read(&dest).unwrap(), parts(dest.parent().unwrap())),
         );
-        assert!(ended.is_none(), "{ended:?}");
-        assert_eq!(parts(dest.parent().unwrap()), Vec::<String>::new());
-        assert_eq!(std::fs::read(&dest).unwrap(), b"new");
+        assert_eq!(left, b"new");
+        assert_eq!(parts, Vec::<String>::new());
     }
 }
