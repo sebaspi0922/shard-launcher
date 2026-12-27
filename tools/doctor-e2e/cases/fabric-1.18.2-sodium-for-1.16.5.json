@@ -1,0 +1,26 @@
+{
+  "name": "fabric-1.18.2-sodium-for-1.16.5",
+  "family": "mixin",
+  "story": "The player follows an old video and downloads Sodium for 1.16.5 into a 1.18.2 instance.",
+  "mc": "1.18.2",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    },
+    {
+      "p": "sodium",
+      "v": "mc1.16.5-0.2.0"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "wrong_version"
+    ],
+    "culprits": [
+      "sodium"
+    ],
+    "why": "Sodium 0.2.0 only declares the Fabric Loader it needs, so it loads. Its `MixinWorldRenderer` overwrites `renderLayer` without the matrix argument that later versions of the game have, as its own mixin for 1.18.2 shows: https://github.com/CaffeineMC/sodium/blob/mc1.16.5-0.2.0/src/main/java/me/jellysquid/mods/sodium/mixin/features/chunk_rendering/MixinWorldRenderer.java against the same file in the tag mc1.18.2-0.4.1",
+    "repair": "use sodium for 1.18.2 or remove it"
+  }
+}

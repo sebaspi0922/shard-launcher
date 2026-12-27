@@ -1,0 +1,39 @@
+{
+  "name": "quilt-1.20.1-control-performance-mods",
+  "family": "mixin",
+  "story": "A healthy Quilt instance made with mods written for Fabric.",
+  "control": true,
+  "mc": "1.20.1",
+  "loader": "quilt",
+  "mods": [
+    {
+      "p": "qsl"
+    },
+    {
+      "p": "sodium"
+    },
+    {
+      "p": "lithium"
+    },
+    {
+      "p": "ferrite-core"
+    },
+    {
+      "p": "entityculling"
+    },
+    {
+      "p": "modmenu"
+    },
+    {
+      "p": "appleskin"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "none"
+    ],
+    "culprits": [],
+    "why": "The game opens. Quilt loads Fabric mods, and its warnings about them are harmless.",
+    "repair": "nothing"
+  }
+}

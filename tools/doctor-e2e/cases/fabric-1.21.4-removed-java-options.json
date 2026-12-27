@@ -1,0 +1,26 @@
+{
+  "name": "fabric-1.21.4-removed-java-options",
+  "family": "memory",
+  "story": "The player pastes the Java arguments of a 2014 guide.",
+  "mc": "1.21.4",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    },
+    {
+      "p": "sodium"
+    }
+  ],
+  "set": {
+    "jvm-args": "-XX:+UseConcMarkSweepGC -XX:+CMSIncrementalMode -XX:MaxPermSize=256m"
+  },
+  "truth": {
+    "causes": [
+      "jvm_args"
+    ],
+    "culprits": [],
+    "why": "`UseConcMarkSweepGC`, `CMSIncrementalMode` and `MaxPermSize` no longer exist in Java 21, which refuses to start with an option that it does not know. Checked with Java 21.",
+    "repair": "remove the pasted arguments"
+  }
+}

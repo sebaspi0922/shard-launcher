@@ -53,6 +53,7 @@ fn mod_with(id: &str, depends: Vec<Rule>) -> JarMeta {
             depends,
             breaks: vec![],
             conflicts: vec![],
+            nested: vec![],
         }],
         packages: vec![],
     }

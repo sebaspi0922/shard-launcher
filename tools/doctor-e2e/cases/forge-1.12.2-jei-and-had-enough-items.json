@@ -1,0 +1,26 @@
+{
+  "name": "forge-1.12.2-jei-and-had-enough-items",
+  "family": "duplicate",
+  "story": "The player adds Had Enough Items to a pack that already has JEI.",
+  "mc": "1.12.2",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "jei",
+      "v": "4.16.1.301"
+    },
+    {
+      "p": "2iXFLwYO"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "duplicate"
+    ],
+    "culprits": [
+      "jei"
+    ],
+    "why": "Had Enough Items is a fork of JEI that keeps the mod id `jei` (`mod_id = jei` in https://github.com/CleanroomMC/HadEnoughItems/blob/master/gradle.properties). Forge for 1.12.2 stops when two files have the same id.",
+    "repair": "remove jei or had enough items"
+  }
+}

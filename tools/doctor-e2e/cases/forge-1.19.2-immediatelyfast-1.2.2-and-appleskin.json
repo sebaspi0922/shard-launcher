@@ -1,0 +1,28 @@
+{
+  "name": "forge-1.19.2-immediatelyfast-1.2.2-and-appleskin",
+  "family": "clash",
+  "story": "The player updates ImmediatelyFast the day it comes out, with AppleSkin installed.",
+  "mc": "1.19.2",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "appleskin",
+      "v": "forge-mc1.19-2.4.2"
+    },
+    {
+      "p": "immediatelyfast",
+      "v": "1.2.2+1.19.2"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "mods_clash"
+    ],
+    "culprits": [
+      "immediatelyfast",
+      "appleskin"
+    ],
+    "why": "ImmediatelyFast 1.2.2 injects a method that is not static into a static method of AppleSkin for Forge, and AppleSkin's `HUDOverlayHandler` cannot be loaded. The maintainer of ImmediatelyFast confirmed it and fixed it in 1.2.3: https://github.com/RaphiMC/ImmediatelyFast/issues/113",
+    "repair": "update immediatelyfast to 1.2.3 or later, or remove one of the two"
+  }
+}

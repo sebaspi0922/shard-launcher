@@ -38,13 +38,14 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e --arg sha "$sha" --arg tag "$TAG" \
             '.head_sha == $sha and .head_branch == $tag and .event == "push" and (.path | startswith(".github/workflows/release.yml"))'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs" | jq -e \
-            '[.jobs[] | select(.conclusion == "success") | .name] | contains(["Paquetes (linux)", "Paquetes (windows)"])'
+            '[.jobs[] | select(.conclusion == "success") | .name] | contains(["Paquetes (linux)", "Paquetes (windows)", "Compilar el firmador"])'
           # Never touch a release that already exists.
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then echo "$TAG already has a release" >&2; exit 1; fi
           echo "TAG_SHA=$sha" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.tag }}
+          persist-credentials: false
       - name: Reunir los paquetes
         run: |
           [[ "$(git rev-parse HEAD)" == "$TAG_SHA" ]]
@@ -52,11 +53,12 @@ jobs:
           [[ "$TAG" == "v$version" ]]
           gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n shard-linux -D dist
           gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n shard-windows -D dist
+          # Built there without the key, and from this same commit.
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n firmador -D firmador
           dmg="Shard-$version-macos-universal.dmg"
           gh release download "$DMG_DRAFT" -R "$GITHUB_REPOSITORY" -p "$dmg" -D dist
           echo "$DMG_SHA256  dist/$dmg" | sha256sum -c
           ls -l dist
-      - uses: dtolnay/rust-toolchain@stable
       # From here on, the same as the publish job in release.yml.
       - name: Firmar y escribir latest.json
         env:
@@ -64,7 +66,8 @@ jobs:
         run: |
           version=${TAG#v}
           repo="https://github.com/$GITHUB_REPOSITORY/releases"
-          cargo run --locked --release -p shard-release -- manifest dist "$version" \
+          chmod +x firmador/shard-release # artifacts lose the permission
+          firmador/shard-release manifest dist "$version" \
             "$repo/download/$TAG" "$(date -u +%FT%TZ)" \
             --notes "$(head -n 1 tools/release/notes.md | tr -d '*')" \
             --notes-url "$repo/tag/$TAG"

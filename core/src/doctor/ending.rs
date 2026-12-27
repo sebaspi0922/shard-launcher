@@ -13,7 +13,7 @@ enum Way {
     Killed,
     /// Something asked it to close (a session that ends, `kill`, Ctrl+C).
     Asked,
-    /// Windows closed it because it had stopped responding.
+    /// It had stopped responding, and Windows or Shard closed it.
     Frozen,
     /// Native code failed: the graphics driver, a library or Java itself.
     Native,
@@ -32,6 +32,9 @@ fn way(e: Ending) -> Option<Way> {
         0xC000_0374u32 as i32, // heap corruption
         0xC000_0409u32 as i32, // fast fail
     ];
+    if e.froze {
+        return Some(Way::Frozen);
+    }
     match e.code {
         Some(HANG) => return Some(Way::Frozen),
         Some(CONTROL_C) => return Some(Way::Asked),
@@ -51,8 +54,14 @@ fn way(e: Ending) -> Option<Way> {
 }
 
 /// Did the game itself fail? Not if something outside closed it: then no mod has to answer for it.
+/// Nor if it froze: no error of its log closed it.
 pub(crate) fn game_failed(e: Ending) -> bool {
-    e.is_failure() && !matches!(way(e), Some(Way::Killed | Way::Asked))
+    e.is_failure() && !e.froze && !matches!(way(e), Some(Way::Killed | Way::Asked))
+}
+
+/// Did it end by itself, and not by native code, by the system or by who was playing?
+pub(crate) fn by_itself(e: Ending) -> bool {
+    e.is_failure() && way(e).is_none()
 }
 
 /// The diagnosis when nothing in the logs explains why the game closed.
@@ -92,14 +101,7 @@ pub(crate) fn unexplained(input: &DoctorInput) -> Diagnosis {
             "The game was told to close",
             "Another program, or the end of the session, asked the game to close. The game itself did not fail.",
         ),
-        Way::Frozen => Diagnosis::new(
-            "closed_while_frozen",
-            Category::System,
-            Severity::Warning,
-            65,
-            "The game was closed while it was not responding",
-            "The game stopped responding and Windows closed it. If it was still loading, wait longer next time: many mods can take several minutes. If it always stops at the same point, disable the last mod you added and try again.",
-        ),
+        Way::Frozen => frozen(),
         Way::Native => Diagnosis::new(
             "native_crash_no_report",
             Category::GraphicsDriver,
@@ -111,6 +113,18 @@ pub(crate) fn unexplained(input: &DoctorInput) -> Diagnosis {
     }
 }
 
+/// The game did not respond, whoever closed it.
+pub(crate) fn frozen() -> Diagnosis {
+    Diagnosis::new(
+        "closed_while_frozen",
+        Category::System,
+        Severity::Warning,
+        65,
+        "The game was closed while it was not responding",
+        "The game stopped responding and had to be closed. If it was still loading, wait longer next time: many mods can take several minutes. If it always stops at the same point, disable the last mod you added and try again.",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,14 +132,14 @@ mod tests {
     fn code(c: u32) -> Ending {
         Ending {
             code: Some(c as i32),
-            signal: None,
+            ..Default::default()
         }
     }
 
     fn signal(s: i32) -> Ending {
         Ending {
-            code: None,
             signal: Some(s),
+            ..Default::default()
         }
     }
 

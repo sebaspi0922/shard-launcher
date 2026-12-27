@@ -86,7 +86,12 @@ fn contenido() {
     a.content.icons_loaded(ID, Vec::new());
     assert!(seen_since(m, "loaded tab=contenido n=0"));
 
-    // With all the images already in memory: also immediately.
+    // With all the images already in memory: also immediately. The ones that failed are asked
+    // for again, so they have to arrive first.
+    a.content.icons_loaded(ID, lista.clone());
+    for (_, url) in &lista {
+        a.content.icon_loaded(url, Some(miniatura()));
+    }
     let m = mark();
     a.content.icons_loaded(ID, lista);
     assert!(seen_since(m, "loaded tab=contenido"));

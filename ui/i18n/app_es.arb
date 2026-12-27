@@ -116,6 +116,7 @@
   "errNetwork": "No hay conexión o el servidor no responde.",
   "errOffline": "Sin conexión y sin copia guardada de lo que hace falta.",
   "errJavaRequired": "Falta la versión de Java que necesita esta instancia.",
+  "errJavaDownload": "No se pudo descargar Java: falló en todos los sitios de donde lo baja Shard. Vuelve a intentarlo en un rato, o instala esa versión de Java por tu cuenta y Shard la usará.",
   "errGameAlreadyRunning": "Ya hay una partida abierta. Activa «Permitir varias partidas» en Ajustes para abrir otra.",
   "errInstanceNotFound": "La instancia ya no existe.",
   "errAccountNotFound": "No hay ninguna cuenta para jugar. Añade una desde el avatar de abajo a la izquierda.",
@@ -123,6 +124,10 @@
   "errHashMismatch": "Un archivo descargado llegó dañado. Vuelve a intentarlo.",
   "errIo": "No se pudo leer o escribir en el disco.",
   "errInvalidInput": "Hay un dato que no es válido.",
+  "errAlreadyExists": "Ya hay otro con ese nombre.",
+  "errBedrockNotInstalled": "Minecraft o su motor de Bedrock no está instalado, o le faltan archivos. Instálalo y vuelve a intentarlo.",
+  "errBedrockOtherSystem": "Este motor de Bedrock no funciona en este sistema. Para jugar aquí, crea otra instancia de Bedrock.",
+  "errPackFileGone": "Este modpack necesita un archivo que ya no está en CurseForge. Puede que otra versión del modpack funcione.",
   "errInstanceIdCase": "Ya hay una carpeta en instances con el mismo nombre salvo por las mayúsculas: en Windows y macOS serían la misma carpeta. Usa otro nombre o cambia el nombre de esa carpeta.",
   "errImportRunning": "Ya hay otra importación en marcha. Espera a que termine y vuelve a intentarlo.",
   "instancesCaseConflict": "Hay instancias cuyo id solo se diferencia en las mayúsculas ({ids}): en Windows y macOS serían la misma carpeta. Cambia el nombre de una de sus carpetas en instances.",
@@ -140,6 +145,8 @@
   "errNetConnect": "No se pudo conectar con el servidor. Revisa tu conexión, el cortafuegos o el proxy.",
   "errNetInterrupted": "La conexión se cortó a medias. Vuelve a intentarlo.",
   "errHttpServer": "El servidor no está disponible ahora. Vuelve a intentarlo más tarde.",
+  "errHttpNotFound": "El servidor respondió, pero no tiene ese archivo. Puede que lo hayan quitado.",
+  "errHttpForbidden": "El servidor respondió, pero no permite el acceso.",
   "errIoDiskFull": "No queda espacio en el disco. Libera espacio y vuelve a intentarlo.",
   "errIoPermission": "Shard no tiene permiso para leer o escribir un archivo o una carpeta. Revisa sus permisos.",
   "errIoReadOnly": "El disco es de solo lectura. Elige otra carpeta o móntalo con permiso de escritura.",
@@ -234,6 +241,17 @@
     }
   },
   "launchFailed": "No se pudo iniciar",
+  "launchFailedWhy": "No se pudo iniciar «{name}». {reason}",
+  "@launchFailedWhy": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
   "launchCrashed": "El juego se cerró con un error",
   "launchExitCode": "El juego terminó con el código {code}.",
   "@launchExitCode": {
@@ -435,13 +453,14 @@
   "friendsReadyBody": "Abre el juego, entra a tu mundo y pulsa Esc › Abrir en LAN. El link aparece aquí.",
   "friendsWaitingTitle": "Esperando el link",
   "friendsWaitingBody": "Dentro del juego: Esc › Abrir en LAN y luego el botón que abre el mundo.",
-  "friendsLinkBody": "Tu amigo lo pega como dirección de servidor en Multijugador. Cambia cada vez que abres el mundo y quien lo tenga puede entrar mientras siga abierto.",
+  "friendsLinkBody": "Tu amigo pega la invitación en Shard, en Servidores › Unirme a un amigo. Si no usa Shard, pone esta dirección en Multijugador. Cambia cada vez que abres el mundo y quien lo tenga puede entrar mientras siga abierto.",
   "friendsCopy": "Copiar invitación",
   "friendsCopied": "Invitación copiada",
   "friendsCopyFailed": "No se pudo copiar la invitación.",
   "friendsMore": "Más opciones de e4mc",
   "friendsTurnOff": "Desactivar e4mc",
   "friendsTurnedOff": "e4mc desactivado",
+  "friendsTurnedOffOpen": "e4mc no se cargará la próxima vez que juegues. Para dejar de compartir ahora, cierra el mundo.",
   "friendsAbout": "Qué es e4mc",
   "friendsConfirmTitle": "Antes de instalar e4mc",
   "friendsPrivacy": "Mientras el mundo esté abierto a LAN, el tráfico del juego suele pasar por un servidor de e4mc, que lleva una sola persona. No tiene política de privacidad publicada. Si tú y tu amigo tienen una versión reciente de e4mc, la conexión puede ser directa y cada uno podría ver la IP del otro. Con e4mc instalado, cada vez que abras a LAN el mundo queda accesible desde internet.",
@@ -519,6 +538,8 @@
   "consoleEmptyBody": "Lanza la instancia para ver aquí la salida del juego.",
   "consoleOutsideTitle": "Sin registros de esta partida",
   "consoleOutsideBody": "El juego se abrió fuera de esta sesión de Shard. Lo que escribe está en la carpeta «logs» de la instancia.",
+  "consoleHandoffTitle": "Aquí no hay registros",
+  "consoleHandoffBody": "Minecraft se abre en su propia aplicación y Shard no puede ver lo que escribe.",
   "consoleLinesSkipped": "Shard: puede que aquí falten líneas del juego. Llegaron más rápido de lo que la consola podía mostrarlas.",
   "consoleCopied": "{n, plural, one{1 línea copiada} other{{n} líneas copiadas}}",
   "@consoleCopied": {
@@ -570,6 +591,7 @@
   "settingsAboutCredits": "Interfaz con Slint",
   "settingsDataDir": "Carpeta de datos",
   "settingsSaveFailed": "No se pudieron guardar los ajustes",
+  "settingsDamaged": "Shard no puede leer settings.json y usa los ajustes por defecto. Arregla o borra ese archivo en la carpeta de datos.",
   "memoryGb": "{value} GB",
   "@memoryGb": {
     "placeholders": {
@@ -577,6 +599,12 @@
     }
   },
   "openFolder": "Abrir carpeta",
+  "openPathFailed": "No se pudo abrir {path}",
+  "@openPathFailed": {
+    "placeholders": {
+      "path": {}
+    }
+  },
   "previous": "Anterior",
   "next": "Siguiente",
   "install": "Instalar",
@@ -594,7 +622,8 @@
     }
   },
   "errCurseforgeKey": "Falta la clave de API de CurseForge. Añádela en Ajustes › Integraciones.",
-  "errSecrets": "No se pudo usar el almacén de claves del sistema.",
+  "errCurseforgeKeyRejected": "CurseForge no aceptó la clave de API. Cámbiala en Ajustes › Integraciones.",
+  "errSecrets": "No se pudo usar el almacén de claves del sistema. En Linux, instala o abre uno, como GNOME Keyring, KWallet o KeePassXC, y vuelve a abrir Shard.",
   "kindMods": "Mods",
   "kindResourcepacks": "Paquetes de recursos",
   "kindShaders": "Shaders",
@@ -614,11 +643,10 @@
   "contentNotChecked": "No se buscan actualizaciones de estos archivos",
   "contentUpdatesFailed": "No se pudieron buscar actualizaciones",
   "contentFilterHint": "Filtrar…",
-  "contentEnable": "Activar",
-  "contentDisable": "Desactivar",
   "contentDisabled": "Desactivado",
   "contentEmptyTitle": "Sin contenido todavía",
   "contentEmptyBody": "Añade mods, paquetes de recursos o shaders desde Modrinth.",
+  "contentEmptyBodyVanilla": "Añade paquetes de recursos desde Modrinth. Para usar mods o shaders, elige un loader en Más opciones › Cambiar versión.",
   "contentNoMatches": "Nada coincide con el filtro",
   "contentIdentify": "Identificar",
   "contentUpdateAll": "Actualizar todo",
@@ -659,13 +687,21 @@
       }
     }
   },
-  "contentUpdatedSome": "{ok} actualizados, {failed} con error",
+  "contentUpdatedSome": "{ok, plural, =1{1 actualizado} other{{ok} actualizados}}, {failed} con error",
   "@contentUpdatedSome": {
     "placeholders": {
       "ok": {
         "type": "int"
       },
       "failed": {
+        "type": "int"
+      }
+    }
+  },
+  "contentUpdatedMissing": "{count, plural, =1{1 mod falta, está desactivado o no es compatible} other{{count} mods faltan, están desactivados o no son compatibles}}",
+  "@contentUpdatedMissing": {
+    "placeholders": {
+      "count": {
         "type": "int"
       }
     }
@@ -730,6 +766,7 @@
   },
   "worldDelete": "Borrar el mundo",
   "worldDeleteDesc": "Se borra para siempre, sin pasar por la papelera.",
+  "worldDeleting": "Borrándolo… Si se está haciendo una copia, espera a que termine.",
   "worldDeleteTitle": "¿Borrar «{name}»?",
   "@worldDeleteTitle": {
     "placeholders": {
@@ -742,6 +779,13 @@
   "@worldDeleted": {
     "placeholders": {
       "name": {}
+    }
+  },
+  "worldNotDeleted": "El mundo «{name}» no se borró. {reason}",
+  "@worldNotDeleted": {
+    "placeholders": {
+      "name": {},
+      "reason": {}
     }
   },
   "datapacksAdd": "Añadir datapacks",
@@ -803,6 +847,20 @@
   },
   "backupAutoTitle": "Copias automáticas",
   "backupAutoDesc": "Mientras la app está abierta y el juego cerrado.",
+  "backupAutoFailed": "No se pudo hacer la copia automática de «{name}». {error}",
+  "@backupAutoFailed": {
+    "placeholders": {
+      "name": {},
+      "error": {}
+    }
+  },
+  "backupAutoFailedMany": "No se pudieron hacer estas copias automáticas: {names}. {error}",
+  "@backupAutoFailedMany": {
+    "placeholders": {
+      "names": {},
+      "error": {}
+    }
+  },
   "backupInterval": "Frecuencia",
   "backupDaily": "A diario",
   "backupWeekly": "Semanal",
@@ -930,6 +988,7 @@
       "instance": {}
     }
   },
+  "sortBy": "Ordenar por",
   "sortRelevance": "Relevancia",
   "sortDownloads": "Descargas",
   "sortFollows": "Seguidores",
@@ -945,6 +1004,7 @@
   "installInWorld": "Mundo",
   "chooseInstance": "Elige una instancia",
   "chooseInstanceFirst": "Elige una instancia para ver las versiones compatibles.",
+  "noInstanceFits": "No tienes ninguna instancia que pueda usarlo. Crea una para ver las versiones compatibles.",
   "chooseWorld": "Elige un mundo",
   "installLatest": "Instalar la última",
   "versionsCompatible": "Versiones compatibles",
@@ -968,8 +1028,18 @@
       }
     }
   },
-  "installPartial": "{name} instalado en {instance}, pero {count, plural, =1{se omitió 1 dependencia} other{se omitieron {count} dependencias}}",
+  "installPartial": "{name} instalado en {instance}, pero {count, plural, =1{1 mod falta, está desactivado o no es compatible} other{{count} mods faltan, están desactivados o no son compatibles}}",
   "@installPartial": {
+    "placeholders": {
+      "name": {},
+      "instance": {},
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "installPartialPacks": "{name} instalado en {instance}, pero {count, plural, =1{no se pudo instalar 1 paquete} other{no se pudieron instalar {count} paquetes}}",
+  "@installPartialPacks": {
     "placeholders": {
       "name": {},
       "instance": {},
@@ -1160,6 +1230,12 @@
       "instance": {}
     }
   },
+  "serverBedrockInstance": "{instance} es Bedrock: Shard no puede abrirla en un servidor",
+  "@serverBedrockInstance": {
+    "placeholders": {
+      "instance": {}
+    }
+  },
   "serverNoInstance": "Sin instancia asignada",
   "serverUnreachable": "No responde",
   "serverPinging": "Consultando…",
@@ -1233,7 +1309,7 @@
   "javaRescan": "Volver a buscar",
   "javaNone": "No se encontró ninguna Java. Se instalará la necesaria al jugar.",
   "javaInstall": "Instalar Java",
-  "javaInstallDesc": "Descarga un JRE de Eclipse Adoptium a la carpeta de datos",
+  "javaInstallDesc": "Descarga la versión que elijas a la carpeta de datos",
   "javaInstalling": "Instalando Java {major}…",
   "@javaInstalling": {
     "placeholders": {
@@ -1411,6 +1487,7 @@
   "fixDisableModDone": "Se desactivó {value}. Puedes activarlo de nuevo en la pestaña Contenido de la instancia.",
   "fixSetMemory": "Asignar {value} MB de memoria",
   "fixSetMemoryDone": "Se asignaron {value} MB a esta instancia.",
+  "fixSetMemoryArgs": "Se quitó {value} de sus argumentos JVM porque lo impedía.",
   "fixInstallJava": "Instalar Java {value}",
   "fixInstallJavaDone": "Java {value} ya está disponible.",
   "fixRemoveJvmArg": "Quitar el argumento JVM {value}",
@@ -1421,6 +1498,8 @@
   "fixDeleteInstanceFileDone": "Se borró {value}. El juego lo regenerará al iniciar.",
   "fixReinstallLoader": "Reinstalar el loader la próxima vez que juegues",
   "fixReinstallLoaderDone": "Se comprobará el loader al iniciar y se instalará si falta.",
+  "fixUpdateLoader": "Actualizar el loader a la versión {value} o posterior",
+  "fixUpdateLoaderDone": "El loader está actualizado ({value} o posterior).",
   "fixClearWorldLocks": "Borrar los bloqueos de mundo (session.lock)",
   "fixClearWorldLocksDone": "Se borraron los bloqueos de mundo.",
   "fixInstallDependency": "Instalar {value} desde Modrinth",
@@ -1438,107 +1517,115 @@
   "diagClosedFromOutsideTitle": "Algo pidió al juego que se cerrara",
   "diagClosedFromOutsideBody": "Otro programa, o el cierre de la sesión, pidió al juego que se cerrara. El juego no falló.",
   "diagClosedWhileFrozenTitle": "El juego se cerró cuando no respondía",
-  "diagClosedWhileFrozenBody": "El juego dejó de responder y Windows lo cerró. Si aún estaba cargando, espera más la próxima vez. Si siempre se para en el mismo punto, desactiva el último mod que añadiste y prueba otra vez.",
+  "diagClosedWhileFrozenBody": "El juego dejó de responder y hubo que cerrarlo. Si aún estaba cargando, espera más la próxima vez. Si siempre se para en el mismo punto, desactiva el último mod que añadiste y prueba otra vez.",
   "diagNativeCrashNoReportTitle": "El juego se cerró sin dejar informe",
   "diagNativeCrashNoReportBody": "Falló fuera del código del juego y el registro no dice dónde. Prueba esto por orden. Actualiza el driver gráfico, cierra los programas que graban o dibujan sobre el juego y juega sin shaders.",
   "diagBisectFailsWithoutModsTitle": "Falla también sin mods",
-  "diagBisectFailsWithoutModsBody": "El juego no llega al menú ni con todos los mods desactivados: el problema es de Java, del driver gráfico o del entorno, no de un mod.",
+  "diagBisectFailsWithoutModsBody": "Los mods no tienen la culpa. Revisa la versión de Java y el controlador gráfico.",
   "diagUnknownCrashTitle": "El juego se cerró de forma inesperada",
-  "diagUnknownCrashBody": "No se reconoce la causa. Revisa el último error y el informe completo.",
-  "diagJavaVersionMismatchTitle": "Versión de Java incompatible",
-  "diagJavaVersionMismatchBody": "El juego o un mod necesita una versión más reciente de Java.",
-  "diagJavaVersionMismatchRequiredTitle": "Versión de Java incompatible",
-  "diagJavaVersionMismatchRequiredBody": "El juego o un mod necesita Java {required} o superior.",
-  "diagJavaVersionMismatchToolTitle": "Versión de Java incompatible",
-  "diagJavaVersionMismatchToolBody": "Una herramienta del juego no entiende las clases de la Java en uso. Prueba con la Java recomendada para esta versión de Minecraft.",
+  "diagUnknownCrashBody": "El Doctor no reconoce la causa.",
+  "diagJavaVersionMismatchTitle": "Esta instancia necesita otra versión de Java",
+  "diagJavaVersionMismatchBody": "El juego o un mod necesita una versión de Java más nueva que la que usa.",
+  "diagJavaVersionMismatchRequiredTitle": "Hace falta Java {required}",
+  "diagJavaVersionMismatchRequiredBody": "El juego o un mod necesita Java {required} o superior, y la instancia usa otra versión.",
+  "diagJavaVersionMismatchRequiredByTitle": "{required_by} necesita Java {required}",
+  "diagJavaVersionMismatchRequiredByBody": "La instancia usa una versión de Java más vieja. Cámbiala por Java {required} o superior.",
+  "diagJavaVersionMismatchToolTitle": "Esta versión de Java no le sirve al juego",
+  "diagJavaVersionMismatchToolBody": "Una parte del juego no funciona con la versión de Java que usa. Elige la recomendada para esta versión de Minecraft.",
   "diagJavaVersionMismatchFlagTitle": "Versión de Java incompatible",
   "diagJavaVersionMismatchFlagBody": "Java no reconoce {flag}. Revisa la versión que pide el loader y la variable JAVA_TOOL_OPTIONS.",
-  "diagJavaVersionMismatchModTitle": "Versión de Java incompatible",
-  "diagJavaVersionMismatchModBody": "{mod_file} se compiló para Java {required}. Elige una versión del mod compatible con este Minecraft.",
-  "diagReserveSpaceFailedTitle": "No se pudo reservar la memoria pedida",
-  "diagReserveSpaceFailedBody": "La JVM no consiguió reservar {current} MB. Asigna menos memoria, cierra otras aplicaciones o usa una Java de 64 bits.",
+  "diagJavaVersionMismatchModTitle": "Un mod necesita Java {required}",
+  "diagJavaVersionMismatchModBody": "{mod_file} está hecho para Java {required}, más nueva que la que usa el juego. Busca una versión del mod para este Minecraft.",
+  "diagReserveSpaceFailedTitle": "El juego pidió demasiada memoria",
+  "diagReserveSpaceFailedBody": "Tu equipo no pudo darle {current} MB. Baja la memoria de la instancia o cierra otras aplicaciones. Si tu Java es de 32 bits, instala la de 64.",
   "diagOutOfMemoryTitle": "El juego se quedó sin memoria",
-  "diagOutOfMemoryBody": "El juego agotó los {current} MB asignados. Prueba con más memoria.",
-  "diagOutOfMemoryNativeTitle": "El sistema se quedó sin memoria nativa",
-  "diagOutOfMemoryNativeBody": "La JVM no pudo pedir más memoria al sistema. Cierra otras aplicaciones o reduce la memoria asignada al juego.",
-  "diagBadJvmFlagTitle": "Memoria máxima menor que la inicial",
-  "diagBadJvmFlagBody": "El -Xmx de los argumentos de la instancia es menor que la memoria inicial. Quítalo y fija la memoria en los ajustes de la instancia.",
-  "diagBadJvmFlagArgTitle": "Argumento de JVM no válido",
-  "diagBadJvmFlagArgBody": "La JVM no reconoce el argumento {flag}. Quítalo de los argumentos de la instancia.",
-  "diagBadJvmFlagUnknownTitle": "Los argumentos de JVM impiden arrancar",
-  "diagBadJvmFlagUnknownBody": "La JVM no pudo iniciarse y la instancia tiene argumentos personalizados. Vaciarlos suele resolverlo.",
-  "diagBadJvmFlagNoCustomArgsTitle": "La JVM no pudo iniciarse",
-  "diagBadJvmFlagNoCustomArgsBody": "La instancia no tiene argumentos personalizados; revisa la variable JAVA_TOOL_OPTIONS y la Java elegida.",
-  "diagMixinCrashKnownTitle": "Un mod falló al aplicarse (Mixin)",
-  "diagMixinCrashKnownBody": "El mod «{mod_id}» provoca un error de Mixin. Revisa si es compatible con los demás mods y con la versión del juego.",
-  "diagMixinCrashUnknownTitle": "Un mod falló al aplicarse (Mixin)",
-  "diagMixinCrashUnknownBody": "Hay un error de Mixin, pero no se pudo identificar el mod. Prueba a desactivar los mods añadidos más recientemente.",
-  "diagMissingDependencyTitle": "Falta una dependencia de un mod",
-  "diagMissingDependencyBody": "Un mod necesita otro mod o una versión distinta que no está instalada. Revisa el mensaje del loader.",
-  "diagMissingDependencyListTitle": "Falta una dependencia de un mod",
-  "diagMissingDependencyListBody": "Faltan mods necesarios ({dependencies}). Instálalos desde Modrinth o CurseForge.",
-  "diagMissingDependencyByTitle": "Falta una dependencia de un mod",
-  "diagMissingDependencyByBody": "{required_by} necesita {dependency} ({expected}). Instala la dependencia o desactiva el mod que la pide.",
-  "diagDependencyVersionMismatchTitle": "Versión incorrecta de una dependencia",
-  "diagDependencyVersionMismatchBody": "Otros mods necesitan otra versión de {dependency}. Instala una versión compatible.",
-  "diagForgeDependencyVersionMismatchTitle": "Versión incorrecta de una dependencia",
-  "diagForgeDependencyVersionMismatchBody": "Forge encontró una versión incompatible de {dependency}. Instala la versión que piden los otros mods.",
-  "diagDependencyVersionMismatchClassTitle": "Versión incorrecta de una dependencia",
-  "diagDependencyVersionMismatchClassBody": "Otro mod busca {class} en {mod_file} y no está. Instala una versión compatible.",
-  "diagDependencyVersionMismatchExactTitle": "Versión incorrecta de una dependencia",
+  "diagOutOfMemoryBody": "El juego gastó sus {current} MB. Dale más memoria.",
+  "diagOutOfMemoryNativeTitle": "Tu equipo se quedó sin memoria",
+  "diagOutOfMemoryNativeBody": "El juego pidió más memoria y a tu equipo no le quedaba. Cierra otras aplicaciones o dale menos al juego.",
+  "diagBadJvmFlagTitle": "La memoria de los argumentos de Java es muy baja",
+  "diagBadJvmFlagBody": "El argumento -Xmx pide menos memoria de la que el juego usa al empezar. Quítalo y pon la memoria en los ajustes de la instancia.",
+  "diagBadJvmFlagArgTitle": "Java no acepta {flag}",
+  "diagBadJvmFlagArgBody": "Ese argumento de la instancia no deja arrancar el juego. Quítalo.",
+  "diagBadJvmFlagUnknownTitle": "Los argumentos de Java no dejan arrancar el juego",
+  "diagBadJvmFlagUnknownBody": "Java no pudo empezar con los argumentos de esta instancia. Bórralos y vuelve a jugar.",
+  "diagBadJvmFlagNoCustomArgsTitle": "Java no pudo empezar",
+  "diagBadJvmFlagNoCustomArgsBody": "La instancia no tiene argumentos propios. Elige otra versión de Java y revisa la variable JAVA_TOOL_OPTIONS de tu equipo.",
+  "diagMixinCrashKnownTitle": "Falló el mod {mod_id}",
+  "diagMixinCrashKnownBody": "{mod_id} no pudo aplicar sus cambios al juego. Busca otra versión de ese mod o juega sin él.",
+  "diagMixinCrashUnknownTitle": "Falló un mod",
+  "diagMixinCrashUnknownBody": "Un mod no pudo aplicar sus cambios al juego, y el registro no dice cuál.",
+  "diagMissingDependencyTitle": "Falta un mod",
+  "diagMissingDependencyBody": "Un mod necesita otro que no está instalado. El registro dice cuál.",
+  "diagMissingDependencyListTitle": "Faltan mods",
+  "diagMissingDependencyListBody": "Tus mods necesitan {dependencies} y no están instalados. Instálalos.",
+  "diagMissingDependencyByTitle": "Falta {dependency}",
+  "diagMissingDependencyByBody": "{required_by} necesita {dependency} ({expected}) y no está instalado. Instálalo o juega sin {required_by}.",
+  "diagDependencyRenamedTitle": "{required_by} quedó desactualizado",
+  "diagDependencyRenamedBody": "Busca {dependency}, y ese mod ya lo tienes con su nombre nuevo, {installed}. Actualiza {required_by}.",
+  "diagDependencyVersionMismatchTitle": "{dependency} no es la versión correcta",
+  "diagDependencyVersionMismatchBody": "Otro mod necesita otra versión de {dependency}. Cámbiala.",
+  "diagForgeDependencyVersionMismatchTitle": "{dependency} no es la versión correcta",
+  "diagForgeDependencyVersionMismatchBody": "Otro mod necesita otra versión de {dependency}. Cámbiala.",
+  "diagDependencyVersionMismatchClassTitle": "Dos mods no encajan",
+  "diagDependencyVersionMismatchClassBody": "Un mod busca en {mod_file} algo que esta versión no tiene ({class}). Cambia la versión de uno de los dos.",
+  "diagDependencyVersionMismatchExactTitle": "{dependency} no es la versión correcta",
   "diagDependencyVersionMismatchExactBody": "La instancia tiene {dependency} {actual}. Se necesita la versión {expected}.",
-  "diagDuplicateModsTitle": "Mods duplicados",
-  "diagDuplicateModsBody": "Hay dos copias del mismo mod en la carpeta mods. Deja solo una (normalmente la más reciente).",
-  "diagDuplicateModsFilesTitle": "Mods duplicados",
-  "diagDuplicateModsFilesBody": "Deja una sola copia de {mod_id}, normalmente la más reciente. Los archivos son {files}.",
-  "diagIncompatibleModSetFabricTitle": "Conjunto de mods incompatible",
-  "diagIncompatibleModSetFabricBody": "Fabric rechazó la combinación de mods. Lee el mensaje del loader: indica qué mod falta o sobra.",
-  "diagForgeModResolutionFailedTitle": "Forge rechazó algunos mods",
-  "diagForgeModResolutionFailedBody": "Forge no pudo cargar la combinación de mods. Revisa el mensaje del loader para ver cuáles.",
-  "diagCorruptedArchiveTitle": "Archivo comprimido dañado",
-  "diagCorruptedArchiveBody": "Un archivo .jar o .zip está corrupto (descarga incompleta). Vuelve a descargarlo.",
-  "diagCorruptedArchiveModTitle": "Archivo de mod dañado",
-  "diagCorruptedArchiveModBody": "{mod_file} no es un jar válido. Vuelve a descargarlo o desactívalo.",
-  "diagCorruptedOptionsTitle": "Archivo de opciones dañado",
-  "diagCorruptedOptionsBody": "options.txt no se puede leer. Se puede borrar: el juego lo regenera con los valores por defecto (pierdes tus controles y ajustes de vídeo).",
-  "diagCorruptedServersDatTitle": "Lista de servidores dañada",
-  "diagCorruptedServersDatBody": "servers.dat no se puede leer. Se puede borrar: el juego crea una lista vacía (pierdes los servidores guardados).",
-  "diagSessionLockCorruptedTitle": "Bloqueo de mundo sobrante",
-  "diagSessionLockCorruptedBody": "Un mundo quedó bloqueado por un cierre anterior o por otra copia del juego. Con el juego cerrado, se pueden borrar los archivos session.lock.",
-  "diagWorldTickCrashKnownTitle": "Una entidad bloqueó el juego",
-  "diagWorldTickCrashKnownBody": "El juego falló al actualizar «{entity}». Revisa el mod que la añade o restaura una copia del mundo si persiste.",
-  "diagWorldTickCrashUnknownTitle": "Error al actualizar el mundo",
-  "diagWorldTickCrashUnknownBody": "El juego falló mientras actualizaba el mundo; puede deberse a un mod o a datos dañados. Restaura una copia del mundo si persiste.",
-  "diagVerifyErrorTitle": "Código de un mod no válido",
-  "diagVerifyErrorBody": "Un mod (o una modificación de otro) tiene código que la JVM rechaza: suele ser una versión incompatible con el juego o con otro mod.",
-  "diagNativeDriverCrashTitle": "Fallo del driver gráfico",
-  "diagNativeDriverCrashBody": "El juego se cerró por un error en la biblioteca nativa {library}. Actualiza el driver gráfico.",
-  "diagVanillaOpenglNotSupportedTitle": "OpenGL no compatible",
-  "diagVanillaOpenglNotSupportedBody": "La gráfica o su driver no cumple la versión mínima de OpenGL. Actualiza el driver o usa la GPU dedicada. Prueba el juego sin mods en este equipo.",
-  "diagPixelFormatNotAcceleratedTitle": "Formato de píxel sin aceleración",
-  "diagPixelFormatNotAcceleratedBody": "Se está usando el renderizador por software. Instala o actualiza el driver gráfico y elige la GPU correcta.",
-  "diagAddressAlreadyInUseTitle": "Puerto en uso",
-  "diagAddressAlreadyInUseBody": "Otro programa u otra copia del juego usa el puerto que el juego quiere abrir.",
+  "diagDuplicateModsTitle": "Un mod está dos veces",
+  "diagDuplicateModsBody": "Hay dos copias del mismo mod en la carpeta mods. Deja la más nueva.",
+  "diagDuplicateModsFilesTitle": "{mod_id} está dos veces",
+  "diagDuplicateModsFilesBody": "Las copias son {files}. Deja solo una, normalmente la más nueva.",
+  "diagIncompatibleModSetFabricTitle": "Hay mods que no van juntos",
+  "diagIncompatibleModSetFabricBody": "Fabric no aceptó estos mods juntos. El registro dice cuál falta o cuál sobra.",
+  "diagForgeModResolutionFailedTitle": "Hay mods que no van juntos",
+  "diagForgeModResolutionFailedBody": "Forge no aceptó estos mods juntos. El registro dice cuáles.",
+  "diagCorruptedArchiveTitle": "Hay un archivo dañado",
+  "diagCorruptedArchiveBody": "Un archivo .jar o .zip está incompleto, casi siempre porque se cortó la descarga. Descárgalo otra vez.",
+  "diagCorruptedArchiveModTitle": "Un mod está dañado",
+  "diagCorruptedArchiveModBody": "{mod_file} está incompleto, casi siempre porque se cortó la descarga. Descárgalo otra vez o juega sin él.",
+  "diagCorruptedOptionsTitle": "Las opciones del juego están dañadas",
+  "diagCorruptedOptionsBody": "El juego no puede leer options.txt. Bórralo: el juego crea otro. Pierdes tus controles y ajustes de vídeo.",
+  "diagCorruptedServersDatTitle": "La lista de servidores está dañada",
+  "diagCorruptedServersDatBody": "El juego no puede leer servers.dat. Bórralo: el juego crea una lista vacía. Pierdes los servidores guardados.",
+  "diagSessionLockCorruptedTitle": "Un mundo quedó bloqueado",
+  "diagSessionLockCorruptedBody": "Lo usa otra copia del juego, o la última no se cerró bien. Cierra el juego y quita el bloqueo.",
+  "diagWorldTickCrashKnownTitle": "Algo del mundo cierra el juego",
+  "diagWorldTickCrashKnownBody": "El juego se cerró por «{entity}». Actualiza el mod que lo añade. Si sigue igual, restaura una copia del mundo.",
+  "diagWorldTickCrashUnknownTitle": "Algo del mundo cierra el juego",
+  "diagWorldTickCrashUnknownBody": "Puede ser un mod o una parte dañada del mundo. Haz una copia del mundo antes de probar nada.",
+  "diagVerifyErrorTitle": "Un mod no funciona aquí",
+  "diagVerifyErrorBody": "Java rechazó el código de un mod. Suele ser una versión que no va con este juego o con otro mod.",
+  "diagNativeDriverCrashTitle": "Falló el controlador gráfico",
+  "diagNativeDriverCrashBody": "El juego se cerró dentro de {library}, que es del controlador gráfico. Actualiza el controlador.",
+  "diagVanillaOpenglNotSupportedTitle": "La tarjeta gráfica no alcanza para el juego",
+  "diagVanillaOpenglNotSupportedBody": "Tu tarjeta gráfica o su controlador no tiene la versión de OpenGL que necesita Minecraft. Actualiza el controlador. Si tu equipo tiene dos tarjetas, usa la más potente.",
+  "diagPixelFormatNotAcceleratedTitle": "Falta el controlador gráfico",
+  "diagPixelFormatNotAcceleratedBody": "El juego no está usando tu tarjeta gráfica. Instala o actualiza su controlador.",
+  "diagAddressAlreadyInUseTitle": "Otro programa usa el puerto del juego",
+  "diagAddressAlreadyInUseBody": "Cierra la otra copia del juego o el servidor que esté abierto y vuelve a jugar.",
   "diagTooManyOpenFilesTitle": "Demasiados archivos abiertos",
-  "diagTooManyOpenFilesBody": "El sistema alcanzó el límite de archivos abiertos. Sube el límite (ulimit -n) o reinicia la sesión.",
-  "diagDiskFullTitle": "Disco lleno",
-  "diagDiskFullBody": "No queda espacio en el disco. Libera espacio y vuelve a intentarlo.",
-  "diagAccessDeniedWritingTitle": "Acceso denegado al escribir",
-  "diagAccessDeniedWritingBody": "El juego no tiene permiso para escribir en un archivo o carpeta. Revisa los permisos de la carpeta de la instancia.",
-  "diagOptifineIncompatibilityTitle": "OptiFine es incompatible con algo del juego",
-  "diagOptifineIncompatibilityBody": "OptiFine modifica el renderizado y rompe otros mods o versiones. Desactívalo, o usa Sodium e Iris como alternativa en Fabric.",
-  "diagLoaderInstallBrokenTitle": "Instalación del loader dañada",
-  "diagLoaderInstallBrokenBody": "Faltan archivos del loader o de la versión del juego. Reinstalar el loader no toca tus mods, mundos ni ajustes.",
-  "diagWrongLoaderModTitle": "Mod de otro loader",
-  "diagWrongLoaderModBody": "El mod parece hecho para otro loader u otra versión del juego. Descarga la versión para {instance_loader} o desactívalo.",
-  "diagMemoryExceedsRamTitle": "Memoria asignada casi igual a la RAM",
-  "diagMemoryExceedsRamBody": "Se asignan {current} MB de un total de {total} MB. El sistema se queda sin memoria y puede cerrar o ralentizar el juego.",
+  "diagTooManyOpenFilesBody": "Tu sistema no deja que el juego abra más archivos. Reinicia el equipo. Si sigue igual, sube el límite (ulimit -n).",
+  "diagDiskFullTitle": "El disco está lleno",
+  "diagDiskFullBody": "El juego no pudo guardar sus archivos. Libera espacio y vuelve a jugar.",
+  "diagAccessDeniedWritingTitle": "El juego no puede escribir en su carpeta",
+  "diagAccessDeniedWritingBody": "Algo se lo impide: los permisos de la carpeta, el antivirus o un programa que tiene un archivo abierto. Revísalos y vuelve a jugar.",
+  "diagOptifineIncompatibilityTitle": "OptiFine choca con algo",
+  "diagOptifineIncompatibilityBody": "OptiFine no se lleva bien con muchos mods y versiones. Juega sin él. En Fabric, Sodium e Iris hacen lo mismo.",
+  "diagLoaderInstallBrokenTitle": "Faltan archivos del juego",
+  "diagLoaderInstallBrokenBody": "El loader o el juego quedó instalado a medias. Vuelve a instalar el loader. Tus mods, mundos y ajustes se quedan.",
+  "diagWrongLoaderModTitle": "Un mod es de otro loader",
+  "diagWrongLoaderModBody": "{mod_file} no es para {instance_loader} o no es para esta versión del juego. Busca el correcto o juega sin él.",
+  "diagMemoryExceedsRamTitle": "El juego tiene casi toda tu memoria",
+  "diagMemoryExceedsRamBody": "Puede usar {current} MB de los {total} MB de tu equipo. Bájala, o el equipo puede ir lento o cerrar el juego.",
   "diagLowMemoryForModsTitle": "Poca memoria para tantos mods",
   "diagLowMemoryForModsBody": "Con {mods} mods y {current} MB es fácil quedarse sin memoria. Se recomiendan al menos 4096 MB.",
-  "diagIncompatibleModsTitle": "Mods incompatibles entre sí",
-  "diagIncompatibleModsBody": "{mod_file} declara un conflicto con {other} {actual} ({other_file}). Prueba a cambiar la versión de uno de los dos.",
-  "diagModCodeCrashTitle": "Error dentro de un mod",
-  "diagModCodeCrashBody": "El juego se cerró dentro del código de {mod_file}. Actualiza el mod o desactívalo si persiste el problema.",
+  "diagIncompatibleModsTitle": "Dos mods chocan",
+  "diagIncompatibleModsBody": "{mod_file} no funciona con {other} {actual} ({other_file}). Cambia la versión de uno de los dos o juega sin él.",
+  "diagModCodeCrashTitle": "Falló un mod",
+  "diagModCodeCrashBody": "El juego se cerró dentro de {mod_file}. Busca otra versión de ese mod o juega sin él.",
+  "diagModCodeCrashSettingsTitle": "Un mod no puede leer sus ajustes",
+  "diagModCodeCrashSettingsBody": "{mod_file} no puede leer uno de sus archivos. Busca en la carpeta config el que lleva su nombre y bórralo: el mod lo vuelve a crear.",
+  "diagBlockIdConflictTitle": "Dos mods usan el mismo número de bloque",
+  "diagBlockIdConflictBody": "{other} y {mod} usan el número {number}. En la carpeta config, abre el archivo de uno de los dos y cambia ese número por uno libre.",
   "diagResourcePackMissingTitle": "Resource pack quitado de la selección",
   "diagResourcePackMissingBody": "El juego quitó {pack} de los packs activos porque el archivo ya no existe.",
   "diagResourcePackIncompatibleTitle": "Resource pack de otra versión",
@@ -1547,18 +1634,34 @@
   "diagShaderPackMissingBody": "La configuración de shaders apunta a {pack}, que no está en shaderpacks/.",
   "diagShaderNewerThanGameTitle": "Shader para una versión más nueva del juego",
   "diagShaderNewerThanGameBody": "El shader {pack} usa el bioma {variable}, que no existe en esta versión de Minecraft. Instala una versión anterior del shader.",
-  "diagBisectCulpritTitle": "La bisección encontró el mod que impide arrancar",
+  "diagBisectCulpritTitle": "Encontrado el mod que no deja abrir el juego",
   "diagBisectCulpritBody": "Con {files} desactivado el juego llega al menú. Con él, no.",
-  "diagBisectCulpritPairTitle": "La bisección encontró dos mods que chocan",
+  "diagBisectCulpritPairTitle": "Encontrados dos mods que chocan",
   "diagBisectCulpritPairBody": "Estos mods arrancan por separado, pero juntos impiden el arranque ({files}).",
-  "diagBisectInconclusiveTitle": "La bisección no pudo acotar más",
-  "diagBisectInconclusiveBody": "El fallo está entre estos mods que dependen unos de otros ({files}).",
+  "diagBisectInconclusiveTitle": "Es uno de estos mods",
+  "diagBisectInconclusiveBody": "Dependen unos de otros y no se pueden probar por separado ({files}).",
+  "doctorNextRecent": "Prueba esto: desactiva lo último que añadiste ({last_added}) y vuelve a jugar. Si el juego abre, era eso.",
+  "doctorNextHalf": "Prueba esto: desactiva la mitad de tus mods y vuelve a jugar. Si el juego abre, el que falla está entre los que desactivaste. Repite con esa mitad.",
   "diagIncompatiblePairOptifineSodiumTitle": "OptiFine y Sodium no son compatibles",
   "diagIncompatiblePairOptifineSodiumBody": "Estos mods no pueden usarse a la vez ({mods}). Desactiva uno de los dos.",
   "diagIncompatiblePairOptifineIrisTitle": "OptiFine y Iris no son compatibles",
   "diagIncompatiblePairOptifineIrisBody": "Estos mods no pueden usarse a la vez ({mods}). Desactiva uno de los dos.",
   "diagIncompatiblePairPhosphorStarlightTitle": "Phosphor y Starlight no son compatibles",
   "diagIncompatiblePairPhosphorStarlightBody": "Estos mods no pueden usarse a la vez ({mods}). Desactiva uno de los dos.",
+  "diagFixedSinceLastGameTitle": "Arreglado: vuelve a jugar",
+  "diagFixedSinceLastGameBody": "Ya arreglaste lo que cerró la última partida. Vuelve a jugar para comprobarlo.",
+  "diagLoaderTooOldTitle": "El loader es demasiado antiguo",
+  "diagLoaderTooOldBody": "{required_by} necesita {loader} {expected} y esta instancia tiene {actual}. Actualiza el loader. Tus mods pueden quedarse.",
+  "diagLoaderTooOldClassTitle": "Forge es demasiado antiguo",
+  "diagLoaderTooOldClassBody": "{required_by} usa una parte de Forge que la versión {actual} todavía no tiene. Actualiza Forge. Tus mods pueden quedarse.",
+  "diagCorruptedConfigTitle": "Archivo de configuración dañado",
+  "diagCorruptedConfigBody": "{file} está dañado y el juego se cierra al leerlo. Bórralo: el mod lo vuelve a crear con sus ajustes de fábrica.",
+  "diagCorruptedWorldTitle": "El mundo {world} está dañado",
+  "diagCorruptedWorldBody": "El juego no puede abrir el mundo {world}, porque su archivo principal (level.dat) está dañado. Restaura una copia del mundo. Ningún mod tiene la culpa.",
+  "diagModNeedsNewerOpenglTitle": "Tu tarjeta gráfica no puede con un mod",
+  "diagModNeedsNewerOpenglBody": "{mod_file} necesita una tarjeta gráfica o un controlador más nuevos (GLSL {needs}). Actualiza el controlador. Si la tarjeta es antigua, juega sin este mod.",
+  "diagJavaVersionMismatchOnlyTitle": "Versión de Java incompatible",
+  "diagJavaVersionMismatchOnlyBody": "{only_for} solo funciona con Java {required}. Usa esa versión en esta instancia.",
   "diagIncompatiblePairFabricproxyFabricproxyLiteTitle": "FabricProxy y FabricProxy-Lite no son compatibles",
   "diagIncompatiblePairFabricproxyFabricproxyLiteBody": "Estos mods no pueden usarse a la vez ({mods}). Desactiva uno de los dos.",
   "doctorPlanInstall": "Instalar {file} ({version})",
@@ -1590,6 +1693,8 @@
   "doctorUndo": "Deshacer",
   "doctorUndone": "Los mods y los ajustes quedaron como estaban antes del arreglo",
   "crashBannerTitle": "El juego se cerró inesperadamente",
+  "stoppedBannerTitle": "El juego se cerró",
+  "stoppedBannerFroze": "¿Se congeló?",
   "trayOpen": "Abrir {app}",
   "@trayOpen": {
     "placeholders": {
@@ -1843,7 +1948,8 @@
   "bedrockAndroidWarning": "Va atrasada respecto a la versión actual: puede que no entres a Realms ni a servidores actualizados.",
   "bedrockWorldsAt": "Los mundos están en {path}",
   "bedrockInstalling": "Instalando y comprobando…",
-  "bedrockXboxSignedOut": "Minecraft se abre sin sesión de Xbox: tus mundos funcionan, pero no hay Realms, servidores, amigos ni Marketplace. Inicia sesión una vez con tu cuenta de Microsoft.",
+  "bedrockNeedsMacos": "Blockintosh necesita macOS {version} o posterior. Actualiza macOS y vuelve a intentarlo.",
+  "bedrockXboxSignedOut": "Inicia sesión una vez con tu cuenta de Microsoft. Sin ella, BedrockOnLinux no puede descargar Minecraft, o lo abre con tus mundos pero sin Realms, servidores, amigos ni Marketplace.",
   "bedrockXboxSignIn": "Iniciar sesión en Xbox",
   "bedrockXboxSigningIn": "BedrockOnLinux está abriendo la ventana de Microsoft. Termina de iniciar sesión ahí; si la cierras, se cancela.",
   "bedrockXboxSignedIn": "Iniciaste sesión en Xbox. Minecraft se conecta en línea la próxima vez que lo abras.",
@@ -2202,6 +2308,14 @@
       }
     }
   },
+  "bedrockImportPartial": "{count, plural, =1{No se instaló todo: falló 1 elemento del archivo} other{No se instaló todo: fallaron {count} elementos del archivo}}",
+  "@bedrockImportPartial": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "bedrockFromEngineTitle": "Se importa desde {engine}",
   "@bedrockFromEngineTitle": {
     "placeholders": {
@@ -2218,5 +2332,75 @@
   "bedrockNoDataFolderTitle": "Abre el juego una vez",
   "bedrockNoDataFolderBody": "El juego crea su carpeta de datos la primera vez que lo abres. Ábrelo, ciérralo y vuelve aquí para ver e importar packs y mundos.",
   "bedrockNoDataFolder": "Abre el juego una vez para que cree su carpeta de datos y vuelve a intentarlo.",
-  "versionsFiles": "Archivos"
+  "bedrockNoAccount": "Los mundos se guardan en tu cuenta. Abre el juego, inicia sesión y vuelve a intentarlo.",
+  "versionsFiles": "Archivos",
+  "friendsCopyAddress": "Copiar solo la dirección",
+  "friendsCopiedAddress": "Dirección copiada",
+  "friendsCopiedMods": "Invitación copiada, con la lista de mods que tu amigo necesita",
+  "joinTitle": "Unirme a un amigo",
+  "joinCode": "Código de tu amigo",
+  "joinHelp": "Pega lo que te mandó. Shard abre la versión correcta y entra.",
+  "joinAccountBody": "Para entrar necesitas una cuenta de Microsoft con Minecraft comprado: el mundo lo comprueba con Mojang.",
+  "joinAddAccount": "Añadir cuenta",
+  "joinWithoutAccount": "Seguir sin ella",
+  "joinPrepareBody": "El mundo usa {version} y no tienes con qué entrar. Shard crea una instancia y descarga lo que falte.",
+  "@joinPrepareBody": {
+    "placeholders": {
+      "version": {}
+    }
+  },
+  "joinPrepare": "Preparar y entrar",
+  "joinPrepareModsBody": "El mundo usa {version} con mods que no tienes: {mods}. Shard crea la instancia, pero los mods los añades tú.",
+  "@joinPrepareModsBody": {
+    "placeholders": {
+      "version": {},
+      "mods": {}
+    }
+  },
+  "joinPrepareMods": "Crear instancia",
+  "joinModsBody": "A «{instance}» le faltan mods que ese mundo usa: {mods}. Sin ellos puede que no te deje entrar. Shard no los instala solo.",
+  "@joinModsBody": {
+    "placeholders": {
+      "instance": {},
+      "mods": {}
+    }
+  },
+  "joinAddMods": "Añadir mods",
+  "joinAnyway": "Entrar igual",
+  "joinModsMore": "{mods} y al menos {count} más",
+  "@joinModsMore": {
+    "placeholders": {
+      "mods": {},
+      "count": {}
+    }
+  },
+  "joinModsUnnamed": "al menos {count}",
+  "@joinModsUnnamed": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "joinInstanceName": "Con amigos {version}",
+  "@joinInstanceName": {
+    "placeholders": {
+      "version": {}
+    }
+  },
+  "joinPrepared": "Se creó «{instance}». Añade los mods y vuelve a Unirme a un amigo.",
+  "@joinPrepared": {
+    "placeholders": {
+      "instance": {}
+    }
+  },
+  "joinEntering": "Abriendo el mundo de tu amigo con «{instance}»",
+  "@joinEntering": {
+    "placeholders": {
+      "instance": {}
+    }
+  },
+  "errInviteDamaged": "El código está incompleto o dañado. Pide que te lo manden otra vez.",
+  "errInviteNotE4mc": "Eso es la dirección de un servidor, no el código de un amigo. Ponla en «Añadir servidor».",
+  "errInviteWorldClosed": "Ese mundo está cerrado. El código cambia cada vez que tu amigo lo abre: pídele el nuevo.",
+  "errInviteUnreachable": "No se pudo llegar al mundo. Revisa tu internet y que tu amigo lo tenga abierto.",
+  "errInviteUnknownVersion": "Shard no conoce la versión de Minecraft que usa ese mundo."
 }

@@ -1,17 +1,18 @@
 //! Java probe cache: `java -XshowSettings:properties -version` starts a whole JVM (tens of
-//! ms) and each launch repeated it for the same old Java. `(versión, proveedor)` is saved in
-//! `<datos>/cache/java-probe.json`.
+//! ms) and each launch repeated it for the same old Java. The version, the vendor and
+//! whether it is a 32-bit one are saved in `<datos>/cache/java-probe.json`.
 //!
 //! It must never give a wrong version, so the fingerprint is not only the executable:
 //! `bin/java` is a small launcher and the version is set by the JVM in `lib/`. The
 //! fingerprint combines size and mtime (ns) of the executable, of the `release` file and of
 //! those that contain the JVM and the base classes; if any of them changes (or appears or
 //! disappears), it is really probed. On Unix the fingerprint also includes the permissions,
-//! so as not to accept a Java that can no longer be run. A recently touched file is not
-//! saved: its mtime could repeat after another write. A `java` without any of those files (a
-//! jenv/asdf/mise shim, the Windows `javapath` stub) is not saved either: its version depends
-//! on the environment and the fingerprint would not see it change. Only successful probes are
-//! saved; failures are always repeated.
+//! so as not to accept a Java that can no longer be run. It always includes the processor: a
+//! data folder copied to another computer brings this cache and a Java that may not run there.
+//! A recently touched file is not saved: its mtime could repeat after another write. A `java`
+//! without any of those files (a jenv/asdf/mise shim, the Windows `javapath` stub) is not saved
+//! either: its version depends on the environment and the fingerprint would not see it change.
+//! Only successful probes are saved; failures are always repeated.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -25,7 +26,7 @@ use super::{JavaInstall, JavaSource, parse_major, probe};
 use crate::Result;
 use crate::fsutil::{blocking, write_json};
 
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 /// Maximum entries; when exceeded, those of Javas that no longer exist are dropped and, if
 /// there are still too many, the first ones by path.
 const MAX_ENTRIES: usize = 64;
@@ -59,6 +60,7 @@ struct Entry {
     stamp: String,
     version: String,
     vendor: Option<String>,
+    is_32_bit: bool,
 }
 
 /// Fingerprint of a Java and whether it is too recent to save it.
@@ -111,6 +113,7 @@ impl ProbeCache {
                 version: hit.version,
                 vendor: hit.vendor,
                 source: JavaSource::System,
+                is_32_bit: hit.is_32_bit,
             });
         }
         let install = probe(java).await?;
@@ -140,6 +143,7 @@ impl ProbeCache {
                 stamp: print.stamp,
                 version: install.version.clone(),
                 vendor: install.vendor.clone(),
+                is_32_bit: install.is_32_bit,
             },
         );
         self.dirty.store(true, Ordering::Release);
@@ -178,7 +182,7 @@ fn fingerprint(java: &Path) -> Option<Print> {
     let key = exe.to_str()?.to_owned();
     let home = exe.parent()?.parent()?;
     let now = SystemTime::now();
-    let mut stamp = String::new();
+    let mut stamp = format!("{};", std::env::consts::ARCH);
     let mut recent = false;
     let mut vigilados = 0;
     let files = std::iter::once(exe.clone()).chain(WATCHED.iter().map(|rel| home.join(rel)));
@@ -678,7 +682,7 @@ mod tests {
             "no es json".to_owned(),
             String::new(),
             r#"{"format":99,"entries":{}}"#.to_owned(),
-            r#"{"format":1,"entries":{"x":{"stamp":1}}}"#.to_owned(),
+            r#"{"format":2,"entries":{"x":{"stamp":1}}}"#.to_owned(),
         ] {
             std::fs::write(&file, contenido).unwrap();
             let c = caché(dir.path()).await;
@@ -746,6 +750,7 @@ mod tests {
                     version: "21".into(),
                     vendor: None,
                     source: JavaSource::System,
+                    is_32_bit: false,
                 },
             );
         }

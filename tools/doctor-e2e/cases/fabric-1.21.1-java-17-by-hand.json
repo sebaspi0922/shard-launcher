@@ -1,0 +1,23 @@
+{
+  "name": "fabric-1.21.1-java-17-by-hand",
+  "family": "java",
+  "story": "The player followed an old guide and set Java 17 by hand.",
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    }
+  ],
+  "set": {
+    "java-path": "17"
+  },
+  "truth": {
+    "causes": [
+      "java"
+    ],
+    "culprits": [],
+    "why": "Minecraft 1.21.1 needs Java 21 and the instance points to Java 17.",
+    "repair": "use Java 21"
+  }
+}

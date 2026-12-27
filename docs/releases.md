@@ -49,9 +49,10 @@ Before opening the window, `ui/src/libs_linux.rs` looks at the session (the same
 ## Publishing
 
 1. Bump `version` in `[workspace.package]` of `Cargo.toml` and update `tools/release/notes.md`.
-2. Tag `v<version>` on `main` and push. `release.yml` builds the three systems, starts each package (AppImage, `.deb`, ZIP, installer and DMG) against a local `latest.json`, tests the CLI of all six (`tools/release/smoke-cli.sh`: `shard --version` and that `shard update` detects its package), uninstalls the Windows installer and, in the `Publicar release` job, signs with the `MINISIGN_KEY` secret, writes `latest.json` and creates the release as a **draft and prerelease**. That way nobody downloads it and the updater doesn't see it while it is being tested.
+2. Tag `v<version>` on `main` and push. `release.yml` builds the three systems, starts each package (AppImage, `.deb`, ZIP, installer and DMG) against a local `latest.json`, tests the CLI of all six (`tools/release/smoke-cli.sh`: `shard --version` and that `shard update` detects its package), uninstalls the Windows installer and, in the `Publicar release` job, signs with the `MINISIGN_KEY` secret (the signing tool comes built from its own job, `Compilar el firmador`, which has no key), writes `latest.json` and creates the release as a **draft and prerelease**. That way nobody downloads it and the updater doesn't see it while it is being tested.
 3. Test the draft's packages. To publish it: `gh release edit v<version> --draft=false --prerelease=false --latest`. It has to end up as `Latest`: the app reads `latest.json` from `/releases/latest`, which doesn't see drafts or prereleases (D8).
 4. After publishing, redeploy the website.
+5. After a stable release, point the MCP files (`Dockerfile`, `server.json`, `deploy/mcpb/`) at it with `tools/release/mcp-files.sh <version>`; the steps are in [`deploy/mcpb/README.md`](../deploy/mcpb/README.md).
 
 ### Pre-releases
 
@@ -85,30 +86,30 @@ Every package ships the `shard` CLI next to the app. Only the `.deb` puts it on 
 - **AppImage.** `AppRun` opens the CLI if the first argument is `--cli` (it is removed and the rest goes to the CLI) or if the AppImage is called through a link named `shard`. An AppImage **renamed** to `shard` still opens the UI, as do the restart after an update and autostart, which use the `$APPIMAGE` path. The link points to the file, so the CLI updates with the AppImage (also with `shard update --install`). If you delete the AppImage and download another one with a different name, recreate the link.
 - **`shard launch --detach` from the AppImage** works: the process that stays behind reading the log inherits the pipe the AppImage runtime uses to keep the mount alive, so the mount lasts as long as the game (comment in `spawn_log_relay`, `core/src/launch.rs`).
 - **`.tar.gz` and ZIP.** Each version extracts into a new folder (`Shard-<v>-…`): a link or a PATH entry to the old folder stays on the old version. Recreate it after updating.
-- **Windows installer.** Reinstalling replaces `shard.exe` in the same folder and uninstalling deletes it. It doesn't touch the PATH (NSIS without plugins can truncate it). SmartScreen can also warn the first time `shard.exe` runs. If `shard.exe` is open (for example an agent's `shard mcp`), the installer can't replace it and the uninstaller leaves the folder behind: close the agent first.
+- **Windows installer.** Reinstalling replaces `shard.exe` in the same folder, also if it isn't the default one, and uninstalling deletes it. It doesn't touch the PATH (NSIS without plugins can truncate it). SmartScreen can also warn the first time `shard.exe` runs. If Shard is open (also hidden in the tray) or `shard.exe` is (for example an agent's `shard mcp`, or an own server that is on: `shard host stop <server>`), the installer asks to close it and retry; with `/S` it stops with an exit code other than 0. The uninstaller leaves the folder behind: close both first.
 - **macOS.** The CLI is signed ad hoc like the app. If macOS blocks it when you run it from the terminal, open the app once from the Finder (see [Gatekeeper](#macos-gatekeeper)) or remove the quarantine: `xattr -dr com.apple.quarantine /Applications/Shard.app`.
 - If you copy the binary out of its package (for example into `~/.local/bin`), `shard update` no longer knows which package it came from and links the downloads page.
 
-## No code signing
+## Opening Shard for the first time
 
-Shard doesn't pay for code-signing certificates. minisign protects the updates (the app rejects a file the release key didn't sign), but Windows and macOS don't know that signature and warn the first time the app opens.
+The first time, Windows or macOS may show a warning because Shard doesn't have an official signature yet. If you downloaded it from [Releases](https://github.com/sebaspi0922/shard-launcher/releases) or [shardlauncher.com](https://shardlauncher.com), follow the steps for your system. If you got it somewhere else, download it again from one of those two pages.
 
 ### Windows: SmartScreen
 
-When you open the installer or the ZIP's `shard-ui.exe`, SmartScreen shows "Windows protected your PC" because the file has no Authenticode signature and no reputation.
+If you see "Windows protected your PC":
 
 - Click **More info → Run anyway**. It's needed only once per file.
 - If the browser blocks the download, choose **Keep**.
 - With the ZIP, if Windows flags the extracted files: right-click the ZIP → **Properties → Unblock** before extracting.
 
-A free option for later (step 5d): [SignPath Foundation](https://signpath.org/) signs open-source projects at no cost. It requires a public repository with an OSI license (GPLv3 qualifies), builds that come out of CI and signing from its GitHub action. With a certificate, SmartScreen keeps warning until the file earns reputation, but the warning shows the publisher.
-
 ### macOS: Gatekeeper
 
-The DMG has an ad hoc signature (Apple Silicon doesn't run binaries without any signature), but no Developer ID and no notarization. Gatekeeper says the app "can't be opened because Apple cannot check it for malicious software".
+If macOS says it can't open Shard:
 
 - **macOS 14 or earlier**: in Applications, right-click Shard → **Open** → **Open**.
 - **macOS 15 or later**: try to open it once, then go to **System Settings → Privacy & Security** and press **Open Anyway** next to Shard's notice.
 - From the terminal, without the menus: `xattr -dr com.apple.quarantine /Applications/Shard.app`.
 
-There is no free option: notarizing requires the Apple Developer Program (99 USD a year). Without that account, the DMG stays unnotarized.
+### What is signed today
+
+Every package has a minisign signature, and the app rejects an update that the release key didn't sign. Windows and macOS use their own systems: the Windows files don't have an Authenticode signature, and the DMG has an ad hoc signature, without Developer ID or notarization.

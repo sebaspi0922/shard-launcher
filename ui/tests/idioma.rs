@@ -249,7 +249,10 @@ fn doctor_en_ingles() {
     assert_eq!(memory.title, "Low memory for this many mods");
     assert!(memory.explanation.contains("87 mods and 1024 MB"));
     assert!(memory.fix.contains("4096 MB"));
-    assert_eq!(item("session_lock_corrupted").title, "Leftover world lock");
+    assert_eq!(
+        item("session_lock_corrupted").title,
+        "A world is still locked"
+    );
     assert!(
         item("missing_dependency")
             .explanation
@@ -257,7 +260,7 @@ fn doctor_en_ingles() {
     );
     for t in textos(&a.ui) {
         if [
-            "Falta una dependencia",
+            "no es la versión correcta",
             "Poca memoria",
             "Quedó un bloqueo",
             "Desactivar el mod",

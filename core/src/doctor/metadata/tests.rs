@@ -5,12 +5,15 @@ use serde_json::json;
 use super::*;
 
 mod connector;
+mod like_the_loader;
 mod nested_and_lenient;
 
 /// An in-memory jar with those files.
 pub(crate) fn jar(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let opts = zip::write::SimpleFileOptions::default();
+    // With the present time, the same jar made twice could have two hashes.
+    let opts =
+        zip::write::SimpleFileOptions::default().last_modified_time(zip::DateTime::default());
     for (name, data) in entries {
         w.start_file(*name, opts).unwrap();
         w.write_all(data).unwrap();
@@ -22,11 +25,11 @@ pub(crate) fn fabric_jar(meta: serde_json::Value) -> Vec<u8> {
     jar(&[("fabric.mod.json", meta.to_string().as_bytes())])
 }
 
-fn read(file: &str, bytes: Vec<u8>) -> JarMeta {
+pub(crate) fn read(file: &str, bytes: Vec<u8>) -> JarMeta {
     read_archive(Cursor::new(bytes), file, true)
 }
 
-fn fabric(file: &str, meta: serde_json::Value) -> JarMeta {
+pub(crate) fn fabric(file: &str, meta: serde_json::Value) -> JarMeta {
     read(file, fabric_jar(meta))
 }
 
@@ -147,6 +150,119 @@ versionRange="*"
     assert_eq!(m.format, MetaFormat::NeoForge);
     assert_eq!(m.depends[0].id, "neoforge");
     assert_eq!(m.breaks[0].id, "embeddium");
+}
+
+/// Crosshair Bobbing: outside it only has the metadata of Fabric, and in Forge it is a service that
+/// finds the mod it has inside.
+#[test]
+fn a_fabric_jar_that_finds_its_own_forge_mod() {
+    let inner = jar(&[
+        ("fabric.mod.json", br#"{"id": "xbob", "version": "1.9"}"#),
+        (
+            "META-INF/mods.toml",
+            b"[[mods]]\nmodId=\"xbob\"\nversion=\"1.9\"\n",
+        ),
+    ]);
+    let outer = |service: &str| {
+        jar(&[
+            (
+                "fabric.mod.json",
+                br#"{"id": "xbob_modloader", "version": "1.0", "jars": [{"file": "mod.jar"}]}"#,
+            ),
+            (service, b"krash220.xbob.loader.Locator"),
+            ("mod.jar", &inner),
+        ])
+    };
+    let file = "CrosshairBobbing-1.9.jar";
+    let found = |j: JarMeta, loader| {
+        let t = Target {
+            mc: "1.19.2",
+            loader,
+            loader_version: None,
+        };
+        kinds(&check(&[j], &t, &[]))
+            .iter()
+            .map(|k| k.to_string())
+            .collect::<Vec<_>>()
+    };
+    let locator = "META-INF/services/net.minecraftforge.forgespi.locating.IModLocator";
+    assert_eq!(
+        found(read(file, outer(locator)), LoaderKind::Forge),
+        [""; 0]
+    );
+    assert_eq!(
+        found(read(file, outer(locator)), LoaderKind::Fabric),
+        [""; 0]
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(file);
+    std::fs::write(&path, outer(locator)).unwrap();
+    let old = read_jar_for_old_forge(&path, file, true);
+    assert_eq!(found(old, LoaderKind::Forge), ["wrong_loader_mod"]);
+    let other = "META-INF/services/some.other.Service";
+    assert_eq!(
+        found(read(file, outer(other)), LoaderKind::Forge),
+        ["wrong_loader_mod"]
+    );
+}
+
+/// A jar for several loaders: each format says what it carries, and only the one that the loader
+/// reads counts.
+#[test]
+fn what_a_jar_for_several_loaders_carries() {
+    let lib = |id: &str| {
+        jar(&[(
+            "fabric.mod.json",
+            json!({"id": id, "version": "0.6.0"}).to_string().as_bytes(),
+        )])
+    };
+    let forge_lib = jar(&[(
+        "META-INF/mods.toml",
+        b"[[mods]]\nmodId=\"forgelib\"\nversion=\"1.0\"\n",
+    )]);
+    let both = jar(&[
+        (
+            "fabric.mod.json",
+            json!({"id": "zoom", "version": "5.0.0", "depends": {"fabriclib": "*"},
+                "jars": [{"file": "META-INF/jars/fabriclib.jar"}]})
+            .to_string()
+            .as_bytes(),
+        ),
+        (
+            "quilt.mod.json",
+            json!({"quilt_loader": {"id": "zoom", "version": "5.0.0",
+                "depends": [{"id": "quiltlib", "versions": ">=0.6.0"}],
+                "jars": ["META-INF/jars/quiltlib.jar"]}})
+            .to_string()
+            .as_bytes(),
+        ),
+        (
+            "META-INF/mods.toml",
+            b"[[mods]]\nmodId=\"zoom\"\nversion=\"5.0.0\"\n[[dependencies.zoom]]\nmodId=\"forgelib\"\nmandatory=true\nversionRange=\"[1.0,)\"\n",
+        ),
+        (
+            "META-INF/jarjar/metadata.json",
+            br#"{"jars": [{"path": "META-INF/jarjar/forgelib.jar"}]}"#,
+        ),
+        ("META-INF/jars/fabriclib.jar", &lib("fabriclib")),
+        ("META-INF/jars/quiltlib.jar", &lib("quiltlib")),
+        ("META-INF/jarjar/forgelib.jar", &forge_lib),
+    ]);
+    let j = read("zoom.jar", both);
+    let provides: Vec<Vec<&str>> = mods(&j)
+        .iter()
+        .map(|m| m.provides.iter().map(|(id, _)| id.as_str()).collect())
+        .collect();
+    assert_eq!(provides, [["fabriclib"], ["quiltlib"], ["forgelib"]]);
+    for loader in [LoaderKind::Fabric, LoaderKind::Quilt, LoaderKind::Forge] {
+        let t = Target {
+            mc: "1.19.4",
+            loader,
+            loader_version: None,
+        };
+        let d = check(std::slice::from_ref(&j), &t, &[]);
+        assert!(d.is_empty(), "{loader:?}: {d:?}");
+    }
 }
 
 #[test]
@@ -642,11 +758,7 @@ fn read_for(file: &str, entries: &[(&str, &[u8])], t: &Target) -> JarMeta {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(file);
     std::fs::write(&path, jar(entries)).unwrap();
-    if forge_ignores_toml(t) {
-        read_jar_for_old_forge(&path, file, true)
-    } else {
-        read_jar(&path, file, true)
-    }
+    reader_for(t)(&path, file, true)
 }
 
 /// Real cases on 1.12.2, all of them said to be for another version: `entityculling` (its
@@ -926,4 +1038,36 @@ fn old_forge_does_not_read_classes_without_end() {
     assert!(only_modern_forge(&mut zip, 2 << 20));
     assert!(!only_modern_forge(&mut zip, 1 << 20));
     assert!(!only_modern_forge(&mut zip, modern.len() as u64));
+}
+
+/// Distant Horizons only accepts Oculus 1.8 or later, if it is there. The doctor «updated» Oculus
+/// from 1.6.9a to 1.6.9 because it did not look at optional dependencies.
+#[test]
+fn an_optional_dependency_in_another_version() {
+    let toml = |deps: &str| {
+        format!(
+            "modLoader=\"javafml\"\n[[mods]]\nmodId=\"distanthorizons\"\nversion=\"2.3.6\"\n{deps}"
+        )
+    };
+    let dep = |range: &str| {
+        let deps = format!(
+            "[[dependencies.distanthorizons]]\nmodId=\"oculus\"\nmandatory=false\nversionRange=\"{range}\"\n"
+        );
+        parse_mods_toml(&toml(&deps), MetaFormat::Forge, None, &mut Budget::new())
+            .remove(0)
+            .breaks
+    };
+    let breaks_with = |range: &str, version: &str| {
+        dep(range).first().and_then(|r| r.matches(version)) == Some(true)
+    };
+    assert!(breaks_with("[1.8.0,)", "1.6.9"));
+    assert!(!breaks_with("[1.8.0,)", "1.8.0"));
+    assert!(breaks_with("(1.8.0,)", "1.8.0"));
+    assert!(breaks_with("[1.0,2.0)", "2.0") && breaks_with("[1.0,2.0)", "0.9"));
+    assert!(!breaks_with("[1.0,2.0)", "1.5"));
+    assert!(breaks_with("[1.0]", "1.1") && !breaks_with("[1.0]", "1.0"));
+    // Any version, a recommendation, or more than one range: nothing is said.
+    for range in ["", "*", "1.8.0", "(,)", "[1.0,1.5),[2.0,)"] {
+        assert_eq!(dep(range), [], "{range}");
+    }
 }

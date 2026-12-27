@@ -5,9 +5,9 @@
 //! `Friends` runs on the UI thread and copies the state to `FriendsState`. The link arrives
 //! with the core's `LanLink` and `LanLinkEnded` events (`Controller::on_event` passes them
 //! here) or, if the game was opened by another process (the CLI, the MCP, a previous
-//! session), it is read from the log with [`FriendsActions::read_link`]. The work with the
-//! core is done by a [`FriendsActions`] ([`CoreFriends`] in the app, `fixtures::Recorder`
-//! in the tests) which delivers the results with [`post`].
+//! session), it and its end are read from the log with [`FriendsActions::read_link`]. The
+//! work with the core is done by a [`FriendsActions`] ([`CoreFriends`] in the app,
+//! `fixtures::Recorder` in the tests) which delivers the results with [`post`].
 //!
 //! The own server arrives in another PR: this tab does not offer it yet.
 
@@ -30,8 +30,8 @@ use crate::{FriendsState, FriendsView, InstanceTab, MainWindow, i18n};
 /// «Qué es e4mc» ("What is e4mc").
 pub const E4MC_URL: &str = "https://e4mc.link";
 
-/// How often the log is checked while waiting for the link (only needed if the game was
-/// opened by another process: those of this session notify with events).
+/// How often the log is checked while waiting for the link or for its end (only needed if the
+/// game was opened by another process: those of this session notify with events).
 pub const LINK_POLL: Duration = Duration::from_secs(5);
 
 /// Whether the Friends tab appears on an instance with that loader: Vanilla (it is
@@ -39,7 +39,7 @@ pub const LINK_POLL: Duration = Duration::from_secs(5);
 /// and Horizon do not have it yet: theirs comes with the own servers.
 pub fn available(loader: &str) -> bool {
     LoaderKind::parse(loader).is_some_and(|l| {
-        l == LoaderKind::Vanilla || !lcore::content::types::loader_names(l).is_empty()
+        l == LoaderKind::Vanilla || !lcore::content::types::loader_names(l, "").is_empty()
     })
 }
 
@@ -97,9 +97,12 @@ pub trait FriendsActions {
     fn setup(&self, instance: &str, switch_to_fabric: bool, backup_label: &str);
     /// «Desactivar e4mc» (`lan_off`) → [`Friends::turned_off`].
     fn turn_off(&self, instance: &str);
-    /// Link of the open game, read from its log (`lan_link`) → [`Friends::link_read`] with the
-    /// same `epoch` ([`Friends::epoch`] when requesting it).
+    /// Link of the open game, read from its log (`lan_log`) → [`Friends::link_read`] with the
+    /// same `epoch` ([`Friends::epoch`] when requesting it), unless the log does not say.
     fn read_link(&self, instance: &str, epoch: u64);
+    /// The code for the friend: `domain` and, if they need mods, which ones (`lan_invite`) →
+    /// [`Friends::invited`].
+    fn invite(&self, instance: &str, domain: &str);
     /// Copies to the clipboard; `false` if it could not.
     fn copy(&self, text: &str) -> bool;
 }
@@ -136,7 +139,7 @@ pub struct Friends {
     /// How many `LanLink`/`LanLinkEnded` arrived per instance: a log read requested before one
     /// of them is no longer valid.
     epochs: RefCell<HashMap<String, u64>>,
-    /// Checks the log again while waiting for the link.
+    /// Checks the log again (see [`LINK_POLL`]).
     poll: slint::Timer,
 }
 
@@ -163,10 +166,14 @@ impl Friends {
         on!(me, st, on_setup, |f| f.setup());
         on!(me, st, on_play, |f| {
             if let Some(id) = f.id() {
-                f.detail.controller().play(&id);
+                // The button says «Jugar», also after an error: not «Reintentar».
+                let c = f.detail.controller();
+                c.model.borrow_mut().launches.dismiss(&id);
+                c.play(&id);
             }
         });
         on!(me, st, on_copy, |f| f.copy());
+        on!(me, st, on_copy_address, |f| f.copy_address());
         on!(me, st, on_turn_off, |f| f.turn_off());
         on!(me, st, on_about, |f| f
             .detail
@@ -205,6 +212,12 @@ impl Friends {
 
     fn phase(&self, id: &str) -> Phase {
         self.detail.controller().model.borrow().phase(id)
+    }
+
+    /// Its game belongs to another process.
+    fn outside(&self, id: &str) -> bool {
+        let m = self.detail.controller().model.borrow();
+        m.launches.outside(id)
     }
 
     /// How many link events arrived for `instance` (see [`Friends::link_read`]).
@@ -284,29 +297,30 @@ impl Friends {
         };
         st.set_version(version.into());
         st.set_domain(link.unwrap_or_default().into());
-        self.watch_log(&id, v == FriendsView::Waiting && self.shown(&id));
+        let follow = v == FriendsView::Waiting || (v == FriendsView::Link && self.outside(&id));
+        self.watch_log(&id, follow && self.shown(&id));
     }
 
-    /// Waiting for the link with the tab in view: the log is read now (once per game) and every
-    /// [`LINK_POLL`]; otherwise, nothing.
-    fn watch_log(&self, id: &str, waiting: bool) {
-        if !waiting {
+    /// With the tab in view and a link that can change in the log: it is read now (once per
+    /// game, or when coming back to a link that may be old) and every [`LINK_POLL`]; otherwise,
+    /// nothing.
+    fn watch_log(&self, id: &str, follow: bool) {
+        if !follow {
             self.poll.stop();
             return;
         }
-        if self.asked.borrow_mut().insert(id.to_owned()) {
+        let back = !self.poll.running() && self.links.borrow().contains_key(id);
+        if self.asked.borrow_mut().insert(id.to_owned()) || back {
             self.actions.read_link(id, self.epoch(id));
         }
         if !self.poll.running() {
-            let id = id.to_owned();
-            self.poll
-                .start(slint::TimerMode::Repeated, LINK_POLL, move || {
-                    with(|f| {
-                        if f.id().as_deref() == Some(id.as_str()) {
-                            f.actions.read_link(&id, f.epoch(&id));
-                        }
-                    })
-                });
+            self.poll.start(slint::TimerMode::Repeated, LINK_POLL, || {
+                with(|f| {
+                    if let Some(id) = f.id() {
+                        f.actions.read_link(&id, f.epoch(&id));
+                    }
+                })
+            });
         }
     }
 
@@ -336,6 +350,13 @@ impl Friends {
 
     fn turn_off(&self) {
         let Some(id) = self.id() else { return };
+        // An open game has loaded e4mc: its world would stay open to whoever has the link.
+        let phase = self.phase(&id);
+        if running(phase) || launching(phase) {
+            let msg = i18n::text(&self.lang(), "closeGameFirst");
+            self.detail.controller().toast(&msg, true);
+            return;
+        }
         if !self.busy.borrow_mut().insert(id.clone()) {
             return;
         }
@@ -343,21 +364,46 @@ impl Friends {
         self.actions.turn_off(&id);
     }
 
+    /// The open instance and the link of its world.
+    fn link(&self) -> Option<(String, String)> {
+        let id = self.id()?;
+        let link = self.links.borrow().get(&id).cloned()?;
+        Some((id, link))
+    }
+
     fn copy(&self) {
-        let Some(id) = self.id() else { return };
-        let Some(link) = self.links.borrow().get(&id).cloned() else {
-            return;
-        };
-        // Only the address: it is what the friend pastes in Multiplayer › Add Server.
-        let ok = self.actions.copy(&link);
-        let key = if ok {
-            "friendsCopied"
-        } else {
-            "friendsCopyFailed"
-        };
+        if let Some((id, link)) = self.link() {
+            self.actions.invite(&id, &link);
+        }
+    }
+
+    fn copy_address(&self) {
+        if let Some((_, link)) = self.link() {
+            self.copy_text(&link, "friendsCopiedAddress");
+        }
+    }
+
+    fn copy_text(&self, text: &str, copied: &str) {
+        let ok = self.actions.copy(text);
+        let key = if ok { copied } else { "friendsCopyFailed" };
         self.detail
             .controller()
             .toast(&i18n::text(&self.lang(), key), !ok);
+    }
+
+    /// Result of [`FriendsActions::invite`]: it is copied. If the mods could not be read, the
+    /// address alone also takes the friend to the world.
+    pub fn invited(&self, domain: &str, code: Result<String, Failure>) {
+        let code = code.unwrap_or_else(|f| {
+            tracing::debug!(error = %f.detail, "could not read the mods for the invite");
+            domain.to_owned()
+        });
+        let copied = if code == domain {
+            "friendsCopied"
+        } else {
+            "friendsCopiedMods"
+        };
+        self.copy_text(&code, copied);
     }
 
     /// Resultado de [`FriendsActions::check`].
@@ -379,16 +425,15 @@ impl Friends {
     /// Result of [`FriendsActions::setup`]: e4mc ready, no build, or the failure.
     pub fn set_up(&self, instance: &str, result: Result<Check, Failure>) {
         self.busy.borrow_mut().remove(instance);
-        if self.id().as_deref() != Some(instance) {
-            return;
-        }
         match result {
+            // The notice belongs to the window: it is said with another instance in view too.
+            Err(f) => self.detail.controller().toast(&f.message, true),
+            Ok(_) if self.id().as_deref() != Some(instance) => return,
             Ok(c) => {
                 *self.check.borrow_mut() = Some(c);
                 // The loader may have switched to Fabric: header and labels up to date.
                 self.detail.reload();
             }
-            Err(f) => self.detail.controller().toast(&f.message, true),
         }
         self.render();
     }
@@ -396,25 +441,31 @@ impl Friends {
     /// Resultado de [`FriendsActions::turn_off`].
     pub fn turned_off(&self, instance: &str, result: Result<Check, Failure>) {
         self.busy.borrow_mut().remove(instance);
-        if self.id().as_deref() != Some(instance) {
-            return;
-        }
         match result {
+            // The notice belongs to the window: it is said with another instance in view too.
+            Err(f) => self.detail.controller().toast(&f.message, true),
+            Ok(_) if self.id().as_deref() != Some(instance) => return,
             Ok(c) => {
                 *self.check.borrow_mut() = Some(c);
-                let msg = i18n::text(&self.lang(), "friendsTurnedOff");
+                // The open game already loaded the mod: its world stays published.
+                let key = if self.links.borrow().contains_key(instance) {
+                    "friendsTurnedOffOpen"
+                } else {
+                    "friendsTurnedOff"
+                };
+                let msg = i18n::text(&self.lang(), key);
                 self.detail.controller().toast(&msg, false);
             }
-            Err(f) => self.detail.controller().toast(&f.message, true),
         }
         self.render();
     }
 
-    /// Result of [`FriendsActions::read_link`]. It only adds: the end of the publication
-    /// arrives with `LanLinkEnded` or when the game closes, so a read that went out before a
-    /// `LanLink` does not delete it. If a `LanLink` or a `LanLinkEnded` arrived between the
-    /// request and the response (another `epoch`), the read is old and does not bring back a
-    /// link that already ended.
+    /// Result of [`FriendsActions::read_link`]. In a game of this session it only adds: the end of
+    /// the publication arrives with `LanLinkEnded` or when the game closes, so a read that went out
+    /// before a `LanLink` does not delete it. A game of another process sends no events: there, what
+    /// the log says is what there is. If a `LanLink` or a `LanLinkEnded` arrived between the request
+    /// and the response (another `epoch`), the read is old and does not bring back a link that
+    /// already ended.
     pub fn link_read(&self, instance: &str, epoch: u64, result: Result<Option<String>, Failure>) {
         match result {
             Ok(Some(domain)) => {
@@ -423,7 +474,12 @@ impl Friends {
                     self.render();
                 }
             }
-            Ok(None) => {}
+            Ok(None) => {
+                if self.outside(instance) && epoch == self.epoch(instance) {
+                    self.links.borrow_mut().remove(instance);
+                    self.render();
+                }
+            }
             Err(f) => {
                 tracing::debug!(instance, error = %f.detail, "no se pudo leer el link de e4mc")
             }
@@ -547,8 +603,16 @@ impl FriendsActions for CoreFriends {
     fn read_link(&self, instance: &str, epoch: u64) {
         let (core, id) = (self.0.core.clone(), instance.to_owned());
         self.0.rt.spawn(async move {
-            let r = core.lan_link(&id).await.map(|l| l.domain);
+            let r = core.lan_domain(&id).await;
             post(move |f| f.link_read(&id, epoch, r.map_err(|e| fail(f, &e))));
+        });
+    }
+
+    fn invite(&self, instance: &str, domain: &str) {
+        let (core, id, domain) = (self.0.core.clone(), instance.to_owned(), domain.to_owned());
+        self.0.rt.spawn(async move {
+            let r = core.lan_invite(&id, &domain).await;
+            post(move |f| f.invited(&domain, r.map_err(|e| fail(f, &e))));
         });
     }
 
@@ -571,6 +635,9 @@ impl FriendsActions for crate::fixtures::Recorder {
     }
     fn read_link(&self, instance: &str, _epoch: u64) {
         self.push(format!("lan-link {instance}"));
+    }
+    fn invite(&self, instance: &str, domain: &str) {
+        self.push(format!("lan-invite {instance} {domain}"));
     }
     fn copy(&self, text: &str) -> bool {
         self.push(format!("copy {text}"));
@@ -709,6 +776,85 @@ mod tests {
                 view(Some(&check), false, Phase::Idle, false),
                 FriendsView::Unsupported
             );
+        });
+    }
+
+    /// From 1.21.4 to 1.21.11 with e4mc active: the same e4mc build lists both, but the installed
+    /// Fabric API is only for 1.21.4 and `lan_setup` would replace it. The tab offers «Preparar
+    /// para amigos», it does not say «Listo».
+    #[test]
+    fn an_old_fabric_api_can_be_replaced_from_the_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let core = lcore::Core::open(lcore::Options {
+                data_dir: Some(dir.path().to_path_buf()),
+                offline: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+            let id = core
+                .create_instance(lcore::instance::NewInstance {
+                    name: "Humo".into(),
+                    game: lcore::instance::GameVersion {
+                        mc: "1.21.11".into(),
+                        loader: LoaderKind::Fabric,
+                        loader_version: None,
+                        extra: Default::default(),
+                    },
+                })
+                .await
+                .unwrap()
+                .id;
+            let write = |path: String, body: String| {
+                let path = dir.path().join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, body).unwrap();
+            };
+            for jar in ["e4mc.jar", "fabric-api.jar"] {
+                write(format!("instances/{id}/game/mods/{jar}"), "jar".into());
+            }
+            let index = serde_json::json!({"schema": 1, "files": [
+                {"type": "mod", "file": "e4mc.jar", "enabled": true, "source": "modrinth",
+                 "project_id": "qANg5Jrr", "version_id": "8wsUJ306"},
+                {"type": "mod", "file": "fabric-api.jar", "enabled": true, "source": "modrinth",
+                 "project_id": "P7dR8mSH", "version_id": "fapi-1214"},
+            ]});
+            write(format!("instances/{id}/content.json"), index.to_string());
+            // Modrinth's answers in the HTTP cache (named after the SHA-256 of their URL): the
+            // builds of e4mc and of Fabric API for Fabric 1.21.11.
+            let e4mc = serde_json::json!([{
+                "id": "8wsUJ306", "project_id": "qANg5Jrr",
+                "game_versions": ["1.21.4", "1.21.11"], "loaders": ["fabric", "quilt"],
+                "dependencies": [{"project_id": "P7dR8mSH", "dependency_type": "required"}],
+            }]);
+            let fabric_api = serde_json::json!([{
+                "id": "fapi-12111", "project_id": "P7dR8mSH",
+                "game_versions": ["1.21.11"], "loaders": ["fabric"],
+            }]);
+            for (hash, body) in [
+                ("720209c36d3ad4072cfdf6bb48c8546c", e4mc),
+                ("01f953464f3a415067a9153342c2a2b4", fabric_api),
+            ] {
+                let entry = serde_json::json!({
+                    "url": "", "etag": null, "last_modified": null, "fetched_at": 0,
+                    "body": body.to_string(),
+                });
+                write(format!("cache/http/{hash}.json"), entry.to_string());
+            }
+            let opts = LanSetupOptions {
+                dry_run: true,
+                ..Default::default()
+            };
+            let plan = core.lan_setup(&id, opts).await.unwrap();
+            assert_eq!(plan.removed, ["fabric-api.jar"]);
+
+            let check = check_in_core(&core, &id).await.unwrap();
+            assert_eq!(check, Check::Missing);
         });
     }
 }

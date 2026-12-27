@@ -9,6 +9,8 @@
 mod comun;
 use comun::*;
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -16,10 +18,14 @@ use i_slint_backend_testing::ElementHandle;
 use lcore::{Core, Options};
 use shard_ui::accounts::Accounts;
 use shard_ui::accounts_backend::{CoreAccounts, CoreSkins};
-use shard_ui::backend::Backend;
+use shard_ui::backend::{Backend, launch_account};
 use shard_ui::controller::Controller;
+use shard_ui::curseforge::{Keys, NoKeys};
+use shard_ui::fixtures;
 use shard_ui::skins::Skins;
-use shard_ui::{AccountsState, LoginPhase, MainWindow, Route, SkinsState};
+use shard_ui::{
+    AccountsState, CurseforgeKey, HomeState, LoginPhase, MainWindow, Route, SkinsState,
+};
 use slint::platform::PointerEventButton;
 use slint::{ComponentHandle, Model};
 
@@ -84,7 +90,7 @@ fn cuentas_con_el_nucleo_real() {
     );
     let _skins = Skins::new(
         &ui,
-        ctl,
+        ctl.clone(),
         acc.clone(),
         Box::new(CoreSkins {
             backend: backend.clone(),
@@ -182,4 +188,121 @@ fn cuentas_con_el_nucleo_real() {
         s.unwrap().global::<AccountsState>().get_items().row_count() == 1
     });
     assert_eq!(rt.block_on(core.accounts()).unwrap().accounts.len(), 1);
+
+    a_repeated_offline_account_is_not_invalid_input(&ui);
+    without_a_core_the_key_dialog_does_not_wait_forever(&ui, ctl);
+    drop(_skins);
+    drop(acc);
+    ui.hide().unwrap();
+    the_panel_marks_the_account_the_game_opens_with(&rt);
+}
+
+/// `shard account use` in a terminal with the app open: when the panel opens, the account it
+/// marks is the one the game opens with.
+fn the_panel_marks_the_account_the_game_opens_with(rt: &tokio::runtime::Runtime) {
+    let dir = tempfile::tempdir().unwrap();
+    let open = || {
+        rt.block_on(Core::open(Options {
+            data_dir: Some(dir.path().to_path_buf()),
+            offline: true,
+            secrets: Some(Arc::new(lcore::secrets::MemoryStore::default())),
+            ..Default::default()
+        }))
+        .unwrap()
+    };
+    let core = open();
+    let alex = rt.block_on(core.add_offline_account("Alex")).unwrap();
+    let steve = rt.block_on(core.add_offline_account("Steve_01")).unwrap();
+    rt.block_on(core.set_active_account(&alex.id)).unwrap();
+    let backend = Backend::new(core.clone(), rt.handle().clone());
+    let ui = MainWindow::new().unwrap();
+    ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    ui.set_animate_background(false);
+    let now = Rc::new(Cell::new(fixtures::NOW));
+    let clock = now.clone();
+    let ctl = Controller::new(
+        &ui,
+        "es",
+        Box::new(move || clock.get()),
+        Box::new(NoActions),
+    );
+    shard_ui::backend::install(ctl.clone());
+    ctl.set_instances(fixtures::sample_instances());
+    let _acc = Accounts::new(
+        &ui,
+        ctl,
+        Box::new(CoreAccounts::new(backend, "es")),
+        Box::new(|| 0),
+    );
+    ui.show().unwrap();
+    let w = ui.as_weak();
+    wait("Alex is the active account", move || {
+        w.unwrap().get_account().name == "Alex"
+    });
+
+    // Another process changes it.
+    rt.block_on(open().set_active_account(&steve.id)).unwrap();
+    let launches = rt.block_on(launch_account(&core, None)).unwrap();
+    assert_eq!(launches.name, "Steve_01");
+
+    ui.global::<AccountsState>().set_panel_open(true);
+    let w = ui.as_weak();
+    wait(
+        "the panel marks the account the game opens with",
+        move || {
+            let ui = w.unwrap();
+            // Looking for the panel makes it exist: nothing is painted here.
+            !by_id(&ui, "panel").is_empty()
+                && ui
+                    .global::<AccountsState>()
+                    .get_items()
+                    .iter()
+                    .any(|a| a.active && a.name == "Steve_01")
+        },
+    );
+
+    // With the panel closed, coming back to the window is enough; the hours that went by count too.
+    ui.global::<AccountsState>().set_panel_open(false);
+    rt.block_on(open().set_active_account(&alex.id)).unwrap();
+    now.set(fixtures::NOW + 48 * 3600);
+    let before = ui.global::<HomeState>().get_hero().last_ago;
+    shard_ui::window::came_back();
+    let w = ui.as_weak();
+    wait("the window is up to date", move || {
+        let ui = w.unwrap();
+        ui.get_account().name == "Alex"
+            && ui.global::<HomeState>().get_hero().last_ago == before + 48 * 3600
+    });
+}
+
+/// The data folder could not be opened: there is nowhere to save the key, and the dialog says so.
+fn without_a_core_the_key_dialog_does_not_wait_forever(ui: &MainWindow, ctl: Rc<Controller>) {
+    let _keys = Keys::new(ui, ctl, Box::new(NoKeys));
+    let ck = ui.global::<CurseforgeKey>();
+    ck.invoke_open_dialog();
+    ck.invoke_save("abc123".into());
+    assert!(ck.get_saving());
+    let w = ui.as_weak();
+    wait("the answer", move || {
+        !w.unwrap().global::<CurseforgeKey>().get_saving()
+    });
+    assert!(ck.get_dialog_open() && ui.get_toast_error());
+}
+
+/// Adding the account that is already there: the name is fine, so the error says something else.
+fn a_repeated_offline_account_is_not_invalid_input(ui: &MainWindow) {
+    let st = ui.global::<AccountsState>();
+    let name = st.get_items().row_data(0).unwrap().name;
+    open_dialog(ui);
+    type_line(ui, &name);
+    let w = ui.as_weak();
+    wait("the error", move || {
+        !w.unwrap()
+            .global::<AccountsState>()
+            .get_offline_error()
+            .is_empty()
+    });
+    let error = st.get_offline_error();
+    click_label(ui, "Cancelar");
+    assert_ne!(error, shard_ui::i18n::text("es", "errInvalidInput"));
 }

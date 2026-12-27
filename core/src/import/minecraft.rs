@@ -853,7 +853,17 @@ fn missing_version(
         .join(rel.file_name().unwrap_or_default())
         .into_os_string();
     json.push(".json");
-    missing.entries.sort_by_key(|e| e.rel == Path::new(&json));
+    let json = Path::new(&json);
+    // The JSON that is there is whole and says something else: it is another version with the same
+    // id, and nothing of this one goes into its folder.
+    let there = data_root.join(json);
+    if !missing.entries.iter().any(|e| e.rel == json)
+        && there.try_exists()?
+        && fs::read(source.join(json))? != fs::read(there)?
+    {
+        return Ok(Tree::default());
+    }
+    missing.entries.sort_by_key(|e| e.rel == json);
     Ok(missing)
 }
 
@@ -1292,6 +1302,34 @@ mod no_pisa {
             assert_eq!(read("notes.txt"), "mine");
             assert_eq!(fs::read_dir(&to).unwrap().count(), 3);
         }
+    }
+
+    /// The files of a version that is another one, with the same id, do not get into the one that is
+    /// installed.
+    #[tokio::test]
+    async fn a_foreign_version_does_not_fill_in_an_installed_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, data) = (tmp.path().join(".minecraft"), tmp.path().join("data"));
+        let from = src.join("versions/1.21.1");
+        escribir(
+            &from.join("1.21.1.json"),
+            r#"{"id":"1.21.1","inheritsFrom":"1.21","type":"release"}"#,
+        );
+        escribir(&from.join("1.21.1.jar"), "theirs");
+        let installed = data.join("versions/1.21.1/1.21.1.json");
+        escribir(&installed, r#"{"id":"1.21.1","type":"release"}"#);
+        let core = Core::open(Options {
+            data_dir: Some(data.clone()),
+            secrets: Some(Arc::new(MemoryStore::default())),
+            offline: true,
+            ..Options::default()
+        })
+        .await
+        .unwrap();
+        core.import_dot_minecraft(&DotMinecraftImport::new(&src))
+            .await
+            .unwrap();
+        assert!(!data.join("versions/1.21.1/1.21.1.jar").exists());
     }
 
     /// With `instances/` on another disk than `versions/`, a Custom version comes in too.

@@ -197,6 +197,8 @@ export component TonalIconButton inherits Rectangle {
     // It stops what is running: a square instead of the icon, red under the pointer or the
     // keyboard focus.
     in property <bool> stop;
+    // As in `FocusRing`.
+    in property <string> subject;
     // Never the accent (the copy and rescan buttons of Settings).
     in property <bool> ghost;
     // The pointer is here: it takes the hover from the card behind, which has to stay lit.
@@ -241,6 +243,7 @@ export component TonalIconButton inherits Rectangle {
     }
     fr := FocusRing {
         enabled: root.enabled;
+        subject: root.subject;
         ring-x: 4px;
         ring-y: 4px;
         ring-width: 40px;

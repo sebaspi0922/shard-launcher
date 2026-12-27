@@ -119,6 +119,20 @@ pub fn platform_archive() -> Option<&'static str> {
     }
 }
 
+/// The version of an archive that an install leaves in `downloads/` (`<version>-<archive>`).
+pub(crate) fn version_of_download(name: &str) -> Option<&str> {
+    [
+        "-horizon-linux-x86_64.tar.gz",
+        "-horizon-windows-x64.zip",
+        "-horizon-windows-arm64.zip",
+        "-horizon-macos-arm64.zip",
+        "-horizon-macos-x64.zip",
+    ]
+    .iter()
+    .find_map(|archive| name.strip_suffix(archive))
+    .filter(|version| !version.is_empty())
+}
+
 /// Chooses the release: `latest` is the installable one published most recently; any
 /// other value is a version (`nightly-2026-12-13-7ec3f5b`) or an exact tag.
 pub fn pick<'a>(releases: &'a [Release], wanted: &str, archive: &str) -> Option<Pick<'a>> {
@@ -128,6 +142,20 @@ pub fn pick<'a>(releases: &'a [Release], wanted: &str, archive: &str) -> Option<
     } else {
         found.find(|p| p.version == wanted || p.release.tag_name == wanted)
     }
+}
+
+/// Day (`YYYY-MM-DD`) of the build `tag`: the one a nightly has in its name, or the one it was
+/// published on. `None` if it is neither (an imported build).
+pub fn day(releases: &[Release], tag: &str) -> Option<String> {
+    let day = match tag.strip_prefix("nightly-") {
+        Some(rest) => rest,
+        None => releases
+            .iter()
+            .find(|r| r.tag_name == tag)?
+            .published_at
+            .as_deref()?,
+    };
+    day.get(..10).map(str::to_owned)
 }
 
 /// Pares `(archivo, sha256)` de un `SHA256SUMS` (`<hex>  <nombre>` o `<hex> *<nombre>`).

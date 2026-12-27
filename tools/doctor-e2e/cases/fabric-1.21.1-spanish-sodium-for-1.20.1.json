@@ -1,0 +1,29 @@
+{
+  "name": "fabric-1.21.1-spanish-sodium-for-1.20.1",
+  "family": "wrong_version",
+  "story": "The system is in Spanish and the player downloaded Sodium for another Minecraft.",
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    },
+    {
+      "p": "sodium",
+      "mc": "1.20.1"
+    }
+  ],
+  "env": {
+    "JAVA_TOOL_OPTIONS": "-Duser.language=es -Duser.country=ES"
+  },
+  "truth": {
+    "causes": [
+      "wrong_version"
+    ],
+    "culprits": [
+      "sodium"
+    ],
+    "why": "Sodium for 1.20.1 asks for Minecraft 1.20.1.",
+    "repair": "take the Sodium for 1.21.1"
+  }
+}

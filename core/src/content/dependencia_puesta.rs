@@ -2,7 +2,7 @@
 //! another file name: the loader would complain about «Duplicate mod».
 //! The mod is recognized by the id its jar declares, not by the name.
 
-use crate::doctor::metadata::ModMeta;
+use crate::doctor::metadata::{ModMeta, Rule};
 
 /// The copy already in `mods/` of any of the mods of the just-downloaded dependency
 /// (`nuevo`), if it works for what the downloaded mods ask for (`bajados`, dependency
@@ -31,4 +31,27 @@ pub(super) fn copia_puesta<'a>(
                         .all(|(_, version)| r.matches(version) != Some(false))
             })
     })
+}
+
+/// The mod already in `mods/` that the just-downloaded dependency (`new`) replaces: it declares the
+/// id of that mod as its own (`own_provides`), as Quilted Fabric API does with Fabric API, and the
+/// loader does not start with both. The one that is there is enough if `present` brings all that
+/// the other mods (`asking`) want from the new one.
+pub(super) fn replaced_by<'a>(
+    new: &[ModMeta],
+    own_provides: &[(String, String)],
+    present: &'a [ModMeta],
+    asking: &[&ModMeta],
+) -> Option<&'a ModMeta> {
+    let gives = |m: &ModMeta, rule: &Rule| {
+        (m.id == rule.id && rule.matches(&m.version) != Some(false))
+            || (m.provides.iter())
+                .any(|(id, version)| *id == rule.id && rule.matches(version) != Some(false))
+    };
+    let enough = asking
+        .iter()
+        .flat_map(|m| &m.depends)
+        .all(|rule| !new.iter().any(|m| gives(m, rule)) || present.iter().any(|m| gives(m, rule)));
+    let mut replaced = (present.iter()).filter(|p| own_provides.iter().any(|(id, _)| *id == p.id));
+    replaced.next().filter(|_| enough)
 }
