@@ -491,6 +491,29 @@ async fn the_player_can_say_that_a_stopped_game_froze() {
     assert_eq!(p.core.stopped_in_a_world(&p.id).await.unwrap(), None);
 }
 
+/// Shard closed before the player joined, and its copy of the log stopped there: whether there is
+/// something to ask comes from the log of the game, like the answer of the doctor.
+#[tokio::test]
+async fn the_question_and_the_doctor_read_the_same_log() {
+    let mut p = Played::new().await;
+    p.record.ending = None;
+    p.record.stop_requested = true;
+    let copy = p.core.instance_dir(&p.id).unwrap().join("logs/latest.log");
+    let own = (p.core.instance_game_dir(&p.id).unwrap()).join("logs/latest.log");
+    let last = Some(p.record.started_at);
+    for (ours, of_the_game, kinds, asks) in [
+        (STARTING, JOIN, &NOTHING[..], last),
+        (JOIN, STARTING, &MISSING[..], None),
+    ] {
+        write(&copy, ours);
+        set_age(&copy, 600);
+        write(&own, of_the_game);
+        assert_eq!(p.kinds().await, kinds, "{of_the_game}");
+        let question = p.core.stopped_in_a_world(&p.id).await.unwrap();
+        assert_eq!(question, asks, "{of_the_game}");
+    }
+}
+
 /// Some changes happen before the last line of the log, or do not touch the folder.
 #[tokio::test]
 async fn mods_changed_since_the_game_started_are_not_the_ones_it_checked() {

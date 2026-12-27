@@ -14,6 +14,7 @@ use crate::bedrock::engine_of;
 use crate::fsutil::blocking;
 use crate::instance::GameVersion;
 use crate::launcher::Core;
+use crate::logs::latest_log;
 use crate::sessions::{Ending, LaunchRecord};
 use crate::{Error, Result};
 
@@ -131,8 +132,14 @@ impl Core {
         else {
             return Ok(None);
         };
-        let log = self.instance_dir(instance_id)?.join("logs/latest.log");
-        Ok(joined_in(&log).await.then_some(last.started_at))
+        // The same log that the doctor reads.
+        let instance_dir = self.instance_dir(instance_id)?;
+        let log = latest_log(&instance_dir, &self.instance_game_dir(instance_id)?).await;
+        let joined = match log {
+            Some(log) => joined_in(&log).await,
+            None => false,
+        };
+        Ok(joined.then_some(last.started_at))
     }
 }
 
