@@ -62,6 +62,18 @@ pub(crate) async fn core_un_intento(dir: &Path, offline: bool) -> Core {
     .unwrap()
 }
 
+/// Pauses the clock of tokio: until the returned value is dropped it only moves with
+/// `tokio::time::advance`, also while a process is waited for.
+#[cfg(unix)]
+#[must_use]
+pub(crate) fn clock_by_hand() -> std::sync::mpsc::Sender<()> {
+    tokio::time::pause();
+    // With a blocking task alive, tokio does not move it by itself.
+    let (alive, end) = std::sync::mpsc::channel();
+    tokio::task::spawn_blocking(move || end.recv());
+    alive
+}
+
 /// The SHA-1 of `data` in lowercase hexadecimal.
 pub(crate) fn sha1_hex(data: &[u8]) -> String {
     hex::encode(<sha1::Sha1 as sha1::Digest>::digest(data))
@@ -240,4 +252,39 @@ fn los_zips_de_prueba_no_dependen_de_la_hora() {
         zip.by_index(0).unwrap().last_modified(),
         Some(zip::DateTime::default())
     );
+}
+
+/// Runs `fut` until it ends or `stop`, asked after each poll that leaves it waiting, drops it.
+/// There is a single blocking thread and it is busy during each poll, so what `fut` was waiting
+/// for from it only starts after the drop. Returns once that work has ended too.
+pub(crate) fn drop_before_the_pool_starts<T>(
+    fut: impl Future<Output = T>,
+    mut stop: impl FnMut() -> bool,
+) -> Option<T> {
+    use std::task::Poll;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let mut fut = Some(Box::pin(fut));
+        let output = std::future::poll_fn(|cx| {
+            // The thread is let go when `_busy` is dropped, at the end of this poll.
+            let (_busy, wait) = std::sync::mpsc::channel::<()>();
+            tokio::task::spawn_blocking(move || wait.recv());
+            match fut.as_mut().unwrap().as_mut().poll(cx) {
+                Poll::Ready(output) => Poll::Ready(Some(output)),
+                Poll::Pending if stop() => {
+                    fut = None;
+                    Poll::Ready(None)
+                }
+                Poll::Pending => Poll::Pending,
+            }
+        })
+        .await;
+        // It runs in order: this is the last one.
+        tokio::task::spawn_blocking(|| ()).await.unwrap();
+        output
+    })
 }

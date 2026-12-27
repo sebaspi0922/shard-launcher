@@ -88,6 +88,22 @@ fn esperar(ms: u64) {
     comun::wait_hasta("pasa el tiempo", 10, move || Instant::now() >= hasta);
 }
 
+/// A phone stores the photo lying down and says in its EXIF data how to turn it.
+fn the_thumbnail_of_a_phone_photo_is_upright(dir: &Path) {
+    use image::ImageEncoder;
+    // Orientation 6: a quarter turn to the right.
+    let exif = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+    let path = dir.join("phone.jpg");
+    let mut jpeg = image::codecs::jpeg::JpegEncoder::new(std::fs::File::create(&path).unwrap());
+    jpeg.set_exif_metadata(exif.to_vec()).unwrap();
+    jpeg.write_image(&[90; 64 * 32 * 3], 64, 32, image::ColorType::Rgb8.into())
+        .unwrap();
+    let (ui, _ctl, s, _rec) = app(None);
+    s.background_imported(Ok(Some(path)));
+    let (w, h, _) = mostrada(&ui).expect("the thumbnail");
+    assert!(h > w, "the photo is taller than wide, not {w} x {h}");
+}
+
 #[test]
 fn miniatura_fuera_del_hilo_de_la_ui_y_tarjetas_al_abrir() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -169,4 +185,5 @@ fn miniatura_fuera_del_hilo_de_la_ui_y_tarjetas_al_abrir() {
             "la miniatura de la foto anterior no pisa a la nueva"
         );
     }
+    the_thumbnail_of_a_phone_photo_is_upright(dir.path());
 }

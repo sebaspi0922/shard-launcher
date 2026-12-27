@@ -107,6 +107,9 @@ impl Login {
 pub trait AccountActions {
     /// Lista de cuentas → [`Accounts::set_accounts`].
     fn load(&self);
+    /// The panel opened: `shard account use` or an agent may have changed the accounts →
+    /// [`Accounts::set_accounts`]. Without a core nobody else changes them.
+    fn panel_opened(&self) {}
     /// → [`Accounts::activated`].
     fn set_active(&self, id: &str);
     /// → [`Accounts::removed`].
@@ -193,6 +196,7 @@ impl Accounts {
                 }
             }
         };
+        st.on_shown(with(Box::new(|a| a.actions.panel_opened())));
         st.on_add_microsoft(with(Box::new(|a| a.start_login())));
         st.on_login_retry(with(Box::new(|a| a.start_login())));
         st.on_login_cancel(with(Box::new(|a| a.cancel_login())));
@@ -304,11 +308,13 @@ impl Accounts {
         }
     }
 
-    /// List from the core (or the error from reading it: no accounts, like Flutter).
+    /// List from the core. If it cannot be read, the one that was known stays: it is read again on
+    /// each return to the window.
     pub fn set_accounts(&self, list: Result<Vec<Account>, Failure>) {
+        let read = list.is_ok();
         let list = list.unwrap_or_else(|f| {
             tracing::warn!(detail = %f.detail, "no se pudieron leer las cuentas");
-            Vec::new()
+            self.accounts()
         });
         for url in list.iter().filter_map(|a| a.skin_url.clone()) {
             if !self.faces.borrow().contains_key(&url) {
@@ -316,9 +322,18 @@ impl Accounts {
                 self.actions.load_face(&url);
             }
         }
-        *self.list.borrow_mut() = list;
+        let playing = |list: &[Account]| active(list).map(|a| a.id.clone());
+        let now = playing(&list);
+        let before = playing(&self.list.replace(list));
         self.loaded.set(true);
         self.refresh();
+        if now.is_some() {
+            self.shell.account_available();
+        }
+        // Another account plays now, or none: the one that had to sign in again is not it.
+        if read && before.is_some() && before != now {
+            self.shell.account_signed_in();
+        }
     }
 
     pub fn face_loaded(&self, url: &str, face: Option<Vec<u8>>) {
@@ -491,7 +506,7 @@ impl Accounts {
         self.show_login();
     }
 
-    pub fn login_done(&self, attempt: u64, name: &str) {
+    pub fn login_done(&self, attempt: u64, id: &str, name: &str) {
         if attempt != self.attempt.get() {
             return;
         }
@@ -499,7 +514,12 @@ impl Accounts {
         *self.login.borrow_mut() = Login::Closed;
         self.show_login();
         self.toast_with("msSignedIn", name);
+        // Signing in to another account does not make it the active one.
+        if active(&self.list.borrow()).is_some_and(|a| a.id == id) {
+            self.shell.account_signed_in();
+        }
         self.actions.load();
+        crate::skins::with(|s| s.signed_in());
     }
 
     pub fn login_failed(&self, attempt: u64, f: Failure) {

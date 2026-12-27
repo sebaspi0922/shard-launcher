@@ -197,6 +197,22 @@ async fn fabric_downloads_its_libraries_and_starts_with_knot() {
     );
 }
 
+/// The old pre-releases have spaces in their id: in a path they are `%20`, not `+`.
+#[tokio::test]
+async fn a_version_with_spaces_is_asked_for_by_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core_un_intento(dir.path(), false).await;
+    let mock = MockServer::start().await;
+    let mut server = hosted(&core, ServerKind::Fabric, None).await;
+    server.mc = "1.14.2 Pre-Release 4".into();
+    let _ = core.fabric_server_profile(&server, &mock.uri()).await;
+    let asked = mock.received_requests().await.unwrap();
+    assert_eq!(
+        asked[0].url.path(),
+        format!("/versions/loader/1.14.2%20Pre-Release%204/{LOADER}/server/json")
+    );
+}
+
 #[tokio::test]
 async fn a_fabric_library_with_another_hash_fails() {
     let dir = tempfile::tempdir().unwrap();

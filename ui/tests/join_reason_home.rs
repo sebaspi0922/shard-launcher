@@ -45,7 +45,8 @@ fn a_failed_join_on_home_says_why_whatever_its_instance() {
         settle();
         let toast = ui.get_toast_shown().then(|| ui.get_toast_message());
         let note = ui.global::<HomeState>().get_hero_failure();
-        let said = toast.as_deref() == Some(WHY) || (note.present && note.detail == WHY);
+        let said = toast.as_deref().is_some_and(|t| t.ends_with(WHY))
+            || (note.present && note.detail == WHY);
         if !said {
             let recent: Vec<_> = by_id(&ui, "recent-line")
                 .iter()

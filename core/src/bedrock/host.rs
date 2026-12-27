@@ -12,6 +12,7 @@ use super::{
     blockintosh, bol, mcpelauncher, windows_store,
 };
 use crate::instance::Instance;
+use crate::launch::hide_console;
 use crate::{Error, Result};
 
 /// How long an engine may take to answer `--version` or similar (it does not start the
@@ -99,7 +100,8 @@ impl Host {
     /// there.
     pub async fn output(&self, program: &Path, args: &[&str]) -> Option<String> {
         let mut cmd = tokio::process::Command::new(program);
-        cmd.args(args)
+        hide_console(&mut cmd)
+            .args(args)
             .stdin(std::process::Stdio::null())
             .kill_on_drop(true);
         let out = tokio::time::timeout(PROBE_TIMEOUT, cmd.output())
