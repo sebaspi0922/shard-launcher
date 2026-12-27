@@ -292,6 +292,7 @@ fn view(v: u8) -> UpdateView {
         notes_url: None,
         can_install: v != 3,
         download_url: format!("https://example.test/{v}"),
+        install_command: None,
     }
 }
 
