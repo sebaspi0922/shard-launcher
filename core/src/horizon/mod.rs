@@ -14,7 +14,6 @@ pub mod api;
 pub mod graphics;
 pub mod release;
 
-use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -27,7 +26,7 @@ use crate::auth::{AccountKind, AuthError};
 use crate::backup::BackupEntry;
 use crate::download::{DownloadTask, Sha256File, Verify};
 use crate::events::{Event, ProgressUnit, TaskGuard};
-use crate::file_lock::take_turn;
+use crate::file_lock::{Turn, take_turn};
 use crate::fsutil::{BorraAlSoltar, blocking, now_secs, read_json, sync_tree, write_json};
 use crate::install::next_task_id;
 use crate::instance::{
@@ -131,7 +130,7 @@ impl Core {
 
     /// The turn to install the build `tag`, in this process and between processes. It waits for as
     /// long as the other install takes: a download has no known limit.
-    async fn horizon_build_turn(&self, tag: &str) -> Option<File> {
+    async fn horizon_build_turn(&self, tag: &str) -> Option<Turn> {
         take_turn(self.paths().root(), &format!("horizon-{tag}"), None)
             .await
             .unwrap_or(None)

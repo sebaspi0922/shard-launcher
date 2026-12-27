@@ -11,7 +11,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::download::{DownloadTask, Verify, download_all, sha1_file};
-use crate::file_lock::stdin_with;
+use crate::file_lock::{Turn, stdin_with};
 use crate::fsutil::blocking;
 use crate::launch::hide_console;
 use crate::launcher::Core;
@@ -75,7 +75,7 @@ pub(super) struct ClientInstall<'a> {
     /// For each processor.
     pub timeout: Duration,
     /// The turn to install loaders, which each processor keeps too.
-    pub turn: Option<&'a std::fs::File>,
+    pub turn: Option<&'a Turn>,
 }
 
 impl ClientInstall<'_> {

@@ -14,7 +14,7 @@ use tokio::sync::MutexGuard;
 
 use crate::bedrock::host::Host;
 use crate::bedrock::{EngineId, bol, engine_of, installed};
-use crate::file_lock::{Busy, take_turn};
+use crate::file_lock::{Busy, Turn, take_turn};
 use crate::fsutil::{blocking, mtime_secs, now_secs, read_json, write_json};
 use crate::instance::Instance;
 use crate::launch::{ask_to_close, kill_group};
@@ -144,7 +144,7 @@ impl Core {
     /// whether to go on without the other processes.
     pub(crate) async fn sessions_turn(
         &self,
-    ) -> (std::result::Result<Option<File>, Busy>, MutexGuard<'_, ()>) {
+    ) -> (std::result::Result<Option<Turn>, Busy>, MutexGuard<'_, ()>) {
         let here = self.inner.sessions_lock.lock().await;
         let all = take_turn(self.paths().root(), "sessions", Some(TURN_WAIT)).await;
         if all.is_err() {
