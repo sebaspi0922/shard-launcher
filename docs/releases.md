@@ -39,7 +39,7 @@ Before opening the window, `ui/src/libs_linux.rs` looks at the session (the same
 
 `tools/release/deb.sh` builds `shard-launcher` from the same binaries as the AppImage. It installs `/usr/bin/shard-ui`, `/usr/bin/shard`, the menu entry and the icon, and has no installation scripts: nothing in it touches a home folder, so updating, removing and purging leave the instances as they were.
 
-- **Dependencies.** `dpkg-shlibdeps` reads from the binaries what they link: glibc 2.35 or newer (`hypot` and `hypotf` in `shard-ui`; the CLI alone needs 2.34) and libgcc. The X11 and Wayland libraries of the table above are opened with dlopen, so `deb.sh` lists them, with libxcb and the libdbus of the file picker. `ui/tests/desktop_appimage.rs` fails if one that the app looks for is missing.
+- **Dependencies.** `dpkg-shlibdeps` reads from the binaries what they link: glibc 2.35 or newer (`hypot` and `hypotf` in `shard-ui`; the CLI alone needs 2.34) and libgcc. The X11 and Wayland libraries of the table above are opened with dlopen, so `deb.sh` lists them, with libxcb and the libdbus of the file picker. `ui/tests/desktop_appimage.rs` fails if one that the app looks for is missing. The file dialog comes from a backend of `xdg-desktop-portal`: the package recommends the GTK one, unless the system already has another.
 - **Systems.** Debian 12 (glibc 2.36) and Ubuntu 22.04 (2.35) are the oldest ones where it installs. On Debian 11 (2.31) apt refuses it.
 - **Version.** `0.2.1-beta.1` is `0.2.1~beta.1` for dpkg, which puts it before `0.2.1`.
 - **No repository.** There is no apt repository: `apt upgrade` doesn't bring new versions, the notice in the app does.

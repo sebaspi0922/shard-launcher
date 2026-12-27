@@ -97,6 +97,7 @@ linked=$(cd "$work" && dpkg-shlibdeps -O "$root"/usr/bin/* | sed -n 's/^shlibs:D
 # What they open with dlopen, which dpkg-shlibdeps does not see: the libraries of X11 and
 # Wayland that ui/src/libs_linux.rs asks for (ui/tests/desktop_appimage.rs compares them),
 # libxcb and the D-Bus of the file picker. Without ca-certificates there is no HTTPS.
+# xdg-desktop-portal alone draws no file dialog: a backend does, and any desktop brings its own.
 opened="libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libdbus-1-3"
 cat > "$root/DEBIAN/control" <<CONTROL
 Package: shard-launcher
@@ -105,7 +106,7 @@ Architecture: amd64
 Maintainer: $maintainer
 Installed-Size: $(du -k --apparent-size -s "$root/usr" | cut -f1)
 Depends: $linked, $opened, ca-certificates
-Recommends: libfontconfig1, libgl1, xdg-desktop-portal, xdg-utils
+Recommends: libfontconfig1, libgl1, xdg-desktop-portal, xdg-desktop-portal-gtk | xdg-desktop-portal-backend, xdg-utils
 Suggests: gnome-keyring
 Section: games
 Priority: optional
