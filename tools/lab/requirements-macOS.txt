@@ -1,0 +1,7 @@
+pillow==13.0.0
+psutil==7.2.2
+pyobjc-core==13.1
+pyobjc-framework-ApplicationServices==13.1
+pyobjc-framework-Cocoa==13.1
+pyobjc-framework-CoreText==13.1
+pyobjc-framework-Quartz==13.1
