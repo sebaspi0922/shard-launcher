@@ -7,14 +7,15 @@ use regex::Regex;
 
 use super::{DoctorInput, ending};
 
-/// An error with its trace, or the last words of a thread, which can come without it.
+/// An error with its trace, or the last words of a thread, which can come without it. If they are
+/// empty, the error is in an entry of the log.
 pub(crate) static LOGGED_ERROR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?m)^[^\n]*\b[\w.]+(?:Exception|Error)\b[^\n]*\r?\n(?:[^\n]*\n)??\s*at |^Exception in thread "[^\n]*"#)
+    Regex::new(r#"(?m)^[^\n]*\b[\w.]+(?:Exception|Error)\b[^\n]*\r?\n(?:[^\n]*\n)??\s*at |^Exception in thread "[^\n]*"[ \t]+\S"#)
         .expect("valid regular expression")
 });
 
 /// The line that opens an entry of the log, with its bracket or with the date of the old ones.
-static ENTRY: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static ENTRY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)^(?:\[|\d{4}-\d\d-\d\d |\d\d:\d\d)").expect("valid regular expression")
 });
 static CLOCK: LazyLock<Regex> =

@@ -6,6 +6,7 @@ use crate::instance::{GameVersion, NewInstance};
 use crate::testutil::core;
 
 mod blame;
+mod closing;
 mod forge_api;
 mod healthy;
 mod java_and_memory;
