@@ -31,8 +31,8 @@ use shard_ui::settings::Settings;
 use shard_ui::skins::Skins;
 use shard_ui::theme::Style;
 use shard_ui::{AccountsState, Backdrop, HomeState, InstContentState, InstanceTab, InstancesState};
-use shard_ui::{MainWindow, Route, Theme};
 use shard_ui::{Chrome, change_version, create_instance, trash};
+use shard_ui::{MainWindow, Route, Theme};
 use slint::ComponentHandle;
 use slint::platform::{PointerEventButton, WindowEvent};
 

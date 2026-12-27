@@ -568,6 +568,30 @@ fn finish_saves() {
     }
 }
 
+/// Is this key the macOS fullscreen shortcut (Ctrl+Cmd+F, pressed, not a repeat)?
+pub fn is_fullscreen_shortcut(
+    mods: ModifiersState,
+    pressed: bool,
+    repeat: bool,
+    key: slint::winit_030::winit::keyboard::PhysicalKey,
+) -> bool {
+    use slint::winit_030::winit::keyboard::{KeyCode, PhysicalKey};
+    pressed
+        && !repeat
+        && key == PhysicalKey::Code(KeyCode::KeyF)
+        && mods.control_key()
+        && mods.super_key()
+        && !mods.alt_key()
+        && !mods.shift_key()
+}
+
+/// Does the window keep the system frame? Only on macOS: the traffic lights, the green
+/// button's fullscreen in its own Space and the system resize edges. Linux and Windows draw
+/// Shard's own title bar and edges.
+pub fn native_frame() -> bool {
+    cfg!(target_os = "macos")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -753,28 +777,4 @@ mod tests {
         assert!(ui.window().is_visible());
         assert!(ui.get_toast_shown());
     }
-}
-
-/// Is this key the macOS fullscreen shortcut (Ctrl+Cmd+F, pressed, not a repeat)?
-pub fn is_fullscreen_shortcut(
-    mods: ModifiersState,
-    pressed: bool,
-    repeat: bool,
-    key: slint::winit_030::winit::keyboard::PhysicalKey,
-) -> bool {
-    use slint::winit_030::winit::keyboard::{KeyCode, PhysicalKey};
-    pressed
-        && !repeat
-        && key == PhysicalKey::Code(KeyCode::KeyF)
-        && mods.control_key()
-        && mods.super_key()
-        && !mods.alt_key()
-        && !mods.shift_key()
-}
-
-/// Does the window keep the system frame? Only on macOS: the traffic lights, the green
-/// button's fullscreen in its own Space and the system resize edges. Linux and Windows draw
-/// Shard's own title bar and edges.
-pub fn native_frame() -> bool {
-    cfg!(target_os = "macos")
 }
