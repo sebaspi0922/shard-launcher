@@ -1,0 +1,24 @@
+{
+  "name": "forge-1.18.2-java-8-by-hand",
+  "family": "java",
+  "story": "The player read that Forge needs Java 8, which was true for old versions, and set it by hand.",
+  "mc": "1.18.2",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "jei",
+      "with_required": true
+    }
+  ],
+  "set": {
+    "java-path": "8"
+  },
+  "truth": {
+    "causes": [
+      "java"
+    ],
+    "culprits": [],
+    "why": "Minecraft 1.18.2 and its Forge need Java 17. Java 8 does not even know the module options that Forge starts with (`-p`, `--add-modules`).",
+    "repair": "use Java 17"
+  }
+}

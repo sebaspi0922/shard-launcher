@@ -111,7 +111,7 @@ def main() -> int:
                 todo.append(d["pkg"])
     count = collections.Counter()
     bad = []
-    for i in sorted(seen, key=lambda i: pkgs[i]["name"]):
+    for i in sorted(seen, key=lambda i: (pkgs[i]["name"], pkgs[i]["version"])):
         p = pkgs[i]
         lic = p.get("license") or f"(archivo: {p.get('license_file')})"
         count[lic] += 1

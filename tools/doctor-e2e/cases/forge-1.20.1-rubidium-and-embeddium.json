@@ -1,0 +1,27 @@
+{
+  "name": "forge-1.20.1-rubidium-and-embeddium",
+  "family": "duplicate",
+  "story": "The player reads that Embeddium is the better Rubidium and adds it without removing the old one.",
+  "mc": "1.20.1",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "embeddium"
+    },
+    {
+      "p": "rubidium",
+      "v": "0.7.1"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "duplicate"
+    ],
+    "culprits": [
+      "rubidium",
+      "embeddium"
+    ],
+    "why": "The mods.toml of Embeddium for 1.20.1 declares a second mod with id `rubidium`, so the same id comes from two jars. Forge only picks the newest when the first id of the jar matches; here it throws `Duplicate mods found`. The declaration is in https://github.com/embeddedt/embeddium/blob/20.1/forge/src/main/resources/META-INF/mods.toml and players report this pair with the line `Mod ID: 'rubidium' from mod files: rubidium-..., embeddium-...`.",
+    "repair": "remove rubidium"
+  }
+}

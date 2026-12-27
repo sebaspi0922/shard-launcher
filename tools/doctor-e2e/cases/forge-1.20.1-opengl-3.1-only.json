@@ -1,0 +1,25 @@
+{
+  "name": "forge-1.20.1-opengl-3.1-only",
+  "family": "graphics",
+  "story": "The player has a second generation Intel chip, whose driver stops at OpenGL 3.1, and installs a Forge pack.",
+  "mc": "1.20.1",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "jei",
+      "with_required": true
+    }
+  ],
+  "env": {
+    "MESA_GL_VERSION_OVERRIDE": "3.1"
+  },
+  "truth": {
+    "causes": [
+      "graphics"
+    ],
+    "culprits": [],
+    "why": "Minecraft 1.17 and later ask for an OpenGL 3.2 context. Mesa is told to offer only OpenGL 3.1, as an old graphics chip does, and refuses to create it. The early window of Forge tries every version from 4.6 down to 3.2 and stops with `Failed to find a valid GLFW profile`: https://github.com/MinecraftForge/MinecraftForge/blob/1.20.1/fmlearlydisplay/src/main/java/net/minecraftforge/fml/earlydisplay/DisplayWindow.java",
+    "repair": "a graphics driver or card with OpenGL 3.2 or later",
+    "by_hand": true
+  }
+}

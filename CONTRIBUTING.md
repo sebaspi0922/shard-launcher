@@ -2,6 +2,8 @@
 
 You don't need to know the project to help. This page takes you from nothing to a pull request with its checks passing. You need some Git, and some Rust or [Slint](https://slint.dev/docs) depending on the change.
 
+Before you propose something, read [what Shard is for](VISION.md) and [where it is going](docs/direction.md): what is decided, what is open and what was ruled out. If you work with an agent, have it read [AGENTS.md](AGENTS.md) first.
+
 ## The short version
 
 1. **Ask first.** Open an [issue](https://github.com/sebaspi0922/shard-launcher/issues) with what you want to change and wait until the project's author accepts it. This also applies to small changes.
@@ -12,7 +14,7 @@ You don't need to know the project to help. This page takes you from nothing to 
 
 Found a security problem? Don't open an issue: use **Report a vulnerability** in the repository's **Security** tab.
 
-These need an agreement on the approach, not only on the idea, before you write code: changes to the design, new features, new dependencies, and anything that needs a server or an outside service.
+These need an agreement on the approach, not only on the idea, before you write code: changes to the design, new features, new dependencies, and anything that needs a server or an outside service. In the issue, answer the questions in [Does an idea fit?](VISION.md#does-an-idea-fit)
 
 ## Get it running
 
@@ -114,9 +116,24 @@ GitHub then offers to open the pull request. Fill in the template it shows. What
 - **One change per pull request**, as small as it can be. Leave other things you find for another one.
 - **A test** that fails without your change, when it changes how something behaves.
 - **Before and after** if anything visible changes: two images at most, or a short video for motion. Use the sample data, never your accounts or personal folders. Attach the images to the pull request; don't commit them.
+- **The docs that the change affects**, [in the same pull request](#keep-the-docs-true).
 - **What you tested and what you didn't.** Not having a Mac is fine; just say so.
 
 If it is your first contribution here, the CI waits until the author approves the run. After that it takes about 20 minutes. Two checks must pass: `Linux (build, tests, paridad)` and `windows-latest (build y tests)`. If one is red, open the job that failed above it and look in [why the CI fails](docs/development.md#why-the-ci-fails). To fix it, commit and push to the same branch.
+
+## Keep the docs true
+
+A pull request that changes what people see or how they use Shard also updates the text that describes it:
+
+| If you change… | Update… |
+|---|---|
+| What Shard can do, or how it is installed | `README.md` and `README.es.md` |
+| The steps to do something in the app | [The user guide](docs/guide.md) and its screenshots |
+| A command, its JSON output or an MCP tool | [docs/cli-json.md](docs/cli-json.md), and `llms.txt` and `skills/` if they mention it |
+| How Bedrock, Horizon, the Doctor or the releases work | Their document in `docs/` |
+| A decision, or a point in [Where Shard is going](docs/direction.md) | That document, and [docs/decisiones.md](docs/decisiones.md) if the decision changed |
+
+If nothing needs an update, say so in the pull request. If the website needs one too, mention it there.
 
 ## Language
 

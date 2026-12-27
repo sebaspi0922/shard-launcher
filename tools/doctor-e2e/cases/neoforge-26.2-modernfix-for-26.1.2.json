@@ -1,0 +1,23 @@
+{
+  "name": "neoforge-26.2-modernfix-for-26.1.2",
+  "family": "mixin",
+  "story": "The player moves to Minecraft 26.2 and copies the mods folder with ModernFix for 26.1.2.",
+  "mc": "26.2",
+  "loader": "neoforge",
+  "mods": [
+    {
+      "p": "modernfix",
+      "v": "5.27.2+mc26.1.2"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "wrong_version"
+    ],
+    "culprits": [
+      "modernfix"
+    ],
+    "why": "ModernFix only asks for NeoForge 26.0 or later, so it loads, but its mixin looks for the field `overlay` of `Minecraft`, which 26.2 no longer has. The maintainer says that this build only works on 26.1.x: https://github.com/embeddedt/ModernFix/issues/676",
+    "repair": "remove modernfix or use one made for 26.2"
+  }
+}

@@ -1,6 +1,6 @@
 {
   "kind": "corrupted_mod_config",
-  "tambien": [],
+  "tambien": ["corrupted_config"],
   "kind_nuevo": true,
   "culpable": "jei",
   "tambien_culpable": [],

@@ -1,0 +1,23 @@
+{
+  "name": "forge-1.12.2-tinkers-without-mantle",
+  "family": "missing_dependency",
+  "story": "The player installs Tinkers' Construct in an old instance and skips its library.",
+  "mc": "1.12.2",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "tinkers-construct"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "missing_dependency"
+    ],
+    "culprits": [
+      "mantle",
+      "tconstruct"
+    ],
+    "why": "The 1.12 `@Mod` annotation of Tinkers' Construct says `required-after:mantle@[1.12-1.3.3.49,)` and Mantle is not there. Forge stops on its missing mods screen.",
+    "repair": "install mantle"
+  }
+}

@@ -267,6 +267,50 @@ async fn an_instance_deleted_while_it_is_prepared_is_not_opened() {
     assert_not_opened(&core, &id, launch).await;
 }
 
+/// The instance changes version while the client of the previous one is being downloaded, as when a
+/// backup is restored: its worlds are not opened with the other version.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_instance_that_changes_version_while_it_is_prepared_is_not_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = MockServer::start().await;
+    let (go_on, senal) = mpsc::channel();
+    let (llegada, download_started) = mpsc::channel();
+    Mock::given(method("GET"))
+        .and(path("/cliente.jar"))
+        .respond_with(JarTrasLaSenal {
+            senal: Mutex::new(senal),
+            llegada,
+        })
+        .mount(&server)
+        .await;
+    let core = comun::abrir(dir.path()).await;
+    let id = instance_that_saves_a_world(&core, dir.path(), &server.uri()).await;
+
+    let launch = tokio::spawn({
+        let (core, id) = (core.clone(), id.clone());
+        async move { core.launch(&id, LaunchOptions::default()).await }
+    });
+    let limit = Instant::now() + Duration::from_secs(30);
+    while download_started.try_recv().is_err() {
+        assert!(Instant::now() < limit, "the download did not start");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    core.update_instance(&id, |i| i.game.mc = "1.20.1".into())
+        .await
+        .unwrap();
+    go_on.send(()).unwrap();
+    let launched = tokio::time::timeout(Duration::from_secs(30), launch)
+        .await
+        .unwrap()
+        .unwrap();
+    while !core.running_games().await.is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let world = core.instance_game_dir(&id).unwrap().join("saves/New");
+    let error = launched.map(|g| g.pid).map_err(|e| e.kind());
+    assert_eq!((error, world.exists()), (Err("invalid_input"), false));
+}
+
 /// The instance goes to the trash once everything is ready, while the launch waits for another
 /// Shard to finish opening a game.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -299,4 +343,77 @@ async fn an_instance_deleted_right_before_opening_it_is_not_opened() {
     core.delete_instance(&id).await.unwrap();
     drop(turn);
     assert_not_opened(&core, &id, launch).await;
+}
+
+/// The instance is deleted while its client is being downloaded, and another one takes its id: the
+/// game that opens at the end would be of an instance in which nobody pressed Play.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_instance_created_again_while_the_deleted_one_is_prepared_is_not_opened() {
+    deleted_while_it_downloads(false).await;
+}
+
+/// The same when it is the one that comes back from the trash: deleting it ended its launch, and
+/// nobody has pressed Play since.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_instance_recovered_while_it_is_prepared_is_not_opened() {
+    deleted_while_it_downloads(true).await;
+}
+
+async fn deleted_while_it_downloads(recovered: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let server = MockServer::start().await;
+    let (go_on, senal) = mpsc::channel();
+    let (llegada, download_started) = mpsc::channel();
+    Mock::given(method("GET"))
+        .and(path("/cliente.jar"))
+        .respond_with(JarTrasLaSenal {
+            senal: Mutex::new(senal),
+            llegada,
+        })
+        .mount(&server)
+        .await;
+    let core = comun::abrir(dir.path()).await;
+    let id = instance_that_saves_a_world(&core, dir.path(), &server.uri()).await;
+    // Created some time ago.
+    core.update_instance(&id, |i| i.created_at -= 60)
+        .await
+        .unwrap();
+
+    let launch = tokio::spawn({
+        let (core, id) = (core.clone(), id.clone());
+        async move { core.launch(&id, LaunchOptions::default()).await }
+    });
+    let limit = Instant::now() + Duration::from_secs(30);
+    while download_started.try_recv().is_err() {
+        assert!(Instant::now() < limit, "the download did not start");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let trashed = core.delete_instance(&id).await.unwrap();
+    let again = if recovered {
+        core.restore_instance(&trashed.trash_id).await.unwrap()
+    } else {
+        core.create_instance(NewInstance {
+            name: "X".into(),
+            game: GameVersion {
+                mc: "falsa".into(),
+                loader: LoaderKind::Vanilla,
+                loader_version: None,
+                extra: Default::default(),
+            },
+        })
+        .await
+        .unwrap()
+    };
+    assert_eq!(again.id, id, "a deleted id is free");
+    go_on.send(()).unwrap();
+    let launched = tokio::time::timeout(Duration::from_secs(30), launch)
+        .await
+        .unwrap()
+        .unwrap();
+    while !core.running_games().await.is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let world = core.instance_game_dir(&id).unwrap().join("saves/New");
+    let opened = launched.map(|g| g.pid).ok();
+    assert_eq!((opened, world.exists()), (None, false));
 }

@@ -1,10 +1,12 @@
 //! Fabric and Quilt: the metadata server gives a JSON profile with `inheritsFrom`.
 
+use std::cmp::Reverse;
 use std::time::Duration;
 
 use serde::Deserialize;
 
 use super::LoaderVersion;
+use crate::doctor::version::Version;
 use crate::instance::LoaderKind;
 use crate::launcher::Core;
 use crate::net::check_status;
@@ -72,13 +74,20 @@ struct EntryLoader {
     stable: Option<bool>,
 }
 
+/// Loader versions for `mc`, newest first.
 pub async fn versions(core: &Core, flavor: Flavor, mc: &str) -> Result<Vec<LoaderVersion>> {
     let url = format!("{}/versions/loader/{}", flavor.base(), urlencode(mc));
-    let entries: Vec<Entry> = core.http().get_json_cached(&url, LIST_TTL).await?;
+    let entries: Vec<Entry> = match core.http().get_json_cached(&url, LIST_TTL).await {
+        // How Fabric and Quilt say that they have nothing for that Minecraft.
+        Err(Error::HttpStatus {
+            status: 400 | 404, ..
+        }) => Vec::new(),
+        result => result?,
+    };
     if entries.is_empty() {
         return Err(Error::VersionNotFound(format!("{mc} with {flavor:?}")));
     }
-    Ok(entries
+    let mut list: Vec<LoaderVersion> = entries
         .into_iter()
         .map(|e| {
             // Fabric marks `stable` only on the latest stable: a version without a prerelease
@@ -89,9 +98,16 @@ pub async fn versions(core: &Core, flavor: Flavor, mc: &str) -> Result<Vec<Loade
                 stable,
             }
         })
-        .collect())
+        .collect();
+    // Fabric's server already gives it in order; Quilt's does not. One that is not
+    // understood goes last.
+    if flavor == Flavor::Quilt {
+        list.sort_by_cached_key(|v| Reverse(Version::parse(&v.version)));
+    }
+    Ok(list)
 }
 
+/// Newest stable, or the newest of all if none is.
 pub async fn latest_stable(core: &Core, flavor: Flavor, mc: &str) -> Result<String> {
     let list = versions(core, flavor, mc).await?;
     list.iter()
@@ -145,8 +161,12 @@ pub async fn install_profile(
     Ok(id)
 }
 
-fn urlencode(s: &str) -> String {
-    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
+/// `s` as one segment of a path. Forms write a space as `+`, which in a path is a plus sign; the
+/// real ones are already `%2B`.
+pub(crate) fn urlencode(s: &str) -> String {
+    url::form_urlencoded::byte_serialize(s.as_bytes())
+        .collect::<String>()
+        .replace('+', "%20")
 }
 
 /// `fuzz_json_red`: the list of Fabric/Quilt loader versions. A version without a

@@ -1,0 +1,31 @@
+{
+  "name": "fabric-1.21.1-iris-1.8.0-with-sodium-0.8",
+  "family": "wrong_version",
+  "story": "The player updates Sodium to the new 0.8 line and keeps the Iris made for 0.6.",
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    },
+    {
+      "p": "iris",
+      "v": "1.8.0+1.21.1-fabric"
+    },
+    {
+      "p": "sodium",
+      "v": "mc1.21.1-0.8.12-fabric"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "wrong_version"
+    ],
+    "culprits": [
+      "sodium",
+      "iris"
+    ],
+    "why": "Iris 1.8 for 1.21.1 only accepts Sodium 0.6.x and Sodium is 0.8.12. The same refusal is reported in https://github.com/IrisShaders/Iris/issues/3136 with Iris 1.8.8, and only later Iris builds declare `sodium: 0.8.x`.",
+    "repair": "update iris, or go back to sodium 0.6.x"
+  }
+}

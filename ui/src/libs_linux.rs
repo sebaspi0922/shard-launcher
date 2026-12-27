@@ -6,6 +6,8 @@
 //! The pure functions take the environment and the probe (`Fn(&str) -> bool`) as
 //! parameters so they can be tested without a display.
 
+use lcore::update::Package;
+
 /// Exit code when the graphical session or a library is missing.
 pub const SALIDA: i32 = 3;
 
@@ -299,6 +301,15 @@ pub fn cli(appimage: Option<&str>, junto: Option<&std::path::Path>) -> String {
     }
 }
 
+/// The AppImage that is Shard. `$APPIMAGE` alone is not enough: the `.deb` opened from a
+/// terminal that is another program's AppImage inherits it.
+fn own_appimage(package: Package) -> Option<String> {
+    match package {
+        Package::AppImage { path } => path.into_os_string().into_string().ok(),
+        _ => None,
+    }
+}
+
 /// `shard` next to the current executable, if it is there.
 fn shard_junto() -> Option<std::path::PathBuf> {
     let p = std::env::current_exe().ok()?.with_file_name("shard");
@@ -340,7 +351,7 @@ pub fn bucle_x11() -> slint::winit_030::EventLoopBuilder {
 pub fn avisar_y_salir(d: &Diagnostico) -> ! {
     let en = crate::i18n::resolve(None, crate::i18n::system_locale().as_deref()) == "en";
     let cli = cli(
-        std::env::var("APPIMAGE").ok().as_deref(),
+        own_appimage(Package::detect()).as_deref(),
         shard_junto().as_deref(),
     );
     match d {
@@ -418,6 +429,16 @@ mod tests {
 
     fn sin(faltan: &'static [&'static str]) -> impl Fn(&str) -> bool {
         move |s| !faltan.contains(&s)
+    }
+
+    #[test]
+    fn only_the_appimage_gives_its_cli() {
+        let path = "/home/ana/Shard.AppImage";
+        let appimage = Package::AppImage { path: path.into() };
+        assert_eq!(own_appimage(appimage).as_deref(), Some(path));
+        for package in [Package::Deb, Package::Arch, Package::Archive] {
+            assert_eq!(own_appimage(package), None);
+        }
     }
 
     #[test]

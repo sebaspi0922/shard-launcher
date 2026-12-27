@@ -28,6 +28,7 @@ pub mod lan;
 pub mod launch;
 pub mod launcher;
 pub mod loader;
+mod log4j;
 pub mod logs;
 pub mod meta;
 mod nbt;

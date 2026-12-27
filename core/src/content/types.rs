@@ -207,6 +207,10 @@ pub struct ProjectHit {
     pub follows: u64,
     pub categories: Vec<String>,
     pub date_modified: Option<String>,
+    /// Modrinth: some of its versions are a datapack. `kind` can be another one: a project can
+    /// have both a mod and a datapack.
+    #[serde(skip)]
+    pub datapack: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -289,6 +293,19 @@ impl ContentVersion {
             .or_else(|| self.files.first())
     }
 
+    /// The file to install as `kind`. For a datapack it is the `.zip`, the only one that the game
+    /// loads: the primary file of a version that is also a mod is its `.jar`. Horizon's registry
+    /// gives a single file, with its own names.
+    pub fn file_for(&self, kind: ContentKind) -> Option<&VersionFile> {
+        if kind != ContentKind::Datapack || self.source == Source::Horizon {
+            return self.primary_file();
+        }
+        let is_zip = |f: &&VersionFile| f.filename.to_ascii_lowercase().ends_with(".zip");
+        self.primary_file()
+            .filter(is_zip)
+            .or_else(|| self.files.iter().find(is_zip))
+    }
+
     pub fn required_dependencies(&self) -> impl Iterator<Item = &Dependency> {
         self.dependencies
             .iter()
@@ -296,16 +313,22 @@ impl ContentVersion {
     }
 }
 
-/// Modrinth/CurseForge loader names that an instance accepts.
-/// Quilt also runs Fabric mods.
-pub fn loader_names(loader: LoaderKind) -> Vec<&'static str> {
+/// Modrinth/CurseForge loader names that an instance on Minecraft `mc` accepts.
+/// Quilt also runs Fabric mods, and NeoForge the Forge ones on 1.20.1, where it was still a
+/// fork of it.
+pub fn loader_names(loader: LoaderKind, mc: &str) -> Vec<&'static str> {
     match loader {
         LoaderKind::Fabric => vec!["fabric"],
         LoaderKind::Quilt => vec!["quilt", "fabric"],
         LoaderKind::Forge => vec!["forge"],
+        LoaderKind::NeoForge if mc == "1.20.1" => vec!["neoforge", "forge"],
         LoaderKind::NeoForge => vec!["neoforge"],
         _ => Vec::new(),
     }
+}
+
+pub(crate) fn is_for_neoforge(v: &ContentVersion) -> bool {
+    v.loaders.iter().any(|l| l.eq_ignore_ascii_case("neoforge"))
 }
 
 /// Modrinth "loaders" of the types that do not depend on the game's loader.

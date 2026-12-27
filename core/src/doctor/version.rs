@@ -54,6 +54,8 @@ impl Ord for Version {
             (false, false) => {
                 for (a, b) in self.pre.iter().zip(&other.pre) {
                     let o = match (a.parse::<u64>(), b.parse::<u64>()) {
+                        // «1.0-», with nothing after the hyphen, goes before all of them.
+                        _ if a.is_empty() || b.is_empty() => b.is_empty().cmp(&a.is_empty()),
                         (Ok(x), Ok(y)) => x.cmp(&y),
                         (Ok(_), Err(_)) => Ordering::Less,
                         (Err(_), Ok(_)) => Ordering::Greater,
@@ -255,6 +257,12 @@ mod tests {
     #[test]
     fn prereleases_ordenan_antes_que_la_release() {
         let m = |p: &str, v: &str| fabric_matches(p, v);
+        // «0.23.0-» is how a mod asks for any 0.23.0, its pre-releases too: Ok Zoomer with fiber.
+        assert_eq!(m(">=0.23.0-", "0.23.0-2"), Some(true));
+        assert_eq!(m(">=0.23.0-", "0.23.0-beta"), Some(true));
+        assert_eq!(m(">=0.23.0-", "0.23.0"), Some(true));
+        assert_eq!(m(">=0.23.0-", "0.22.9"), Some(false));
+        assert_eq!(m("<0.23.0-", "0.23.0-2"), Some(false));
         // Caso real: Sodium 0.9.3-beta.4 rompe Iris <= 1.11.7.
         assert_eq!(m(">=0.9.3-beta.3", "0.9.3-beta.3"), Some(true));
         assert_eq!(m(">=0.9.3-beta.3", "0.9.3-beta.2"), Some(false));

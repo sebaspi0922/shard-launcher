@@ -1,0 +1,24 @@
+{
+  "name": "fabric-1.21.4-opengl-2.1-only",
+  "family": "graphics",
+  "story": "The player opens a new version on an old laptop whose graphics chip stops at OpenGL 2.1.",
+  "mc": "1.21.4",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    }
+  ],
+  "env": {
+    "MESA_GL_VERSION_OVERRIDE": "2.1"
+  },
+  "truth": {
+    "causes": [
+      "graphics"
+    ],
+    "culprits": [],
+    "why": "Minecraft 1.17 and later ask for an OpenGL 3.2 context. Mesa is told to offer only OpenGL 2.1, as an old graphics chip does, and refuses to create it. Same error in a public report with an old chip: https://forum.manjaro.org/t/minecraft-solutions-for-older-gpus-glfw-error-65543-glx-failed-to-create-context-glxbadfbconfig/108451",
+    "repair": "a graphics driver or card with OpenGL 3.2 or later",
+    "by_hand": true
+  }
+}

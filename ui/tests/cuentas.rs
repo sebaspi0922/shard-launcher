@@ -314,9 +314,9 @@ fn login_de_microsoft_con_codigo_y_caducidad() {
     // «Pedir otro código» starts another attempt; a result from the old one does not count.
     click(&by_label(&a.ui, "Pedir otro código")[0]);
     assert_eq!(a.rec.take(), ["login 2"]);
-    a.acc.login_done(1, "Viejo");
+    a.acc.login_done(1, "a3", "Viejo");
     assert!(st.get_login_open());
-    a.acc.login_done(2, "NadiaK");
+    a.acc.login_done(2, "a1", "NadiaK");
     settle();
     assert!(!st.get_login_open());
     assert_eq!(toast(&a.ui), "Sesión iniciada como NadiaK");
@@ -800,6 +800,351 @@ fn campo_con_etiqueta_se_desplaza_hasta_el_cursor() {
     settle();
 }
 
+/// The note «there's no account to play with» goes away once there is one, on every instance
+/// that shows it. A launch that failed for another reason keeps its note.
+fn an_account_takes_the_no_account_note_away() {
+    let ui = MainWindow::new().unwrap();
+    let ctl = Controller::new(&ui, "en", Box::new(|| fixtures::NOW), Box::new(NoActions));
+    ctl.set_instances(fixtures::sample_instances());
+    let rec = Recorder::default();
+    let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec), Box::new(|| 0));
+    acc.set_accounts(Ok(Vec::new()));
+    let fails = |id: &str, e: lcore::Error| {
+        let failure = shard_ui::launch::Failure::from_error(&e);
+        ctl.model
+            .borrow_mut()
+            .launches
+            .force(id, shard_ui::instances::Phase::Error, Some(failure));
+        ctl.refresh();
+    };
+    let no_account = || lcore::Error::AccountNotFound(String::new());
+    fails("survival-amigos", no_account());
+    fails("vanilla-puro", no_account());
+    fails(
+        "create-aeronautica",
+        lcore::Error::InstanceRunning("create-aeronautica".into()),
+    );
+    let note = |id: &str| ctl.launch_failure(id).present;
+    // Reading the list again, still empty, changes nothing: the note is still true.
+    acc.set_accounts(Ok(Vec::new()));
+    assert!(note("survival-amigos"));
+
+    acc.set_accounts(Ok(fixtures::offline_accounts()));
+    assert!(ui.get_account().present, "the avatar shows the account");
+    for id in ["survival-amigos", "vanilla-puro"] {
+        assert!(
+            !note(id),
+            "{id} still says there is no account: «{}»",
+            ctl.launch_failure(id).title
+        );
+        let phase = ctl.model.borrow().launches.phase(id);
+        assert_eq!(phase, shard_ui::instances::Phase::Idle);
+    }
+    assert!(
+        note("create-aeronautica"),
+        "that one is about something else"
+    );
+}
+
+/// The accounts are read on each return to the window: one reading that fails does not leave the
+/// person without an account.
+fn a_failed_reading_keeps_the_known_accounts() {
+    let ui = MainWindow::new().unwrap();
+    let ctl = Controller::new(&ui, "en", Box::new(|| fixtures::NOW), Box::new(NoActions));
+    let acc = Accounts::new(&ui, ctl, Box::new(Recorder::default()), Box::new(|| 0));
+    acc.set_accounts(Ok(fixtures::sample_accounts()));
+    let name = ui.get_account().name;
+    acc.set_accounts(Err(Failure::new(
+        "en",
+        &lcore::Error::Io {
+            path: "accounts.json".into(),
+            source: std::io::Error::other("busy"),
+        },
+    )));
+    assert!(ui.get_account().present);
+    assert_eq!(ui.get_account().name, name);
+}
+
+/// Signing in again, as the note asks, takes it away. Signing in to another account does not: the
+/// expired one is still the one that plays.
+fn signing_in_again_takes_the_expired_note_away() {
+    use lcore::auth::AuthError;
+    for e in [AuthError::SessionExpired, AuthError::RefreshTokenMissing] {
+        let ui = MainWindow::new().unwrap();
+        let ctl = Controller::new(&ui, "en", Box::new(|| fixtures::NOW), Box::new(NoActions));
+        ctl.set_instances(fixtures::sample_instances());
+        let rec = Recorder::default();
+        let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec), Box::new(|| 0));
+        acc.set_accounts(Ok(fixtures::sample_accounts()));
+        let id = "survival-amigos";
+        assert!(ctl.model.borrow_mut().launches.begin(id));
+        let failure = shard_ui::launch::Failure::from_error(&lcore::Error::Auth(e));
+        ctl.launch_done(id, Err(failure));
+        let note = || ctl.launch_failure(id).present;
+        // Reading the list again says nothing about the session.
+        acc.set_accounts(Ok(fixtures::sample_accounts()));
+        assert!(note());
+
+        ui.global::<AccountsState>().invoke_add_microsoft();
+        acc.login_done(1, "a2", "Pruebas_01");
+        assert!(note(), "the account that plays is still signed out");
+
+        ui.global::<AccountsState>().invoke_add_microsoft();
+        acc.login_done(2, "a1", "NadiaK");
+        assert!(!note(), "still says: «{}»", ctl.launch_failure(id).detail);
+    }
+}
+
+/// Choosing another account takes away the note of the one whose session expired: Play uses the
+/// new one.
+fn choosing_another_account_takes_the_expired_note_away() {
+    use lcore::auth::AuthError;
+    for e in [AuthError::SessionExpired, AuthError::RefreshTokenMissing] {
+        let ui = MainWindow::new().unwrap();
+        let ctl = Controller::new(&ui, "en", Box::new(|| fixtures::NOW), Box::new(NoActions));
+        ctl.set_instances(fixtures::sample_instances());
+        let rec = Recorder::default();
+        let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec), Box::new(|| 0));
+        let mut list = fixtures::sample_accounts();
+        acc.set_accounts(Ok(list.clone()));
+        let id = "survival-amigos";
+        assert!(ctl.model.borrow_mut().launches.begin(id));
+        let failure = shard_ui::launch::Failure::from_error(&lcore::Error::Auth(e));
+        ctl.launch_done(id, Err(failure));
+        let note = || ctl.launch_failure(id).present;
+        acc.set_accounts(Ok(list.clone()));
+        assert!(note(), "the same account still plays");
+        let unread =
+            shard_ui::errors::Failure::new("en", &lcore::Error::Offline { url: "x".into() });
+        acc.set_accounts(Err(unread));
+        acc.set_accounts(Ok(list.clone()));
+        assert!(note(), "a list that could not be read changes no account");
+
+        for a in &mut list {
+            a.active = a.id == "a2";
+        }
+        acc.activated(Ok(()));
+        acc.set_accounts(Ok(list));
+        settle();
+        assert!(
+            !note(),
+            "with Pruebas_01 it still says: «{}»",
+            ctl.launch_failure(id).detail
+        );
+    }
+}
+
+/// The account is changed while its session is still being checked: the late answer is told, but
+/// it does not stay next to the new one.
+fn an_expired_answer_after_choosing_another_account_leaves_no_note() {
+    use shard_ui::instances::Phase;
+    let ui = MainWindow::new().unwrap();
+    let ctl = Controller::new(&ui, "en", Box::new(|| fixtures::NOW), Box::new(NoActions));
+    ctl.set_instances(fixtures::sample_instances());
+    let rec = Recorder::default();
+    let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec), Box::new(|| 0));
+    let mut list = fixtures::sample_accounts();
+    acc.set_accounts(Ok(list.clone()));
+    let id = "survival-amigos";
+    let expired = || {
+        let e = lcore::Error::Auth(lcore::auth::AuthError::SessionExpired);
+        ctl.launch_done(id, Err(shard_ui::launch::Failure::from_error(&e)));
+        ctl.model.borrow().launches.phase(id)
+    };
+    assert!(ctl.model.borrow_mut().launches.begin(id));
+    for a in &mut list {
+        a.active = a.id == "a2";
+    }
+    acc.set_accounts(Ok(list));
+    let phase = expired();
+    let note = ctl.launch_failure(id);
+    assert_eq!(phase, Phase::Idle, "with Pruebas_01: «{}»", note.detail);
+    assert!(ui.get_toast_error() && toast(&ui).contains("session expired"));
+
+    // The next one plays with the new account: its note stays.
+    assert!(ctl.model.borrow_mut().launches.begin(id));
+    assert_eq!(expired(), Phase::Error);
+}
+
+/// Minecraft Services answered and did not accept the link: it is not a lost connection.
+fn a_rejected_skin_link_is_not_a_lost_connection() {
+    let a = app("en");
+    a.ui.set_route(Route::Skins);
+    settle();
+    let st = a.ui.global::<SkinsState>();
+    a.skins
+        .set_profile("a1", a.skins.profile_seq(), Ok(fixtures::sample_profile()));
+    settle();
+    click(&by_label(&a.ui, "URL")[0]);
+    click(&by_id(&a.ui, "url")[0]);
+    type_text(&a.ui, "https://x.y/page.html");
+    click(&by_id(&a.ui, "apply")[0]);
+    assert!(st.get_busy());
+    a.skins.changed(
+        "a1",
+        a.skins.apply_turn(),
+        false,
+        Err(Failure::new(
+            "en",
+            &lcore::Error::HttpStatus {
+                status: 400,
+                url: "https://api.minecraftservices.com/minecraft/profile/skins".into(),
+            },
+        )),
+    );
+    settle();
+    assert!(a.ui.get_toast_error() && !st.get_busy());
+    assert_ne!(toast(&a.ui), shard_ui::i18n::text("en", "errNetwork"));
+}
+
+/// Changing only the model sends no image: the notice is not about a PNG.
+fn a_rejected_model_does_not_blame_the_png() {
+    let a = app("en");
+    a.ui.set_route(Route::Skins);
+    settle();
+    let st = a.ui.global::<SkinsState>();
+    a.skins
+        .set_profile("a1", a.skins.profile_seq(), Ok(fixtures::sample_profile()));
+    settle();
+    let error = lcore::Error::HttpStatus {
+        status: 400,
+        url: "https://api.minecraftservices.com/minecraft/profile/skins".into(),
+    };
+    let rejected = || {
+        click(&by_id(&a.ui, "apply")[0]);
+        assert!(st.get_busy());
+        let f = Failure::new("en", &error);
+        a.skins.changed("a1", a.skins.apply_turn(), false, Err(f));
+        settle();
+        toast(&a.ui)
+    };
+    let png = shard_ui::i18n::text("en", "skinsInvalidPng");
+    click(&by_label(&a.ui, "Classic")[0]);
+    assert_ne!(rejected(), png);
+    // With a link there is an image, and it does say so.
+    click(&by_label(&a.ui, "URL")[0]);
+    click(&by_id(&a.ui, "url")[0]);
+    type_text(&a.ui, "https://x.y/page.html");
+    assert_eq!(rejected(), png);
+}
+
+/// «Vuelve a iniciar sesión», says Skins. Once it is done, it reads the profile again.
+fn signing_in_again_takes_the_expired_session_away() {
+    let a = app("es");
+    a.ui.set_route(Route::Skins);
+    a.skins.set_profile(
+        "a1",
+        a.skins.profile_seq(),
+        Err(Failure {
+            kind: "auth_session_expired".into(),
+            cause: None,
+            message: "La sesión ha caducado".into(),
+            detail: String::new(),
+        }),
+    );
+    settle();
+    assert!(!by_label(&a.ui, "La sesión ha caducado").is_empty());
+
+    a.ui.global::<AccountsState>().invoke_add_microsoft();
+    assert_eq!(a.rec.take(), ["login 1"]);
+    a.acc.login_done(1, "a1", "NadiaK");
+    // The same account comes back, active as it was.
+    a.acc.set_accounts(Ok(fixtures::sample_accounts()));
+    settle();
+    let asked = a.rec.take();
+    assert!(asked.contains(&"profile a1".to_owned()), "asked {asked:?}");
+    assert!(by_label(&a.ui, "La sesión ha caducado").is_empty());
+}
+
+/// Applying a skin takes a while: what is typed meanwhile for the next one stays.
+fn what_is_typed_while_a_skin_is_applied_stays() {
+    let a = app("es");
+    a.ui.set_route(Route::Skins);
+    a.skins
+        .set_profile("a1", a.skins.profile_seq(), Ok(fixtures::sample_profile()));
+    settle();
+    let st = a.ui.global::<SkinsState>();
+    click(&by_label(&a.ui, "URL")[0]);
+    click(&by_id(&a.ui, "url")[0]);
+    type_text(&a.ui, "https://x.y/a.png");
+    click(&by_id(&a.ui, "apply")[0]);
+    assert!(st.get_busy());
+    click(&by_id(&a.ui, "url")[0]);
+    type_text(&a.ui, "?b");
+    let typed = st.get_url();
+    let model = !st.get_slim();
+    st.invoke_slim_changed(model);
+    a.skins.changed(
+        "a1",
+        a.skins.apply_turn(),
+        false,
+        Ok(fixtures::sample_profile()),
+    );
+    settle();
+    assert_eq!((st.get_url(), st.get_slim()), (typed, model));
+    // What was applied is not left there to be applied again.
+    click(&by_id(&a.ui, "apply")[0]);
+    a.skins.changed(
+        "a1",
+        a.skins.apply_turn(),
+        false,
+        Ok(fixtures::sample_profile()),
+    );
+    settle();
+    assert_eq!(st.get_url(), "");
+}
+
+/// The tile that takes the cape off is written in the language of the page, also after changing it.
+fn the_cape_tiles_follow_the_language() {
+    let ui = MainWindow::new().unwrap();
+    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
+    let rec = Recorder::default();
+    let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec.clone()), Box::new(|| 0));
+    let skins = Skins::new(&ui, ctl.clone(), acc.clone(), Box::new(rec));
+    acc.set_accounts(Ok(fixtures::sample_accounts()));
+    let mut profile = fixtures::sample_profile();
+    profile.capes[0].alias = None;
+    skins.set_profile("a1", skins.profile_seq(), Ok(profile));
+    ui.set_route(Route::Skins);
+    ui.show().unwrap();
+    settle();
+    let written = |lang: &str| {
+        ["skinsNoCape", "skinsCape"]
+            .map(|k| !by_label(&ui, &shard_ui::i18n::text(lang, k)).is_empty())
+    };
+    assert_eq!((written("es"), written("en")), ([true; 2], [false; 2]));
+    ctl.set_language("en");
+    settle();
+    assert_eq!((written("en"), written("es")), ([true; 2], [false; 2]));
+    // The error of the page, too.
+    let offline = Failure::new("en", &lcore::Error::Offline { url: "x".into() });
+    skins.set_profile("a1", skins.profile_seq(), Err(offline));
+    ctl.set_language("es");
+    assert_eq!(
+        ui.global::<SkinsState>().get_error_message(),
+        shard_ui::i18n::text("es", "errOffline")
+    );
+}
+
+/// A face that could not be downloaded is asked for again the next time the accounts are read.
+fn a_failed_face_is_asked_for_again() {
+    let a = app("en");
+    let read = || {
+        let mut list = fixtures::sample_accounts();
+        list[0].skin_url = Some("https://textures.example/a1".into());
+        a.acc.set_accounts(Ok(list));
+        a.rec.take()
+    };
+    let asked = ["face https://textures.example/a1"];
+    assert_eq!(read(), asked);
+    assert!(read().is_empty(), "it is already on its way");
+    a.acc.face_loaded("https://textures.example/a1", None);
+    assert_eq!(read(), asked);
+    a.acc
+        .face_loaded("https://textures.example/a1", Some(vec![255; 8 * 8 * 4]));
+    assert!(read().is_empty(), "it is already here");
+}
+
 #[test]
 fn cuentas_y_skins() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -811,6 +1156,7 @@ fn cuentas_y_skins() {
     )))
     .unwrap();
     panel_cambia_de_cuenta_y_quita_con_confirmacion();
+    a_failed_face_is_asked_for_again();
     una_lista_larga_se_ve_cortada_y_con_la_activa();
     cuenta_antigua_visible_sin_activacion();
     alta_offline_valida_el_nombre();
@@ -818,6 +1164,16 @@ fn cuentas_y_skins() {
     login_de_microsoft_con_codigo_y_caducidad();
     skins_cambiar_modelo_capa_y_restablecer();
     skins_resultados_viejos_y_reintentos();
+    a_rejected_skin_link_is_not_a_lost_connection();
+    a_rejected_model_does_not_blame_the_png();
     skins_sin_cuenta_y_offline();
+    an_account_takes_the_no_account_note_away();
+    a_failed_reading_keeps_the_known_accounts();
+    signing_in_again_takes_the_expired_note_away();
+    signing_in_again_takes_the_expired_session_away();
+    what_is_typed_while_a_skin_is_applied_stays();
+    the_cape_tiles_follow_the_language();
     el_escenario_es_neutro();
+    choosing_another_account_takes_the_expired_note_away();
+    an_expired_answer_after_choosing_another_account_leaves_no_note();
 }
