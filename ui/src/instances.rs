@@ -4,6 +4,8 @@
 
 use lcore::instance::Edition;
 
+use crate::errors::Failure;
+
 /// What the screen needs from a core instance.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Record {
@@ -18,6 +20,13 @@ pub struct Record {
     pub created_at: i64,
     pub last_played: Option<i64>,
     pub playtime_seconds: u64,
+}
+
+impl Record {
+    /// Whether the game can be opened straight into a server: Bedrock takes no address.
+    pub fn enters_servers(&self) -> bool {
+        self.edition != Edition::Bedrock.as_str()
+    }
 }
 
 impl From<lcore::instance::Instance> for Record {
@@ -83,7 +92,7 @@ fn bedrock_meta(game: &lcore::instance::GameVersion) -> String {
 }
 
 /// `nightly-2026-12-13-7ec3f5b` is shown as `nightly 2026-12-13`; another tag, as is.
-fn horizon_build(tag: &str) -> String {
+pub(crate) fn horizon_build(tag: &str) -> String {
     let date = tag.strip_prefix("nightly-").and_then(|r| r.get(..10));
     match date {
         Some(d) if is_date(d) => format!("nightly {d}"),
@@ -185,10 +194,7 @@ pub enum Load {
     #[default]
     Loading,
     Ready,
-    Failed {
-        message: String,
-        detail: String,
-    },
+    Failed(Failure),
 }
 
 #[derive(Debug, Default)]
@@ -228,10 +234,10 @@ impl Model {
     }
 
     /// Read `seq` failed. `false` if it arrived late and was discarded.
-    pub fn fail_read(&mut self, seq: u64, message: String, detail: String) -> bool {
+    pub fn fail_read(&mut self, seq: u64, error: Failure) -> bool {
         let accepted = self.accept_read(seq);
         if accepted {
-            self.load = Load::Failed { message, detail };
+            self.load = Load::Failed(error);
         }
         accepted
     }

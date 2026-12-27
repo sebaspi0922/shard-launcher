@@ -469,6 +469,7 @@ impl Settings {
         self.actions.load(req);
         self.actions.load_autostart();
         self.rescan_java();
+        crate::curseforge::recheck();
         self.refresh_prefs();
     }
 
@@ -556,6 +557,7 @@ impl Settings {
         if lang != self.shell.lang() {
             self.shell.set_language(lang);
             self.refresh_prefs();
+            self.refresh_java();
         }
         for l in self.close_listeners.borrow().iter() {
             l(next.close);
@@ -1004,7 +1006,7 @@ impl Settings {
         self.set_state(|st| {
             st.set_java_state(state);
             if let Some(f) = err {
-                st.set_java_error(f.message.into());
+                st.set_java_error(f.text(&lang).into());
                 st.set_java_error_detail(f.detail.into());
             }
             st.set_java_installing(installing.is_some());
@@ -1046,13 +1048,10 @@ impl Settings {
 
 /// 360 px thumbnail of a photo (the only thing seen of it in Settings).
 fn decode_thumb(path: &Path) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
-    let img = image::ImageReader::open(path)
+    let small = crate::backdrop::open_photo(path)
         .ok()?
-        .with_guessed_format()
-        .ok()?
-        .decode()
-        .ok()?;
-    let small = img.thumbnail(360, 360).to_rgba8();
+        .thumbnail(360, 360)
+        .to_rgba8();
     Some(SharedPixelBuffer::clone_from_slice(
         small.as_raw(),
         small.width(),

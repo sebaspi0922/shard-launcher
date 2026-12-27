@@ -16,6 +16,7 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use serde::Serialize;
 
+use crate::content::ContentKind;
 use crate::fsutil::{blocking, copy_whole, make_link, mtime_secs, write_atomic_std};
 use crate::launcher::Core;
 use crate::notice::{self, Notice};
@@ -140,7 +141,7 @@ impl Difficulty {
 pub struct WorldInfo {
     /// Folder inside `saves/` (identifies the world).
     pub folder: String,
-    /// `LevelName`; the folder if missing.
+    /// `LevelName`; the folder if missing or empty.
     pub name: String,
     pub game_mode: Option<GameMode>,
     pub difficulty: Option<Difficulty>,
@@ -247,11 +248,14 @@ impl Core {
         let (instance, _turn) = self.copy_turn(instance_id).await?;
         let instance_id = &instance.id;
         let dir = self.world_dir(instance_id, folder).await?;
-        self.ensure_worlds_free(instance_id).await?;
         let meta = tokio::fs::symlink_metadata(&dir)
             .await
             .map_err(|e| Error::io(&dir, e))?;
-        if meta.file_type().is_symlink() {
+        let is_link = meta.file_type().is_symlink();
+        // Of a link, only the link goes.
+        let worlds = if is_link { vec![] } else { vec![dir.clone()] };
+        self.ensure_worlds_free(instance_id, &worlds).await?;
+        if is_link {
             remove_link(&dir).map_err(|e| Error::io(&dir, e))
         } else {
             tokio::fs::remove_dir_all(&dir)
@@ -295,8 +299,9 @@ impl Core {
         name: &str,
         enabled: bool,
     ) -> Result<()> {
-        let packs = self.world_dir(instance_id, world).await?.join("datapacks");
-        self.ensure_worlds_free(instance_id).await?;
+        let world = self.world_dir(instance_id, world).await?;
+        let packs = world.join("datapacks");
+        self.ensure_worlds_free(instance_id, &[world]).await?;
         let name = datapack_name(name)?;
         blocking(move || {
             let active = packs.join(&name);
@@ -311,7 +316,7 @@ impl Core {
                 // capitalization (macOS, Windows) they are two and it cannot be enabled without
                 // overwriting.
                 (true, true, Some(_)) if has_entry(&packs, &name) => Ok(()),
-                (true, true, Some(_)) => Err(Error::InvalidInput(format!(
+                (true, true, Some(_)) => Err(Error::AlreadyExists(format!(
                     "a datapack named {name} already exists at the destination"
                 ))),
                 (true, false, Some(from)) => {
@@ -319,7 +324,7 @@ impl Core {
                 }
                 (false, false, Some(_)) => Ok(()),
                 (_, false, None) => Err(no_datapack(&name)),
-                (false, true, Some(_)) => Err(Error::InvalidInput(format!(
+                (false, true, Some(_)) => Err(Error::AlreadyExists(format!(
                     "a disabled copy of datapack {name} already exists"
                 ))),
                 (false, true, None) => {
@@ -335,8 +340,9 @@ impl Core {
 
     /// Borra un datapack (activo o desactivado).
     pub async fn remove_datapack(&self, instance_id: &str, world: &str, name: &str) -> Result<()> {
-        let packs = self.world_dir(instance_id, world).await?.join("datapacks");
-        self.ensure_worlds_free(instance_id).await?;
+        let world = self.world_dir(instance_id, world).await?;
+        let packs = world.join("datapacks");
+        self.ensure_worlds_free(instance_id, &[world]).await?;
         let name = datapack_name(name)?;
         blocking(move || {
             let off = datapack_off(&packs, name.as_ref());
@@ -368,20 +374,21 @@ impl Core {
         world: &str,
         source: &Path,
     ) -> Result<DatapackInfo> {
-        let packs = self.world_dir(instance_id, world).await?.join("datapacks");
-        self.ensure_worlds_free(instance_id).await?;
+        let world_dir = self.world_dir(instance_id, world).await?;
+        let packs = world_dir.join("datapacks");
+        self.ensure_worlds_free(instance_id, &[world_dir]).await?;
         let name = source
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or_else(|| Error::InvalidPath(format!("invalid name: {}", source.display())))?;
-        let name = single_segment(name)?.to_owned();
-        if name.starts_with('.') || !name.to_ascii_lowercase().ends_with(".zip") {
+        let name = lower_zip(single_segment(name)?);
+        if name.starts_with('.') || !name.ends_with(".zip") {
             return Err(Error::InvalidInput(format!(
                 "{name} is not a datapack (.zip)"
             )));
         }
         let source = source.to_path_buf();
-        blocking(move || {
+        let added = blocking(move || {
             if !source.is_file() {
                 return Err(Error::InvalidInput(format!(
                     "file {} does not exist",
@@ -389,7 +396,7 @@ impl Core {
                 )));
             }
             if exists(&packs.join(&name)) || datapack_off(&packs, name.as_ref()).is_some() {
-                return Err(Error::InvalidInput(format!(
+                return Err(Error::AlreadyExists(format!(
                     "a datapack named {name} already exists"
                 )));
             }
@@ -403,7 +410,15 @@ impl Core {
                 size_bytes,
             })
         })
-        .await
+        .await?;
+        self.content()
+            .forget(
+                instance_id,
+                ContentKind::Datapack,
+                &format!("{world}/{}", added.name),
+            )
+            .await?;
+        Ok(added)
     }
 
     /// Screenshots from `screenshots/`, newest first.
@@ -499,7 +514,8 @@ impl Core {
         f: impl FnOnce(&mut HashMap<String, Value>) -> Result<()> + Send + 'static,
     ) -> Result<WorldInfo> {
         let dir = self.world_dir(instance_id, folder).await?;
-        self.ensure_worlds_free(instance_id).await?;
+        self.ensure_worlds_free(instance_id, std::slice::from_ref(&dir))
+            .await?;
         let folder = folder.to_owned();
         // Two changes at once, here or from another Shard, would each save without the other's.
         let turn = self.save_turn("worlds").await;
@@ -840,7 +856,9 @@ fn world_info(folder: &str, dir: &Path, with_size: bool) -> WorldInfo {
         info.error_notice = Some(why);
         return info;
     };
-    if let Some(Value::String(name)) = data.get("LevelName") {
+    if let Some(Value::String(name)) = data.get("LevelName")
+        && !name.trim().is_empty()
+    {
         info.name = name.clone();
     }
     info.game_mode = data.get("GameType").and_then(mode_of);
@@ -874,6 +892,16 @@ fn world_info(folder: &str, dir: &Path, with_size: bool) -> WorldInfo {
 
 fn exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
+}
+
+/// `Pack.ZIP` as `Pack.zip`: Java Minecraft does not see a pack whose extension has capitals.
+pub(crate) fn lower_zip(name: &str) -> String {
+    let mut name = name.to_owned();
+    if name.to_ascii_lowercase().ends_with(".zip") {
+        let dot = name.len() - ".zip".len();
+        name[dot..].make_ascii_lowercase();
+    }
+    name
 }
 
 /// Where the disabled datapack `name` of `packs` can be: first `.disabled/<name>` (where it is
@@ -1109,6 +1137,24 @@ mod tests {
         // No instance with saves, empty list.
         let otra = instance(&core, "Sin saves").await;
         assert!(core.list_world_names(&otra).await.unwrap().is_empty());
+    }
+
+    /// A world saved with the name empty is called like its folder, as one without a name.
+    #[tokio::test]
+    async fn a_world_with_an_empty_name_shows_its_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let saves = core.instance_game_dir(&id).unwrap().join("saves");
+        for (folder, name) in [("New World", ""), ("New World (1)", "  ")] {
+            put_level(&saves.join(folder), &classic_level(name, 1));
+        }
+        for w in core.list_worlds(&id).await.unwrap() {
+            assert_eq!(w.name, w.folder);
+        }
+        for (folder, name) in core.list_world_names(&id).await.unwrap() {
+            assert_eq!(name, folder);
+        }
     }
 
     #[tokio::test]
