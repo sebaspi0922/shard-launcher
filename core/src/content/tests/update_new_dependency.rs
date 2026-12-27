@@ -163,3 +163,61 @@ async fn a_library_that_the_old_jar_had_inside_is_kept() {
         "the required LIB is missing"
     );
 }
+
+/// A resource pack 1.0.0 whose update 2.0.0 lists the mod M as required.
+async fn with_pack_update(env: &Env, kind: &str) -> Instance {
+    let inst = instance(env, "1.21.1", LoaderKind::Fabric).await;
+    mount_simple(&env.server, "P", kind, "p-1.zip", b"old").await;
+    mount_simple(&env.server, "M", "mod", "m.jar", b"mod").await;
+    env.content
+        .install(&inst.id, Source::Modrinth, "P", None, None)
+        .await
+        .unwrap();
+    let mut new = Ver::new("v2", "P", "p-2.zip", b"new");
+    new.number = "2.0.0";
+    new.deps = vec![("M", "required")];
+    let new = new.json(&env.server);
+    let latest = json!({ sha1_hex(b"old"): new });
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(latest))
+        .mount(&env.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v2/version/v2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(new))
+        .mount(&env.server)
+        .await;
+    mount_file(&env.server, "p-2.zip", b"new").await;
+    inst
+}
+
+/// The pack already worked without the mods that its page asks for: updating it adds none.
+#[tokio::test]
+async fn updating_a_pack_or_a_shader_installs_no_mods() {
+    for (kind, folder) in [("resourcepack", "resourcepacks"), ("shader", "shaderpacks")] {
+        for all in [false, true] {
+            let env = env().await;
+            let inst = with_pack_update(&env, kind).await;
+            if all {
+                let done = env.content.apply_updates(&inst.id, false, &mut None).await;
+                assert!(done.unwrap().dependencies.is_empty());
+            } else {
+                env.content.update(&inst.id, "p-1.zip").await.unwrap();
+            }
+            let game = game_dir(&env, &inst);
+            assert!(game.join(folder).join("p-2.zip").is_file());
+            assert!(!game.join("mods/m.jar").exists(), "{kind}, all: {all}");
+        }
+    }
+}
+
+/// Whoever chooses the version of a pack gets what that version asks for, as when installing it.
+#[tokio::test]
+async fn choosing_the_version_of_a_pack_still_installs_its_mods() {
+    let env = env().await;
+    let inst = with_pack_update(&env, "resourcepack").await;
+    let changed = env.content.change_version(&inst.id, "p-1.zip", "v2").await;
+    assert_eq!(changed.unwrap().1[0].file, "m.jar");
+    assert!(game_dir(&env, &inst).join("mods/m.jar").is_file());
+}

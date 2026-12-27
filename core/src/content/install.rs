@@ -609,6 +609,12 @@ struct UpdatePlan {
     renamed: bool,
 }
 
+/// Does updating this file also install what its new version requires? The game does not load a
+/// disabled one, and a resource pack or a shader worked without the mods that its page lists.
+fn brings_dependencies(update: &UpdateAvailable) -> bool {
+    update.enabled && !matches!(update.kind, ContentKind::ResourcePack | ContentKind::Shader)
+}
+
 /// Everything that can be checked about an update without touching anything: that the new
 /// version has a supported file, that it is downloaded over https from a server of its
 /// source and that its destination is not taken.
@@ -1678,7 +1684,7 @@ impl Content {
 
     /// Updates a file; `None` if it is already up to date or is neither from Modrinth nor from
     /// the Horizon registry. The required dependencies that the new version is missing are
-    /// installed first, unless the file is disabled.
+    /// installed first, unless the file is disabled, a resource pack or a shader.
     /// It first makes a backup (only if there is something to update) and fails without touching
     /// anything if it cannot, e.g. with the game open. If the update fails and changed nothing,
     /// the backup is deleted.
@@ -1781,8 +1787,8 @@ impl Content {
     ) -> Result<UpdatedContent> {
         self.backup_once_for(&inst.id, u.kind, "antes de actualizar contenido", backup)
             .await?;
-        // The game does not load a disabled file: it needs nothing yet.
-        let (done, _) = self.replace_file(inst, u, u.enabled.then_some(run)).await?;
+        let dependencies = brings_dependencies(u).then_some(run);
+        let (done, _) = self.replace_file(inst, u, dependencies).await?;
         Ok(done)
     }
 
@@ -2080,7 +2086,7 @@ impl Content {
             self.backup_once_for(&inst.id, u.kind, "antes de actualizar contenido", backup)
                 .await?;
             let (done, added) = self
-                .replace_file(&inst, u, u.enabled.then_some(&run))
+                .replace_file(&inst, u, brings_dependencies(u).then_some(&run))
                 .await?;
             if let Some(added) = added {
                 report.dependencies.extend(added.installed);
