@@ -159,7 +159,7 @@ pub enum Step {
 
 /// What the tab requests outside the UI. Each result comes back with the instance id.
 pub trait BackupActions {
-    /// → [`Backups::listed_seq`] with the same `seq`.
+    /// → [`Backups::listed_seq`] with the same `seq`, and the settings as they are on disk.
     fn list(&self, instance: &str, seq: u64);
     /// Manual backup → [`Backups::created`]; progress with [`Backups::progress`].
     fn create(&self, instance: &str, label: Option<String>, pinned: bool);
@@ -364,6 +364,14 @@ impl Backups {
         self.refresh();
     }
 
+    /// Settings read with the list: the CLI or an agent may have changed them since the instance
+    /// was opened. While a save is on its way, its answer is the one that counts.
+    fn settings_read(&self, instance: &str, s: &BackupSettings) {
+        if self.is_current(instance) && self.saving_settings.get() == 0 {
+            self.settings_loaded(s);
+        }
+    }
+
     // --- Results from the core ---------------------------------------------
 
     /// [`Self::listed_seq`] with the last read requested.
@@ -440,16 +448,32 @@ impl Backups {
                     self.reload();
                 }
             }
-            Err(f) => self.detail.controller().toast(&f.message, true),
+            Err(f) => {
+                self.detail.controller().toast(&f.message, true);
+                // The backup is no longer there: pruned or deleted from outside.
+                if f.kind == "invalid_input" && self.is_current(instance) {
+                    self.reload();
+                }
+            }
+        }
+    }
+
+    /// A task of the core finished: it may be an automatic backup, or the one made before
+    /// changing the version or the loader.
+    pub fn task_finished(&self) {
+        if self.detail.tab() == InstanceTab::Backups && self.detail.id() == self.current() {
+            self.reload();
         }
     }
 
     /// Resultado de [`BackupActions::delete`].
     pub fn deleted(&self, instance: &str, result: Result<(), Failure>) {
-        match result {
-            Ok(()) if self.is_current(instance) => self.reload(),
-            Ok(()) => {}
-            Err(f) => self.detail.controller().toast(&f.message, true),
+        if let Err(f) = result {
+            self.detail.controller().toast(&f.message, true);
+        }
+        // Also if it failed: the backup may no longer be there.
+        if self.is_current(instance) {
+            self.reload();
         }
     }
 
@@ -808,24 +832,28 @@ impl CoreBackups {
         }
     }
 
-    /// Forwards to the tab the progress of the `backup` and `restore` stages until the
-    /// returned task is aborted.
-    fn watch_progress(&self) -> tokio::task::AbortHandle {
+    /// Forwards to the tab the progress of the `backup` and `restore` stages of `instance` until
+    /// the returned task is aborted. Those of other instances can go on at the same time.
+    fn watch_progress(&self, instance: &str) -> tokio::task::AbortHandle {
         use lcore::events::{Event, ProgressUnit};
         use tokio::sync::broadcast::error::RecvError;
         let mut rx = self.backend.core.subscribe();
+        let instance = instance.to_owned();
         self.backend
             .rt
             .spawn(async move {
                 loop {
                     match rx.recv().await {
                         Ok(Event::Progress {
+                            owner,
                             stage,
                             done,
                             total,
                             unit,
                             ..
-                        }) if stage == "backup" || stage == "restore" => {
+                        }) if (stage == "backup" || stage == "restore")
+                            && owner.as_deref() == Some(instance.as_str()) =>
+                        {
                             post(move |b| {
                                 b.progress(&stage, done, total, unit == ProgressUnit::Bytes)
                             });
@@ -849,13 +877,19 @@ impl BackupActions for CoreBackups {
         let (core, id) = (self.backend.core.clone(), instance.to_owned());
         self.backend.rt.spawn(async move {
             let r = core.list_backups(&id).await;
-            post(move |b| b.listed_seq(&id, seq, r.map_err(|e| fail(b, &e))));
+            let instance = core.get_instance(&id).await;
+            post(move |b| {
+                if let Ok(i) = instance {
+                    b.settings_read(&id, &i.backups);
+                }
+                b.listed_seq(&id, seq, r.map_err(|e| fail(b, &e)))
+            });
         });
     }
 
     fn create(&self, instance: &str, label: Option<String>, pinned: bool) {
         let (core, id) = (self.backend.core.clone(), instance.to_owned());
-        let watch = self.watch_progress();
+        let watch = self.watch_progress(instance);
         self.backend.rt.spawn(async move {
             let r = core
                 .create_backup(
@@ -914,7 +948,7 @@ impl BackupActions for CoreBackups {
             instance.to_owned(),
             backup.to_owned(),
         );
-        let watch = self.watch_progress();
+        let watch = self.watch_progress(instance);
         let mode = if worlds_only {
             RestoreMode::WorldsOnly
         } else {

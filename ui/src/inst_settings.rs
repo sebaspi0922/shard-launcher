@@ -285,7 +285,11 @@ impl InstSettings {
                 } => {
                     s.actions.load_globals();
                     match current_detail() {
-                        Some(d) => s.load(&d.instance),
+                        Some(d) => {
+                            s.load(&d.instance);
+                            // The CLI or an agent may have changed it since it was read.
+                            crate::instance::with(|d| d.reload());
+                        }
                         None => s.forget(),
                     }
                 }

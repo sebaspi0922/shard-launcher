@@ -302,6 +302,31 @@ impl BedrockContent {
         self.refresh();
     }
 
+    /// A game of `id` ended. If its page is the open one, its folder and its content are read
+    /// again, with the rows and the filter as they are meanwhile.
+    pub fn game_ended(&self, id: &str) {
+        if self.ctl.loader_of(id).as_deref() != Some("bedrock") {
+            return;
+        }
+        crate::instance::with(|d| {
+            if d.id().as_deref() == Some(id) {
+                d.reload();
+            }
+        });
+        if self.is_current(id) {
+            self.request_list(id);
+        }
+    }
+
+    /// The Store and mcpelauncher open the game on their own and nobody says when it closes: its
+    /// folder may be there only now.
+    pub fn came_back(&self) {
+        let id = self.id.borrow().clone();
+        if let Some(id) = id {
+            self.request_list(&id);
+        }
+    }
+
     fn request_list(&self, id: &str) {
         self.seq.set(self.seq.get() + 1);
         self.actions.list(id, self.seq.get());
