@@ -80,13 +80,15 @@ fn servers_do_not_offer_bedrock_to_join() {
     if card.can_join {
         wrong.push(format!("the card offers «{}»", card.join_tooltip));
     }
-    if ui
-        .global::<HomeState>()
-        .get_servers()
-        .iter()
-        .any(|s| s.can_join)
-    {
+    let home = ui.global::<HomeState>().get_servers().row_data(0).unwrap();
+    if home.can_join {
         wrong.push("Home offers to join".into());
+    }
+    // And both say why.
+    for tooltip in [card.join_tooltip, home.tooltip] {
+        if !tooltip.contains("is Bedrock") {
+            wrong.push(format!("the reason is «{tooltip}»"));
+        }
     }
     st.invoke_join("s1".into());
     settle();

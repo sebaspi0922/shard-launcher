@@ -65,12 +65,10 @@ pub fn post(f: impl FnOnce(&Servers) + Send + 'static) {
     crate::slot::post_to(&SERVERS, move |x| f(x));
 }
 
-/// The instance that joins `s`, if it is still there.
+/// The instance assigned to `s`, if it is still there. It may be one that cannot enter servers:
+/// the card says so.
 pub fn joins_with<'a>(m: &'a Model, s: &Server) -> Option<&'a Record> {
-    s.instance_id
-        .as_deref()
-        .and_then(|id| m.by_id(id))
-        .filter(|r| r.enters_servers())
+    s.instance_id.as_deref().and_then(|id| m.by_id(id))
 }
 
 /// Open dialog.

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::version::Version;
 use crate::backup::BackupEntry;
 use crate::content::{Content, disabled_path};
+use crate::instance::LoaderKind;
 use crate::launcher::Core;
 use crate::loader::LoaderVersion;
 use crate::paths::{safe_join, single_segment};
@@ -446,6 +447,12 @@ impl Core {
                 {
                     // «You need Java N» is what is being fixed: say why it cannot be installed.
                     Err(Error::JavaRequired { .. }) => self.install_java(*major).await?,
+                    // Nor is a newer one what was asked for: only Vanilla starts with any.
+                    Ok(java)
+                        if java.major != *major && instance.game.loader != LoaderKind::Vanilla =>
+                    {
+                        self.install_java(*major).await?
+                    }
                     java => java?,
                 };
                 // Having it is not enough: the game opens with the one chosen by hand or, without

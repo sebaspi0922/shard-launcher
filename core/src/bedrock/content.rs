@@ -13,7 +13,6 @@
 //! - Deleting worlds is not here: it is destructive and the game already has its button.
 
 use std::collections::HashSet;
-use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -23,7 +22,7 @@ use super::host::{self, Host};
 use super::{EngineId, OTHER_SYSTEM, engine_of};
 use crate::backup::remove_any;
 use crate::doctor::version::Version as SemVer;
-use crate::file_lock::take_turn;
+use crate::file_lock::{Turn, take_turn};
 use crate::fsutil::{blocking, mtime_secs, now_secs, write_json_std};
 use crate::install::{ZipBudget, extract_zip_capped};
 use crate::instance::{IMPORT_STAGING_LOCK, Instance, is_stale_staging};
@@ -1415,7 +1414,7 @@ impl Core {
     /// The turn to change the engines' packs and worlds, in this process and between processes: the
     /// lists of a world are read, changed and written whole. It waits for as long as the other
     /// change takes: a big world has no known limit.
-    async fn bedrock_content_turn(&self) -> Option<File> {
+    async fn bedrock_content_turn(&self) -> Option<Turn> {
         take_turn(self.paths().root(), "bedrock-content", None)
             .await
             .unwrap_or(None)

@@ -792,7 +792,8 @@ next bisection restore it first. While the process that saved it is still
 alive (its pid is in `state.json`), nobody else touches it: playing or another
 bisection of that instance give an error (`invalid_input`). If the snapshot is
 more than an hour old, only the mods are re-enabled: `options*.txt` and
-`config/` are left as they are, because they may have user changes. It only
+`config/` are left as they are, because they may have user changes, unless a
+restore was cut while it put `config/` back: that one is finished. It only
 renames `.jar` ↔ `.jar.disabled`; it deletes nothing and opens no worlds. That
 snapshot is not a backup of the instance: the bisection does not yet make one
 before touching `mods/`, `config/` and `options*.txt`.

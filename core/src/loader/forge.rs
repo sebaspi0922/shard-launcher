@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 use super::LoaderVersion;
 use super::forge_client::ClientInstall;
 use crate::download::{DownloadTask, Verify, download_one, is_valid, maven_sha1, sha1_file};
-use crate::file_lock::{stdin_with, take_turn};
+use crate::file_lock::{Turn, stdin_with, take_turn};
 use crate::fsutil::{blocking, write_atomic};
 use crate::instance::LoaderKind;
 use crate::launch::hide_console;
@@ -950,7 +950,7 @@ async fn run_installer(
     full: &str,
     installer: &Path,
     java: &Path,
-    turn: Option<&std::fs::File>,
+    turn: Option<&Turn>,
 ) -> Result<()> {
     // The installer downloads libraries on its own, outside the HTTP client: with
     // `offline` it cannot be run even with everything else on disk.

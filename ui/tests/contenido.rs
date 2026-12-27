@@ -2056,10 +2056,13 @@ fn a_bedrock_instance_is_not_offered_for_a_server() {
     assert_ne!(st.get_dialog_instance(), bedrock);
     assert!(st.get_import_items().iter().all(|i| i.value != bedrock));
     st.invoke_dialog_close();
-    // One that was already linked to it cannot be joined, and says that an instance is missing.
+    // One that was already linked to it cannot be joined, and says why.
     let linked = st.get_items().row_data(0).unwrap();
-    assert!(!linked.can_join && !linked.has_instance);
-    assert_eq!(linked.join_tooltip, "Sin instancia asignada");
+    assert!(!linked.can_join && linked.has_instance);
+    assert_eq!(
+        linked.join_tooltip,
+        "Survival con amigos es Bedrock: Shard no puede abrirla en un servidor"
+    );
     st.invoke_edit(linked.id);
     assert_eq!(st.get_dialog_instance(), "");
 }

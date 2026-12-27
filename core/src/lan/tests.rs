@@ -951,18 +951,20 @@ async fn a_fabric_api_added_by_hand_counts() {
 async fn an_e4mc_added_by_hand_is_seen_and_turned_off() {
     let env = env_con(false).await;
     modrinth(&env.server).await;
-    let jar = zip_bytes(&[(
-        "fabric.mod.json",
-        br#"{"schemaVersion": 1, "id": "e4mc_minecraft", "version": "6.2.2"}"#,
-    )]);
-    for setup_first in [false, true] {
+    // Its id changed in 6.0.
+    let jar = |id: &str, version: &str| {
+        let meta = json!({"schemaVersion": 1, "id": id, "version": version});
+        zip_bytes(&[("fabric.mod.json", meta.to_string().as_bytes())])
+    };
+    let (new, old) = (jar("e4mc", "6.2.2"), jar("e4mc_minecraft", "5.5.4"));
+    for (jar, setup_first) in [(&new, false), (&new, true), (&old, false), (&old, true)] {
         let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
         let dir = env.core.instance_game_dir(&inst.id).unwrap().join("mods");
         std::fs::create_dir_all(&dir).unwrap();
         if setup_first {
             env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
         }
-        std::fs::write(dir.join("e4mc-mine.jar"), &jar).unwrap();
+        std::fs::write(dir.join("e4mc-mine.jar"), jar).unwrap();
         let st = env.content.lan_status(&inst.id).await.unwrap();
         assert!(st.installed && st.enabled, "{st:?}");
 

@@ -41,8 +41,8 @@ pub use join::{Invite, InviteError, JoinInstance, JoinPlan};
 /// Id de e4mc en Modrinth (slug `e4mc`).
 pub const E4MC_PROJECT: &str = "qANg5Jrr";
 
-/// Id of the mod, the one that its jar declares.
-const E4MC_MOD: &str = "e4mc_minecraft";
+/// Ids of the mod, as its jar declares them: since 6.0 and before.
+const E4MC_MODS: [&str; 2] = ["e4mc", "e4mc_minecraft"];
 
 /// Default label of the backup made before switching from Vanilla to Fabric. It shows in the
 /// UI's backup list, like the one from `update_loader`.
@@ -225,7 +225,7 @@ impl Content {
         files.retain(|c| {
             is_e4mc(c)
                 || matches!(jars.next(), Some(JarMeta::Mods { mods, .. })
-                    if mods.iter().any(|m| m.id == E4MC_MOD))
+                    if mods.iter().any(|m| E4MC_MODS.contains(&m.id.as_str())))
         });
         Ok(files)
     }
@@ -265,7 +265,8 @@ impl Content {
         let GameVersion { mc, loader, .. } = &inst.game;
         let jars = self.read_mods(&inst.id).await?;
         let target = lan_target(mc, *loader);
-        Ok(is_present(&jars, &target, E4MC_MOD) && has_dependencies(&jars, &target, &e4mc.file))
+        let loads = E4MC_MODS.iter().any(|id| is_present(&jars, &target, id));
+        Ok(loads && has_dependencies(&jars, &target, &e4mc.file))
     }
 
     /// The installed build and whether it is for the instance's loader and Minecraft version.

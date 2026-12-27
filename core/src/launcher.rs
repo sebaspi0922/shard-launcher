@@ -1,7 +1,6 @@
 //! `Core` facade: used by the CLI and the Flutter bridge (D7).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs::File;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,7 +9,7 @@ use tokio::sync::{Mutex, RwLock, broadcast};
 
 use crate::auth::Endpoints;
 use crate::events::{Event, EventBus};
-use crate::file_lock::{Busy, take_turn};
+use crate::file_lock::{Busy, Turn, take_turn};
 use crate::fsutil::{read_json, write_json};
 use crate::launch::GameInfo;
 use crate::net::{Http, RetryPolicy};
@@ -195,7 +194,7 @@ impl Core {
     /// The turn between processes to read, change and write the files of kind `name`: without it,
     /// the last one to write erases what another one saved in between. It is taken after the lock
     /// in memory of those files. If it does not arrive, the save goes on without it.
-    pub(crate) async fn save_turn(&self, name: &str) -> Option<File> {
+    pub(crate) async fn save_turn(&self, name: &str) -> Option<Turn> {
         match take_turn(self.paths().root(), name, Some(SAVE_WAIT)).await {
             Ok(turn) => turn,
             Err(Busy) => {

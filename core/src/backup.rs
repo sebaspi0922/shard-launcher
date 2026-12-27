@@ -23,7 +23,7 @@ use zip::CompressionMethod;
 use zip::write::SimpleFileOptions;
 
 use crate::events::{Event, EventBus, ProgressUnit, TaskGuard};
-use crate::file_lock::{Busy, take_turn};
+use crate::file_lock::{Busy, Turn, take_turn};
 use crate::fsutil::{mtime_secs, now_secs, read_json, sync_tree, write_json};
 use crate::install::next_task_id;
 use crate::instance::{BackupSettings, GameVersion, Instance, JavaSettings, rename_waiting};
@@ -56,7 +56,7 @@ static RESTORING: StdMutex<BTreeMap<PathBuf, RestoreStart>> = StdMutex::new(BTre
 /// What a restore takes when it starts, before the safety copy if there is one.
 struct RestoreStart {
     /// The turn `restore-<id>`.
-    turn: Option<fs::File>,
+    turn: Option<Turn>,
     /// The last games opened by then: one opened later is in no backup.
     last_games: LastGames,
 }
@@ -338,10 +338,7 @@ impl Core {
     /// The instance, with the turn to copy or replace its files: a backup made while another one is
     /// restored would mix two states. The turns of the index and of `instance.json` are taken after
     /// this one, never before; and the safety copy leaves it before its restore begins.
-    pub(crate) async fn copy_turn(
-        &self,
-        instance_id: &str,
-    ) -> Result<(Instance, Option<fs::File>)> {
+    pub(crate) async fn copy_turn(&self, instance_id: &str) -> Result<(Instance, Option<Turn>)> {
         let id = self.get_instance(instance_id).await?.id;
         let name = format!("backup-{id}");
         let turn = match take_turn(self.paths().root(), &name, Some(COPY_WAIT)).await {
@@ -373,7 +370,7 @@ impl Core {
         &self,
         instance_id: &str,
         wait: Duration,
-    ) -> std::result::Result<Option<fs::File>, Busy> {
+    ) -> std::result::Result<Option<Turn>, Busy> {
         let name = format!("restore-{instance_id}");
         take_turn(self.paths().root(), &name, Some(wait)).await
     }
@@ -394,7 +391,7 @@ impl Core {
     async fn create_backup_in_turn(
         &self,
         instance: Instance,
-        turn: Option<fs::File>,
+        turn: Option<Turn>,
         request: BackupRequest,
         protegido: Option<&str>,
     ) -> Result<BackupEntry> {
@@ -944,7 +941,7 @@ impl Core {
 
     /// To read and change a `backups.json` without anyone else doing it at the same time: first
     /// the tasks of this process and then the other ones.
-    async fn index_turn(&self) -> (Option<fs::File>, MutexGuard<'static, ()>) {
+    async fn index_turn(&self) -> (Option<Turn>, MutexGuard<'static, ()>) {
         let here = INDEX_LOCK.lock().await;
         let all = match take_turn(self.paths().root(), "backups", Some(INDEX_WAIT)).await {
             Ok(turn) => turn,
@@ -1634,7 +1631,7 @@ struct RestoreJob {
     game: Option<GameVersion>,
     /// Those of `Core::copy_turn` and `Core::restore_turn`: closing Shard drops whoever waits for
     /// the restore, but its thread goes on, and nobody else may copy or restore until it ends.
-    _turns: [Option<fs::File>; 2],
+    _turns: [Option<Turn>; 2],
     task_id: u64,
     events: EventBus,
 }

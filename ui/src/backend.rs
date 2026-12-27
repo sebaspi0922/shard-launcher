@@ -109,26 +109,41 @@ async fn instance_files(core: &Core) -> InstanceFiles {
 /// Reads the list and the open page again if another process (the CLI, an agent) created,
 /// changed or deleted an instance since the last read.
 async fn read_instances_changed_outside(core: &Core) {
-    let files = instance_files(core).await;
-    let changed = LISTED
-        .lock()
-        .expect("instance files")
-        .as_ref()
-        .is_some_and(|listed| *listed != files);
-    if changed {
-        read_instances(core, false).await;
+    if changed_outside(core).await && read_instances(core, false).await {
         crate::instance::post(|d| d.reload());
     }
 }
 
-/// Reads the instance list and delivers it to the UI. With `show_error`, a failure is
-/// shown on screen; otherwise it is only logged.
-pub(crate) async fn read_instances(core: &Core, show_error: bool) {
-    let seq = begin_read();
+/// Are the `instance.json` files other than those of the last list that could be read?
+async fn changed_outside(core: &Core) -> bool {
+    let files = instance_files(core).await;
+    let listed = LISTED.lock().expect("instance files");
+    listed.as_ref().is_some_and(|listed| *listed != files)
+}
+
+/// Waits for `list`, a read of the instance list, and notes which files it found. If it fails,
+/// those of the last good one stay noted, so that the next check reads the list again.
+async fn note_listed<T>(
+    core: &Core,
+    list: impl Future<Output = lcore::Result<T>>,
+) -> lcore::Result<T> {
     // Before the list: what changes while it is read is noticed later.
     let files = instance_files(core).await;
-    *LISTED.lock().expect("instance files") = Some(files);
-    match core.list_instances().await {
+    let list = list.await;
+    let mut listed = LISTED.lock().expect("instance files");
+    if list.is_ok() || listed.is_none() {
+        *listed = Some(files);
+    }
+    list
+}
+
+/// Reads the instance list and delivers it to the UI. With `show_error`, a failure is
+/// shown on screen; otherwise it is only logged. Returns whether it could be read.
+pub(crate) async fn read_instances(core: &Core, show_error: bool) -> bool {
+    let seq = begin_read();
+    let list = note_listed(core, core.list_instances()).await;
+    let read = list.is_ok();
+    match list {
         Ok(list) => {
             let conflicts = lcore::instance::case_conflicts(&list);
             // Screenshot thumbnails of deleted instances (from the CLI) are not needed.
@@ -147,6 +162,7 @@ pub(crate) async fn read_instances(core: &Core, show_error: bool) {
         }),
         Err(e) => tracing::warn!(error = %e, "no se pudo recargar la lista de instancias"),
     }
+    read
 }
 
 thread_local! {
@@ -888,5 +904,35 @@ mod tests {
             drop(stuck);
         });
         assert!(wait_saves(Duration::from_secs(30)));
+    }
+
+    /// A change of another process whose read failed is still a change: the next check tries again.
+    #[test]
+    fn a_list_that_could_not_be_read_is_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let core = Core::open(lcore::Options {
+                data_dir: Some(dir.path().to_path_buf()),
+                offline: true,
+                secrets: Some(Arc::new(lcore::secrets::MemoryStore::default())),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+            assert!(read_instances(&core, false).await);
+            assert!(!changed_outside(&core).await);
+
+            let created = core.paths().instances_dir().join("new");
+            std::fs::create_dir_all(&created).unwrap();
+            std::fs::write(created.join("instance.json"), "{}").unwrap();
+            assert!(changed_outside(&core).await);
+            let failed = async { Err::<(), _>(lcore::Error::InvalidInput("no disk".into())) };
+            note_listed(&core, failed).await.unwrap_err();
+            assert!(changed_outside(&core).await, "nobody tries again");
+
+            assert!(read_instances(&core, false).await);
+            assert!(!changed_outside(&core).await);
+        });
     }
 }
