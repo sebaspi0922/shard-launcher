@@ -1290,6 +1290,37 @@ mod tests {
         assert_eq!(sin_decidir, ["modpack export"]);
     }
 
+    /// The accounts stay with the user: whatever the CLI can do with them, a command added later
+    /// too, is left out and does not run even with `confirm`.
+    #[test]
+    fn no_command_about_accounts_runs() {
+        let root = root();
+        let of_accounts: Vec<String> = leaves(&root)
+            .into_iter()
+            .map(|(path, _)| path)
+            .filter(|path| {
+                let group = path.split(' ').next().unwrap();
+                ["account", "skin", "cape"].contains(&group) || path == "bedrock login"
+            })
+            .collect();
+        for path in ["account list", "skin upload", "cape use", "bedrock login"] {
+            assert!(of_accounts.iter().any(|p| p == path), "{path} is gone");
+        }
+        for path in of_accounts {
+            assert!(
+                matches!(entry(&path).map(|e| e.cover), Some(Cover::Excluded(_))),
+                "{path} is not excluded"
+            );
+            assert!(
+                matches!(
+                    parse(&path, &Map::new(), true),
+                    Err(Error::InvalidInput(m)) if m.contains("not available over MCP")
+                ),
+                "{path} runs"
+            );
+        }
+    }
+
     /// The arguments of each command that `run_command` runs, with the values of their `enum`s,
     /// so that a new one (an `--install` like the one in `update`, or an `instance set` key that
     /// points to a program) does not reach the MCP undecided: if this test fails, decide the

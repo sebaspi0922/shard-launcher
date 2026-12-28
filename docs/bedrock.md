@@ -335,7 +335,8 @@ played Bedrock instance.
 engines in the same list. The MCP has `engines_status` (with `engine`, the versions
 that engine lets you choose), `install_engine`, `create_instance`
 (`edition: "bedrock"`, `engine`, `build`; `bedrock` still works),
-`list_instances` with `edition` and `launch_instance`. For content, `instance_details` (its
+`list_instances` with `edition` and `launch_instance` (its `account` and `account_type` are
+`invalid_input` here). For content, `instance_details` (its
 `content`), `import_content`, `remove_content` (with `confirm: true`) and `set_content_enabled`
 (with `world`) also work for Java and Horizon. The rest of the Bedrock CLI (`bedrock
 versions`, `content list`…) goes through `find_command` and `run_command`.
