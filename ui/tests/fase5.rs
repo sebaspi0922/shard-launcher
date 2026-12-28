@@ -1466,6 +1466,7 @@ fn avisos_de_importar_en_el_idioma_de_la_interfaz() {
             kind: "de_una_version_futura",
             params: Default::default(),
             message: "something new".into(),
+            error: None,
         };
         let mut plan = RoxyPlan {
             instances: vec![Planned {

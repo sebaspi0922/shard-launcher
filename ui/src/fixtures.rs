@@ -1220,6 +1220,7 @@ pub fn sample_roxy_plan() -> RoxyPlan {
             kind: "ejemplo",
             params: Default::default(),
             message: m.to_owned(),
+            error: None,
         }),
     };
     RoxyPlan {

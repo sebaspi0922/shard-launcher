@@ -4,7 +4,7 @@
 
 use lcore::notice::Notice;
 
-use crate::i18n;
+use crate::{errors, i18n};
 
 /// ARB key of a `kind`, if the UI knows it.
 pub fn key(kind: &str) -> Option<&'static str> {
@@ -59,9 +59,14 @@ pub fn key(kind: &str) -> Option<&'static str> {
 
 /// Text of the notice in `lang`.
 pub fn text(lang: &str, notice: &Notice) -> String {
-    match key(notice.kind) {
-        Some(key) => fill(i18n::text(lang, key), notice),
-        None => notice.message.clone(),
+    match (key(notice.kind), &notice.error) {
+        (Some(key), Some(e)) => {
+            let mut said = notice.clone();
+            said.params.insert("error", errors::of_notice(lang, e));
+            fill(i18n::text(lang, key), &said)
+        }
+        (Some(key), None) => fill(i18n::text(lang, key), notice),
+        (None, _) => notice.message.clone(),
     }
 }
 
@@ -105,6 +110,7 @@ mod tests {
                 .map(|(k, v)| (*k, (*v).to_owned()))
                 .collect::<BTreeMap<_, _>>(),
             message: message.to_owned(),
+            error: None,
         }
     }
 
@@ -140,6 +146,7 @@ mod tests {
                     kind,
                     params: sample.iter().cloned().collect(),
                     message: String::new(),
+                    error: None,
                 };
                 let shown = text(lang, &n);
                 if shown.contains('{') {
@@ -161,6 +168,40 @@ mod tests {
         );
         assert_eq!(text("es", &n), "Enlace simbólico omitido: mods/a");
         assert_eq!(text("en", &n), "Symbolic link skipped: mods/a");
+    }
+
+    /// Why an instance did not come in is whole in the app's language, with the path; only what the
+    /// system says may be in another one.
+    #[test]
+    fn a_failed_import_is_said_in_the_language_of_the_app() {
+        use std::io::{Error as Io, ErrorKind as K};
+        let said = |lang, source: Io| {
+            let path = "/r/{error}/a.jar".into();
+            let e = lcore::Error::Io { path, source };
+            text(lang, &lcore::notice::import_error(&e))
+        };
+        assert_eq!(
+            said("es", K::PermissionDenied.into()),
+            "No se pudo importar: Shard no tiene permiso para leer o escribir un archivo o una carpeta. Revisa sus permisos. (/r/{error}/a.jar)"
+        );
+        assert_eq!(
+            said("en", K::PermissionDenied.into()),
+            "Could not be imported: Shard doesn’t have permission to read or write a file or folder. Check its permissions. (/r/{error}/a.jar)"
+        );
+        // What the app's text does not tell, the system does.
+        assert_eq!(
+            said("es", Io::other("device failure")),
+            "No se pudo importar: No se pudo leer o escribir en el disco. (/r/{error}/a.jar: device failure)"
+        );
+        assert_eq!(
+            said("es", Io::new(K::FileTooLarge, "File too large")),
+            "No se pudo importar: No se pudo leer o escribir en el disco. (/r/{error}/a.jar: File too large)"
+        );
+        let e = lcore::Error::InvalidInput("no version".into());
+        assert_eq!(
+            text("es", &lcore::notice::import_error(&e)),
+            "No se pudo importar: Hay un dato que no es válido. (no version)"
+        );
     }
 
     /// A value that looks like a placeholder is not substituted again (before, `{target}`
