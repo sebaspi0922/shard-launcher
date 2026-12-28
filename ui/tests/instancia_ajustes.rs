@@ -11,7 +11,7 @@ use comun::*;
 
 use std::sync::Arc;
 
-use i_slint_backend_testing::ElementHandle;
+use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
 use lcore::{Core, Options};
 use shard_ui::backend::Backend;
 use shard_ui::controller::Controller;
@@ -66,6 +66,85 @@ fn label(ui: &MainWindow, id: &str) -> String {
         .to_string()
 }
 
+/// The settings of one instance, with its own memory and arguments.
+fn open_settings(jvm: &str) -> (MainWindow, std::rc::Rc<InstSettings>, Recorder) {
+    let ui = MainWindow::new().unwrap();
+    ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 1100.0));
+    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
+    ui.set_animate_background(false);
+    ctl.set_instances(fixtures::sample_instances());
+    let rec = Recorder::default();
+    let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(rec.clone()));
+    let settings = InstSettings::new(&ui, &detail, Box::new(rec.clone()));
+    ui.set_route(Route::Instances);
+    ui.show().unwrap();
+    let id = "survival-amigos";
+    detail.open(id, Some(InstanceTab::Settings));
+    let mut sample = fixtures::detail::sample_detail(id).unwrap();
+    sample.instance.java.jvm_args = Some(jvm.split(' ').map(str::to_owned).collect());
+    detail.loaded(id, Ok(sample));
+    settings.globals_loaded(fixtures::logs::sample_globals());
+    rec.take();
+    (ui, settings, rec)
+}
+
+/// With an empty name, «Guardar» is off or says why it does not save.
+fn save_with_empty_name_answers() {
+    let (ui, _settings, rec) = open_settings("-XX:+UseG1GC");
+    let st = ui.global::<InstSettingsState>();
+    edit(&ui, "name-field", 40, "");
+    click(&one(&ui, "own-memory"));
+    assert!(st.get_name().is_empty() && st.get_dirty());
+    let on = one(&ui, "save").accessible_enabled() != Some(false);
+    click(&one(&ui, "save"));
+    assert!(rec.take().is_empty(), "it is not saved");
+    let says_why = !st.get_error().is_empty()
+        || !ui.get_toast_message().is_empty()
+        || !all_by_label(&ui, "Ponle un nombre.").is_empty();
+    assert!(
+        !on || says_why,
+        "«Guardar» is on, does nothing and says nothing"
+    );
+    ui.hide().unwrap();
+}
+
+/// With arguments longer than the field, what is typed at the end is seen.
+fn long_jvm_arguments_follow_the_cursor() {
+    let args: Vec<String> = (0..40)
+        .map(|i| format!("-XX:SampleOption{i}=100"))
+        .collect();
+    let (ui, _settings, _rec) = open_settings(&args.join(" "));
+    let st = ui.global::<InstSettingsState>();
+    let field = || {
+        let (p, s) = {
+            let e = one(&ui, "jvm-field");
+            (e.absolute_position(), e.size())
+        };
+        let shot = ui.window().take_snapshot().unwrap();
+        let mut pixels = Vec::new();
+        for y in p.y as u32 + 4..(p.y + s.height) as u32 - 4 {
+            for x in p.x as u32 + 4..(p.x + s.width) as u32 - 4 {
+                let px = shot.as_slice()[(y * shot.width() + x) as usize];
+                pixels.push([px.r, px.g, px.b]);
+            }
+        }
+        pixels
+    };
+    click(&one(&ui, "jvm-field"));
+    // To the end with the arrows: on macOS Slint gives `End` no use in a text field.
+    key(&ui, Key::DownArrow, 60);
+    key(&ui, Key::RightArrow, 120);
+    let before = field();
+    type_text(&ui, " -Dtyped=WWWWWWWW");
+    assert!(
+        st.get_jvm().ends_with("=100 -Dtyped=WWWWWWWW"),
+        "typed at the end"
+    );
+    assert!(before != field(), "what is typed at the end is not seen");
+    ui.hide().unwrap();
+}
+
 #[test]
 fn ajustes_de_la_instancia() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -78,7 +157,58 @@ fn ajustes_de_la_instancia() {
     .unwrap();
     // The first window stays open: closing the last one asks to leave the loop.
     let _first = con_acciones_apuntadas();
+    save_with_empty_name_answers();
+    long_jvm_arguments_follow_the_cursor();
+    the_memory_box_says_what_the_instance_has();
     con_el_nucleo_real();
+}
+
+/// The slider ends at the memory of the computer, but the box says the value that is saved and
+/// that the game gets.
+fn the_memory_box_says_what_the_instance_has() {
+    let ui = MainWindow::new().unwrap();
+    ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 1100.0));
+    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
+    ui.set_animate_background(false);
+    ctl.set_instances(fixtures::sample_instances());
+    let rec = Recorder::default();
+    let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(rec.clone()));
+    let settings = InstSettings::new(&ui, &detail, Box::new(rec.clone()));
+    ui.set_route(Route::Instances);
+    ui.show().unwrap();
+    // The memory of the instance, that of the computer and what the box says.
+    let seen = [(512, 16384), (4096, 3800), (24576, 16384)].map(|(own, total_mb)| {
+        detail.open("survival-amigos", Some(InstanceTab::Settings));
+        settings.globals_loaded(Globals {
+            total_mb,
+            ..fixtures::logs::sample_globals()
+        });
+        let mut d = fixtures::detail::sample_detail("survival-amigos").unwrap();
+        d.instance.java.memory_mb = Some(own);
+        detail.loaded("survival-amigos", Ok(d));
+        settle();
+        assert_eq!(
+            ui.global::<InstSettingsState>().get_memory_mb(),
+            own as i32,
+            "the form has the real value"
+        );
+        // The box is the only text to the right of the slider and at its height.
+        let slider = one(&ui, "slider");
+        let (at, size) = (slider.absolute_position(), slider.size());
+        ElementQuery::from_root(&ui)
+            .match_accessible_role(AccessibleRole::Text)
+            .find_all()
+            .into_iter()
+            .find(|e| {
+                let p = e.absolute_position();
+                p.x >= at.x + size.width && p.y >= at.y && p.y < at.y + size.height
+            })
+            .and_then(|e| e.accessible_label())
+            .expect("the box of the slider")
+            .to_string()
+    });
+    assert_eq!(seen, ["0,5 GB", "4 GB", "24 GB"]);
 }
 
 fn con_acciones_apuntadas() -> MainWindow {
@@ -300,6 +430,33 @@ fn con_acciones_apuntadas() -> MainWindow {
     assert!(st.get_dirty());
     click(&one(&ui, "save"));
     assert!(rec.take().is_empty());
+
+    // The tab that is already open, and the running game's pill in the rail, which opens this same
+    // instance: nobody left the tab, so what was typed stays.
+    click(&one(&ui, "discard"));
+    edit(&ui, "name-field", 0, " IV");
+    assert_eq!(st.get_name(), "Survival con amigos IV");
+    assert!(st.get_dirty());
+    // The instance's tab, not the rail's «Ajustes».
+    let pestana = by_id(&ui, "tab")
+        .into_iter()
+        .find(|e| e.accessible_label().as_deref() == Some("Ajustes"))
+        .expect("the Settings tab");
+    assert_eq!(pestana.accessible_item_selected(), Some(true));
+    rec.take();
+    click(&pestana);
+    assert_eq!(
+        (st.get_name().as_str(), st.get_dirty()),
+        ("Survival con amigos IV", true),
+        "a click on the tab that is already open"
+    );
+    ui.invoke_activity_clicked("survival-amigos".into());
+    assert_eq!(
+        (st.get_name().as_str(), st.get_dirty()),
+        ("Survival con amigos IV", true),
+        "the pill of this instance's running game"
+    );
+    rec.take();
 
     // On returning to the tab, what was not saved is lost (new widget).
     ui.global::<InstanceState>()

@@ -14,9 +14,10 @@ use std::rc::Rc;
 
 use slint::{ComponentHandle, ModelRc, VecModel};
 
-use lcore::bedrock::content::{BedrockContent as CoreItem, ContentType};
+use lcore::bedrock::content::{BedrockContent as CoreItem, ContentType, NO_ACCOUNT};
 
-use crate::backend::Backend;
+use crate::backend::{Backend, both_cases};
+use crate::content::world_labels;
 use crate::controller::{Controller, fill, sync};
 use crate::errors::Failure;
 use crate::inst_content::plural;
@@ -114,6 +115,23 @@ pub fn matches(c: &Item, filter: &str) -> bool {
     }
 }
 
+/// The worlds of the list, each with the name that tells it apart ([`world_labels`]).
+fn worlds_told_apart(items: &[Item]) -> Vec<Item> {
+    let mut worlds: Vec<Item> = items
+        .iter()
+        .filter(|c| c.kind == "world")
+        .cloned()
+        .collect();
+    let names: Vec<(String, String)> = worlds
+        .iter()
+        .map(|w| (w.file.clone(), w.name.clone()))
+        .collect();
+    for (w, label) in worlds.iter_mut().zip(world_labels(&names)) {
+        w.name = label;
+    }
+    worlds
+}
+
 /// Second line of the row: its type, the version and, for a pack, in which worlds it is active
 /// (by name); for a world, how many packs it has. Shard does not touch what comes from the
 /// Marketplace, and says so.
@@ -152,11 +170,11 @@ pub fn details(lang: &str, c: &Item, worlds: &[Item]) -> String {
     parts.join(" · ")
 }
 
-/// What was installed on import: the names and how many were skipped.
+/// What was installed on import: the names, and how many failed (what was already there did not).
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Imported {
     pub installed: Vec<String>,
-    pub skipped: usize,
+    pub failed: usize,
 }
 
 /// What the tab requests outside the UI. Each result comes back with the same instance `id`.
@@ -284,9 +302,41 @@ impl BedrockContent {
         self.refresh();
     }
 
+    /// A game of `id` ended. If its page is the open one, its folder and its content are read
+    /// again, with the rows and the filter as they are meanwhile.
+    pub fn game_ended(&self, id: &str) {
+        if self.ctl.loader_of(id).as_deref() != Some("bedrock") {
+            return;
+        }
+        crate::instance::with(|d| {
+            if d.id().as_deref() == Some(id) {
+                d.reload();
+            }
+        });
+        if self.is_current(id) {
+            self.request_list(id);
+        }
+    }
+
+    /// The Store and mcpelauncher open the game on their own and nobody says when it closes: its
+    /// folder may be there only now.
+    pub fn came_back(&self) {
+        let id = self.id.borrow().clone();
+        if let Some(id) = id {
+            self.request_list(&id);
+        }
+    }
+
     fn request_list(&self, id: &str) {
         self.seq.set(self.seq.get() + 1);
         self.actions.list(id, self.seq.get());
+    }
+
+    /// An install from Explore into `id` ended.
+    pub(crate) fn changed_outside(&self, id: &str) {
+        if self.is_current(id) {
+            self.request_list(id);
+        }
     }
 
     fn items(&self) -> Vec<Item> {
@@ -325,11 +375,12 @@ impl BedrockContent {
         match result {
             Ok(r) => {
                 let msg = match r.installed.as_slice() {
+                    _ if r.failed > 0 => plural(&lang, "bedrockImportPartial", r.failed),
                     [] => i18n::text(&lang, "bedrockNothingNew"),
                     [one] => fill(i18n::text(&lang, "bedrockInstalledOne"), &[("name", one)]),
                     many => plural(&lang, "bedrockInstalledMany", many.len()),
                 };
-                self.ctl.toast(&msg, false);
+                self.ctl.toast(&msg, r.failed > 0);
             }
             Err(f) => self.ctl.toast(&f.message, true),
         }
@@ -400,9 +451,8 @@ impl BedrockContent {
         let Some(pack) = items.iter().find(|c| c.file == file && c.activable()) else {
             return;
         };
-        let worlds: Vec<BedrockWorld> = items
+        let worlds: Vec<BedrockWorld> = worlds_told_apart(&items)
             .iter()
-            .filter(|w| w.kind == "world")
             .map(|w| BedrockWorld {
                 id: w.file.as_str().into(),
                 name: w.name.as_str().into(),
@@ -429,11 +479,7 @@ impl BedrockContent {
         let lang = self.lang();
         let t = |k: &str| i18n::text(&lang, k);
         let items = self.items();
-        let worlds: Vec<Item> = items
-            .iter()
-            .filter(|c| c.kind == "world")
-            .cloned()
-            .collect();
+        let worlds = worlds_told_apart(&items);
         let filter = self.filter.borrow().clone();
         let rows: Vec<BedrockRow> = items
             .iter()
@@ -511,12 +557,14 @@ pub async fn data_folder_missing(
             .unwrap_or(false)
 }
 
-/// The error of a Bedrock action for the UI; if the data folder is missing, it says what
-/// to do instead of the generic text of `invalid_input`.
+/// The error of a Bedrock action for the UI; if the data folder is missing, or a world has no
+/// account to go to, it says what to do instead of the generic text of `invalid_input`.
 pub fn failure(lang: &str, e: &lcore::Error, no_data_folder: bool) -> Failure {
     let mut f = Failure::new(lang, e);
     if no_data_folder {
         f.message = i18n::text(lang, "bedrockNoDataFolder");
+    } else if f.detail.contains(NO_ACCOUNT) {
+        f.message = i18n::text(lang, "bedrockNoAccount");
     }
     f
 }
@@ -559,7 +607,7 @@ impl BedrockActions for CoreBedrock {
             let Some(file) = rfd::AsyncFileDialog::new()
                 .add_filter(
                     label,
-                    &["mcpack", "mcaddon", "mcworld", "mctemplate", "zip"],
+                    &both_cases(&["mcpack", "mcaddon", "mcworld", "mctemplate", "zip"]),
                 )
                 .pick_file()
                 .await
@@ -580,7 +628,7 @@ impl BedrockActions for CoreBedrock {
             .await
             .map(|r| Imported {
                 installed: r.installed.into_iter().map(|i| i.name).collect(),
-                skipped: r.skipped.len(),
+                failed: r.skipped.iter().filter(|s| !s.already).count(),
             });
             post(move |c| {
                 let r = r.map_err(|(e, missing)| failure(&c.lang(), &e, missing));
@@ -682,6 +730,12 @@ mod tests {
         assert_eq!(f.message, i18n::text("es", "bedrockNoDataFolder"));
         assert_eq!(f.kind, "invalid_input");
         assert!(f.detail.contains("data folder"), "{}", f.detail);
+        // The folder is there, but nobody has signed in to the game: a world has nowhere to go.
+        let e2 = lcore::Error::InvalidInput(format!("Minecraft {NO_ACCOUNT}. Sign in"));
+        assert_eq!(
+            failure("en", &e2, false).message,
+            i18n::text("en", "bedrockNoAccount")
+        );
         // Another `invalid_input`: the usual text.
         assert_eq!(
             failure("en", &e, false).message,

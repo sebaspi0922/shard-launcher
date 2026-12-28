@@ -169,6 +169,35 @@ The first measurement, before #602, #603 and #604:
 | Tuning | 31 | 58.1 % | 41.7 % | 38.7 % | 6.5 % | 22.6 % | 16.1 % | 41.7 % |
 | Final | 31 | 71.0 % | 50.0 % | 38.7 % | 0.0 % | 19.4 % | 12.9 % | 35.0 % |
 
+## 1,222 public crashes
+
+The two corpora above are small, so the rules were also measured against 1,222 different crashes of 656 public projects. Only this summary is in the repository: the logs are other people's text, and a copy without names, paths, addresses or ids stays out of it. The tests of the rules use short made-up logs with the same words.
+
+- **What counts as a case.** A closed issue with a log or a crash report, where the author or a maintainer confirmed the cause, or a commit fixed it. Two passes labeled each case without seeing each other. If they did not agree and the source did not settle it, the case was left out. In a check of 64 random labels, 57 were right, 1 was wrong and 6 were doubtful; those 7 were left out too.
+- **Two halves.** Before anyone read a log, the hash of the name of each project put it on one side: 895 crashes to work with and 327 that were only measured at the end, once for each version of the Doctor.
+- **Healthy games.** 216 logs of games that worked, with their usual warnings (173 and 43). There the Doctor has to keep quiet.
+- **What it favors.** 71 % of the crashes are of Forge and 37 % of Minecraft 1.7, because their issues are the ones that bring a log and a clear end. It says less about Quilt, macOS and the newest versions.
+
+A case is **right** if the first diagnosis has the cause and the culprit of the label, **wrong** if it says something else, and **unknown** if the Doctor says that it does not know.
+
+| | Crashes | Right | Wrong | Unknown | Healthy games with a serious alarm |
+|---|---:|---:|---:|---:|---:|
+| Working half, before | 895 | 55.1 % | 17.9 % | 27.0 % | 11 of 173 |
+| Working half, after | 895 | 77.0 % | 11.3 % | 11.7 % | 4 of 173 |
+| Final half, before | 327 | 56.9 % | 19.9 % | 23.2 % | 8 of 43 |
+| Final half, after | 327 | 70.3 % | 17.4 % | 12.2 % | 3 of 43 |
+
+On crashes that no rule had seen, the Doctor is right less often than on the ones it was tuned with, 70.3 % against 77.0 %, and wrong more often. The final half is the number to trust.
+
+The ten causes that most cases have: a bug in a mod (472), a mod in a version that does not go with another (143), a mod that is missing (87), a mod that needs a newer Java (76), a mod for another Minecraft (66), client code on a server (64), memory (58), two mods that clash (44), a loader that is too old (35) and a value in the settings of a mod (31).
+
+What the log does not say, and the Doctor cannot know from it:
+
+- which mod changed a class of the game, if no frame of the trace has its name;
+- that the driver failed because of what a mod asked for;
+- that the launcher or the computer put a wrong native library (ARM, for example);
+- that a file of settings or of the world is damaged, if the mod only says `NullPointerException`.
+
 ## Notes
 
 - In the baseline, Fabric got the cause right in the "mod for another version" cases, but pointed to `minecraft` as the culprit instead of the mod. Fixing that is what raised culprit accuracy the most, from 27.9 % to 58.1 %.

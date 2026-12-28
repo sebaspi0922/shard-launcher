@@ -409,3 +409,23 @@ async fn offline_says_so_and_a_bad_code_comes_first() {
         "invite_damaged"
     );
 }
+
+/// The world says the name of its version; the instances and Mojang's list have the id.
+#[tokio::test]
+async fn a_world_in_a_snapshot_is_the_version_of_its_instance() {
+    for (id, name) in [
+        ("26.1-snapshot-3", "26.1 Snapshot 3"),
+        ("1.20-rc1", "1.20 Release Candidate 1"),
+        ("1.21.5-pre1", "1.21.5 Pre-Release 1"),
+    ] {
+        let e = Env::new().await;
+        e.manifest(&["1.21.1", id]);
+        // Without an instance, the one to prepare has Mojang's id.
+        let plan = e.plan(WORLD, name).await;
+        let plan = plan.unwrap_or_else(|e| panic!("{name}: {} ({e})", e.kind()));
+        assert_eq!((plan.mc.as_str(), chosen(&plan)), (id, None));
+        let mia = e.instance("Mia", id, LoaderKind::Fabric).await;
+        let plan = e.plan(WORLD, name).await.unwrap();
+        assert_eq!((plan.mc.as_str(), chosen(&plan)), (id, Some(mia.as_str())));
+    }
+}

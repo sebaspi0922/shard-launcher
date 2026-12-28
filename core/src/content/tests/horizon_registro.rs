@@ -414,6 +414,17 @@ async fn instala_un_mod_y_lo_deja_activo() {
 }
 
 #[tokio::test]
+async fn another_file_with_its_name_is_not_replaced() {
+    let r = registro().await;
+    let taken = r.game().join("horizon-mods/lights.hmod");
+    std::fs::create_dir_all(taken.parent().unwrap()).unwrap();
+    std::fs::write(&taken, b"mine").unwrap();
+    let err = r.install(&["lights"]).await.unwrap_err();
+    assert_eq!(err.cause(), Some("already_exists"), "{err}");
+    assert_eq!(std::fs::read(&taken).unwrap(), b"mine");
+}
+
+#[tokio::test]
 async fn firma_valida_se_instala() {
     let r = registro().await;
     let out = r.install(&["signed"]).await.unwrap();
@@ -504,6 +515,18 @@ async fn shaders_paquetes_y_datapacks_van_a_su_carpeta() {
     let out = r.install_con(&["dp"], None, Some("Mundo")).await.unwrap();
     assert_eq!(out.installed[0].file, "Mundo/dp.zip");
     assert!(r.game().join("saves/Mundo/datapacks/dp.zip").is_file());
+}
+
+/// A datapack belongs to a world: having it in one does not put it in another.
+#[tokio::test]
+async fn a_registry_datapack_can_be_installed_in_a_second_world() {
+    let r = registro().await;
+    for world in ["Uno", "Dos"] {
+        std::fs::create_dir_all(r.game().join("saves").join(world)).unwrap();
+        let out = r.install_con(&["dp"], None, Some(world)).await.unwrap();
+        let file = r.game().join("saves").join(world).join("datapacks/dp.zip");
+        assert!(file.is_file(), "not in {world}: {:?}", out.skipped);
+    }
 }
 
 #[tokio::test]
@@ -725,13 +748,9 @@ async fn la_api_de_contenido_sale_de_la_build_de_la_instancia() {
     let r = registro().await;
     let builds = r.env.dir.path().join("horizon/builds");
     std::fs::create_dir_all(builds.join("t1")).unwrap();
-    std::fs::write(
-        builds
-            .join("t1")
-            .join(crate::horizon::exe("horizon-client")),
-        "",
-    )
-    .unwrap();
+    for program in ["horizon-client", "horizon-prepare"] {
+        std::fs::write(builds.join("t1").join(crate::horizon::exe(program)), "x").unwrap();
+    }
     let meta = json!({
         "tag": "t1", "source": "import", "sha256": null, "installed_at": 1,
         "info": {
@@ -876,4 +895,399 @@ async fn a_dropped_install_from_the_registry_closes_its_task() {
     let mut rx = r.env.core.subscribe();
     r.install(&["lights"]).await.unwrap();
     assert_eq!(closes(&vaciar(&mut rx)), [(true, None)]);
+}
+
+/// Shard was killed after the new shader was in place and before the old one was deleted (or the
+/// person had already added that same file by hand): the update can still be finished.
+#[tokio::test]
+async fn an_update_of_a_registry_shader_that_was_cut_can_be_finished() {
+    let r = registro().await;
+    r.install_con(&["shady"], Some("1.0"), None).await.unwrap();
+    r.install_con(&["lights"], Some("1.0.0"), None)
+        .await
+        .unwrap();
+    let shaders = r.game().join("shaderpacks");
+    let new = shaders.join("shady-1.1.hshader");
+
+    // Any other file with that name is still left alone.
+    std::fs::write(&new, b"another one").unwrap();
+    let update = r.env.content.update(&r.inst.id, "shady-1.0.hshader").await;
+    assert!(update.is_err());
+    assert_eq!(std::fs::read(&new).unwrap(), b"another one");
+
+    std::fs::write(&new, b"shader 1.1").unwrap();
+    let report = r
+        .env
+        .content
+        .apply_updates(&r.inst.id, false, &mut None)
+        .await
+        .unwrap();
+    assert_eq!(report.applied.len(), 2);
+    assert!(!shaders.join("shady-1.0.hshader").exists());
+    assert_eq!(std::fs::read(&new).unwrap(), b"shader 1.1");
+    let index = index_of(&r.env, &r.inst).await;
+    assert!(index.find("shader", "shady-1.0.hshader").is_none());
+    let entry = index.find("shader", "shady-1.1.hshader").unwrap();
+    assert_eq!(entry.version_number.as_deref(), Some("1.1"));
+}
+
+/// Two projects whose file has the same name do not replace each other: as with Modrinth and
+/// CurseForge, nothing is installed.
+#[tokio::test]
+async fn two_registry_projects_with_the_same_file_name_are_refused() {
+    let r = registro().await;
+    let server = &r.env.server;
+    let mut projects = Vec::new();
+    for id in ["one", "two"] {
+        let data = format!("pack {id}").into_bytes();
+        let mut v = version("1", "97", &Archivo::new("pack.zip", data.clone()), server);
+        v["file"]["url"] = json!(format!("{}/files/{id}/pack.zip", server.uri()));
+        projects.push(project(id, "resourcepack", vec![v]));
+        Mock::given(method("GET"))
+            .and(path(format!("/files/{id}/pack.zip")))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(data))
+            .mount(server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/two.json"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"schema": 1, "projects": projects})),
+        )
+        .mount(server)
+        .await;
+    let url = format!("{}/two.json", server.uri());
+    r.env
+        .core
+        .update_settings(|s| s.horizon_mods_index_url = Some(url))
+        .await
+        .unwrap();
+
+    let out = r.install(&["one", "two"]).await;
+    let pack = r.game().join("resourcepacks/pack.zip");
+    assert!(
+        out.is_err() && !pack.exists(),
+        "said it installed {:?}, and pack.zip is {:?}",
+        out.map(|o| o
+            .installed
+            .into_iter()
+            .map(|i| i.project_id)
+            .collect::<Vec<_>>()),
+        std::fs::read_to_string(&pack)
+    );
+}
+
+/// With two copies of a mod, deleting one does not turn off the one that stays.
+#[tokio::test]
+async fn deleting_a_second_copy_of_a_hmod_leaves_the_other_on() {
+    let r = registro().await;
+    let dir = r.game().join("horizon-mods");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("lights-1.0.0.hmod"),
+        hmod("lights", "1.0.0", "0.2"),
+    )
+    .unwrap();
+    r.install(&["lights"]).await.unwrap();
+    let c = &r.env.content;
+    let on = |list: Vec<InstalledContent>| -> Vec<(String, bool)> {
+        list.into_iter().map(|i| (i.file, i.enabled)).collect()
+    };
+    assert_eq!(
+        on(c.list(&r.inst.id).await.unwrap()),
+        [
+            ("lights-1.0.0.hmod".into(), true),
+            ("lights.hmod".into(), true)
+        ]
+    );
+
+    c.remove(&r.inst.id, "lights-1.0.0.hmod").await.unwrap();
+    assert_eq!(
+        on(c.list(&r.inst.id).await.unwrap()),
+        [("lights.hmod".into(), true)]
+    );
+    assert_eq!(r.mod_list(), "mod.lights:true\n");
+
+    // The last one takes its line with it.
+    c.remove(&r.inst.id, "lights.hmod").await.unwrap();
+    assert_eq!(r.mod_list(), "");
+}
+
+/// Two installs at once: the one that fails does not delete the mod that the other one already
+/// recorded as installed.
+#[tokio::test]
+async fn a_failed_registry_install_keeps_the_mod_that_another_install_recorded() {
+    failed_install_during(&["lights"]).await;
+}
+
+/// Nor is the mod missing if the other one still had something to download, and had not recorded it.
+#[tokio::test]
+async fn a_failed_registry_install_does_not_take_the_mod_of_one_still_downloading() {
+    failed_install_during(&["lights", "other"]).await;
+}
+
+/// An install of `lights` and `slow` fails while another one of `projects` is under way.
+async fn failed_install_during(projects: &[&str]) {
+    let r = registro().await;
+    let server = &r.env.server;
+    let slow = Archivo::new("slow.hmod", hmod("slow", "1.0.0", "0.2"));
+    let other = Archivo::new("other.hmod", hmod("other", "1.0.0", "0.2"));
+    let index = json!({"schema": 1, "projects": [
+        project("lights", "mod", vec![version("1.1.0", "0.2", &r.archivos[0], server)]),
+        project("slow", "mod", vec![version("1.0.0", "0.2", &slow, server)]),
+        project("other", "mod", vec![version("1.0.0", "0.2", &other, server)]),
+    ]});
+    Mock::given(method("GET"))
+        .and(path("/two.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(index))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/files/slow.hmod"))
+        .respond_with(ResponseTemplate::new(404).set_delay(Duration::from_secs(1)))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/files/other.hmod"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_bytes(other.data.clone())
+                .set_delay(Duration::from_secs(2)),
+        )
+        .mount(server)
+        .await;
+    let url = format!("{}/two.json", server.uri());
+    r.env
+        .core
+        .update_settings(|s| s.horizon_mods_index_url = Some(url))
+        .await
+        .unwrap();
+
+    let lights = r.game().join("horizon-mods/lights.hmod");
+    let (failed, installed) = tokio::join!(r.install(&["lights", "slow"]), async {
+        while !lights.is_file() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        r.install(projects).await
+    });
+    assert!(failed.is_err(), "the file of slow gives a 404");
+    assert_eq!(installed.unwrap().installed.len(), projects.len());
+    let index = index_of(&r.env, &r.inst).await;
+    assert!(index.find("mod", "lights.hmod").is_some());
+    let on: String = projects.iter().map(|p| format!("mod.{p}:true\n")).collect();
+    assert_eq!(r.mod_list(), on);
+    assert!(
+        lights.is_file(),
+        "the failed install deleted the mod that the other one installed"
+    );
+}
+
+/// The installed version is no longer in the index: what the registry still has is an update
+/// only if its number is higher.
+#[tokio::test]
+async fn an_older_version_is_not_an_update_when_the_installed_one_left_the_registry() {
+    for (installed, left, file, expected) in [
+        ("1.1.0", "1.0.0", 1, None),
+        ("1.0.0", "1.1.0", 0, Some("1.1.0")),
+    ] {
+        let r = registro().await;
+        r.install_con(&["lights"], Some(installed), None)
+            .await
+            .unwrap();
+        let server = &r.env.server;
+        let index = json!({"schema": 1, "projects": [
+            project("lights", "mod", vec![version(left, "0.2", &r.archivos[file], server)]),
+        ]});
+        Mock::given(method("GET"))
+            .and(path("/later.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(index))
+            .mount(server)
+            .await;
+        let url = format!("{}/later.json", server.uri());
+        r.env
+            .core
+            .update_settings(|s| s.horizon_mods_index_url = Some(url))
+            .await
+            .unwrap();
+
+        let updates = r.env.content.check_updates(&r.inst.id).await.unwrap();
+        let offered = updates.first().map(|u| u.latest.version_number.as_str());
+        assert_eq!(offered, expected, "with {installed} installed");
+    }
+}
+
+/// The instance is deleted while something for it is being downloaded, and the download starts again
+/// after an error: its folder does not appear again.
+#[tokio::test]
+async fn an_instance_deleted_during_the_download_does_not_come_back() {
+    let r = registro().await;
+    let file = "/files/lights.hmod";
+    Mock::given(path(file))
+        .respond_with(ResponseTemplate::new(500).set_delay(std::time::Duration::from_millis(500)))
+        .up_to_n_times(2)
+        .with_priority(1)
+        .mount(&r.env.server)
+        .await;
+    let delete = async {
+        loop {
+            let asked = r.env.server.received_requests().await.unwrap();
+            if asked.iter().any(|q| q.url.path() == file) {
+                break r.env.core.delete_instance(&r.inst.id).await.unwrap();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    let (_, installed) = tokio::join!(delete, r.install(&["lights"]));
+    assert!(installed.is_err());
+    let left = r.env.core.paths().instances_dir().join(&r.inst.id);
+    assert!(!left.exists(), "its folder is there again");
+}
+
+/// The registry is from now on its index with `change` made to its projects.
+async fn change_index(r: &Registro, change: impl FnOnce(&mut Vec<Value>)) {
+    let server = &r.env.server;
+    let url = format!("{}/index.json", server.uri());
+    let mut index: Value = reqwest::get(&url).await.unwrap().json().await.unwrap();
+    change(index["projects"].as_array_mut().unwrap());
+    Mock::given(method("GET"))
+        .and(path("/changed.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(index))
+        .mount(server)
+        .await;
+    let url = format!("{}/changed.json", server.uri());
+    r.env
+        .core
+        .update_settings(|s| s.horizon_mods_index_url = Some(url))
+        .await
+        .unwrap();
+}
+
+/// Adds to the registry the mod `addon`, which needs `dep ^1` as the real addons do: in the
+/// index (`dependencies`, without a hash) and in the `[dependencies]` of its manifest. The
+/// optional one is only in the manifest.
+async fn registry_with_an_addon_of(dep: &str) -> Registro {
+    let r = registro().await;
+    let server = &r.env.server;
+    let toml = format!(
+        "id = \"addon\"\nname = \"addon\"\nversion = \"1.0.0\"\napi = \"0.2\"\ncapabilities = [\"registries\"]\nside = \"both\"\n\n[dependencies]\n{dep} = {{ version = \"^1\", reason = \"its recipes\" }}\nextra_glow = {{ version = \"^1\", optional = true }}\n"
+    );
+    let addon = Archivo::new(
+        "addon.hmod",
+        zip_bytes(&[("horizon-mod.toml", toml.as_bytes())]),
+    );
+    let mut v = version("1.0.0", "0.2", &addon, server);
+    v["dependencies"] = json!([{"id": dep, "version": "^1", "sha256": ""}]);
+    Mock::given(method("GET"))
+        .and(path("/files/addon.hmod"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(addon.data))
+        .mount(server)
+        .await;
+    change_index(&r, |projects| {
+        projects.push(project("addon", "mod", vec![v]));
+    })
+    .await;
+    r
+}
+
+/// Horizon leaves out of the game a mod whose required mod is missing. Whether Shard could install
+/// that one (`lights`) or not (a native mod), the install says that it is needed.
+#[tokio::test]
+async fn an_addon_without_the_mod_it_needs_says_so() {
+    for dep in ["native_thing", "lights"] {
+        let r = registry_with_an_addon_of(dep).await;
+        let out = r.install(&["addon"]).await.unwrap();
+        assert_eq!(out.missing_dependencies, 1, "{out:?}");
+        let said = |id: &str| out.warnings.iter().any(|w| w.contains(id));
+        assert!(said(&format!("needs {dep} ^1")), "{:?}", out.warnings);
+        assert!(!said("extra_glow"), "it is optional: {:?}", out.warnings);
+        assert_eq!(r.en_horizon_mods(), ["addon.hmod"]);
+    }
+}
+
+#[tokio::test]
+async fn an_addon_with_the_mod_it_needs_warns_of_nothing() {
+    let quiet = |out: InstallOutcome| {
+        assert_eq!(out.missing_dependencies, 0, "{out:?}");
+        assert!(!out.warnings.iter().any(|w| w.contains("needs")), "{out:?}");
+    };
+    // In the same operation, after it.
+    let r = registry_with_an_addon_of("lights").await;
+    quiet(r.install(&["addon", "lights"]).await.unwrap());
+    // Put there by hand, with another file name, and turned on.
+    let r = registry_with_an_addon_of("native_thing").await;
+    let mods = r.game().join("horizon-mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(
+        mods.join("by-hand.hmod"),
+        hmod("native_thing", "1.0.0", "0.2"),
+    )
+    .unwrap();
+    std::fs::write(r.game().join("horizon-mods.txt"), "mod.native_thing:true\n").unwrap();
+    quiet(r.install(&["addon"]).await.unwrap());
+}
+
+/// Horizon does not load a mod that is turned off: for the one that needs it, it is not there.
+#[tokio::test]
+async fn an_addon_whose_required_mod_is_turned_off_says_so() {
+    let r = registry_with_an_addon_of("lights").await;
+    r.install(&["lights"]).await.unwrap();
+    r.env
+        .content
+        .set_enabled(&r.inst.id, "lights.hmod", false)
+        .await
+        .unwrap();
+    let out = r.install(&["addon"]).await.unwrap();
+    assert_eq!(out.missing_dependencies, 1, "{out:?}");
+    let said = |w: &String| w.contains("needs lights ^1, which is disabled");
+    assert!(out.warnings.iter().any(said), "{:?}", out.warnings);
+    assert_eq!(r.mod_list(), "mod.addon:true\n", "it stays off");
+}
+
+/// `lights` 1.0.0 installed, whose 1.1.0 needs `native_thing`, which is not there.
+async fn with_an_update_that_needs_another_mod() -> Registro {
+    let r = registro().await;
+    change_index(&r, |projects| {
+        projects[0]["versions"][0]["dependencies"] =
+            json!([{"id": "native_thing", "version": "^1", "sha256": ""}]);
+    })
+    .await;
+    r.install_con(&["lights"], Some("1.0.0"), None)
+        .await
+        .unwrap();
+    r
+}
+
+#[tokio::test]
+async fn an_update_that_needs_a_missing_mod_says_so() {
+    let r = with_an_update_that_needs_another_mod().await;
+    let done = r.env.content.update(&r.inst.id, "lights.hmod").await;
+    assert_eq!(done.unwrap().unwrap().missing_dependencies, 1);
+
+    let r = with_an_update_that_needs_another_mod().await;
+    let report = r
+        .env
+        .content
+        .apply_updates(&r.inst.id, false, &mut None)
+        .await
+        .unwrap();
+    assert_eq!(report.applied[0].missing_dependencies, 1);
+    let warnings = &report.warnings;
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("lights needs native_thing ^1"),
+        "{warnings:?}"
+    );
+}
+
+/// The game does not load a mod that is turned off: its update needs nothing yet.
+#[tokio::test]
+async fn updating_a_turned_off_mod_warns_of_nothing() {
+    let r = with_an_update_that_needs_another_mod().await;
+    let c = &r.env.content;
+    c.set_enabled(&r.inst.id, "lights.hmod", false)
+        .await
+        .unwrap();
+    let report = c.apply_updates(&r.inst.id, false, &mut None).await.unwrap();
+    assert_eq!(report.applied[0].missing_dependencies, 0);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
 }

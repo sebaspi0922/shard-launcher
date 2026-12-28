@@ -43,6 +43,42 @@ fn fix_text(lang: &str, fix: &FixAction, done: bool) -> String {
     i18n::text(lang, &format!("fix{name}{suffix}")).replace("{value}", &value)
 }
 
+/// The `-Xmx` and `-Xms` that the instance starts with, its own or the default ones.
+async fn memory_args(core: &lcore::Core, id: &str) -> Vec<String> {
+    let args = match core.get_instance(id).await {
+        Ok(i) => i.java.jvm_args,
+        Err(_) => return Vec::new(),
+    };
+    let mut args = match args {
+        Some(args) => args,
+        None => core.settings().await.default_jvm_args,
+    };
+    args.retain(|a| a.starts_with("-Xm"));
+    args
+}
+
+/// [`fix_text`] of an applied fix. The memory one says the arguments it took out (`removed`): the
+/// player wrote them.
+fn done_text(lang: &str, fix: &FixAction, removed: &[String]) -> String {
+    let done = fix_text(lang, fix, true);
+    if removed.is_empty() || !matches!(fix, FixAction::SetMemory { .. }) {
+        return done;
+    }
+    let args = i18n::text(lang, "fixSetMemoryArgs").replace("{value}", &removed.join(" "));
+    format!("{done} {args}")
+}
+
+/// The fix that was applied, to say what it did: Vanilla also starts with a newer Java, and then
+/// the one that was asked for is not installed.
+async fn applied(core: &lcore::Core, fix: &FixAction) -> FixAction {
+    if let FixAction::InstallJava { major } = fix
+        && let Ok(Some(java)) = core.find_java(*major).await
+    {
+        return FixAction::InstallJava { major: java.major };
+    }
+    fix.clone()
+}
+
 /// A diagnosis (`DiagnosisView`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Diagnosis {
@@ -176,6 +212,16 @@ impl Auto {
     }
 }
 
+/// What is changing an instance.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Change {
+    /// The fix of this diagnosis.
+    Fix(String),
+    /// The plan, requested with this `seq`.
+    Plan(u64),
+    Undo,
+}
+
 fn category(c: lcore::doctor::Category) -> &'static str {
     use lcore::doctor::Category::*;
     match c {
@@ -263,9 +309,9 @@ pub struct Doctor {
     /// Last analysis requested (old ones do not overwrite).
     seq: Cell<u64>,
     report: RefCell<Option<Report>>,
-    /// Fix in progress: (instance, diagnosis). It survives closing the dialog: there is one at
-    /// a time.
-    applying: RefCell<Option<(String, String)>>,
+    /// Change in progress and its instance. It survives closing the dialog: there is one at a
+    /// time.
+    applying: RefCell<Option<(String, Change)>>,
     items: Rc<VecModel<DiagnosisItem>>,
     auto: Cell<Auto>,
     /// The analysis that follows an applied plan is on its way: the findings on screen are the
@@ -374,6 +420,9 @@ impl Doctor {
             .unwrap_or_else(|| (instance_id.to_owned(), false));
         *self.instance.borrow_mut() = Some(instance_id.to_owned());
         self.reset_auto();
+        if self.applying_here(|c| *c == Change::Undo) {
+            self.auto.set(Auto::Undoing);
+        }
         if let Some(ui) = self.ui.upgrade() {
             let st = ui.global::<DoctorState>();
             st.set_instance_name(name.into());
@@ -405,7 +454,8 @@ impl Doctor {
         self.seq.set(seq);
         // `seq` discards the «Identificar y arreglar» ("Identify and fix") response that was in
         // flight: without this, the screen would stay waiting for it (#148). A plan not applied
-        // was made from the findings that go away now.
+        // was made from the findings that go away now. One being applied goes on: `applying` has
+        // it.
         if matches!(
             self.auto.get(),
             Auto::Planning | Auto::Ready | Auto::Applying
@@ -455,25 +505,41 @@ impl Doctor {
         } else {
             Auto::Planning
         });
+        if apply {
+            *self.applying.borrow_mut() = Some((id.clone(), Change::Plan(seq)));
+        }
         self.refresh(None);
         self.actions.auto_fix(&id, seq, apply);
     }
 
     /// Resultado de «Identificar y arreglar».
     pub fn planned(&self, seq: u64, r: Result<Plan, Failure>) {
+        let applied_to = self
+            .applying
+            .borrow_mut()
+            .take_if(|(_, c)| *c == Change::Plan(seq))
+            .map(|(id, _)| id);
         if seq != self.seq.get() {
+            // The dialog was opened or analyzed again meanwhile: the files changed all the same.
+            if let Some(id) = applied_to {
+                match &r {
+                    Ok(plan) => self.tell_applied(plan, false),
+                    Err(f) => self.shell.toast(&f.message, true),
+                }
+                self.changed(&id);
+            }
             return;
         }
         match r {
             Ok(plan) => {
                 let applied = plan.applied;
+                if applied {
+                    self.tell_applied(&plan, self.instance.borrow().is_some());
+                }
                 *self.plan.borrow_mut() = Some(plan);
                 self.auto
                     .set(if applied { Auto::Done } else { Auto::Ready });
                 if applied {
-                    let lang = self.shell.lang();
-                    self.shell
-                        .toast(&i18n::text(&lang, "doctorAutoDone"), false);
                     // The report changes: it is analyzed again without losing the summary.
                     if let Some(id) = self.instance.borrow().clone() {
                         let seq = self.seq.get() + 1;
@@ -491,6 +557,37 @@ impl Doctor {
         self.refresh(None);
     }
 
+    /// Notice of an applied plan. If every fix failed, the list of the dialog says why, or the
+    /// notice does if the list is not on screen.
+    fn tell_applied(&self, plan: &Plan, listed: bool) {
+        let mut results = plan.actions.iter().filter_map(|a| a.result.as_ref());
+        if results.clone().any(|(ok, _)| *ok) {
+            let lang = self.shell.lang();
+            self.shell
+                .toast(&i18n::text(&lang, "doctorAutoDone"), false);
+        } else if !listed && let Some((_, why)) = results.next() {
+            self.shell.toast(why, true);
+        }
+    }
+
+    /// The change in progress is of the open instance and is `what`.
+    fn applying_here(&self, what: impl Fn(&Change) -> bool) -> bool {
+        self.applying
+            .borrow()
+            .as_ref()
+            .is_some_and(|(id, c)| self.instance.borrow().as_ref() == Some(id) && what(c))
+    }
+
+    /// A change of `instance_id` ended: it is analyzed again if it is the open one. If not, the
+    /// buttons are free again and the report (or its error) of the other is not touched.
+    fn changed(&self, instance_id: &str) {
+        if self.instance.borrow().as_deref() == Some(instance_id) {
+            self.analyze();
+        } else if let Some(ui) = self.ui.upgrade() {
+            ui.global::<DoctorState>().set_applying(false);
+        }
+    }
+
     fn start_undo(&self) {
         if self.applying.borrow().is_some() || self.auto.get().busy() {
             return;
@@ -499,22 +596,23 @@ impl Doctor {
             return;
         };
         self.auto.set(Auto::Undoing);
+        *self.applying.borrow_mut() = Some((id.clone(), Change::Undo));
         self.refresh(None);
         self.actions.undo(&id);
     }
 
     /// Resultado de «Deshacer».
     pub fn undone(&self, instance_id: &str, r: Result<(), Failure>) {
-        if self.instance.borrow().as_deref() != Some(instance_id) {
-            return;
-        }
+        *self.applying.borrow_mut() = None;
         let lang = self.shell.lang();
         match r {
             Ok(()) => self.shell.toast(&i18n::text(&lang, "doctorUndone"), false),
             Err(f) => self.shell.toast(&f.message, true),
         }
-        self.reset_auto();
-        self.analyze();
+        if self.instance.borrow().as_deref() == Some(instance_id) {
+            self.reset_auto();
+        }
+        self.changed(instance_id);
     }
 
     fn apply(&self, diagnosis_id: &str) {
@@ -524,13 +622,13 @@ impl Doctor {
         let Some(id) = self.instance.borrow().clone() else {
             return;
         };
-        *self.applying.borrow_mut() = Some((id.clone(), diagnosis_id.to_owned()));
+        *self.applying.borrow_mut() = Some((id.clone(), Change::Fix(diagnosis_id.to_owned())));
         self.refresh(None);
         self.actions.apply_fix(&id, diagnosis_id);
     }
 
     /// Result of the fix: notice and new analysis (memory, JVM or loader change the instance:
-    /// the list is reloaded in `CoreDoctor`).
+    /// the list and its page are reloaded in `CoreDoctor`).
     pub fn fixed(&self, instance_id: &str, r: Result<String, Failure>) {
         *self.applying.borrow_mut() = None;
         // It is only analyzed again if the dialog is still on that instance.
@@ -568,7 +666,6 @@ impl Doctor {
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<DoctorState>();
         let report = self.report.borrow();
-        let applying = self.applying.borrow().clone();
         let state = match (&*report, &error) {
             (_, Some(f)) => {
                 st.set_error_message(f.message.as_str().into());
@@ -587,7 +684,10 @@ impl Doctor {
         st.set_notes(count("info"));
         st.set_crash_excerpt(r.crash_excerpt.clone().unwrap_or_default().into());
         st.set_has_report(r.crash_report_path.is_some());
-        st.set_applying(applying.is_some() || self.auto.get().busy() || self.rechecking.get());
+        st.set_applying(
+            self.applying.borrow().is_some() || self.auto.get().busy() || self.rechecking.get(),
+        );
+        st.set_applying_plan(self.applying_here(|c| matches!(c, Change::Plan(_))));
         st.set_rechecking(self.rechecking.get());
         st.set_undoing(self.auto.get() == Auto::Undoing);
         st.set_can_fix(
@@ -646,9 +746,7 @@ impl Doctor {
                 confidence: d.confidence as i32,
                 detail: detail(d, &fix, excerpt).into(),
                 fix: fix.into(),
-                applying: applying.as_ref().is_some_and(|(i, a)| {
-                    self.instance.borrow().as_deref() == Some(i.as_str()) && *a == d.id
-                }),
+                applying: self.applying_here(|c| matches!(c, Change::Fix(f) if *f == d.id)),
             }
         };
         let items: Vec<DiagnosisItem> = r.diagnoses.iter().map(item).collect();
@@ -659,7 +757,22 @@ impl Doctor {
 /// Doctor against the core.
 pub struct CoreDoctor {
     pub backend: crate::backend::Backend,
-    pub lang: String,
+    pub lang: i18n::Lang,
+}
+
+/// A fix or an undo changed `id`: the list is read again and, if its page is open behind the
+/// dialog, so are its settings, its content and its backups.
+fn instance_changed(b: &crate::backend::Backend, id: &str) {
+    b.load();
+    let id = id.to_owned();
+    crate::instance::post(move |d| {
+        if d.id().as_deref() == Some(id.as_str()) {
+            d.reload();
+        }
+        crate::inst_content::with(|c| c.changed_outside(&id));
+        crate::bedrock_content::with(|c| c.changed_outside(&id));
+        crate::backups::with(|b| b.changed_outside(&id));
+    });
 }
 
 impl DoctorActions for CoreDoctor {
@@ -676,7 +789,7 @@ impl DoctorActions for CoreDoctor {
                 Ok::<_, lcore::Error>((report, can_undo))
             }
             .await
-            .map_err(|e| Failure::new(&lang, &e));
+            .map_err(|e| Failure::new(&lang.get(), &e));
             post(move |d| {
                 let report = r.map(|(report, can_undo)| Report {
                     can_undo,
@@ -711,14 +824,20 @@ impl DoctorActions for CoreDoctor {
                 let fix = d.fix.as_ref().ok_or_else(|| {
                     lcore::Error::InvalidInput(format!("diagnosis {did:?} has no automatic fix"))
                 })?;
-                b.core.apply_fix(&id, fix).await.map(|_| fix.clone())
+                let mut removed = memory_args(&b.core, &id).await;
+                b.core.apply_fix(&id, fix).await?;
+                let kept = memory_args(&b.core, &id).await;
+                removed.retain(|a| !kept.contains(a));
+                Ok((applied(&b.core, fix).await, removed))
             }
             .await
-            .map_err(|e| Failure::new(&lang, &e));
-            if r.is_ok() {
-                b.load();
-            }
-            post(move |d| d.fixed(&id, r.map(|fix| fix_text(&d.shell.lang(), &fix, true))));
+            .map_err(|e| Failure::new(&lang.get(), &e));
+            // Also after a failure: the backup, and what was done before it, stay.
+            instance_changed(&b, &id);
+            post(move |d| {
+                let r = r.map(|(fix, removed)| done_text(&d.shell.lang(), &fix, &removed));
+                d.fixed(&id, r);
+            });
         });
     }
 
@@ -726,15 +845,31 @@ impl DoctorActions for CoreDoctor {
         let b = self.backend.clone();
         let (lang, id) = (self.lang.clone(), instance_id.to_owned());
         self.backend.rt.spawn(async move {
+            let mut removed = memory_args(&b.core, &id).await;
             let r = b
                 .core
                 .identify_and_fix(&id, !apply)
                 .await
-                .map_err(|e| Failure::new(&lang, &e));
-            if apply && r.is_ok() {
-                b.load();
+                .map_err(|e| Failure::new(&lang.get(), &e));
+            if apply {
+                instance_changed(&b, &id);
             }
-            post(move |d| d.planned(seq, r.map(|p| Plan::localized(&p, &d.shell.lang()))));
+            let kept = memory_args(&b.core, &id).await;
+            removed.retain(|a| !kept.contains(a));
+            post(move |d| {
+                let lang = d.shell.lang();
+                let plan = r.map(|p| {
+                    let mut plan = Plan::localized(&p, &lang);
+                    // The list shows what each action does, and the result only of a failed one.
+                    for (a, shown) in p.actions.iter().zip(&mut plan.actions) {
+                        if !removed.is_empty() && matches!(a.fix, FixAction::SetMemory { .. }) {
+                            shown.description = done_text(&lang, &a.fix, &removed);
+                        }
+                    }
+                    plan
+                });
+                d.planned(seq, plan);
+            });
         });
     }
 
@@ -747,24 +882,50 @@ impl DoctorActions for CoreDoctor {
                 .undo_doctor_fix(&id)
                 .await
                 .map(|_| ())
-                .map_err(|e| Failure::new(&lang, &e));
-            if r.is_ok() {
-                b.load();
-            }
+                .map_err(|e| Failure::new(&lang.get(), &e));
+            // Also after a failure: the backup, and what was done before it, stay.
+            instance_changed(&b, &id);
             post(move |d| d.undone(&id, r));
         });
     }
 
     fn open_path(&self, path: &str) {
-        if let Err(e) = open::that_detached(path) {
-            tracing::warn!(path, error = %e, "no se pudo abrir el crash report");
-        }
+        crate::instance::open_path(path.as_ref());
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Vanilla also starts with a newer Java than the one that was asked for: the notice names it.
+    #[cfg(unix)]
+    #[test]
+    fn the_notice_names_the_java_that_is_there() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let core = lcore::Core::open(lcore::Options {
+                data_dir: Some(dir.path().to_path_buf()),
+                offline: true,
+                secrets: Some(std::sync::Arc::new(lcore::secrets::MemoryStore::default())),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+            let bin = core.paths().java_dir().join("21/bin/java");
+            std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+            let script = "#!/bin/sh\necho '    java.version = 21.0.1' >&2\n";
+            std::fs::write(&bin, script).unwrap();
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+            for asked in [18, 21] {
+                let fix = applied(&core, &FixAction::InstallJava { major: asked }).await;
+                let text = done_text("es", &fix, &[]);
+                assert_eq!(text, "Java 21 ya está disponible.");
+            }
+        });
+    }
 
     #[test]
     fn detalle_sin_repetir_lo_que_ya_se_ve() {

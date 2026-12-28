@@ -292,6 +292,16 @@ fn view(v: u8) -> UpdateView {
         notes_url: None,
         can_install: v != 3,
         download_url: format!("https://example.test/{v}"),
+        install_command: None,
+    }
+}
+
+fn failure(message: &str) -> shard_ui::errors::Failure {
+    shard_ui::errors::Failure {
+        kind: "network".into(),
+        cause: None,
+        message: message.into(),
+        detail: "detalle".into(),
     }
 }
 
@@ -302,7 +312,7 @@ fn install_done(u: &mut Update, ok: bool) {
         u.path = Some("/tmp/Shard.AppImage".into());
     } else {
         u.status = UpdateStatus::Failed;
-        u.error = Some(("falló".into(), "detalle".into()));
+        u.error = Some(failure("falló"));
     }
 }
 
@@ -333,7 +343,7 @@ proptest! {
                     }
                 }
                 Op::CheckFailed(manual) => {
-                    u.check_failed(("sin red".into(), "network".into()), *manual);
+                    u.check_failed(failure("sin red"), *manual);
                     if busy {
                         prop_assert_eq!(&u, &before, "un fallo de consulta cambió la instalación");
                     }

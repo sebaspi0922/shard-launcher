@@ -199,7 +199,30 @@ fn menu_de_servidor(c: &Ctx) {
     st.set_menu(s.id);
 }
 
+/// Prism and ATLauncher in the import of Instances, the first one ticked.
+fn importar_otros(c: &Ctx) {
+    let st = c.ui.global::<FirstRunState>();
+    c.ui.set_route(Route::Instances);
+    c.first_run.open_import();
+    c.first_run.sources(Ok(shard_ui::first_run::Sources {
+        others: shard_ui::fixtures::sample_others(),
+        ..Default::default()
+    }));
+    st.invoke_other_toggled(0, true);
+    c.first_run.other_plan(
+        "/home/user/.local/share/PrismLauncher",
+        Ok(shard_ui::fixtures::sample_prism_plan()),
+    );
+    settle();
+}
+
 pub const ESTADOS: &[Estado] = &[
+    est("instances_grid_es", "importar", importar_otros),
+    est("instances_grid_es", "importar, nada encontrado", |c| {
+        c.first_run.open_import();
+        c.first_run.sources(Ok(Default::default()));
+        settle();
+    }),
     // The rail with only its icons, and its tooltip.
     estrecha("home_es"),
     estrecha("instances_grid_es"),
@@ -1425,11 +1448,71 @@ pub const ESTADOS: &[Estado] = &[
     est("first_run_import_es", "falló al importar", |c| {
         let st = c.ui.global::<FirstRunState>();
         st.set_import_phase(2);
+        st.set_import_count(3);
         st.set_import_error(que());
         st.set_import_error_detail(detalle());
         st.set_roxy_status(2);
         st.set_minecraft_status(3);
     }),
+    est("first_run_import_es", "importado", |c| {
+        let st = c.ui.global::<FirstRunState>();
+        st.set_import_phase(2);
+        st.set_import_count(4);
+        st.set_roxy_status(2);
+        st.set_minecraft_status(2);
+    }),
+    est("first_run_import_es", "muchas instancias", |c| {
+        let mut plan = fixtures::sample_roxy_plan();
+        plan.instances = plan.instances.into_iter().cycle().take(40).collect();
+        c.first_run.roxy_plan(Ok(plan));
+    }),
+    Estado {
+        ventana: (960.0, 600.0),
+        ..est(
+            "first_run_import_es",
+            "otros launchers, ventana mínima",
+            |c| {
+                c.first_run.sources(Ok(shard_ui::first_run::Sources {
+                    others: fixtures::sample_others(),
+                    ..fixtures::sample_sources()
+                }));
+                let st = c.ui.global::<FirstRunState>();
+                st.set_roxy_selected(false);
+                st.set_minecraft_selected(false);
+                st.invoke_other_toggled(0, true);
+                c.first_run.other_plan(
+                    "/home/user/.local/share/PrismLauncher",
+                    Ok(fixtures::sample_prism_plan()),
+                );
+            },
+        )
+    },
+    est("first_run_import_es", "avisos, y uno falló", |c| {
+        let mut plan = fixtures::sample_roxy_plan();
+        let notice = |i| lcore::notice::unreadable_skipped(format!("/r/{i}"));
+        plan.instances[0].skipped = Some(notice(1));
+        plan.warnings = (1..=25).map(notice).collect();
+        plan.unread = true;
+        c.first_run.roxy_plan(Ok(plan));
+        let st = c.ui.global::<FirstRunState>();
+        st.set_import_phase(2);
+        st.set_import_error(que());
+        st.set_import_error_detail(detalle());
+        st.set_roxy_status(3);
+    }),
+    est("first_run_account_empty_es", "no se pudo entrar", |c| {
+        let st = c.ui.global::<AccountsState>();
+        st.invoke_add_microsoft();
+        falla_el_inicio(c, "network");
+        st.invoke_login_cancel();
+    }),
+    est("first_run_done_es", "sin nada", |c| {
+        c.ctl.set_instances(vec![]);
+        c.acc.set_accounts(Ok(vec![]));
+    }),
+    estrecha("first_run_welcome_es"),
+    estrecha("first_run_import_es"),
+    estrecha("first_run_account_en"),
     // Ajustes.
     est("settings_es", "cargando", |c| {
         c.ui.global::<SettingsState>().set_state(LoadState::Loading)

@@ -271,7 +271,8 @@ impl Core {
         Ok(ImportLock(file))
     }
 
-    /// Whether this or another process is importing into this data folder now.
+    /// Whether this or another process is importing into this data folder now. One that was killed
+    /// still counts until the system ends the copy it was at: with a slow disk, some seconds.
     pub fn import_running(&self) -> bool {
         fs::File::open(self.paths().root().join(IMPORT_LOCK)).is_ok_and(|f| {
             let running = matches!(f.try_lock_shared(), Err(fs::TryLockError::WouldBlock));
@@ -330,16 +331,21 @@ pub(crate) fn alloc_id(
 }
 
 /// JVM arguments as a list, without `-Xmx`/`-Xms` (memory sets those).
-/// Blank = `None` (global value).
+/// Blank = `None` (global value). What is between double quotes is not split.
 pub(crate) fn split_jvm_args(args: &str) -> Option<Vec<String>> {
     let args = args.trim();
     if args.is_empty() {
         return None;
     }
+    let mut quoted = false;
+    let words = args.split(|c: char| {
+        quoted ^= c == '"';
+        !quoted && c.is_whitespace()
+    });
     Some(
-        args.split_whitespace()
-            .filter(|a| !a.starts_with("-Xmx") && !a.starts_with("-Xms"))
-            .map(str::to_owned)
+        words
+            .map(|a| a.replace('"', ""))
+            .filter(|a| !a.is_empty() && !a.starts_with("-Xmx") && !a.starts_with("-Xms"))
             .collect(),
     )
 }
