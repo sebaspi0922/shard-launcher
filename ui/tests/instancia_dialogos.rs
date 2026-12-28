@@ -525,7 +525,7 @@ fn upgrade_with_missing_mods_says_what_it_leaves_off() {
     );
 }
 
-fn upgrade_recommends_waiting_for_a_late_pack() {
+fn upgrade_recommends_what_a_late_pack_does_have() {
     let a = with_detail();
     a.detail.upgrade(None);
     a.upgrade.planned(Ok(fixtures::upgrade::pack_late()));
@@ -535,18 +535,25 @@ fn upgrade_recommends_waiting_for_a_late_pack() {
         labels(&a.ui, "upgrade-verdict"),
         ["Fabulously Optimized todavía no tiene versión para Minecraft 1.21.8."]
     );
-    // The main button waits; going on is the other one.
-    assert_eq!(labels(&a.ui, "filled"), ["Esperar"]);
+    // The main button goes to the one that the pack does have; one can still wait or go on.
+    assert_eq!(labels(&a.ui, "filled"), ["Pasar a Minecraft 1.21.6"]);
+    assert_eq!(labels(&a.ui, "cancel"), ["Esperar"]);
     assert_eq!(labels(&a.ui, "upgrade-go-on"), ["Seguir con 4 apagados"]);
-    click(&by_label(
-        &a.ui,
-        "Pasar a Minecraft 1.21.6, que sí la tiene",
-    ));
+    click(&by_label(&a.ui, "Pasar a Minecraft 1.21.6"));
     let req = a.rec.take();
     assert!(
         req[0].starts_with("upgrade-plan survival-amigos 1.21.6 #"),
         "{req:?}"
     );
+
+    // Without one in between, the main button waits.
+    let mut plan = fixtures::upgrade::pack_late();
+    plan.pack.as_mut().unwrap().newest_mc = None;
+    a.upgrade.planned(Ok(plan));
+    settle();
+    assert_eq!(labels(&a.ui, "filled"), ["Esperar"]);
+    click(&by_label(&a.ui, "Esperar"));
+    assert!(!a.upgrade.is_open());
 }
 
 fn upgrade_cancels_and_tells_what_happened() {
@@ -1496,7 +1503,7 @@ fn dialogos_de_instancias() {
     going_up_with_mods_offers_the_other_way();
     upgrade_with_everything_ready();
     upgrade_with_missing_mods_says_what_it_leaves_off();
-    upgrade_recommends_waiting_for_a_late_pack();
+    upgrade_recommends_what_a_late_pack_does_have();
     upgrade_cancels_and_tells_what_happened();
     upgrade_shows_another_plan_if_the_instance_changed();
     upgrade_fits_in_the_smallest_window();

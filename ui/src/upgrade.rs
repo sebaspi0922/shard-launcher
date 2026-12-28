@@ -485,7 +485,11 @@ fn verdict(lang: &str, p: &Preview) -> (String, String) {
         let said = t("upgradePackLate")
             .replace("{mc}", &p.to.mc)
             .replace("{pack}", &pack.name);
-        return (said, t("upgradePackLateAdvice"));
+        let advice = match other_mc(p) {
+            Some(mc) => fill(&t("upgradePackLateOther"), &mc),
+            None => t("upgradePackLateAdvice"),
+        };
+        return (said, advice);
     }
     if missing > 0 {
         return (

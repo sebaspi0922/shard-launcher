@@ -1409,6 +1409,12 @@
     }
   },
   "upgradePackLateAdvice": "Lo mejor es esperar. Si sigues ahora, sus mods se actualizan uno por uno, y este mismo botón te pasa al pack cuando salga.",
+  "upgradePackLateOther": "Sí la tiene para Minecraft {mc}. Lo mejor es pasar a ese ahora, y al nuevo cuando salga.",
+  "@upgradePackLateOther": {
+    "placeholders": {
+      "mc": {}
+    }
+  },
   "upgradePackUnknown": "No se encontró la página de {pack}: sus mods se actualizan uno por uno.",
   "@upgradePackUnknown": {
     "placeholders": {
@@ -1422,7 +1428,7 @@
     }
   },
   "upgradeNoPack": "No se reconoció ningún modpack: todos los mods cuentan como tuyos.",
-  "upgradeOther": "Pasar a Minecraft {mc}, que sí la tiene",
+  "upgradeOther": "Pasar a Minecraft {mc}",
   "@upgradeOther": {
     "placeholders": {
       "mc": {}

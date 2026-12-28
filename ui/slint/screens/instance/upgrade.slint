@@ -43,7 +43,8 @@ export global UpgradeState {
     in property <string> go-label;
     // The pack has no version yet: waiting is the main button.
     in property <bool> wait;
-    // The newest Minecraft that the pack does have, if it is newer than the current one.
+    // The newest Minecraft that the pack does have, if it is newer than the current one: going there
+    // is then the main button.
     in property <string> other-mc;
     in property <bool> nothing;
     in property <string> status;
@@ -156,16 +157,6 @@ component UpgradeDialog inherits FormDialog {
         spacing: 4px;
         Wrapped { text: UpgradeState.verdict; style: Type.title-medium; color: Palette.text; spaced: true; accessible-id: "upgrade-verdict"; }
         if UpgradeState.advice != "": Wrapped { text: UpgradeState.advice; spaced: true; accessible-id: "upgrade-advice"; }
-        if UpgradeState.phase == UpgradePhase.plan && UpgradeState.other-mc != "": HorizontalLayout {
-            alignment: start;
-            TextButton {
-                text: @tr("upgradeOther", UpgradeState.other-mc);
-                pad: 0px;
-                tint: Palette.accent;
-                accessible-id: "upgrade-other";
-                clicked => { UpgradeState.choose-other(); }
-            }
-        }
     }
     if UpgradeState.phase == UpgradePhase.plan: Flickable {
         // What the window leaves with the header, the notes and the buttons.
@@ -201,12 +192,19 @@ component UpgradeDialog inherits FormDialog {
         FilledButton { text: @tr("close"); accessible-id: "filled"; clicked => { UpgradeState.close(); } }
     }
     if UpgradeState.phase == UpgradePhase.plan && !UpgradeState.nothing && UpgradeState.wait: DialogActions {
+        if UpgradeState.other-mc != "": TextButton { height: 48px; text: @tr("upgradeWait"); accessible-id: "cancel"; clicked => { UpgradeState.close(); } }
         OutlinedButton {
             text: UpgradeState.go-label;
             accessible-id: "upgrade-go-on";
             clicked => { UpgradeState.apply(); }
         }
-        FilledButton { text: @tr("upgradeWait"); accessible-id: "filled"; clicked => { UpgradeState.close(); } }
+        FilledButton {
+            text: UpgradeState.other-mc != "" ? @tr("upgradeOther", UpgradeState.other-mc) : @tr("upgradeWait");
+            accessible-id: "filled";
+            clicked => {
+                if UpgradeState.other-mc != "" { UpgradeState.choose-other(); } else { UpgradeState.close(); }
+            }
+        }
     }
     if UpgradeState.phase == UpgradePhase.plan && !UpgradeState.nothing && !UpgradeState.wait: DialogActions {
         TextButton {
