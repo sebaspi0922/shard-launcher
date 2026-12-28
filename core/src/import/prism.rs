@@ -615,7 +615,7 @@ impl Core {
                     .import_prism_instance(&iw, &progress)
                     .await
                     .map_err(|e| {
-                        let why = notice::import_failed(&e);
+                        let why = notice::import_error(&e);
                         if matches!(e.cause(), Some("disk_full" | "quota")) {
                             no_room = Some(why.clone());
                             report.failed = Some(e);

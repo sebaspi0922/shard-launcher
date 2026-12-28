@@ -126,6 +126,24 @@ pub fn describe(lang: &str, e: &lcore::Error) -> (String, String) {
     )
 }
 
+/// A core error inside a notice, on one line: the same text, with the path and, if the text does
+/// not tell everything, what the system said.
+pub fn of_notice(lang: &str, e: &lcore::notice::ErrorInfo) -> String {
+    let told = !e.place.is_empty()
+        && e.cause
+            .is_some_and(|c| !matches!(c, "quota" | "file_too_large"));
+    let detail = if told { "" } else { &e.detail };
+    let about: Vec<&str> = [e.place.as_str(), detail]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect();
+    let text = crate::i18n::text(lang, key(e.kind, e.cause));
+    if about.is_empty() {
+        return text;
+    }
+    format!("{text} ({})", about.join(": "))
+}
+
 /// Detail for debugging: «kind/cause: technical string» (or «kind: …»).
 pub fn tech(kind: &str, cause: Option<&str>, detail: &str) -> String {
     match cause {

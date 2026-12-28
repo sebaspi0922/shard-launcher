@@ -16,12 +16,46 @@ use std::ops::{Deref, DerefMut};
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 
+use crate::error::Error;
+
 /// A notice: stable type, values for the UI text and English text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Notice {
     pub kind: &'static str,
     pub params: BTreeMap<&'static str, String>,
     pub message: String,
+    /// The error behind the notice, for the app to say it in its language. It is not in the JSON.
+    #[serde(skip)]
+    pub error: Option<Box<ErrorInfo>>,
+}
+
+/// What the app needs to say an [`Error`] in its language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ErrorInfo {
+    pub kind: &'static str,
+    pub cause: Option<&'static str>,
+    /// The path or the file it is about; empty if there is none.
+    pub place: String,
+    /// The text of the system or the library, or the whole error if it has no other; it may be
+    /// empty.
+    pub detail: String,
+}
+
+impl From<&Error> for ErrorInfo {
+    fn from(e: &Error) -> Self {
+        let (place, detail) = match e {
+            Error::Io { path, source } => (path.display().to_string(), source.to_string()),
+            Error::Json { context, source } => (context.clone(), source.to_string()),
+            Error::InstanceIdCaseConflict { existing, .. } => (existing.clone(), String::new()),
+            _ => (String::new(), e.to_string()),
+        };
+        Self {
+            kind: e.kind(),
+            cause: e.cause(),
+            place,
+            detail,
+        }
+    }
 }
 
 impl Notice {
@@ -30,6 +64,7 @@ impl Notice {
             kind,
             params: params.iter().cloned().collect(),
             message,
+            error: None,
         }
     }
 }
@@ -94,6 +129,14 @@ impl Serialize for Warnings {
 /// Part of `pack_file_gone`, which is also the error of a pack that needs that file: the app tells it
 /// apart from other `invalid_input`.
 pub const GONE_FROM_CURSEFORGE: &str = "no longer exists on CurseForge";
+
+/// [`import_failed`] with the error it comes from.
+pub fn import_error(e: &Error) -> Notice {
+    Notice {
+        error: Some(Box::new(e.into())),
+        ..import_failed(e)
+    }
+}
 
 /// One function per notice: `nombre(parameters) => "English text"`. The text can use
 /// the parameters by name (`{path}`). It also generates [`KINDS`], with each `kind`
@@ -227,6 +270,23 @@ mod tests {
         kinds.sort_unstable();
         kinds.dedup();
         assert_eq!(kinds.len(), KINDS.len(), "un kind repetido");
+    }
+
+    /// The error behind it is only for the app: the JSON stays the same.
+    #[test]
+    fn the_error_is_not_in_the_json() {
+        let source = std::io::ErrorKind::PermissionDenied.into();
+        let n = import_error(&Error::io("/r/a.jar", source));
+        assert_eq!(n.error.as_ref().unwrap().place, "/r/a.jar");
+        let why = "no permission to read or write /r/a.jar: check its permissions";
+        assert_eq!(
+            serde_json::to_value(&n).unwrap(),
+            serde_json::json!({
+                "kind": "import_failed",
+                "params": { "error": why },
+                "message": format!("could not be imported: {why}"),
+            })
+        );
     }
 
     /// The JSON keeps `warnings` as a list of strings and adds the detail.
