@@ -999,6 +999,7 @@ impl Sphere {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::proptest_util::config;
 
     /// A phone stores the photo lying down and says in its EXIF data how to turn it.
     #[test]
@@ -1376,15 +1377,6 @@ mod tests {
             })
             .collect();
         Pixels { w, h, px }
-    }
-
-    fn config(cases: u32) -> proptest::test_runner::Config {
-        proptest::test_runner::Config {
-            cases,
-            rng_seed: proptest::test_runner::RngSeed::Fixed(0x53_4841_5244),
-            failure_persistence: None,
-            ..Default::default()
-        }
     }
 
     proptest::proptest! {

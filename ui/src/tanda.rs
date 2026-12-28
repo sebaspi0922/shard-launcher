@@ -94,17 +94,8 @@ impl Tanda {
 mod tests {
     use super::*;
     use crate::launch::Launches;
+    use crate::proptest_util::config;
     use proptest::prelude::*;
-    use proptest::test_runner::{Config, RngSeed};
-
-    fn config(cases: u32) -> Config {
-        Config {
-            cases,
-            rng_seed: RngSeed::Fixed(0x53_4841_5244),
-            failure_persistence: None,
-            ..Config::default()
-        }
-    }
 
     fn progress(task_id: u64, stage: &str, done: u64) -> Event {
         Event::Progress {

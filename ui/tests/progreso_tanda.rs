@@ -9,11 +9,11 @@
 //! handles the first one. A single `#[test]`: Slint's test backend starts once per process.
 
 mod comun;
-use comun::NoActions;
+use comun::{NoActions, wait_hasta};
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use lcore::events::{Event, EventBus, ProgressUnit};
 use shard_ui::MainWindow;
@@ -21,30 +21,6 @@ use shard_ui::backend::{self, relay};
 use shard_ui::controller::Controller;
 use shard_ui::fixtures::sample_instances;
 use shard_ui::instances::Phase;
-
-/// Runs the event loop until `cond` holds (30 s at most).
-fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
-    let start = Instant::now();
-    let timer = slint::Timer::default();
-    let ok = Rc::new(Cell::new(false));
-    let ok2 = ok.clone();
-    timer.start(
-        slint::TimerMode::Repeated,
-        Duration::from_millis(5),
-        move || {
-            if cond() {
-                ok2.set(true);
-                let _ = slint::quit_event_loop();
-            } else if start.elapsed() > Duration::from_secs(30) {
-                let _ = slint::quit_event_loop();
-            }
-        },
-    );
-    while !ok.get() && start.elapsed() <= Duration::from_secs(30) {
-        slint::run_event_loop().unwrap();
-    }
-    assert!(ok.get(), "no llegó: {what}");
-}
 
 fn progreso(task_id: u64, stage: &str, done: u64, total: u64) -> Event {
     Event::Progress {
@@ -109,8 +85,9 @@ fn los_progress_acumulados_se_pintan_una_vez_por_tanda() {
     // the last value of the second task.
     let c = ctl.clone();
     let id2 = id.clone();
-    wait(
+    wait_hasta(
         "la barra acaba en el último valor de la segunda tarea",
+        30,
         move || {
             c.model.borrow().phase(&id2)
                 == (Phase::Downloading {
@@ -130,7 +107,7 @@ fn los_progress_acumulados_se_pintan_una_vez_por_tanda() {
     bus.emit(progreso(8, "assets", N + 1, N + 1));
     rt.block_on(async { tokio::time::sleep(Duration::from_millis(50)).await });
     let c = ctl.clone();
-    wait("un progreso posterior", move || {
+    wait_hasta("un progreso posterior", 30, move || {
         c.model.borrow().phase(&id)
             == (Phase::Downloading {
                 done: N + 1,

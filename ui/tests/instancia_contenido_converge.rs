@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use proptest::prelude::*;
-use proptest::test_runner::{Config, RngSeed, TestCaseError, TestRunner};
+use proptest::test_runner::{TestCaseError, TestRunner};
 use shard_ui::controller::Controller;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures;
@@ -31,16 +31,6 @@ use slint::ComponentHandle;
 const ID: &str = "survival-amigos";
 /// Keys of the files on disk: two mods and two shaders.
 const ARCHIVOS: [&str; 4] = ["mod/a.jar", "mod/b.jar", "shader/s1.zip", "shader/s2.zip"];
-
-/// Fixed seed and no persistence, so CI is deterministic.
-fn config(cases: u32) -> Config {
-    Config {
-        cases,
-        rng_seed: RngSeed::Fixed(0x53_4841_5244),
-        failure_persistence: None,
-        ..Config::default()
-    }
-}
 
 fn failure() -> Failure {
     Failure {
