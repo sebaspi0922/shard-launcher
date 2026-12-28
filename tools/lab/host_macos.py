@@ -215,7 +215,7 @@ def describe():
 
 # ---------------------------------------------------------------- for wizard.py
 
-KEYS = {"tab": 48, "enter": 36, "space": 49, "esc": 53, "down": 125, "up": 126, "f": 3, "a": 0, "q": 12, "h": 4,
+KEYS = {"tab": 48, "enter": 36, "space": 49, "esc": 53, "down": 125, "up": 126, "f": 3, "g": 5, "a": 0, "q": 12, "h": 4,
         "ctrl": 59, "cmd": 55, "shift": 56, "pagedown": 121, "f4": 118}
 FLAGS = {"ctrl": Quartz.kCGEventFlagMaskControl, "cmd": Quartz.kCGEventFlagMaskCommand,
          "shift": Quartz.kCGEventFlagMaskShift}

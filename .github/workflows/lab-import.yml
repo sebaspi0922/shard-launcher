@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-2022]
+        os: [macos-15] # Windows is done: run 52226475024
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -72,8 +72,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-2022]
-        run: ["es,en", "small-es,small-en", "dialog-es,dialog-en", "dialog-small-es,dialog-small-en", "fail-es,fail-small-en", "quit,keys"]
+        os: [macos-15] # Windows is done: run 52226475024
+        run: ["es,en,small-es,small-en,quit,keys", "dialog-es,dialog-en,dialog-small-es,dialog-small-en,fail-es,fail-small-en"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:

@@ -161,11 +161,13 @@ def choose(app, folder):
             host.key("enter")
     elif MAC:
         host.key("g", "cmd", "shift")
-        time.sleep(1.5)
-        host.text(str(folder))
-        time.sleep(1.5)
-        host.key("enter")
         time.sleep(2)
+        host.text(str(folder))
+        time.sleep(2)
+        host.shot(z.OUT / f"{app.name}-picker-typed.png")
+        host.key("enter")
+        time.sleep(3)
+        host.shot(z.OUT / f"{app.name}-picker-there.png")
         host.key("enter")
     else:
         # The first Enter goes into the folder, the second one chooses it.
