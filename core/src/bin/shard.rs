@@ -5777,6 +5777,7 @@ mod tests {
                 candidates: vec!["a".into()],
             },
             Error::ImportRunning,
+            Error::UpgradeChanged("x".into()),
             Error::AccountNotFound("a".into()),
             Error::CurseForgeKeyMissing,
             Error::UpdateRejected("r".into()),
@@ -6275,7 +6276,7 @@ mod codigos_de_salida {
     /// Number of `Error` variants. No wildcard: a new variant does not compile until it is
     /// added here, and then `VARIANTES` must be raised and the variant put in `errores()` (or
     /// in the `auth` test). Those of `Error::Invite` count one by one.
-    const VARIANTES: usize = 38;
+    const VARIANTES: usize = 39;
 
     fn numero(e: &Error) -> usize {
         match e {
@@ -6317,6 +6318,7 @@ mod codigos_de_salida {
             Error::JavaDownloadFailed { .. } => 35,
             Error::AlreadyExists(_) => 36,
             Error::ProgramNetwork(_) => 37,
+            Error::UpgradeChanged(_) => 38,
         }
     }
 
