@@ -780,7 +780,7 @@ fn already_in<'a>(
 }
 
 /// Why what gave `e` while it was read is not imported.
-fn not_read(e: &Error) -> Notice {
+pub(super) fn not_read(e: &Error) -> Notice {
     match e {
         Error::Io { path, .. } => notice::unreadable_skipped(path.display()),
         _ => notice::import_failed(e),

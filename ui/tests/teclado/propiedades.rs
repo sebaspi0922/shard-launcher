@@ -686,6 +686,11 @@ fn capas() -> Vec<Capa> {
             |a| a.ui.global::<CreateInstanceState>().get_open(),
         ),
         c(
+            "importar",
+            |a| a.ui.global::<FirstRunState>().set_import_open(true),
+            |a| a.ui.global::<FirstRunState>().get_import_open(),
+        ),
+        c(
             "papelera",
             |a| a.trash.open(),
             |a| a.ui.global::<TrashState>().get_open(),

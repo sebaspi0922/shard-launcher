@@ -11,7 +11,7 @@ use slint::winit_030::winit::keyboard::ModifiersState;
 
 use crate::appearance::Appearance;
 use crate::backend::{Backend, Saving};
-use crate::{ContentState, MainWindow, ResizeEdge, ShardTray};
+use crate::{MainWindow, ResizeEdge, ShardTray};
 
 /// Window name for the compositor (`app_id` on Wayland, `WM_CLASS` on X11), the AppImage
 /// `.desktop`, the autostart `Icon=` and the macOS `CFBundleIdentifier`: all must be this.
@@ -285,9 +285,9 @@ impl Shell {
 
     fn request_close(&self) {
         match self.close.get() {
-            CloseBehavior::Quit if !self.ui.upgrade().is_some_and(|u| installing(&u)) => quit(),
+            CloseBehavior::Quit if !self.ui.upgrade().is_some_and(|u| u.get_busy()) => quit(),
             CloseBehavior::Tray => self.to_background(),
-            // Quitting would cancel the modpack being installed: it asks first.
+            // Quitting would cut the modpack being installed, or the import: it asks first.
             CloseBehavior::Ask | CloseBehavior::Quit => {
                 if let Some(u) = self.ui.upgrade() {
                     ask_to_close(&u, &self.shown);
@@ -419,17 +419,13 @@ fn linux_menu_text(name: &str, desktop: &str) -> String {
     }
 }
 
-/// A modpack is being installed: quitting cancels it.
-fn installing(ui: &MainWindow) -> bool {
-    !ui.global::<ContentState>().get_modpack_running().is_empty()
-}
-
 /// The system is about to end the process ([`crate::terminate`]): may it? While a modpack installs
-/// it asks first, like [`quit_from_tray`]; otherwise it closes as [`quit`] and the end of `main` do.
+/// or something is imported it asks first, like [`quit_from_tray`]; otherwise it closes as [`quit`]
+/// and the end of `main` do.
 #[cfg(target_os = "macos")]
 fn may_terminate(ui: Option<&MainWindow>, shown: &Shown, end: &End) -> bool {
     match ui {
-        Some(u) if installing(u) => {
+        Some(u) if u.get_busy() => {
             ask_to_close(u, shown);
             false
         }
@@ -447,10 +443,11 @@ fn may_terminate(ui: Option<&MainWindow>, shown: &Shown, end: &End) -> bool {
     }
 }
 
-/// «Salir» in the tray menu. While a modpack installs it asks first, like closing the window.
+/// «Salir» in the tray menu. While a modpack installs or something is imported it asks first, like
+/// closing the window.
 pub fn quit_from_tray(ui: Option<&MainWindow>, shown: &Shown) {
     match ui {
-        Some(u) if installing(u) => ask_to_close(u, shown),
+        Some(u) if u.get_busy() => ask_to_close(u, shown),
         _ => quit(),
     }
 }

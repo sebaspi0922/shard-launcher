@@ -199,7 +199,30 @@ fn menu_de_servidor(c: &Ctx) {
     st.set_menu(s.id);
 }
 
+/// Prism and ATLauncher in the import of Instances, the first one ticked.
+fn importar_otros(c: &Ctx) {
+    let st = c.ui.global::<FirstRunState>();
+    c.ui.set_route(Route::Instances);
+    c.first_run.open_import();
+    c.first_run.sources(Ok(shard_ui::first_run::Sources {
+        others: shard_ui::fixtures::sample_others(),
+        ..Default::default()
+    }));
+    st.invoke_other_toggled(0, true);
+    c.first_run.other_plan(
+        "/home/user/.local/share/PrismLauncher",
+        Ok(shard_ui::fixtures::sample_prism_plan()),
+    );
+    settle();
+}
+
 pub const ESTADOS: &[Estado] = &[
+    est("instances_grid_es", "importar", importar_otros),
+    est("instances_grid_es", "importar, nada encontrado", |c| {
+        c.first_run.open_import();
+        c.first_run.sources(Ok(Default::default()));
+        settle();
+    }),
     // The rail with only its icons, and its tooltip.
     estrecha("home_es"),
     estrecha("instances_grid_es"),
@@ -1443,6 +1466,27 @@ pub const ESTADOS: &[Estado] = &[
         plan.instances = plan.instances.into_iter().cycle().take(40).collect();
         c.first_run.roxy_plan(Ok(plan));
     }),
+    Estado {
+        ventana: (960.0, 600.0),
+        ..est(
+            "first_run_import_es",
+            "otros launchers, ventana mínima",
+            |c| {
+                c.first_run.sources(Ok(shard_ui::first_run::Sources {
+                    others: fixtures::sample_others(),
+                    ..fixtures::sample_sources()
+                }));
+                let st = c.ui.global::<FirstRunState>();
+                st.set_roxy_selected(false);
+                st.set_minecraft_selected(false);
+                st.invoke_other_toggled(0, true);
+                c.first_run.other_plan(
+                    "/home/user/.local/share/PrismLauncher",
+                    Ok(fixtures::sample_prism_plan()),
+                );
+            },
+        )
+    },
     est("first_run_import_es", "avisos, y uno falló", |c| {
         let mut plan = fixtures::sample_roxy_plan();
         let notice = |i| lcore::notice::unreadable_skipped(format!("/r/{i}"));

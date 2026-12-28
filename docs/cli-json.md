@@ -191,9 +191,9 @@ taken for it.
 An instance's id is the name of its folder in `instances/`. Creating or
 importing one whose id differs only in letter case from a folder that already
 exists (`survival` and `Survival`) fails with `instance_id_case_conflict` (7):
-on Windows and macOS they would be the same folder. When importing (Prism or
-`.minecraft`, also with `--dry-run`) nothing is imported; from Roxy, only that
-one is left out. If two like that are already on disk (copied by hand),
+on Windows and macOS they would be the same folder. When importing
+`.minecraft` (also with `--dry-run`) nothing is imported; from Roxy, Prism or
+ATLauncher, only that one is left out. If two like that are already on disk (copied by hand),
 `instance list` lists them and warns in `warnings`.
 
 An instance whose `instance.json` cannot be read (cut by a full disk, edited by
@@ -219,7 +219,7 @@ it. The tools of `shard mcp` say it in a block of their own,
 `{"warnings": [...]}`; if the file is damaged while the server is open, it keeps
 the settings it had.
 
-`import roxy` brings what it can and then fails with the first error if
+`import roxy|prism|atlauncher` brings what it can and then fails with the first error if
 something did not come in. With `--json`, the `warnings` of the error say what
 was left out and why, and which instances did come in (`imported: …`).
 `backup run-scheduler` does the same when a backup fails: the `warnings` say how

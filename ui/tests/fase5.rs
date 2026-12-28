@@ -20,6 +20,7 @@ use shard_ui::doctor::Doctor;
 use shard_ui::errors::Failure;
 use shard_ui::first_run::{ART_SEED, FirstRun, Planned, RoxyPlan, Sources};
 use shard_ui::fixtures::{self, Recorder};
+use shard_ui::other_launchers::{Launcher, OtherSource};
 use shard_ui::prefs::{AccentMode, UiPrefs};
 use shard_ui::settings::Settings;
 use shard_ui::theme::Style;
@@ -1741,27 +1742,6 @@ fn el_origen_que_fallo_queda_a_la_vista() {
     }
 }
 
-/// Why an instance is left out takes the room its name does not need: the name it came in with is
-/// nowhere else.
-fn lo_que_se_omite_dice_por_que() {
-    let a = app("es");
-    a.first_run.show(1);
-    a.first_run.sources(Ok(fixtures::sample_sources()));
-    let mut plan = roxy_plan(2);
-    let id = "create-aeronautica-con-los-de-siempre";
-    plan.instances[0].skipped = Some(lcore::notice::already_imported(id));
-    plan.instances[1].skipped = plan.instances[0].skipped.clone();
-    plan.instances[1].name = "Un nombre muy largo que no cabe entero en su fila".into();
-    a.first_run.roxy_plan(Ok(plan));
-    settle();
-    let why = format!("se omite: Ya importada como {id}");
-    let width: Vec<f32> = ElementHandle::find_by_accessible_label(&a.ui, &why)
-        .map(|e| e.size().width)
-        .collect();
-    assert_eq!(width.len(), 2);
-    assert!(width[0] > 360.0 && width[1] == 280.0, "{width:?}");
-}
-
 fn importar_sin_origenes() {
     let a = app("es");
     a.first_run.show(1);
@@ -1804,12 +1784,12 @@ fn importar_muchas_instancias() {
     // Fewer in a small window.
     resize_physical(&a.ui, 768.0, 480.0);
     settle();
-    assert!(shown(&a.ui, "Instancia 4") && !shown(&a.ui, "Instancia 5"));
+    assert!(shown(&a.ui, "Instancia 2") && !shown(&a.ui, "Instancia 3"));
     let path = by_label(&a.ui, "~/.minecraft");
     assert!(corner(&path).1 <= primary(&a.ui).absolute_position().y - 20.0);
     click(&by_id(&a.ui, "show-all")[0]);
     // One of the first that were folded: the last ones are out of view.
-    assert!(shown(&a.ui, "Instancia 5"));
+    assert!(shown(&a.ui, "Instancia 3"));
 
     // Only with the keyboard: the rows take no focus, and these keys go through the list.
     assert!(!shown(&a.ui, "Instancia 20"));
@@ -2117,10 +2097,9 @@ fn saltar_mientras_importa() {
         assert_eq!(done(), Some(!fails));
         assert_eq!(a.ui.get_toast_shown(), fails);
         if fails {
-            // Closing the window may leave Shard in the tray, where it does not come back.
             assert_eq!(
                 a.ui.get_toast_message(),
-                "No se importó todo. No hay espacio. Para reintentarlo, sal de Shard y ábrelo de nuevo."
+                "No se importó todo. No hay espacio. Para reintentarlo, abre «Importar» en Instancias."
             );
         }
     }
@@ -2305,6 +2284,334 @@ fn the_import_error_follows_the_language() {
     assert_eq!(a.ui.get_toast_message(), toast.as_str());
 }
 
+fn other(launcher: Launcher, path: &str) -> OtherSource {
+    OtherSource {
+        launcher,
+        path: path.into(),
+    }
+}
+
+/// The checkbox of a source.
+fn source_box(a: &App, title: &str) -> ElementHandle {
+    ElementHandle::find_by_accessible_label(&a.ui, title)
+        .find(|e| e.accessible_checked().is_some())
+        .unwrap_or_else(|| panic!("no checkbox for {title}"))
+}
+
+fn no_room() -> Option<Failure> {
+    Some(Failure {
+        kind: "io".into(),
+        cause: None,
+        message: "No hay espacio.".into(),
+        detail: "d".into(),
+    })
+}
+
+/// Prism, MultiMC and ATLauncher in the wizard: chosen, copied and tried again like Roxy.
+fn otros_launchers_en_el_asistente() {
+    let a = app("es");
+    let st = a.ui.global::<FirstRunState>();
+    a.first_run.show(1);
+    a.first_run.sources(Ok(shard_ui::first_run::Sources {
+        others: vec![
+            other(Launcher::Prism, "/p/PrismLauncher"),
+            other(Launcher::Atlauncher, "/p/at"),
+        ],
+        ..Default::default()
+    }));
+    settle();
+    let label = || primary(&a.ui).accessible_label().unwrap_or_default();
+    assert_eq!(label(), "Siguiente", "found, but not ticked");
+    a.rec.take();
+    click(&source_box(&a, "Prism Launcher"));
+    click(&source_box(&a, "ATLauncher"));
+    assert_eq!(
+        a.rec.take(),
+        ["plan-other /p/PrismLauncher", "plan-other /p/at"]
+    );
+    a.first_run
+        .other_plan("/p/PrismLauncher", Ok(fixtures::sample_roxy_plan()));
+    settle();
+    by_label(&a.ui, "Survival con amigos");
+    assert_eq!(label(), "Importar");
+
+    // One that is missing is chosen by hand, once.
+    click(&by_label(&a.ui, "Elegir carpeta"));
+    assert_eq!(a.rec.take(), ["pick-folder"]);
+    for _ in 0..2 {
+        a.first_run.picked(Ok(other(Launcher::MultiMc, "/p/mmc")));
+    }
+    settle();
+    assert_eq!(a.rec.take()[0], "plan-other /p/mmc");
+    assert_eq!(st.get_others().row_count(), 3);
+    a.first_run.other_plan("/p/mmc", Ok(Default::default()));
+
+    click(&primary(&a.ui));
+    assert_eq!(
+        a.rec.take()[1..],
+        ["import roxy=false minecraft=false /p/mmc /p/PrismLauncher /p/at"]
+    );
+    let status = || -> Vec<i32> { st.get_others().iter().map(|o| o.status).collect() };
+    a.first_run.importing("/p/mmc");
+    assert_eq!(status(), [1, 0, 0]);
+    a.first_run.importing("/p/PrismLauncher");
+    a.first_run.importing("/p/at");
+    a.first_run.source_failed();
+    a.first_run.imported(2, no_room());
+    settle();
+    assert_eq!(status(), [2, 2, 3]);
+    assert_eq!(label(), "Reintentar");
+    a.rec.take();
+    click(&primary(&a.ui));
+    assert_eq!(
+        a.rec.take()[1..],
+        ["import roxy=false minecraft=false /p/at"],
+        "only the one that failed"
+    );
+    a.first_run.importing("/p/at");
+    a.first_run.imported(1, None);
+    settle();
+    assert_eq!(status(), [2, 2, 2]);
+    by_label(&a.ui, "3 instancias importadas");
+    assert_eq!(label(), "Siguiente");
+}
+
+/// The launcher chosen by hand comes in first: the list goes up to it, whatever was ticked below.
+fn lo_elegido_a_mano_queda_a_la_vista() {
+    let a = app("es");
+    a.first_run.show(1);
+    a.first_run.sources(Ok(shard_ui::first_run::Sources {
+        others: vec![
+            other(Launcher::Prism, "/p/PrismLauncher"),
+            other(Launcher::Atlauncher, "/p/at"),
+        ],
+        ..Default::default()
+    }));
+    resize_physical(&a.ui, 768.0, 480.0);
+    settle();
+    let plan = |key: &str| {
+        a.first_run
+            .other_plan(key, Ok(fixtures::sample_roxy_plan()));
+        settle();
+    };
+    for (name, key) in [
+        ("Prism Launcher", "/p/PrismLauncher"),
+        ("ATLauncher", "/p/at"),
+    ] {
+        click(&source_box(&a, name));
+        plan(key);
+    }
+    // Its plan comes at once and is as tall as the one that was first: no row changes height.
+    a.first_run.picked(Ok(other(Launcher::MultiMc, "/p/mmc")));
+    plan("/p/mmc");
+    let list = by_id(&a.ui, "txt-title")[0].absolute_position().y + 60.0;
+    let head = ElementHandle::find_by_accessible_label(&a.ui, "MultiMC")
+        .find(|e| e.accessible_checked().is_some())
+        .map(|e| e.absolute_position().y);
+    assert!(head.is_some_and(|y| y >= list), "{head:?} above {list}");
+}
+
+/// Quitting would cut the import that goes on behind its closed dialog: it asks first.
+fn salir_mientras_importa() {
+    let a = app("es");
+    let _shell = shard_ui::window::Shell::new(&a.ui, lcore::settings::CloseBehavior::Quit, None);
+    a.first_run.open_import();
+    a.first_run
+        .picked(Ok(other(Launcher::Prism, "/p/PrismLauncher")));
+    a.first_run.sources(Ok(Default::default()));
+    a.ui.global::<FirstRunState>().invoke_run_import();
+    a.ui.global::<FirstRunState>().set_import_open(false);
+    settle();
+    a.ui.invoke_close_requested();
+    settle();
+    assert!(a.ui.get_close_dialog_open());
+    let warning = "Si sales, la importación se corta. Las instancias que ya entraron se quedan.";
+    by_label(&a.ui, warning);
+    for _ in 0..4 {
+        teclado::tab(&a.ui);
+    }
+    assert_eq!(teclado::focused(&a.ui).unwrap().nombre(), "Salir");
+    a.first_run.imported(1, None);
+    settle();
+    let left = ElementHandle::find_by_accessible_label(&a.ui, warning).count();
+    assert_eq!(left, 0);
+    teclado::esc(&a.ui);
+    assert!(!a.ui.get_close_dialog_open(), "its button changed");
+}
+
+/// Without a mouse: the sources are ticked with Enter, and the focus does not stay on a button
+/// that is gone, where Esc would no longer close.
+fn importar_con_teclado() {
+    let a = app("es");
+    a.ui.set_route(Route::Instances);
+    let st = a.ui.global::<FirstRunState>();
+    let tab_to = |name: &str| {
+        for _ in 0..8 {
+            teclado::tab(&a.ui);
+            if teclado::focused(&a.ui).is_some_and(|f| f.nombre() == name) {
+                return;
+            }
+        }
+        panic!("Tab does not reach {name}");
+    };
+    a.first_run.open_import();
+    a.first_run.sources(Ok(shard_ui::first_run::Sources {
+        others: fixtures::sample_others(),
+        ..Default::default()
+    }));
+    settle();
+    a.rec.take();
+    let ticked = || -> Vec<bool> { st.get_others().iter().map(|o| o.selected).collect() };
+    tab_to("ATLauncher");
+    let role = teclado::focused(&a.ui).unwrap().rol;
+    assert_eq!(role.to_lowercase(), "checkbox", "it says if it is ticked");
+    teclado::enter(&a.ui);
+    settle();
+    assert_eq!(ticked(), [false, true]);
+    assert_eq!(a.rec.take(), ["plan-other /home/user/Juegos/ATLauncher"]);
+    teclado::enter(&a.ui);
+    settle();
+    assert_eq!(ticked(), [false, false]);
+    // The question of quitting comes over it, and gives the keyboard back.
+    a.ui.set_close_dialog_open(true);
+    settle();
+    teclado::esc(&a.ui);
+    settle();
+    assert!(!a.ui.get_close_dialog_open() && st.get_import_open());
+    teclado::esc(&a.ui);
+    assert!(!st.get_import_open());
+
+    a.first_run.open_import();
+    a.first_run.sources(Ok(Default::default()));
+    settle();
+    a.rec.take();
+    tab_to("Elegir carpeta");
+    teclado::enter(&a.ui);
+    assert_eq!(a.rec.take(), ["pick-folder"]);
+    a.first_run.picked(Ok(other(Launcher::PolyMc, "/p/PolyMC")));
+    settle();
+    teclado::esc(&a.ui);
+    assert!(!st.get_import_open(), "Esc after choosing a folder");
+}
+
+/// Why an instance is left out is read to its last letter, in the wizard and in the dialog, with
+/// the smallest window and a name without spaces.
+fn el_motivo_de_omitir_se_lee_entero() {
+    let long = "paquete-de-supervivencia-con-amigos-del-verano-".repeat(3);
+    let unbroken = "x".repeat(150);
+    for lang in ["es", "en"] {
+        for wizard in [true, false] {
+            let a = app(lang);
+            a.ui.window()
+                .set_size(slint::LogicalSize::new(960.0, 600.0));
+            if wizard {
+                a.first_run.show(1);
+            } else {
+                a.ui.set_route(Route::Instances);
+                a.first_run.open_import();
+            }
+            a.first_run.sources(Ok(shard_ui::first_run::Sources {
+                others: vec![other(Launcher::Prism, "/p/PrismLauncher")],
+                ..Default::default()
+            }));
+            a.ui.global::<FirstRunState>().invoke_other_toggled(0, true);
+            // The same reason with two endings: painted alike, its end is cut.
+            let paint = |why: lcore::notice::Notice| {
+                let mut plan = fixtures::sample_prism_plan();
+                plan.instances.drain(..3);
+                plan.instances[0].mc = "1.21.4".into();
+                plan.instances[0].skipped = Some(why);
+                a.first_run.other_plan("/p/PrismLauncher", Ok(plan));
+                settle();
+                assert_eq!(by_id(&a.ui, "skipped").len(), 1);
+                let shot = a.ui.window().take_snapshot().unwrap();
+                shot.as_bytes().to_vec()
+            };
+            for id in ["survival-con-amigos-2", &long, &unbroken] {
+                let imported = |end| paint(lcore::notice::already_imported(format!("{id}{end}")));
+                assert!(
+                    imported("a") != imported("w"),
+                    "{lang}, wizard: {wizard}, the end of {id} is cut"
+                );
+            }
+            let path = |end| {
+                paint(lcore::notice::unreadable_skipped(format!(
+                    "/r/{long}/{end}"
+                )))
+            };
+            assert!(path("a") != path("w"), "{lang}, wizard: {wizard}, a path");
+        }
+    }
+}
+
+/// The same import from Instances. It looks again each time it opens, does not touch the mark of
+/// the wizard, and closed while it copies it goes on and says how it went.
+fn importar_desde_instancias() {
+    for fails in [false, true] {
+        let a = app("es");
+        a.ui.set_route(Route::Instances);
+        settle();
+        let st = a.ui.global::<FirstRunState>();
+        let open = || {
+            click(&by_id(&a.ui, "import-others")[0]);
+            settle();
+            assert!(st.get_import_open());
+        };
+        let asks = || {
+            let asked = a.rec.take();
+            assert!(!asked.iter().any(|x| x.starts_with("prefs")), "{asked:?}");
+            asked
+        };
+        open();
+        assert_eq!(asks(), ["detect"]);
+        a.first_run.sources(Ok(Default::default()));
+        settle();
+        by_label(&a.ui, "No encontramos otros launchers");
+        click(&by_id(&a.ui, "empty-action")[0]);
+        assert_eq!(asks(), ["pick-folder"]);
+        a.first_run.picked(Err(no_room().unwrap()));
+        settle();
+        assert_eq!(a.ui.get_toast_message(), "No hay espacio.");
+        a.first_run.picked(Ok(other(Launcher::PolyMc, "/p/PolyMC")));
+        settle();
+        assert_eq!(asks(), ["plan-other /p/PolyMC"], "chosen, it comes ticked");
+        a.first_run
+            .other_plan("/p/PolyMC", Ok(fixtures::sample_roxy_plan()));
+        settle();
+        click(&primary(&a.ui));
+        assert_eq!(asks(), ["import roxy=false minecraft=false /p/PolyMC"]);
+        a.first_run.importing("/p/PolyMC");
+        settle();
+
+        // Closed and opened again, it is the same import.
+        click(&by_label(&a.ui, "Cerrar"));
+        assert!(!st.get_import_open());
+        open();
+        assert_eq!(asks(), [""; 0]);
+        assert_eq!(st.get_others().row_data(0).unwrap().status, 1);
+        assert_eq!(primary(&a.ui).accessible_enabled(), Some(false));
+        click(&by_label(&a.ui, "Cerrar"));
+        if fails {
+            a.first_run.source_failed();
+        }
+        a.first_run.imported(2, no_room().filter(|_| fails));
+        settle();
+        assert_eq!(asks(), ["reload"]);
+        assert_eq!(a.ui.get_toast_error(), fails);
+        assert_eq!(
+            a.ui.get_toast_message(),
+            if fails {
+                "No se importó todo. No hay espacio. Para reintentarlo, abre «Importar» en Instancias."
+            } else {
+                "2 instancias importadas"
+            }
+        );
+        open();
+        assert_eq!(asks(), ["detect"]);
+        assert_eq!((st.get_others().row_count(), st.get_import_phase()), (0, 0));
+    }
+}
+
 #[test]
 fn fase5() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2344,7 +2651,6 @@ fn fase5() {
     el_doble_clic_no_pasa_dos_pasos();
     la_lista_sigue_a_lo_que_se_copia();
     el_origen_que_fallo_queda_a_la_vista();
-    lo_que_se_omite_dice_por_que();
     terminar_sin_cuenta();
     importar_sin_origenes();
     importar_muchas_instancias();
@@ -2354,6 +2660,12 @@ fn fase5() {
     terminar_sin_instancias();
     asistente_con_teclado();
     el_asistente_cabe_en_la_ventana_minima();
+    otros_launchers_en_el_asistente();
+    lo_elegido_a_mano_queda_a_la_vista();
+    el_motivo_de_omitir_se_lee_entero();
+    salir_mientras_importa();
+    importar_con_teclado();
+    importar_desde_instancias();
     memory_warning_is_read_whole();
     the_import_error_follows_the_language();
 }
