@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::origin::Origin;
-use super::record::{PackFile, PackRecord, TurnedOff, UpgradeRecord, mod_ids, sha1_of};
+use super::record::{
+    PackFile, PackRecord, TurnedOff, UpgradeRecord, checked_sha1, mod_ids, sha1_of,
+};
 use super::store::Store;
 use super::{
     PackState, PackUpgrade, SettingsUpgrade, UpgradeAction, UpgradeItem, UpgradePlan, UpgradeReason,
@@ -951,7 +953,7 @@ impl Planner<'_> {
         name: Option<String>,
     ) -> Option<NewFile> {
         let file = version.file_for(kind)?.clone();
-        let sha1 = file.sha1.as_ref()?.trim().to_ascii_lowercase();
+        let sha1 = checked_sha1(file.sha1.as_ref()?)?;
         validate_filename(&file.filename).ok()?;
         self.content.check_origin(version.source, &file.url).ok()?;
         Some(NewFile {

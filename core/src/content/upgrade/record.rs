@@ -12,6 +12,7 @@ use crate::content::modpack::PackFormat;
 use crate::doctor::metadata::{JarMeta, read_jar};
 use crate::fsutil::read_json;
 use crate::instance::GameVersion;
+use crate::paths::safe_join;
 use crate::{Error, Result};
 
 pub(crate) const RECORD_FILE: &str = "upgrade.json";
@@ -71,16 +72,22 @@ pub(crate) struct PackFile {
 }
 
 impl UpgradeRecord {
-    /// A damaged or missing file is an instance of unknown origin.
+    /// A damaged or missing file is an instance of unknown origin. It can come in a backup made
+    /// elsewhere: a path that leaves `game/` is as if it were not there.
     pub async fn load(instance_dir: &Path) -> Self {
         let path = instance_dir.join(RECORD_FILE);
-        read_json(&path)
+        let mut record: Self = read_json(&path)
             .await
             .unwrap_or_else(|e| {
                 tracing::warn!(error = %e, "unreadable upgrade.json; ignored");
                 None
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Some(pack) = &mut record.pack {
+            pack.files
+                .retain(|f| safe_join(Path::new(""), &f.path).is_ok());
+        }
+        record
     }
 
     pub fn new(pack: Option<PackRecord>) -> Self {
@@ -90,6 +97,13 @@ impl UpgradeRecord {
             ..Self::default()
         }
     }
+}
+
+/// A SHA-1 that somebody else wrote, if it is one: it names a file in the cache of the upgrades.
+pub(crate) fn checked_sha1(text: &str) -> Option<String> {
+    let hash = text.trim();
+    let is_one = hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit());
+    is_one.then(|| hash.to_ascii_lowercase())
 }
 
 pub(crate) fn sha1_of(mut from: impl std::io::Read) -> std::io::Result<String> {

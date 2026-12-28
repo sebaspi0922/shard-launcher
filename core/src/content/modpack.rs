@@ -12,7 +12,9 @@ use sha1::{Digest, Sha1};
 
 use super::manage::{DISABLED_SUFFIX, classify};
 use super::types::{ContentKind, Source};
-use super::upgrade::record::{PackRecord, RECORD_FILE, UpgradeRecord, files_in, sha1_of};
+use super::upgrade::record::{
+    PackRecord, RECORD_FILE, UpgradeRecord, checked_sha1, files_in, sha1_of,
+};
 use super::{Content, ContentFile, ContentIndex, save_index};
 use crate::download::{
     DownloadTask, Mirrors, Verify, download_all_with, download_one_with, sha1_file,
@@ -1081,12 +1083,18 @@ impl Content {
         for task in tasks {
             let rel = task.dest.strip_prefix(root).unwrap_or(&task.dest);
             let path = rel.to_string_lossy().replace('\\', "/");
+            let sha1 = match task.sha1 {
+                Some(h) => Some(checked_sha1(&h).ok_or_else(|| {
+                    Error::InvalidInput(format!("{path}: the modpack has an invalid SHA-1"))
+                })?),
+                None => None,
+            };
             let mut urls = vec![task.url];
             urls.extend(mirrors.remove(&task.dest).unwrap_or_default());
             files.push(PackContent {
                 entry: entries.remove(&path),
                 path,
-                sha1: task.sha1.map(|h| h.trim().to_ascii_lowercase()),
+                sha1,
                 urls,
                 size: task.size,
             });

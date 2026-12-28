@@ -39,6 +39,8 @@ struct Release {
     channel: &'static str,
     /// (project or version, `project_id` or `version_id`)
     needs: Vec<(String, &'static str)>,
+    /// What its page says that its SHA-1 is, if it is not the real one.
+    says: Option<String>,
 }
 
 impl Release {
@@ -91,6 +93,7 @@ impl Site {
             mc,
             channel: "release",
             needs: Vec::new(),
+            says: None,
         };
         all.push(release.clone());
         release
@@ -115,7 +118,7 @@ impl Site {
             "game_versions": [r.mc], "loaders": [r.loader()], "version_type": r.channel,
             "date_published": format!("2024-{:02}-{:02}T00:00:00Z", 1 + day / 28, 1 + day % 28),
             "files": [{
-                "hashes": {"sha1": r.sha1()}, "filename": r.file, "primary": true,
+                "hashes": {"sha1": r.says.clone().unwrap_or_else(|| r.sha1())}, "filename": r.file, "primary": true,
                 "url": format!("{}/files/{}", self.uri, r.file), "size": r.data.len(),
             }],
             "dependencies": r.needs.iter()
@@ -630,6 +633,79 @@ async fn a_backup_without_a_record_leaves_no_record() {
     }
 }
 
+/// The sha1 of a file is also its name in the cache: one that is a path would take the download, and
+/// the check of what is there, to any other file. It is the same for a pack and for the page of a mod.
+#[tokio::test]
+async fn a_hash_that_is_a_path_reaches_no_other_file() {
+    let usual = Usual::without_new_pack().await;
+    let (world, inst) = (&usual.world, &usual.inst);
+    usual.play();
+    let target = game_dir(&world.env, inst).join("nuevo.txt");
+    let id = &inst.id;
+    let relative = format!("../../instances/{id}/game/nuevo.txt");
+    let before = world.tree(inst);
+    for path in [target.to_str().unwrap(), &relative] {
+        // Of a mod of the person: as if it had no version.
+        world.site.change(&usual.zoom[1].id, |r| {
+            r.data = b"de fuera".to_vec();
+            r.says = Some(path.to_owned());
+        });
+        let plan = world.plan(inst).await;
+        assert!(missing(&plan).contains(&"zoom"), "{:?}", missing(&plan));
+        assert!(!target.exists());
+
+        // Of a pack: it is not a pack that can be used.
+        let index = json!({
+            "formatVersion": 1, "game": "minecraft", "versionId": NEW, "name": "Muy Rapido",
+            "dependencies": {"minecraft": NEW, "fabric-loader": "0.16.9"},
+            "files": [{
+                "path": "config/x.txt", "hashes": {"sha1": path, "sha512": "x"}, "fileSize": 8,
+                "downloads": [format!("{}/files/{}", world.site.uri, usual.zoom[1].file)],
+            }],
+        });
+        let zip = zip_bytes(&[(
+            "modrinth.index.json",
+            &serde_json::to_vec(&index).unwrap()[..],
+        )]);
+        let pack = world.site.publish("modpack", "muy-rapido", NEW, zip);
+        let e = world.env.content.plan_upgrade(id, None).await;
+        assert_eq!(e.unwrap_err().kind(), "invalid_input", "{path}");
+        assert!(world.tree(inst) == before);
+        world
+            .site
+            .releases
+            .lock()
+            .unwrap()
+            .retain(|r| r.id != pack.id);
+    }
+}
+
+/// A record that comes in a backup of somebody else cannot name what is outside `game/`.
+#[tokio::test]
+async fn a_record_that_names_files_outside_the_game_does_not_reach_them() {
+    let usual = Usual::new().await;
+    let (world, inst) = (&usual.world, &usual.inst);
+    let outside = world.env.dir.path().join("ajeno.txt");
+    std::fs::write(&outside, b"ajeno").unwrap();
+    let path = world.dir(inst).join(RECORD_FILE);
+    let mut record: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let files = record["pack"]["files"].as_array_mut().unwrap();
+    // It says that the pack brought them just as they are: the new one no longer has them.
+    let up = "../../../ajeno.txt";
+    let absolute = outside.to_str().unwrap();
+    assert!(game_dir(&world.env, inst).join(up).exists());
+    for name in [up, absolute, "config/../../../../ajeno.txt"] {
+        files.push(json!({"path": name, "sha1": sha1_hex(b"ajeno")}));
+    }
+    std::fs::write(&path, record.to_string()).unwrap();
+    let plan = world.plan(inst).await;
+    assert_eq!(plan.settings.removed, 1, "only config/old.txt");
+    world.apply(&plan).await;
+    assert_eq!(std::fs::read(&outside).unwrap(), b"ajeno");
+    let record = std::fs::read_to_string(&path).unwrap();
+    assert!(!record.contains("ajeno"), "{record}");
+}
+
 // ---- The pack ----
 
 /// The pack has nothing for the new Minecraft: it is said, and its mods go one by one. When it comes
@@ -795,6 +871,33 @@ async fn an_old_instance_is_recognized_by_its_files() {
     );
     let record = UpgradeRecord::load(&world.dir(inst)).await;
     assert_eq!(record.pack.unwrap().name, "Muy Rapido");
+}
+
+/// An old instance that «Change version» already moved, and its mods are still those of
+/// the old Minecraft. The button is there, and it puts right the pack and the others.
+#[tokio::test]
+async fn an_instance_already_moved_by_hand_is_put_right() {
+    let usual = Usual::new().await;
+    let (world, inst) = (&usual.world, &usual.inst);
+    std::fs::remove_file(world.dir(inst).join(RECORD_FILE)).unwrap();
+    let game = GameVersion {
+        mc: NEW.into(),
+        ..inst.game.clone()
+    };
+    (world.env.core)
+        .change_instance_version(&inst.id, game, None)
+        .await
+        .unwrap();
+    let content = &world.env.content;
+    let offered = content.upgrade_available(&inst.id).await.unwrap();
+    assert_eq!(offered.as_deref(), Some(NEW));
+    let plan = world.plan(inst).await;
+    let pack = plan.pack.as_ref().unwrap();
+    assert_eq!((pack.state, pack.detected), (PackState::Ready, true));
+    world.apply(&plan).await;
+    assert_eq!(world.mods(inst), usual.new_files());
+    let offered = content.upgrade_available(&inst.id).await.unwrap();
+    assert_eq!(offered, None, "nothing left to do");
 }
 
 /// The name alone proves nothing: with other mods, or with half of them, they are all the person's.
