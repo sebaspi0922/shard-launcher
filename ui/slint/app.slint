@@ -120,7 +120,7 @@ component ResizeHandle inherits TouchArea {
 
 export component MainWindow inherits Window {
     title: "Shard";
-    icon: @image-url("../img/shard-512.png");
+    icon: @image-url("../img/shard-256.png");
     // macOS keeps the native frame (traffic lights, fullscreen in its own Space).
     no-frame: !Chrome.native;
     preferred-width: 1120px;
@@ -393,7 +393,7 @@ export component MainWindow inherits Window {
 // Tray icon (tray_controller.dart): open, play the last
 // instance and quit.
 export component ShardTray inherits SystemTrayIcon {
-    icon: @image-url("../img/shard-512.png");
+    icon: @image-url("../img/shard-256.png");
     tooltip: "Shard";
     // Name of the last instance; empty = no "Jugar".
     in property <string> last-instance;
