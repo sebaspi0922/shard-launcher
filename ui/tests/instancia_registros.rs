@@ -14,6 +14,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use i_slint_backend_testing::{ElementHandle, ElementRoot};
+use i_slint_core::input::{BackendMouseEvent, TouchPhase};
+use i_slint_core::lengths::LogicalPoint;
 use shard_ui::console::{CAPACITY, Console, RawLine};
 use shard_ui::controller::Controller;
 use shard_ui::fixtures::{self, Recorder};
@@ -150,6 +152,235 @@ fn frame_ms(ui: &MainWindow, mut before: impl FnMut(usize)) -> f64 {
     times[times.len() / 2]
 }
 
+/// Turns the wheel of a mouse one notch and paints while the list moves, as the app does.
+/// `PointerScrolled` jumps to the new position: what winit sends for a mouse starts an animation.
+fn wheel_notch(ui: &MainWindow, dy: f32) {
+    wheel_turned(ui, dy);
+    frames(ui);
+}
+
+fn wheel_turned(ui: &MainWindow, dy: f32) {
+    let p = LogicalPosition::new(600.0, 560.0);
+    ui.window()
+        .dispatch_event(WindowEvent::PointerMoved { position: p });
+    ui.window()
+        .dispatch_event(WindowEvent::internal(BackendMouseEvent::Wheel {
+            position: LogicalPoint::new(p.x, p.y),
+            delta_x: 0.0,
+            delta_y: dy,
+            phase: TouchPhase::Moved,
+        }));
+}
+
+fn frames(ui: &MainWindow) {
+    for _ in 0..30 {
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(16);
+        ui.window().take_snapshot().expect("captura");
+    }
+}
+
+/// A game with `n` lines on screen, with the list at the end.
+fn with_lines(n: usize) -> App {
+    let a = app();
+    open_logs(&a);
+    a.console.started(1, "survival-amigos");
+    a.console.lines(1, (0..n).map(line).collect());
+    settle();
+    shown_lines(&a.ui);
+    settle();
+    let last = format!("línea {} ", n - 1);
+    assert!(shown_lines(&a.ui).iter().any(|l| l.contains(&last)));
+    a
+}
+
+/// One notch up from the end leaves the end: the list stays where the person put it.
+fn wheel_up_stops_following() {
+    let a = with_lines(300);
+    let st = a.ui.global::<ConsoleState>();
+    assert!(st.get_follow());
+    wheel_notch(&a.ui, 60.0);
+    assert!(!st.get_follow(), "one notch up still follows the end");
+    let shown = shown_lines(&a.ui);
+    assert!(
+        !shown.iter().any(|l| l.contains("línea 299 ")),
+        "the list went back to the end"
+    );
+}
+
+/// With «Seguir al final» turned off by its button, a notch up does not turn it on.
+fn wheel_up_does_not_turn_following_on() {
+    let a = with_lines(300);
+    let st = a.ui.global::<ConsoleState>();
+    click(&by_label(&a.ui, "Seguir al final"));
+    assert!(!st.get_follow());
+    wheel_notch(&a.ui, 60.0);
+    assert!(!st.get_follow(), "a notch up turned following on");
+}
+
+/// A log that still fits has nowhere to go up to: it goes on following.
+fn wheel_on_a_short_log_keeps_following() {
+    let a = with_lines(5);
+    wheel_notch(&a.ui, 60.0);
+    a.console.lines(1, (5..300).map(line).collect());
+    settle();
+    assert!(a.ui.global::<ConsoleState>().get_follow());
+    assert!(shown_lines(&a.ui).iter().any(|l| l.contains("línea 299 ")));
+}
+
+/// A click on the bar goes there: up it stops following, and at the bottom it resumes, also
+/// after new lines.
+fn clicks_on_the_bar_stop_and_resume_following() {
+    let a = with_lines(300);
+    let st = a.ui.global::<ConsoleState>();
+    let list = &by_id(&a.ui, "lines")[0];
+    let (at, size) = (list.absolute_position(), list.size());
+    let click_bar = |y: f32| {
+        let position = LogicalPosition::new(at.x + size.width - 5.0, at.y + y);
+        let button = PointerEventButton::Left;
+        for event in [
+            WindowEvent::PointerMoved { position },
+            WindowEvent::PointerPressed { position, button },
+            WindowEvent::PointerReleased { position, button },
+        ] {
+            a.ui.window().dispatch_event(event);
+        }
+        settle();
+        shown_lines(&a.ui);
+    };
+    click_bar(20.0);
+    assert!(!st.get_follow());
+    a.console.lines(1, (300..320).map(line).collect());
+    settle();
+    shown_lines(&a.ui);
+    assert!(!st.get_follow());
+    click_bar(size.height - 2.0);
+    assert!(st.get_follow());
+    assert!(shown_lines(&a.ui).iter().any(|l| l.contains("línea 319 ")));
+}
+
+/// The game keeps writing while the wheel turns: the new lines do not undo it.
+fn new_lines_do_not_undo_the_wheel() {
+    let a = with_lines(300);
+    let st = a.ui.global::<ConsoleState>();
+    wheel_turned(&a.ui, 60.0);
+    a.console.lines(1, (300..310).map(line).collect());
+    frames(&a.ui);
+    assert!(!st.get_follow(), "the new lines took the list to the end");
+    // At the end, turning the wheel down keeps following, also the last lines of the game.
+    click(&by_label(&a.ui, "Seguir al final"));
+    settle();
+    wheel_turned(&a.ui, -60.0);
+    a.console.lines(1, (310..330).map(line).collect());
+    frames(&a.ui);
+    assert!(st.get_follow());
+    assert!(shown_lines(&a.ui).iter().any(|l| l.contains("línea 329 ")));
+}
+
+/// With the console full, each new line drops the oldest one: what is being read stays put.
+fn full_console_does_not_move_what_is_read() {
+    // Also with lines that take two or more rows.
+    let line = |i: usize| match i % 7 {
+        0 => RawLine::new(format!("línea {i} {}", "larga ".repeat(60)), false),
+        _ => line(i),
+    };
+    let a = with_lines(1);
+    a.console.lines(1, (1..CAPACITY).map(line).collect());
+    settle();
+    let st = a.ui.global::<ConsoleState>();
+    // Several notches in a row, without painting, leave the end.
+    for _ in 0..5 {
+        scroll(&a.ui, 600.0);
+    }
+    assert!(!st.get_follow());
+    let first = || shown_lines(&a.ui).remove(0);
+    let reading = first();
+    settle();
+    assert_eq!(first(), reading, "the list was still moving");
+    a.console
+        .lines(1, (CAPACITY..CAPACITY + 40).map(line).collect());
+    settle();
+    assert!(!st.get_follow());
+    assert_eq!(first(), reading, "the line being read moved");
+    // The numbers are those of the lines that are left.
+    let numbers: Vec<_> = rows(&a.ui).iter().map(|r| r.0).collect();
+    assert_eq!(numbers, (1..=CAPACITY as i32).collect::<Vec<_>>());
+    // Following again goes to the end.
+    click(&by_label(&a.ui, "Seguir al final"));
+    settle();
+    a.console
+        .lines(1, (CAPACITY + 40..CAPACITY + 80).map(line).collect());
+    settle();
+    let last = format!("línea {} ", CAPACITY + 79);
+    assert!(shown_lines(&a.ui).iter().any(|l| l.contains(&last)));
+}
+
+/// Only the person scrolling down to the end resumes following: a list that gets shorter, or a
+/// taller window, does not.
+fn a_shorter_list_does_not_turn_following_on() {
+    // Reading near the end after a small movement down, which does not reach it.
+    let reading = || {
+        let a = with_lines(300);
+        scroll(&a.ui, 1200.0);
+        frames(&a.ui);
+        wheel_notch(&a.ui, -60.0);
+        assert!(!a.ui.global::<ConsoleState>().get_follow());
+        a
+    };
+    let still_off = |a: &App, what: &str| {
+        frames(&a.ui);
+        let st = a.ui.global::<ConsoleState>();
+        assert!(!st.get_follow(), "{what} turned following on");
+        a.console.lines(1, (300..310).map(line).collect());
+        frames(&a.ui);
+        assert!(!st.get_follow(), "{what} turned following on afterwards");
+    };
+
+    let a = reading();
+    click(&by_id(&a.ui, "filter")[0]);
+    type_text(&a.ui, "línea 12");
+    still_off(&a, "a search");
+    backspace(&a.ui, 8);
+    still_off(&a, "clearing the search");
+    // Scrolling down to the end still resumes it.
+    scroll(&a.ui, -20000.0);
+    frames(&a.ui);
+    assert!(a.ui.global::<ConsoleState>().get_follow());
+
+    let a = reading();
+    click(&by_id(&a.ui, "chip")[2]);
+    still_off(&a, "hiding a level");
+
+    let a = reading();
+    a.console.started(2, "survival-amigos");
+    a.console.lines(2, (0..100).map(line).collect());
+    frames(&a.ui);
+    assert!(
+        !a.ui.global::<ConsoleState>().get_follow(),
+        "a new game turned following on"
+    );
+
+    let a = reading();
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 2400.0));
+    still_off(&a, "a taller window");
+}
+
+/// A game opened outside Shard does not show the lines of the previous one as its own.
+fn outside_game_after_one_of_shard() {
+    let a = app();
+    open_logs(&a);
+    a.console.started(1, "survival-amigos");
+    a.console.lines(1, fixtures::logs::sample_log());
+    settle();
+    assert_eq!(a.ui.global::<ConsoleState>().get_total(), 21);
+    a.ctl.sync_external_games(&["survival-amigos".into()]);
+    settle();
+    assert!(
+        has_label(&a.ui, "Sin registros de esta partida"),
+        "the lines of the previous game pass for those of this one"
+    );
+}
+
 #[test]
 fn registros() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -166,6 +397,15 @@ fn registros() {
     seguir_copiar_y_limpiar(&a);
     otra_pestana_y_partida_nueva(&a);
     rendimiento(&a);
+    drop(a);
+    wheel_up_stops_following();
+    wheel_up_does_not_turn_following_on();
+    wheel_on_a_short_log_keeps_following();
+    clicks_on_the_bar_stop_and_resume_following();
+    new_lines_do_not_undo_the_wheel();
+    full_console_does_not_move_what_is_read();
+    a_shorter_list_does_not_turn_following_on();
+    outside_game_after_one_of_shard();
 }
 
 fn open_logs(a: &App) {

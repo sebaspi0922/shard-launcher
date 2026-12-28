@@ -7,6 +7,8 @@
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
 
 /// How often a taken turn is tried again.
@@ -16,8 +18,26 @@ const RETRY: Duration = Duration::from_millis(10);
 #[derive(Debug, PartialEq)]
 pub(crate) struct Busy;
 
+/// A turn taken. Dropping it releases the lock, and does not only close the file: a program that
+/// another task is starting has a copy of every open file for a moment, and with one the lock
+/// would stay taken.
+#[derive(Debug)]
+pub(crate) struct Turn {
+    file: File,
+    /// A program keeps the turn too (see [`stdin_with`]): it is free when both have closed it.
+    shared: AtomicBool,
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        if !self.shared.load(Relaxed) {
+            let _ = self.file.unlock();
+        }
+    }
+}
+
 /// Takes the turn `name` of the data folder `root`, waiting for `wait` at most (`None`: as long as
-/// it takes). It lasts until the file is dropped, and the system releases it if the process dies.
+/// it takes). It lasts until it is dropped, and the system releases it if the process dies.
 ///
 /// `Ok(None)` is a disk without locks, or one where the file cannot be created: the work goes on
 /// as if there were no turns. Two turns of the same process exclude each other too, so nobody may
@@ -26,11 +46,12 @@ pub(crate) async fn take_turn(
     root: &Path,
     name: &str,
     wait: Option<Duration>,
-) -> Result<Option<File>, Busy> {
+) -> Result<Option<Turn>, Busy> {
     let dir = root.join("locks");
     let path = dir.join(format!("{name}.lock"));
     let opened = std::fs::create_dir_all(&dir).and_then(|()| {
         OpenOptions::new()
+            .read(true)
             .write(true)
             .create(true)
             .truncate(false)
@@ -46,7 +67,10 @@ pub(crate) async fn take_turn(
     let start = tokio::time::Instant::now();
     loop {
         match file.try_lock() {
-            Ok(()) => return Ok(Some(file)),
+            Ok(()) => {
+                let shared = AtomicBool::new(false);
+                return Ok(Some(Turn { file, shared }));
+            }
             Err(TryLockError::WouldBlock) => {}
             Err(TryLockError::Error(e)) => {
                 tracing::warn!(error = %e, path = %path.display(), "could not lock");
@@ -57,6 +81,24 @@ pub(crate) async fn take_turn(
             return Err(Busy);
         }
         tokio::time::sleep(RETRY).await;
+    }
+}
+
+/// The standard input for a program that Shard runs under `turn`: a copy of the lock, so that the
+/// turn stays taken until the program ends too, even if Shard is killed before. The file is empty,
+/// so reading it gives the same as `Stdio::null()`.
+///
+/// Not on Windows: there a lock belongs to the process that took it, whoever else has the file.
+pub(crate) fn stdin_with(turn: Option<&Turn>) -> Stdio {
+    let Some(turn) = turn.filter(|_| cfg!(unix)) else {
+        return Stdio::null();
+    };
+    match turn.file.try_clone() {
+        Ok(copy) => {
+            turn.shared.store(true, Relaxed);
+            copy.into()
+        }
+        Err(_) => Stdio::null(),
     }
 }
 
@@ -81,6 +123,36 @@ mod tests {
         };
         let (second, ()) = tokio::join!(waiting, release);
         assert!(second.unwrap().is_some());
+    }
+
+    /// A program that is starting has a copy of the file until it runs: it must not keep the turn.
+    #[tokio::test]
+    async fn a_dropped_turn_is_free_with_a_copy_of_its_file_still_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let turn = take_turn(dir.path(), "x", SHORT).await.unwrap().unwrap();
+        let _copy = turn.file.try_clone().unwrap();
+        drop(turn);
+        let again = take_turn(dir.path(), "x", Some(Duration::ZERO)).await;
+        assert!(again.unwrap().is_some());
+    }
+
+    /// An installer that is being stopped may still be writing: the turn waits for its end.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_program_that_was_given_the_turn_keeps_it_until_it_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let turn = take_turn(dir.path(), "x", SHORT).await.unwrap();
+        let mut program = std::process::Command::new("sleep")
+            .arg("60")
+            .stdin(stdin_with(turn.as_ref()))
+            .spawn()
+            .unwrap();
+        drop(turn);
+        let while_it_runs = take_turn(dir.path(), "x", SHORT).await;
+        program.kill().unwrap();
+        program.wait().unwrap();
+        assert_eq!(while_it_runs.unwrap_err(), Busy);
+        assert!(take_turn(dir.path(), "x", SHORT).await.unwrap().is_some());
     }
 
     #[tokio::test]

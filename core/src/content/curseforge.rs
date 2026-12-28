@@ -20,6 +20,8 @@ pub const GAME_ID: u32 = 432;
 pub const BEDROCK_GAME_ID: u32 = 78022;
 const KEY_USER: &str = "api-key";
 const PAGE_SIZE: u32 = 50;
+/// The API rejects a page that goes past this position.
+const MAX_INDEX: usize = 10_000;
 /// Maximum ids per bulk request.
 const BULK_CHUNK: usize = 400;
 
@@ -194,9 +196,16 @@ impl CurseForge {
         }
         if q.kind.uses_loader()
             && let Some(loader) = q.loader
-            && let Some(t) = loader_names(loader).first().and_then(|n| loader_type(n))
         {
-            params.push(("modLoaderType", t.to_string()));
+            let types: Vec<u32> = loader_names(loader, q.mc.as_deref().unwrap_or_default())
+                .into_iter()
+                .filter_map(loader_type)
+                .collect();
+            match types[..] {
+                [] => {}
+                [t] => params.push(("modLoaderType", t.to_string())),
+                _ => params.push(("modLoaderTypes", json!(types).to_string())),
+            }
         }
         let page = self.search_raw(&params, limit).await?;
         Ok(Page {
@@ -228,11 +237,16 @@ impl CurseForge {
 
     /// `GET /mods/{id}`; if `project` is not numeric it is looked up by slug.
     pub async fn project(&self, project: &str) -> Result<ProjectHit> {
-        Ok(self.project_info(project).await?.hit)
+        Ok(self.project_info(project, ContentKind::Mod).await?.hit)
     }
 
-    /// Like [`CurseForge::project`], with the game, the class and the project's page.
-    pub(crate) async fn project_info(&self, project: &str) -> Result<CfProject> {
+    /// Like [`CurseForge::project`], with the game, the class and the project's page. Of the ones
+    /// that share a slug, the one of type `wanted` first.
+    pub(crate) async fn project_info(
+        &self,
+        project: &str,
+        wanted: ContentKind,
+    ) -> Result<CfProject> {
         if project.bytes().all(|b| b.is_ascii_digit()) && !project.is_empty() {
             let raw: RawOne<RawMod> = self.get(&["mods", project], &[]).await?;
             return Ok(raw.data.into_project());
@@ -240,13 +254,19 @@ impl CurseForge {
         let params = [
             ("gameId", self.game_id.to_string()),
             ("slug", project.to_owned()),
-            ("pageSize", "1".to_owned()),
         ];
         let raw: RawList<RawMod> = self.get(&["mods", "search"], &params).await?;
+        // Projects of different classes can share a slug (a mod and a Bukkit plugin): after
+        // `wanted`, the mod and then any other type that is managed.
         raw.data
             .into_iter()
-            .next()
             .map(RawMod::into_project)
+            .min_by_key(|p| match p.hit.kind {
+                Some(k) if k == wanted => 0,
+                Some(ContentKind::Mod) => 1,
+                Some(_) => 2,
+                None => 3,
+            })
             .ok_or_else(|| Error::InvalidInput(format!("project {project:?} does not exist")))
     }
 
@@ -263,7 +283,26 @@ impl CurseForge {
         Ok(out)
     }
 
-    /// `GET /mods/{id}/files` (newest first). With several loaders they are requested
+    /// `GET /mods/{id}/files`, all its pages.
+    async fn files(&self, mod_id: &str, filters: &[(&str, String)]) -> Result<Vec<RawFile>> {
+        let mut files = Vec::new();
+        loop {
+            let mut params = vec![
+                ("index", files.len().to_string()),
+                ("pageSize", PAGE_SIZE.to_string()),
+            ];
+            params.extend_from_slice(filters);
+            let raw: RawList<RawFile> = self.get(&["mods", mod_id, "files"], &params).await?;
+            let total = raw.pagination.map_or(0, |p| p.total_count as usize);
+            let last = raw.data.is_empty();
+            files.extend(raw.data);
+            if last || files.len() >= total || files.len() + PAGE_SIZE as usize > MAX_INDEX {
+                return Ok(files);
+            }
+        }
+    }
+
+    /// The files of the project (newest first). With several loaders they are requested
     /// separately and merged without repeats.
     pub async fn project_versions(
         &self,
@@ -282,15 +321,14 @@ impl CurseForge {
         };
         let mut out: Vec<ContentVersion> = Vec::new();
         for t in types {
-            let mut params = vec![("pageSize", PAGE_SIZE.to_string())];
+            let mut filters = Vec::new();
             if let Some(mc) = mc {
-                params.push(("gameVersion", mc.to_owned()));
+                filters.push(("gameVersion", mc.to_owned()));
             }
             if let Some(t) = t {
-                params.push(("modLoaderType", t.to_string()));
+                filters.push(("modLoaderType", t.to_string()));
             }
-            let raw: RawList<RawFile> = self.get(&["mods", mod_id, "files"], &params).await?;
-            for f in raw.data {
+            for f in self.files(mod_id, &filters).await? {
                 if !out.iter().any(|v| v.id == f.id.to_string()) {
                     out.push(f.into_version());
                 }
@@ -306,14 +344,13 @@ impl CurseForge {
         Ok(raw.data.into_version())
     }
 
-    /// `GET /mods/{id}/files` without filters: the files that can be downloaded
+    /// The project's files, without filters: those that can be downloaded
     /// (`isAvailable`), newest first. Without `downloadUrl` the CDN one is not invented: `url`
     /// stays empty.
     pub(crate) async fn available_files(&self, mod_id: &str) -> Result<Vec<ContentVersion>> {
-        let params = [("pageSize", PAGE_SIZE.to_string())];
-        let raw: RawList<RawFile> = self.get(&["mods", mod_id, "files"], &params).await?;
-        let mut out: Vec<ContentVersion> = raw
-            .data
+        let mut out: Vec<ContentVersion> = self
+            .files(mod_id, &[])
+            .await?
             .into_iter()
             .filter(|f| f.is_available)
             .map(RawFile::into_api_version)
@@ -575,6 +612,7 @@ impl RawMod {
             follows: self.thumbs_up_count,
             categories: self.categories.into_iter().map(|c| c.name).collect(),
             date_modified: self.date_modified,
+            datapack: false,
         }
     }
 }

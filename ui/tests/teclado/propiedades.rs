@@ -686,6 +686,11 @@ fn capas() -> Vec<Capa> {
             |a| a.ui.global::<CreateInstanceState>().get_open(),
         ),
         c(
+            "importar",
+            |a| a.ui.global::<FirstRunState>().set_import_open(true),
+            |a| a.ui.global::<FirstRunState>().get_import_open(),
+        ),
+        c(
             "papelera",
             |a| a.trash.open(),
             |a| a.ui.global::<TrashState>().get_open(),
@@ -747,6 +752,14 @@ fn capas() -> Vec<Capa> {
                 a.servers.open_dialog(None);
             },
             |a| a.servers.dialog_open(),
+        ),
+        c(
+            "unirme a un amigo",
+            |a| {
+                a_servidores(a);
+                a.ui.global::<JoinState>().invoke_show();
+            },
+            |a| a.ui.global::<JoinState>().get_open(),
         ),
         c(
             "menú ⋮ de servidor",
@@ -874,6 +887,16 @@ fn capas() -> Vec<Capa> {
                 |a| a.ui.global::<FriendsState>().get_confirm_open(),
             )
         },
+        c(
+            "visor de capturas",
+            |a| {
+                let st = a.ui.global::<ScreenshotsState>();
+                let shots = vec![shard_ui::ShotItem::default(); 3];
+                st.set_items(slint::ModelRc::new(slint::VecModel::from(shots)));
+                st.set_viewer_open(true);
+            },
+            |a| a.ui.global::<ScreenshotsState>().get_viewer_open(),
+        ),
         borrar(
             "borrar captura",
             |a| a.ui.global::<ScreenshotsState>().set_confirm_delete(true),

@@ -16,14 +16,17 @@ use crate::content::{instance_badge, instance_option, plain_option};
 use crate::controller::{Controller, fill, sync};
 use crate::errors::Failure;
 use crate::home::{self, Server, Status};
+use crate::instances::{Model, Record};
 use crate::{MainWindow, ServerCard, ServerMenu, ServersState, i18n};
 
-/// `host`, `host:puerto` or a name with dots and hyphens (`_addressRe`).
+/// `host`, `host:puerto` or a name with dots and hyphens (`_addressRe`), with a port and
+/// brackets that the core accepts.
 pub fn valid_address(a: &str) -> bool {
     let a = a.trim();
     !a.is_empty()
         && a.chars()
             .all(|c| c.is_ascii_alphanumeric() || ".-_[]:".contains(c))
+        && lcore::servers::split_address(a).is_ok()
 }
 
 /// What is saved from the dialog.
@@ -62,6 +65,12 @@ pub fn post(f: impl FnOnce(&Servers) + Send + 'static) {
     crate::slot::post_to(&SERVERS, move |x| f(x));
 }
 
+/// The instance assigned to `s`, if it is still there. It may be one that cannot enter servers:
+/// the card says so.
+pub fn joins_with<'a>(m: &'a Model, s: &Server) -> Option<&'a Record> {
+    s.instance_id.as_deref().and_then(|id| m.by_id(id))
+}
+
 /// Open dialog.
 #[derive(Debug, Clone, Default)]
 struct Dialog {
@@ -80,6 +89,8 @@ pub struct Servers {
     accounts: Rc<Accounts>,
     actions: Box<dyn ServerActions>,
     dialog: RefCell<Dialog>,
+    /// Why the list could not be read, until it is.
+    load_error: RefCell<Option<Failure>>,
     /// Querying the statuses («Actualizar» button with its spinner).
     pinging: Cell<bool>,
     /// Order while a drag is being saved (it already looks moved).
@@ -100,6 +111,7 @@ impl Servers {
             accounts,
             actions,
             dialog: RefCell::default(),
+            load_error: RefCell::default(),
             pinging: Cell::new(false),
             order: RefCell::default(),
             cards: Rc::new(VecModel::default()),
@@ -160,17 +172,19 @@ impl Servers {
 
     // --- Acciones ---
 
-    /// The page was opened: if the list or any status is missing, it is queried (the core
-    /// keeps each ping for 30 s).
+    /// The page was opened: the list is read again, since another Shard process may have changed
+    /// it (the core keeps each answer for 30 s).
     pub fn shown(&self) {
+        if self.pinging.get() {
+            return;
+        }
         let missing = match self.shell.servers() {
             None => true,
             Some(l) => l.iter().any(|s| self.shell.status(&s.address).is_none()),
         };
-        if missing && !self.pinging.replace(true) {
-            self.actions.reload();
-            self.refresh();
-        }
+        self.pinging.set(missing);
+        self.actions.reload();
+        self.refresh();
     }
 
     /// «Actualizar estado»: forgets the statuses and queries again.
@@ -180,6 +194,18 @@ impl Servers {
         }
         self.shell.clear_statuses();
         self.actions.reload();
+        self.refresh();
+    }
+
+    /// The list could not be read: the page says why and can ask again.
+    pub fn load_failed(&self, e: &lcore::Error) {
+        self.pinging.set(false);
+        let f = Failure::new(&self.lang(), e);
+        if self.shell.servers().is_some() {
+            self.shell.toast(&f.message, true);
+        } else {
+            *self.load_error.borrow_mut() = Some(f);
+        }
         self.refresh();
     }
 
@@ -198,10 +224,11 @@ impl Servers {
     }
 
     pub fn removed(&self, result: Result<(), Failure>) {
-        match result {
-            Ok(()) => self.actions.reload(),
-            Err(f) => self.shell.toast(&f.message, true),
+        if let Err(f) = result {
+            self.shell.toast(&f.message, true);
         }
+        // Also if it failed: another process may have removed it before.
+        self.actions.reload();
     }
 
     fn import(&self, instance_id: &str) {
@@ -273,10 +300,18 @@ impl Servers {
         if id.is_some() && server.is_none() {
             return;
         }
+        // Only an instance that can enter a server is proposed or stays chosen.
+        let m = self.shell.model.borrow();
+        let able = |id: &String| m.by_id(id).is_none_or(Record::enters_servers);
         let (instance, account) = match &server {
-            Some(s) => (s.instance_id.clone(), s.account_id.clone()),
-            None => (self.shell.home_instance_id(), None),
+            Some(s) => (s.instance_id.clone().filter(able), s.account_id.clone()),
+            None => {
+                let recent = || m.all.iter().find(|r| r.enters_servers());
+                let home = self.shell.home_instance_id().filter(able);
+                (home.or_else(|| recent().map(|r| r.id.clone())), None)
+            }
         };
+        drop(m);
         *self.dialog.borrow_mut() = Dialog {
             open: true,
             editing: server.as_ref().map(|s| s.id.clone()),
@@ -293,9 +328,11 @@ impl Servers {
                     .unwrap_or_default()
                     .into(),
             );
+            // Without a name the core keeps the address as its name: it is not one the person chose.
             st.set_dialog_name(
                 server
                     .as_ref()
+                    .filter(|s| s.name != s.address)
                     .map(|s| s.name.clone())
                     .unwrap_or_default()
                     .into(),
@@ -372,7 +409,7 @@ impl Servers {
     fn card(&self, lang: &str, s: &Server, st: Option<&Status>) -> ServerCard {
         let t = |k: &str| i18n::text(lang, k);
         let m = self.shell.model.borrow();
-        let instance = s.instance_id.as_deref().and_then(|id| m.by_id(id));
+        let instance = joins_with(&m, s);
         let ls = instance
             .map(|r| m.launches.state(&r.id))
             .unwrap_or_default();
@@ -407,11 +444,14 @@ impl Servers {
                 .unwrap_or_else(|| self.shell.landscape(&s.address, 56.0 / 6.0, 56.0, 56.0)),
             has_instance: instance.is_some(),
             instance: instance.map(instance_badge).unwrap_or_default(),
-            can_join: instance.is_some() && !ls.busy() && !running,
+            can_join: instance.is_some_and(Record::enters_servers) && !ls.busy() && !running,
             busy: ls.busy(),
             running,
             join_tooltip: match instance {
                 None => t("serverNoInstance"),
+                Some(r) if !r.enters_servers() => {
+                    t("serverBedrockInstance").replace("{instance}", &r.name)
+                }
                 Some(r) if running => t("serverAlreadyRunning").replace("{instance}", &r.name),
                 Some(r) => t("serverJoinWith").replace("{instance}", &r.name),
             }
@@ -435,6 +475,13 @@ impl Servers {
             self.pinging.set(false);
         }
         st.set_loaded(loaded.is_some());
+        if loaded.is_some() {
+            *self.load_error.borrow_mut() = None;
+            st.set_error("".into());
+        } else if let Some(f) = &*self.load_error.borrow() {
+            st.set_error(f.text(&lang).into());
+            st.set_error_detail(f.detail.as_str().into());
+        }
         st.set_subtitle(
             if list.is_empty() {
                 t("serversSubtitle")
@@ -462,6 +509,7 @@ impl Servers {
         let imports: Vec<ServerMenu> = m
             .all
             .iter()
+            .filter(|r| r.enters_servers())
             .map(|r| ServerMenu {
                 value: r.id.as_str().into(),
                 label: r.name.as_str().into(),
@@ -489,12 +537,24 @@ impl Servers {
             .into(),
         );
         let mut iopts = vec![plain_option("", &t("serverInstanceNone"))];
-        iopts.extend(m.all.iter().map(|r| crate::SelectOption {
-            lead_image: self.shell.instance_icon(&r.id, 20.0),
-            ..instance_option(&lang, r)
-        }));
+        iopts.extend(
+            m.all
+                .iter()
+                .filter(|r| r.enters_servers())
+                .map(|r| crate::SelectOption {
+                    lead_image: self.shell.instance_icon(&r.id, 20.0),
+                    ..instance_option(&lang, r)
+                }),
+        );
+        // An instance or an account that is gone is not in its list: what applies then is the first
+        // option. The server keeps it, since an instance can come back from the trash.
+        let chosen = |options: &[crate::SelectOption], id: &Option<String>| {
+            let id = id.as_deref().unwrap_or_default();
+            let there = options.iter().any(|o| o.value == id);
+            slint::SharedString::from(if there { id } else { "" })
+        };
+        st.set_dialog_instance(chosen(&iopts, &d.instance));
         st.set_dialog_instance_options(ModelRc::from(Rc::new(VecModel::from(iopts))));
-        st.set_dialog_instance(d.instance.clone().unwrap_or_default().into());
         let accounts = self.accounts.accounts();
         // This option stores no account in the server: the name is the one active now, and the
         // subtitle says that it follows it.
@@ -519,8 +579,8 @@ impl Servers {
                 lead_image: self.accounts.face(a),
             }
         }));
+        st.set_dialog_account(chosen(&aopts, &d.account));
         st.set_dialog_account_options(ModelRc::from(Rc::new(VecModel::from(aopts))));
-        st.set_dialog_account(d.account.clone().unwrap_or_default().into());
         st.set_dialog_has_error(d.error.is_some());
         if let Some(e) = &d.error {
             st.set_dialog_error_message(e.message.as_str().into());
@@ -532,7 +592,7 @@ impl Servers {
 /// [`ServerActions`] against the core.
 pub struct CoreServers {
     pub backend: crate::backend::Backend,
-    pub lang: String,
+    pub lang: i18n::Lang,
 }
 
 impl ServerActions for CoreServers {
@@ -564,7 +624,7 @@ impl ServerActions for CoreServers {
                     .await
                     .map(|_| ()),
             };
-            let r = r.map_err(|e| Failure::new(&lang, &e));
+            let r = r.map_err(|e| Failure::new(&lang.get(), &e));
             post(move |s| s.saved(r));
         });
     }
@@ -576,7 +636,7 @@ impl ServerActions for CoreServers {
                 .remove_server(&id)
                 .await
                 .map(|_| ())
-                .map_err(|e| Failure::new(&lang, &e));
+                .map_err(|e| Failure::new(&lang.get(), &e));
             post(move |s| s.removed(r));
         });
     }
@@ -588,7 +648,7 @@ impl ServerActions for CoreServers {
                 .move_server(&id, index)
                 .await
                 .map(|l| l.into_iter().map(Server::from).collect())
-                .map_err(|e| Failure::new(&lang, &e));
+                .map_err(|e| Failure::new(&lang.get(), &e));
             post(move |s| s.moved(r));
         });
     }
@@ -604,7 +664,7 @@ impl ServerActions for CoreServers {
             let r = core
                 .import_servers_dat(&id)
                 .await
-                .map_err(|e| Failure::new(&lang, &e));
+                .map_err(|e| Failure::new(&lang.get(), &e));
             post(move |s| s.imported(&name, r));
         });
     }
@@ -633,5 +693,21 @@ mod tests {
         assert!(!valid_address("mi servidor"));
         assert!(!valid_address("http://x.net/"));
         assert!(!valid_address("ñandú.net"));
+    }
+
+    /// What the core will not accept is said under the field, before saving.
+    #[test]
+    fn an_address_with_a_wrong_port_is_not_valid() {
+        for bad in [
+            "mc.example.net:99999",
+            "mc.example.net:abc",
+            "mc.example.net:0",
+            "mc.example.net:",
+            ":25565",
+            "[::1",
+        ] {
+            assert!(lcore::servers::split_address(bad).is_err(), "{bad}");
+            assert!(!valid_address(bad), "{bad}");
+        }
     }
 }

@@ -63,7 +63,7 @@ fn programa(version: &str, paquete: &Package) -> (bool, usize) {
     (dicho, tareas.metrics().num_alive_tasks() - antes)
 }
 
-/// The seven packages, with varied AppImage paths.
+/// The eight packages, with varied AppImage paths.
 fn paquete() -> impl Strategy<Value = Package> {
     prop_oneof![
         "\\PC{0,24}".prop_map(|p| Package::AppImage {
@@ -71,6 +71,7 @@ fn paquete() -> impl Strategy<Value = Package> {
         }),
         Just(Package::Flatpak),
         Just(Package::Arch),
+        Just(Package::Deb),
         Just(Package::WindowsInstaller),
         Just(Package::Archive),
         Just(Package::MacApp),

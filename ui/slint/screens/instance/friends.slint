@@ -12,7 +12,7 @@ import { Txt, Para, Spinner } from "../../components/base.slint";
 import { FilledButton, OutlinedIconButton, TextButton } from "../../components/buttons.slint";
 import { FormDialog, DialogActions } from "../../components/feedback.slint";
 import { MenuPanel, MenuEntry } from "../../components/menu.slint";
-import { ModalScope } from "../../components/modal.slint";
+import { ModalScope, Veil } from "../../components/modal.slint";
 
 // States of the "Java con e4mc" table.
 export enum FriendsView {
@@ -54,6 +54,7 @@ export global FriendsState {
     callback setup;
     callback play;
     callback copy;
+    callback copy-address;
     // "Desactivar e4mc": it does not delete it.
     callback turn-off;
     // "Qué es e4mc": opens https://e4mc.link.
@@ -171,10 +172,31 @@ export component FriendsLayer inherits Rectangle {
     property <bool> vanilla: FriendsState.view == FriendsView.vanilla;
     if FriendsState.menu-open: ModalScope {
         dismissed => { FriendsState.menu-open = false; }
-        TouchArea { clicked => { FriendsState.menu-open = false; } }
+        Veil { clicked => { FriendsState.menu-open = false; } }
         // Separate menus: the ↑/↓ order comes from the creation order and a conditional
         // entry breaks it (see `InstanceLayer`).
-        if FriendsState.enabled: MenuPanel {
+        if FriendsState.enabled && FriendsState.view == FriendsView.link: MenuPanel {
+            x: FriendsState.menu-x;
+            y: FriendsState.menu-y + 4px;
+            accessible-id: "friends-menu";
+            // For a friend without Shard: Minecraft does not accept the mods behind it.
+            MenuEntry {
+                icon: Icons.content-copy;
+                text: @tr("friendsCopyAddress");
+                activated => { FriendsState.menu-open = false; FriendsState.copy-address(); }
+            }
+            MenuEntry {
+                icon: Icons.link-off;
+                text: @tr("friendsTurnOff");
+                activated => { FriendsState.menu-open = false; FriendsState.turn-off(); }
+            }
+            MenuEntry {
+                icon: Icons.open-in-new;
+                text: @tr("friendsAbout");
+                activated => { FriendsState.menu-open = false; FriendsState.about(); }
+            }
+        }
+        if FriendsState.enabled && FriendsState.view != FriendsView.link: MenuPanel {
             x: FriendsState.menu-x;
             y: FriendsState.menu-y + 4px;
             accessible-id: "friends-menu";
@@ -189,7 +211,23 @@ export component FriendsLayer inherits Rectangle {
                 activated => { FriendsState.menu-open = false; FriendsState.about(); }
             }
         }
-        if !FriendsState.enabled: MenuPanel {
+        // Turned off with the world open: the address still takes a friend there.
+        if !FriendsState.enabled && FriendsState.view == FriendsView.link: MenuPanel {
+            x: FriendsState.menu-x;
+            y: FriendsState.menu-y + 4px;
+            accessible-id: "friends-menu";
+            MenuEntry {
+                icon: Icons.content-copy;
+                text: @tr("friendsCopyAddress");
+                activated => { FriendsState.menu-open = false; FriendsState.copy-address(); }
+            }
+            MenuEntry {
+                icon: Icons.open-in-new;
+                text: @tr("friendsAbout");
+                activated => { FriendsState.menu-open = false; FriendsState.about(); }
+            }
+        }
+        if !FriendsState.enabled && FriendsState.view != FriendsView.link: MenuPanel {
             x: FriendsState.menu-x;
             y: FriendsState.menu-y + 4px;
             accessible-id: "friends-menu";
