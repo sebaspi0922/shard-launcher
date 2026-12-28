@@ -101,7 +101,7 @@ The CLI prints them (progress bar with `indicatif`, logs in the terminal). The a
 
 ### 3.4 Errors
 
-`thiserror` in `core` with one enum per area, unified in `lcore::Error`. Each variant carries a stable `kind` (string) so that the UI translates the message and Doctor can react. Examples: `JavaVersionRequired { major }`, `HashMismatch`, `Offline`, `XboxError { xerr }`, `NotEntitled`, `AppNotApproved` (403 from `login_with_xbox`).
+`thiserror` in `core` with one enum per area, unified in `lcore::Error`. Each variant carries a stable `kind` (string) so that the UI translates the message and Doctor can react. Examples: `JavaVersionRequired { major }`, `HashMismatch`, `Offline`, `XboxError { xerr }`, `NotEntitled`.
 
 ### 3.5 Concurrency and processes
 

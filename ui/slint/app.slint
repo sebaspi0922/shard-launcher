@@ -1,12 +1,11 @@
 // Shard main window: frame (background, rail, title bar), routes,
 // close dialog, notices and tray.
 
-import { Palette, Theme, Type, Chrome } from "theme.slint";
-import { Icons } from "icons.slint";
+import { Palette, Theme, Chrome } from "theme.slint";
 import { Fmt, OneLine } from "fmt.slint";
-import { Txt, Para } from "components/base.slint";
+import { Para } from "components/base.slint";
 import { FilledButton, OutlinedButton, TextButton, Checkbox, LaunchState, LaunchPhase } from "components/buttons.slint";
-import { EmptyState, FormDialog, DialogActions, Snackbar, DoubleClick } from "components/feedback.slint";
+import { FormDialog, DialogActions, Snackbar, DoubleClick } from "components/feedback.slint";
 import { Atmosphere, NavRail, TitleBar, Route, AccountChip, Activity } from "components/shell.slint";
 import { InstancesPage, InstancesState, InstanceItem, LoadState } from "screens/instances.slint";
 import { AccountsLayer, AccountsState, AccountItem, LoginPhase } from "screens/accounts.slint";
@@ -20,9 +19,6 @@ import { StopLayer, StopState } from "components/stop.slint";
 import { SelectMenuLayer, SelectMenu, SelectOption } from "components/select.slint";
 // Phase 3: instance detail and instance dialogs.
 import { InstancePage, InstanceLayer, InstanceState, InstanceTab } from "screens/instance.slint";
-import { CreateInstanceLayer } from "screens/instance/create_instance.slint";
-import { ChangeVersionLayer } from "screens/instance/change_version.slint";
-import { TrashLayer } from "screens/instance/trash.slint";
 // F3 contenido
 import { ContentTabLayer, InstContentState, ContentRow } from "screens/instance/content.slint";
 import { BedrockContentLayer, BedrockContentState, BedrockRow, BedrockWorld } from "screens/instance/bedrock_content.slint";
@@ -120,7 +116,7 @@ component ResizeHandle inherits TouchArea {
 
 export component MainWindow inherits Window {
     title: "Shard";
-    icon: @image-url("../img/shard-512.png");
+    icon: @image-url("../img/shard-256.png");
     // macOS keeps the native frame (traffic lights, fullscreen in its own Space).
     no-frame: !Chrome.native;
     preferred-width: 1120px;
@@ -393,7 +389,7 @@ export component MainWindow inherits Window {
 // Tray icon (tray_controller.dart): open, play the last
 // instance and quit.
 export component ShardTray inherits SystemTrayIcon {
-    icon: @image-url("../img/shard-512.png");
+    icon: @image-url("../img/shard-256.png");
     tooltip: "Shard";
     // Name of the last instance; empty = no "Jugar".
     in property <string> last-instance;

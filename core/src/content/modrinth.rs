@@ -53,10 +53,6 @@ impl Modrinth {
         }
     }
 
-    pub fn base(&self) -> &str {
-        &self.base
-    }
-
     /// `GET /search` with `facets` (type, Minecraft version and loader).
     pub async fn search(&self, q: &ContentQuery) -> Result<Page<ProjectHit>> {
         let limit = if q.limit == 0 {
@@ -218,8 +214,8 @@ fn into_versions(raw: HashMap<String, RawVersion>) -> HashMap<String, ContentVer
 
 /// Search filters: `[[A],[B]]` is A and B; the inner groups are "or".
 pub fn facets(q: &ContentQuery) -> String {
-    let mut groups: Vec<Vec<String>> =
-        vec![vec![format!("project_type:{}", q.kind.modrinth_type())]];
+    // `as_str` is Modrinth's `project_type`.
+    let mut groups: Vec<Vec<String>> = vec![vec![format!("project_type:{}", q.kind.as_str())]];
     if let Some(mc) = &q.mc {
         groups.push(vec![format!("versions:{mc}")]);
     }

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use comun::{sha1_hex, write};
+use comun::{config, sha1_hex, write};
 use lcore::auth::{Account, AccountKind};
 use lcore::events::Event;
 use lcore::instance::{GameVersion, LoaderKind, NewInstance};
@@ -20,7 +20,6 @@ use lcore::{Core, Options};
 use minecraft_auth::java::JavaAuthManager;
 use minecraft_auth::msa::MsaToken;
 use proptest::prelude::*;
-use proptest::test_runner::{Config, RngSeed};
 use serde_json::json;
 use wiremock::matchers::{any, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -588,15 +587,6 @@ async fn sin_sesion_shard_guardada_no_se_descarga_nada() {
         server.received_requests().await.unwrap().is_empty(),
         "no pidió nada a la red"
     );
-}
-
-fn config(cases: u32) -> Config {
-    Config {
-        cases,
-        rng_seed: RngSeed::Fixed(0x53_4841_5244),
-        failure_persistence: None,
-        ..Config::default()
-    }
 }
 
 proptest! {

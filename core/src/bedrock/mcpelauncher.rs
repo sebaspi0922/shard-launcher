@@ -15,7 +15,6 @@ pub const EXE: &str = "mcpelauncher-ui-qt";
 pub const FLATPAK_ID: &str = "io.mrarm.mcpelauncher";
 /// La app de mcpelauncher-swift (`Scripts/build-app-bundle.sh`).
 pub const MAC_APP: &str = "Minecraft Bedrock Launcher.app";
-pub const MAC_BUNDLE_ID: &str = "local.minecraft.bedrock.swiftlauncher";
 
 pub async fn detect(host: &Host) -> Option<Detected> {
     match host.os {

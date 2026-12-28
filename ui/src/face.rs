@@ -33,22 +33,10 @@ pub fn painted_face(name: &str, size: f64, scale: f64) -> slint::Image {
         for (x, ch) in row.bytes().enumerate() {
             let c = paints[(ch - b'0') as usize];
             let (l, t) = (x as f64 * cell, y as f64 * cell);
-            cv.rect(
-                l,
-                t,
-                l + cell + 0.5 * scale,
-                t + cell + 0.5 * scale,
-                |_, _| c,
-            );
+            cv.rect(l, t, l + cell + 0.5 * scale, t + cell + 0.5 * scale, c);
         }
     }
-    let mut px = cv.to_bgra();
-    for p in px.as_chunks_mut::<4>().0.iter_mut() {
-        p.swap(0, 2);
-    }
-    slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(
-        &px, n as u32, n as u32,
-    ))
+    cv.image()
 }
 
 /// 8 × 8 RGBA pixels.

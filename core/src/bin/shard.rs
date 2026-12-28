@@ -5810,21 +5810,21 @@ mod tests {
         assert_eq!(fmt_bytes(5 * 1024 * 1024 * 1024), "5.0 GB");
     }
 
+    /// Fixed seed and no persistence for the properties below.
+    fn config() -> proptest::test_runner::Config {
+        proptest::test_runner::Config {
+            cases: 256,
+            rng_seed: proptest::test_runner::RngSeed::Fixed(0x53_4841_5244),
+            failure_persistence: None,
+            ..proptest::test_runner::Config::default()
+        }
+    }
+
     /// If `content updates --apply` fails after the previous backup, the error JSON carries it
     /// (`backup.id`) and warns how to go back.
     mod actualizacion_a_medias_propiedades {
         use super::*;
         use proptest::prelude::*;
-        use proptest::test_runner::{Config, RngSeed};
-
-        fn config() -> ProptestConfig {
-            Config {
-                cases: 256,
-                rng_seed: RngSeed::Fixed(0x53_4841_5244),
-                failure_persistence: None,
-                ..Config::default()
-            }
-        }
 
         fn backup(id: String, automatic: bool) -> BackupEntry {
             BackupEntry {
@@ -5894,17 +5894,8 @@ mod tests {
     /// is not a version number (snapshots like `24w10a`).
     mod newer_than_propiedades {
         use super::super::newer_than;
+        use super::config;
         use proptest::prelude::*;
-        use proptest::test_runner::{Config, RngSeed};
-
-        fn config() -> ProptestConfig {
-            Config {
-                cases: 256,
-                rng_seed: RngSeed::Fixed(0x53_4841_5244),
-                failure_persistence: None,
-                ..Config::default()
-            }
-        }
 
         fn texto(t: &(u32, u32, Option<u32>)) -> String {
             match t.2 {
@@ -5970,19 +5961,10 @@ mod tests {
     /// one server.
     mod find_server_propiedades {
         use super::super::find_server;
+        use super::config;
         use lcore::Error;
         use lcore::servers::Server;
         use proptest::prelude::*;
-        use proptest::test_runner::{Config, RngSeed};
-
-        fn config() -> ProptestConfig {
-            Config {
-                cases: 256,
-                rng_seed: RngSeed::Fixed(0x53_4841_5244),
-                failure_persistence: None,
-                ..Config::default()
-            }
-        }
 
         fn servidor(id: &str, name: &str) -> Server {
             Server {
@@ -6247,26 +6229,24 @@ mod codigos_de_salida {
     /// Number of `AuthError` variants. Same as `VARIANTES`: a new variant does not compile
     /// until it is added to `numero_auth`, and then this must be raised and the variant put in
     /// the test list.
-    const VARIANTES_AUTH: usize = 16;
+    const VARIANTES_AUTH: usize = 14;
 
     fn numero_auth(e: &AuthError) -> usize {
         match e {
-            AuthError::MissingClientId => 0,
-            AuthError::DeviceCodeExpired => 1,
-            AuthError::DeviceCodeDeclined => 2,
-            AuthError::Msa { .. } => 3,
-            AuthError::SessionExpired => 4,
-            AuthError::LegacyMsaSession => 5,
-            AuthError::InvalidCredentials => 6,
-            AuthError::Xbox { .. } => 7,
-            AuthError::AppNotApproved => 8,
-            AuthError::NotEntitled => 9,
-            AuthError::NoProfile => 10,
-            AuthError::RefreshTokenMissing => 11,
-            AuthError::InvalidOfflineName(_) => 12,
-            AuthError::OfflineAccount => 13,
-            AuthError::MicrosoftRequired => 14,
-            AuthError::Unexpected { .. } => 15,
+            AuthError::DeviceCodeExpired => 0,
+            AuthError::DeviceCodeDeclined => 1,
+            AuthError::Msa { .. } => 2,
+            AuthError::SessionExpired => 3,
+            AuthError::LegacyMsaSession => 4,
+            AuthError::InvalidCredentials => 5,
+            AuthError::Xbox { .. } => 6,
+            AuthError::NotEntitled => 7,
+            AuthError::NoProfile => 8,
+            AuthError::RefreshTokenMissing => 9,
+            AuthError::InvalidOfflineName(_) => 10,
+            AuthError::OfflineAccount => 11,
+            AuthError::MicrosoftRequired => 12,
+            AuthError::Unexpected { .. } => 13,
         }
     }
 
@@ -6274,7 +6254,6 @@ mod codigos_de_salida {
     fn los_errores_de_cuenta_salen_con_el_codigo_de_cuentas() {
         let esperado = tabla()["auth"];
         let variantes = [
-            AuthError::MissingClientId,
             AuthError::DeviceCodeExpired,
             AuthError::DeviceCodeDeclined,
             AuthError::Msa {
@@ -6288,7 +6267,6 @@ mod codigos_de_salida {
                 xerr: 1,
                 message: "x".into(),
             },
-            AuthError::AppNotApproved,
             AuthError::NotEntitled,
             AuthError::NoProfile,
             AuthError::RefreshTokenMissing,
