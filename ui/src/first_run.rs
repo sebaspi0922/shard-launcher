@@ -386,6 +386,7 @@ impl FirstRun {
         if let Some(source) = plan {
             self.actions.plan_other(source);
         }
+        self.set_state(|st| st.set_last_other(i as i32));
         self.refresh();
     }
 

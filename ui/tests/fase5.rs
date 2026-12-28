@@ -2376,6 +2376,41 @@ fn otros_launchers_en_el_asistente() {
     assert_eq!(label(), "Siguiente");
 }
 
+/// The launcher chosen by hand comes in first: the list goes up to it, whatever was ticked below.
+fn lo_elegido_a_mano_queda_a_la_vista() {
+    let a = app("es");
+    a.first_run.show(1);
+    a.first_run.sources(Ok(shard_ui::first_run::Sources {
+        others: vec![
+            other(Launcher::Prism, "/p/PrismLauncher"),
+            other(Launcher::Atlauncher, "/p/at"),
+        ],
+        ..Default::default()
+    }));
+    resize_physical(&a.ui, 768.0, 480.0);
+    settle();
+    let plan = |key: &str| {
+        a.first_run
+            .other_plan(key, Ok(fixtures::sample_roxy_plan()));
+        settle();
+    };
+    for (name, key) in [
+        ("Prism Launcher", "/p/PrismLauncher"),
+        ("ATLauncher", "/p/at"),
+    ] {
+        click(&source_box(&a, name));
+        plan(key);
+    }
+    a.first_run.picked(Ok(other(Launcher::MultiMc, "/p/mmc")));
+    settle();
+    plan("/p/mmc");
+    let list = by_id(&a.ui, "txt-title")[0].absolute_position().y + 60.0;
+    let head = ElementHandle::find_by_accessible_label(&a.ui, "MultiMC")
+        .find(|e| e.accessible_checked().is_some())
+        .map(|e| e.absolute_position().y);
+    assert!(head.is_some_and(|y| y >= list), "{head:?} above {list}");
+}
+
 /// Quitting would cut the import that goes on behind its closed dialog: it asks first.
 fn salir_mientras_importa() {
     let a = app("es");
@@ -2626,6 +2661,7 @@ fn fase5() {
     asistente_con_teclado();
     el_asistente_cabe_en_la_ventana_minima();
     otros_launchers_en_el_asistente();
+    lo_elegido_a_mano_queda_a_la_vista();
     el_motivo_de_omitir_se_lee_entero();
     salir_mientras_importa();
     importar_con_teclado();
