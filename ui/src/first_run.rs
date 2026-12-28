@@ -7,6 +7,7 @@
 //! delivers the results with [`post`].
 
 use std::cell::{Cell, RefCell};
+use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -20,13 +21,16 @@ use crate::inst_content::plural;
 use crate::other_launchers::{self, OtherSource};
 use crate::prefs::UiPrefs;
 use crate::{
-    FirstRunState, InstancesState, LoadState, MainWindow, OtherCard, Route, RoxyRow, art,
-    core_notice, i18n,
+    FirstRunState, InstancesState, LoadState, MainWindow, OtherCard, Route, RoxyRow, core_notice,
+    i18n,
 };
 
 /// How long a window opened while something was being imported waits to know whether it was cut.
 const CUT_IMPORT_WAIT: Duration = Duration::from_secs(30);
 const CUT_IMPORT_POLL: Duration = Duration::from_millis(500);
+
+/// Seed of the landscape: a green hill under an amber sky, dark where the steps are written.
+pub const ART_SEED: &str = "amanecer";
 
 /// Must the wizard be shown? Explicitly pending, or unmarked and with no instances or
 /// accounts (`needsFirstRun`). Pending and with an import running, it is the one of another window
@@ -214,6 +218,7 @@ pub struct FirstRun {
     others: RefCell<Vec<Other>>,
     /// The import that runs, or the last one, was asked for in the wizard.
     from_wizard: Cell<bool>,
+    import_error: RefCell<Option<Failure>>,
     /// 0 eligiendo, 1 importando, 2 hecho.
     phase: Cell<i32>,
     /// Source being imported now: `roxy`, `minecraft` or the key of another one.
@@ -226,6 +231,9 @@ pub struct FirstRun {
     started: Cell<bool>,
     rows: Rc<VecModel<RoxyRow>>,
     other_cards: Rc<VecModel<OtherCard>>,
+    art_size: Cell<(f32, f32)>,
+    /// Postpones the landscape until the size settles.
+    art_timer: slint::Timer,
 }
 
 impl FirstRun {
@@ -244,6 +252,7 @@ impl FirstRun {
             sources: RefCell::default(),
             roxy: RefCell::default(),
             minecraft: RefCell::default(),
+            import_error: RefCell::default(),
             phase: Cell::new(0),
             others: RefCell::default(),
             from_wizard: Cell::new(false),
@@ -253,6 +262,8 @@ impl FirstRun {
             started: Cell::new(false),
             rows: Rc::new(VecModel::default()),
             other_cards: Rc::new(VecModel::default()),
+            art_size: Cell::new((0.0, 0.0)),
+            art_timer: slint::Timer::default(),
         });
         FIRST_RUN.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<FirstRunState>();
@@ -273,6 +284,29 @@ impl FirstRun {
             if let Some(f) = weak.upgrade() {
                 f.finish();
             }
+        });
+        let weak = Rc::downgrade(&me);
+        st.on_create_instance(move || {
+            if let Some(f) = weak.upgrade() {
+                f.finish();
+                f.shell.new_instance();
+            }
+        });
+        let weak = Rc::downgrade(&me);
+        st.on_art_size(move |w, h| {
+            let Some(f) = weak.upgrade() else { return };
+            f.art_size.set((w, h));
+            // Only the last of a burst of sizes (like Home's hero).
+            let weak = weak.clone();
+            f.art_timer.start(
+                slint::TimerMode::SingleShot,
+                std::time::Duration::ZERO,
+                move || {
+                    if let Some(f) = weak.upgrade() {
+                        f.refresh_art();
+                    }
+                },
+            );
         });
         let weak = Rc::downgrade(&me);
         st.on_run_import(move || {
@@ -334,8 +368,8 @@ impl FirstRun {
                 st.set_roxy_selected(true);
                 st.set_minecraft_selected(false);
                 st.set_import_count(0);
-                st.set_import_error("".into());
             });
+            *self.import_error.borrow_mut() = None;
             self.actions.detect();
         }
         self.set_state(|st| st.set_import_open(true));
@@ -438,6 +472,14 @@ impl FirstRun {
         self.refresh();
     }
 
+    fn refresh_art(&self) {
+        let (w, h) = self.art_size.get();
+        if w >= 1.0 && h >= 1.0 {
+            let art = self.shell.landscape(ART_SEED, 18.0, w, h);
+            self.set_state(|st| st.set_art(art));
+        }
+    }
+
     /// Saves whether the wizard is done. Pending, it comes back on the next start. Also if it was
     /// so already: with a full disk it could not be saved the first time.
     fn set_done(&self, done: bool) {
@@ -447,7 +489,7 @@ impl FirstRun {
         self.actions.save_prefs(&p);
     }
 
-    /// Skip or «Ir a Shard» ("Go to Shard"): it is marked done and goes to Home. While something
+    /// Skip or «Ir a Inicio» ("Go to Home"): it is marked done and goes to Home. While something
     /// is being copied it stays pending, until `imported` says how it went.
     fn finish(&self) {
         if self.phase.get() != 1 {
@@ -483,8 +525,6 @@ impl FirstRun {
                 if roxy {
                     self.actions.plan_roxy();
                 }
-                // If only .minecraft is there, it gets checked (Flutter starts with Roxy checked
-                // and not .minecraft).
                 let wants_mc = self
                     .ui
                     .upgrade()
@@ -545,7 +585,7 @@ impl FirstRun {
         });
         st.set_import_done(0);
         st.set_import_total(0);
-        st.set_import_error("".into());
+        *self.import_error.borrow_mut() = None;
         self.refresh();
         self.actions.import(roxy, minecraft, others);
     }
@@ -583,14 +623,8 @@ impl FirstRun {
         self.set_state(|st| {
             // With what an earlier try brought.
             st.set_import_count(st.get_import_count() + count as i32);
-            match &error {
-                Some(f) => {
-                    st.set_import_error(f.message.as_str().into());
-                    st.set_import_error_detail(f.detail.as_str().into());
-                }
-                None => st.set_import_error("".into()),
-            }
         });
+        *self.import_error.borrow_mut() = error.clone();
         self.actions.reload();
         self.refresh();
         if !self.from_wizard.get() {
@@ -609,7 +643,7 @@ impl FirstRun {
                     Some(f) => {
                         let text = i18n::text(&lang, "firstRunImportCut");
                         self.shell
-                            .toast(&text.replace("{reason}", &f.message), true);
+                            .toast(&text.replace("{reason}", &f.text(&lang)), true);
                     }
                     None => {
                         let count = count as usize;
@@ -628,9 +662,10 @@ impl FirstRun {
             Some(f) if skipped => {
                 // Another window may have been told that it was done.
                 self.set_done(false);
-                let text = i18n::text(&self.shell.lang(), "firstRunImportCut");
+                let lang = self.shell.lang();
+                let text = i18n::text(&lang, "firstRunImportCut");
                 self.shell
-                    .toast(&text.replace("{reason}", &f.message), true);
+                    .toast(&text.replace("{reason}", &f.text(&lang)), true);
             }
             _ => {}
         }
@@ -659,14 +694,15 @@ impl FirstRun {
     }
 
     fn refresh_others(&self, st: &FirstRunState, lang: &str, status: &dyn Fn(&str) -> i32) {
-        let (mut chosen, mut retry) = (false, false);
+        let (mut chosen, mut first_failed) = (false, None);
         let running = self.phase.get() == 1;
+        let home = std::env::home_dir();
         let mut cards = Vec::new();
         for o in self.others.borrow().iter() {
             let key = o.source.key();
             let mut card = OtherCard {
                 title: o.source.launcher.title().into(),
-                path: key.as_str().into(),
+                path: short_path(&o.source.path, home.as_deref()).into(),
                 status: status(&key),
                 selected: o.selected,
                 plan_state: LoadState::Loading,
@@ -677,7 +713,7 @@ impl FirstRun {
             match &o.plan {
                 None => {}
                 Some(Err(f)) => {
-                    card.plan_error = f.message.as_str().into();
+                    card.plan_error = f.text(lang).into();
                     card.plan_state = LoadState::Failed;
                 }
                 Some(Ok(p)) => {
@@ -689,18 +725,21 @@ impl FirstRun {
                     card.size = i18n::format_bytes(lang, bytes).into();
                     card.rows = ModelRc::new(VecModel::from(rows(lang, p)));
                     card.warnings = strings(&notices(lang, &p.warnings));
+                    card.warnings_total = p.warnings.len() as i32;
                     card.plan_state = LoadState::Ready;
                 }
             }
             if o.selected && !running && card.status != 2 {
                 chosen |= left || card.status == 3;
-                retry |= card.status == 3;
+                if card.status == 3 {
+                    first_failed.get_or_insert(cards.len() as i32);
+                }
             }
             cards.push(card);
         }
         crate::controller::sync(&self.other_cards, cards);
         st.set_others_chosen(chosen);
-        st.set_others_failed(retry);
+        st.set_failed_other(first_failed.unwrap_or(-1));
     }
 
     /// Copies the state to the UI.
@@ -740,11 +779,18 @@ impl FirstRun {
         st.set_roxy_status(status("roxy"));
         st.set_minecraft_status(status("minecraft"));
         self.refresh_others(&st, &lang, &status);
+        match self.import_error.borrow().as_ref() {
+            Some(f) => {
+                st.set_import_error(f.text(&lang).into());
+                st.set_import_error_detail(f.detail.as_str().into());
+            }
+            None => st.set_import_error("".into()),
+        }
 
         match self.roxy.borrow().as_ref() {
             None => st.set_roxy_plan_state(LoadState::Loading),
             Some(Err(f)) => {
-                st.set_roxy_plan_error(f.message.as_str().into());
+                st.set_roxy_plan_error(f.text(&lang).into());
                 st.set_roxy_plan_state(LoadState::Failed);
             }
             Some(Ok(p)) => {
@@ -758,13 +804,14 @@ impl FirstRun {
                 st.set_roxy_shared(i18n::format_bytes(&lang, p.shared_bytes).into());
                 crate::controller::sync(&self.rows, rows(&lang, p));
                 st.set_roxy_warnings(strings(&notices(&lang, &p.warnings)));
+                st.set_roxy_warnings_total(p.warnings.len() as i32);
                 st.set_roxy_plan_state(LoadState::Ready);
             }
         }
         match self.minecraft.borrow().as_ref() {
             None => st.set_minecraft_plan_state(LoadState::Loading),
             Some(Err(f)) => {
-                st.set_minecraft_plan_error(f.message.as_str().into());
+                st.set_minecraft_plan_error(f.text(&lang).into());
                 st.set_minecraft_plan_state(LoadState::Failed);
             }
             Some(Ok(p)) => {
@@ -780,11 +827,14 @@ impl FirstRun {
                         let name = section_key(&s.section)
                             .map(|k| i18n::text(&lang, k))
                             .unwrap_or_else(|| s.section.clone());
-                        format!("{name} {}", i18n::format_bytes(&lang, s.bytes))
+                        // A line never breaks between a name, its number and its unit.
+                        let size = i18n::format_bytes(&lang, s.bytes);
+                        format!("{name} {size}").replace(' ', "\u{a0}")
                     })
                     .collect();
-                st.set_minecraft_tags(tags.join(" · ").into());
+                st.set_minecraft_tags(tags.join("\u{a0}· ").into());
                 st.set_minecraft_warnings(strings(&notices(&lang, &p.warnings)));
+                st.set_minecraft_warnings_total(p.warnings.len() as i32);
                 st.set_minecraft_plan_state(LoadState::Ready);
             }
         }
@@ -795,24 +845,18 @@ impl FirstRun {
 fn rows(lang: &str, p: &RoxyPlan) -> Vec<RoxyRow> {
     p.instances
         .iter()
-        .map(|i| {
-            let (from, to) = art::icon_colors(&i.original_id);
-            RoxyRow {
-                name: i.name.as_str().into(),
-                initials: art::initials(&i.name).into(),
-                icon_from: from.into(),
-                icon_to: to.into(),
-                mc: i.mc.as_str().into(),
-                loader: i.loader.as_str().into(),
-                size: i18n::format_bytes(lang, i.bytes).into(),
-                backups: i.backups as i32,
-                skipped: i
-                    .skipped
-                    .as_ref()
-                    .map(|n| core_notice::text(lang, n))
-                    .unwrap_or_default()
-                    .into(),
-            }
+        .map(|i| RoxyRow {
+            name: i.name.as_str().into(),
+            mc: i.mc.as_str().into(),
+            loader: i.loader.as_str().into(),
+            size: i18n::format_bytes(lang, i.bytes).into(),
+            backups: i.backups as i32,
+            skipped: i
+                .skipped
+                .as_ref()
+                .map(|n| core_notice::text(lang, n))
+                .unwrap_or_default()
+                .into(),
         })
         .collect()
 }
@@ -838,20 +882,21 @@ fn strings(list: &[String]) -> ModelRc<slint::SharedString> {
     ))
 }
 
+/// A path as it is shown: `~/…` under the home folder, whole anywhere else and on Windows.
+fn short_path(path: &Path, home: Option<&Path>) -> String {
+    let rest = home
+        .filter(|_| !cfg!(windows))
+        .and_then(|h| path.strip_prefix(h).ok());
+    match rest {
+        Some(r) => Path::new("~").join(r).display().to_string(),
+        None => path.display().to_string(),
+    }
+}
+
 /// The wizard against the core (replaces `api/import.rs`).
 pub struct CoreFirstRun {
     pub backend: crate::backend::Backend,
-    /// The language the app started in.
-    pub lang: String,
-}
-
-impl CoreFirstRun {
-    /// The language of the interface now: it changes in the wizard itself.
-    fn lang(&self) -> String {
-        let mut lang = self.lang.clone();
-        crate::backend::with_controller(|c| lang = c.lang());
-        lang
-    }
+    pub lang: i18n::Lang,
 }
 
 impl FirstRunActions for CoreFirstRun {
@@ -874,10 +919,13 @@ impl FirstRunActions for CoreFirstRun {
                 Some(f) => core.dot_minecraft_in(&f.path).await.unwrap_or(false),
                 None => false,
             };
+            // Only to show them: the import finds its folders by itself.
+            let home = std::env::home_dir();
+            let short = |p: &Path| short_path(p, home.as_deref());
             let s = Sources {
                 minecraft_in,
-                roxy: roxy_ok.then(|| roxy.display().to_string()),
-                minecraft: mc.as_ref().map(|f| f.path.display().to_string()),
+                roxy: roxy_ok.then(|| short(&roxy)),
+                minecraft: mc.as_ref().map(|f| short(&f.path)),
                 minecraft_launcher: mc.map(|f| f.launcher).unwrap_or_default(),
                 others: other_launchers::detect().await,
             };
@@ -886,7 +934,7 @@ impl FirstRunActions for CoreFirstRun {
     }
 
     fn plan_roxy(&self) {
-        let (core, lang) = (self.backend.core.clone(), self.lang());
+        let (core, lang) = (self.backend.core.clone(), self.lang.clone());
         self.backend.rt.spawn(async move {
             let opts = lcore::import::RoxyImportOptions {
                 dry_run: true,
@@ -896,13 +944,13 @@ impl FirstRunActions for CoreFirstRun {
                 .import_roxy(&opts)
                 .await
                 .map(|r| RoxyPlan::new(r.plan, r.failed.is_some()))
-                .map_err(|e| Failure::new(&lang, &e));
+                .map_err(|e| Failure::new(&lang.get(), &e));
             post(move |f| f.roxy_plan(r));
         });
     }
 
     fn plan_minecraft(&self) {
-        let (core, lang) = (self.backend.core.clone(), self.lang());
+        let (core, lang) = (self.backend.core.clone(), self.lang.clone());
         self.backend.rt.spawn(async move {
             let mut opts = lcore::import::DotMinecraftImport::new(
                 lcore::import::minecraft::find_source_root(),
@@ -912,32 +960,32 @@ impl FirstRunActions for CoreFirstRun {
                 .import_dot_minecraft(&opts)
                 .await
                 .map(|r| MinecraftPlan::from(r.plan))
-                .map_err(|e| Failure::new(&lang, &e));
+                .map_err(|e| Failure::new(&lang.get(), &e));
             post(move |f| f.minecraft_plan(r));
         });
     }
 
     fn plan_other(&self, source: OtherSource) {
-        let (core, lang) = (self.backend.core.clone(), self.lang());
+        let (core, lang) = (self.backend.core.clone(), self.lang.clone());
         self.backend.rt.spawn(async move {
             let r = other_launchers::import(&core, &source, true)
                 .await
                 .map(RoxyPlan::from)
-                .map_err(|e| Failure::new(&lang, &e));
+                .map_err(|e| Failure::new(&lang.get(), &e));
             post(move |f| f.other_plan(&source.key(), r));
         });
     }
 
     fn pick_folder(&self) {
-        let lang = self.lang();
+        let lang = self.lang.clone();
         self.backend.rt.spawn(async move {
             let Some(folder) = rfd::AsyncFileDialog::new().pick_folder().await else {
                 return;
             };
             let r = other_launchers::identify(folder.path()).await.map_err(|e| {
-                let mut f = Failure::new(&lang, &e);
+                let mut f = Failure::new(&lang.get(), &e);
                 if matches!(e, lcore::Error::InvalidInput(_)) {
-                    f.message = i18n::text(&lang, "importNotALauncher");
+                    f.message = i18n::text(&lang.get(), "importNotALauncher");
                 }
                 f
             });
@@ -946,7 +994,7 @@ impl FirstRunActions for CoreFirstRun {
     }
 
     fn import(&self, roxy: bool, minecraft: bool, others: Vec<OtherSource>) {
-        let (core, lang) = (self.backend.core.clone(), self.lang());
+        let (core, lang) = (self.backend.core.clone(), self.lang.clone());
         self.backend.rt.spawn(async move {
             let mut count = 0u32;
             let mut error = None;
@@ -968,7 +1016,7 @@ impl FirstRunActions for CoreFirstRun {
                 };
                 if let Some(e) = failed {
                     post(|f| f.source_failed());
-                    error = Some(Failure::new(&lang, &e));
+                    error = Some(Failure::new(&lang.get(), &e));
                 }
             }
             if minecraft {
@@ -981,7 +1029,7 @@ impl FirstRunActions for CoreFirstRun {
                     Ok(r) => count += u32::from(r.imported.is_some()),
                     Err(e) => {
                         post(|f| f.source_failed());
-                        error = error.or(Some(Failure::new(&lang, &e)));
+                        error = error.or(Some(Failure::new(&lang.get(), &e)));
                     }
                 }
             }
@@ -1002,7 +1050,7 @@ impl FirstRunActions for CoreFirstRun {
                 };
                 if let Some(e) = failed {
                     post(|f| f.source_failed());
-                    error = error.or(Some(Failure::new(&lang, &e)));
+                    error = error.or(Some(Failure::new(&lang.get(), &e)));
                 }
             }
             post(move |f| f.imported(count, error));
@@ -1016,6 +1064,7 @@ impl FirstRunActions for CoreFirstRun {
             let _saving = saving;
             if let Err(e) = core.update_settings(|s| s.language = language).await {
                 tracing::warn!(error = %e, "no se pudo guardar el idioma");
+                crate::backend::post(Controller::settings_not_saved);
             }
         });
     }
@@ -1024,6 +1073,7 @@ impl FirstRunActions for CoreFirstRun {
         // On the UI thread, like Settings: no crossed writes.
         if let Err(e) = crate::prefs::save_first_run(self.backend.core.paths().root(), prefs) {
             tracing::warn!(error = %e, "no se pudo guardar ui.json");
+            crate::backend::post(Controller::settings_not_saved);
         }
     }
 
@@ -1100,5 +1150,16 @@ mod tests {
         );
         p.first_run_done = Some(true);
         assert!(!needs_first_run(&p, false, false, false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ruta_corta() {
+        let short = |p: &str, home: Option<&str>| short_path(Path::new(p), home.map(Path::new));
+        let home = Some("/home/a");
+        assert_eq!(short("/home/a/.minecraft", home), "~/.minecraft");
+        // Another folder that starts the same.
+        assert_eq!(short("/home/ab/x", home), "/home/ab/x");
+        assert_eq!(short("/home/a/.minecraft", None), "/home/a/.minecraft");
     }
 }

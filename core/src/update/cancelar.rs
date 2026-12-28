@@ -92,7 +92,30 @@ async fn soltar_en<F: Future>(fut: F, n: u32) -> (Option<F::Output>, u32) {
     .await
 }
 
-async fn instalar(caso: Caso, soltar_en_sondeo: u32) -> Resultado {
+/// An installed AppImage and the server with its update.
+struct Banco {
+    _server: MockServer,
+    _tmp: tempfile::TempDir,
+    core: Core,
+    carpeta: PathBuf,
+    app: PathBuf,
+    info: UpdateInfo,
+}
+
+impl Banco {
+    /// What is in the folder of the AppImage besides it.
+    fn restos(&self) -> Vec<String> {
+        let mut restos: Vec<String> = std::fs::read_dir(&self.carpeta)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n != "Shard.AppImage")
+            .collect();
+        restos.sort();
+        restos
+    }
+}
+
+async fn preparar(caso: Caso) -> Banco {
     let cuerpo = caso.cuerpo();
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -112,7 +135,6 @@ async fn instalar(caso: Caso, soltar_en_sondeo: u32) -> Resultado {
     std::fs::create_dir(&carpeta).unwrap();
     let app = carpeta.join("Shard.AppImage");
     std::fs::write(&app, VIEJA).unwrap();
-    let mut eventos = core.subscribe();
     let info = UpdateInfo {
         version: "0.2.0".into(),
         current: "0.1.0.r5".into(),
@@ -127,11 +149,26 @@ async fn instalar(caso: Caso, soltar_en_sondeo: u32) -> Resultado {
             signature: String::from_utf8(fixture("payload.minisig")).unwrap(),
         }),
     };
+    Banco {
+        _server: server,
+        _tmp: tmp,
+        core,
+        carpeta,
+        app,
+        info,
+    }
+}
+
+async fn instalar(caso: Caso, soltar_en_sondeo: u32) -> Resultado {
+    let banco = preparar(caso).await;
+    let mut eventos = banco.core.subscribe();
     let clave = clave();
     let propia = Version::parse("0.0.0").unwrap();
 
     let (salida, sondeos) = soltar_en(
-        core.install_update_with_key(&info, &clave, propia),
+        banco
+            .core
+            .install_update_with_key(&banco.info, &clave, propia),
         soltar_en_sondeo,
     )
     .await;
@@ -142,18 +179,12 @@ async fn instalar(caso: Caso, soltar_en_sondeo: u32) -> Resultado {
             cierres.push((task_id, ok));
         }
     }
-    let mut restos: Vec<String> = std::fs::read_dir(&carpeta)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|n| n != "Shard.AppImage")
-        .collect();
-    restos.sort();
     Resultado {
         salida,
         sondeos,
         cierres,
-        restos,
-        contenido: std::fs::read(&app).unwrap(),
+        restos: banco.restos(),
+        contenido: std::fs::read(&banco.app).unwrap(),
     }
 }
 
@@ -214,4 +245,28 @@ fn la_instalacion_tiene_varios_puntos_de_cancelacion() {
         assert_eq!(r.cierres[0].1, caso.instala(), "{caso:?}");
         assert_eq!(r.restos, Vec::<String>::new(), "{caso:?}");
     }
+}
+
+/// Cancelled with the download complete and its `rename` still waiting for a thread: the file
+/// does not appear later, when the install has already cleaned up and nobody would delete it.
+#[test]
+fn cancelling_before_the_download_is_renamed_leaves_nothing() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let banco = rt.block_on(preparar(Caso::Firmado));
+    let mut eventos = banco.core.subscribe();
+    let clave = clave();
+    let propia = Version::parse("0.0.0").unwrap();
+    let salida = crate::testutil::drop_before_the_pool_starts(
+        banco
+            .core
+            .install_update_with_key(&banco.info, &clave, propia),
+        // After the last notice of the download, the first wait is the one of its `rename`.
+        || {
+            std::iter::from_fn(|| eventos.try_recv().ok())
+                .any(|ev| matches!(ev, Event::Progress { done, total, .. } if done == total))
+        },
+    );
+    assert!(salida.is_none(), "{salida:?}");
+    assert_eq!(banco.restos(), Vec::<String>::new());
+    assert_eq!(std::fs::read(&banco.app).unwrap(), VIEJA.as_bytes());
 }

@@ -1,0 +1,33 @@
+{
+  "name": "forge-1.19.2-distant-horizons-and-oculus",
+  "family": "clash",
+  "story": "The player has shaders with Oculus and adds Distant Horizons to see further.",
+  "mc": "1.19.2",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "rubidium",
+      "v": "0.6.2c"
+    },
+    {
+      "p": "oculus",
+      "v": "1.19.2-1.6.9a"
+    },
+    {
+      "p": "distanthorizons",
+      "v": "2.3.6-b-1.19.2"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "mods_clash",
+      "wrong_version"
+    ],
+    "culprits": [
+      "distanthorizons",
+      "oculus"
+    ],
+    "why": "Distant Horizons 2.3 only accepts Oculus 1.8.0 or later in its mods.toml, because older ones do not know its API, and the last Oculus found for 1.19.2 is 1.6.9a. Reported for 1.18.2 and 1.19.2, with the message \"Mod distanthorizons only supports oculus 1.8.0 or above\": https://github.com/Asek3/Oculus/issues/783",
+    "repair": "remove oculus or distant horizons, or go back to an older distant horizons"
+  }
+}

@@ -1,12 +1,12 @@
 // Shard main window: frame (background, rail, title bar), routes,
 // close dialog, notices and tray.
 
-import { Palette, Theme, Type } from "theme.slint";
+import { Palette, Theme, Type, Chrome } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Fmt } from "fmt.slint";
+import { Fmt, OneLine } from "fmt.slint";
 import { Txt, Para } from "components/base.slint";
 import { FilledButton, OutlinedButton, TextButton, Checkbox, LaunchState, LaunchPhase } from "components/buttons.slint";
-import { EmptyState, FormDialog, DialogActions, Snackbar } from "components/feedback.slint";
+import { EmptyState, FormDialog, DialogActions, Snackbar, DoubleClick } from "components/feedback.slint";
 import { Atmosphere, NavRail, TitleBar, Route, AccountChip, Activity } from "components/shell.slint";
 import { InstancesPage, InstancesState, InstanceItem, LoadState } from "screens/instances.slint";
 import { AccountsLayer, AccountsState, AccountItem, LoginPhase } from "screens/accounts.slint";
@@ -14,6 +14,7 @@ import { SkinsPage, SkinsLayer, SkinsState, CapeItem, SkinView } from "screens/s
 import { HomePage, HomeState, HeroSun, ServerItem } from "screens/home.slint";
 import { LaunchFailure } from "components/feedback.slint";
 import { Notices, UpdatePhase, NoticeDock } from "components/banners.slint";
+import { CloseQuestion } from "components/modal.slint";
 import { TipLayer, Tips } from "components/common.slint";
 import { StopLayer, StopState } from "components/stop.slint";
 import { SelectMenuLayer, SelectMenu, SelectOption } from "components/select.slint";
@@ -37,14 +38,16 @@ import { ContentPage, ContentLayer, ContentState, ProjectItem, SheetVersion, Mod
 import { ServersPage, ServersLayer, ServersState, ServerCard, ServerMenu } from "screens/servers.slint";
 import { FirstRunPage, FirstRunState, RoxyRow, OtherCard } from "screens/first_run.slint";
 import { ImportLayer } from "screens/import_dialog.slint";
+import { JoinLayer, JoinState } from "screens/join.slint";
 import { DoctorLayer, DoctorState, DiagnosisItem } from "screens/doctor.slint";
 import { SettingsPage, SettingsState, StyleCard, JavaItem, JavaInstallItem } from "screens/settings.slint";
 
-export { Palette, Theme, Fmt, Route, AccountChip, Activity, InstancesState, InstanceItem, LoadState, LaunchState, LaunchPhase,
+export { Palette, Theme, Fmt, OneLine, Route, AccountChip, Activity, InstancesState, InstanceItem, LoadState, LaunchState, LaunchPhase,
     HomeState, HeroSun, ServerItem, LaunchFailure, Notices, UpdatePhase, Tips, StopState }
 export { AccountsState, AccountItem, LoginPhase, SkinsState, CapeItem, SkinView }
 export { SelectMenu, SelectOption }
 export { ModpackNotice } from "components/banners.slint";
+export { Chrome } from "theme.slint";
 export { PillItem } from "components/pills.slint";
 export { InstanceState, InstanceTab }
 export { InstContentState, ContentRow }
@@ -56,6 +59,7 @@ export { FriendsState, FriendsView }
 export { CreateInstanceState, PickerData, VersionRow, ChangeVersionState, TrashState, TrashItem }
 export { ContentState, ProjectItem, SheetVersion, ModpackPhase, CurseforgeKey }
 export { ServersState, ServerCard, ServerMenu }
+export { JoinState }
 export { SettingsState, StyleCard, JavaItem, JavaInstallItem, DoctorState, DiagnosisItem, FirstRunState, RoxyRow, OtherCard }
 
 // App background (backdrop.dart): the style's own or a custom image.
@@ -90,7 +94,11 @@ component PageFade inherits Rectangle {
     property <bool> shown;
     opacity: shown ? 1 : 0;
     animate opacity { duration: Theme.motion ? Theme.page : 0ms; easing: cubic-bezier(0.215, 0.61, 0.355, 1); }
-    init => { shown = true; }
+    init => {
+        shown = true;
+        // It has changed under the pointer.
+        DoubleClick.hold();
+    }
     @children
 }
 
@@ -113,7 +121,8 @@ component ResizeHandle inherits TouchArea {
 export component MainWindow inherits Window {
     title: "Shard";
     icon: @image-url("../img/shard-512.png");
-    no-frame: true;
+    // macOS keeps the native frame (traffic lights, fullscreen in its own Space).
+    no-frame: !Chrome.native;
     preferred-width: 1120px;
     preferred-height: 640px;
     min-width: 960px;
@@ -132,7 +141,7 @@ export component MainWindow inherits Window {
     // First-run wizard at full screen (no rail).
     in-out property <bool> first-run;
     // "¿Cerrar Shard?" dialog (close_behavior = ask).
-    in-out property <bool> close-dialog-open;
+    in-out property <bool> close-dialog-open <=> CloseQuestion.open;
     // Quitting would cut a modpack that installs or an import.
     out property <bool> busy: ContentState.modpack-running != "" || FirstRunState.running;
     // Home is being used: something it opens is open, or a game starts. The wizard does not come
@@ -142,6 +151,8 @@ export component MainWindow inherits Window {
         || DoctorState.open || ServersState.dialog-open || CurseforgeKey.dialog-open
         || ContentState.sheet-open || ContentState.modpack-open || ContentState.modpack-running != ""
         || root.activity.present;
+    // Under its buttons there is the page.
+    changed close-dialog-open => { if !self.close-dialog-open { DoubleClick.hold(); } }
     // Aviso breve.
     in property <string> toast-message;
     in property <bool> toast-error;
@@ -220,6 +231,8 @@ export component MainWindow inherits Window {
         toggle-max => { root.toggle-max(); }
     }
     if root.first-run: Rectangle {
+        // Over the background of the style: the wizard has its own landscape.
+        background: Palette.background;
         TitleBar {
             y: 0;
             maximized: root.is-maximized;
@@ -290,19 +303,25 @@ export component MainWindow inherits Window {
     WorldsLayer { }
     ScreenshotsLayer { }
     FriendsLayer { }
-    ContentLayer { covered: root.close-dialog-open; }
+    ContentLayer { }
     ServersLayer { }
-    StopLayer { covered: root.close-dialog-open; }
+    JoinLayer { }
+    StopLayer { }
+    CurseforgeKeyLayer { }
     Snackbar {
         x: (parent.width - self.width) / 2;
-        // Above the notices, whose buttons it would cover; they do not show in the first run.
-        y: parent.height - self.height - 24px - (root.first-run ? 0px : dock.height);
+        // Above the notices, whose buttons it would cover. In the first run the actions are at the
+        // bottom: it goes in the strip above the title.
+        y: root.first-run ? 12px : parent.height - self.height - 24px - dock.height;
         message: root.toast-message;
         error: root.toast-error;
         shown: root.toast-shown;
         accessible-id: "toast";
+        // Gone from the screen, gone for a screen reader too.
+        visible: self.opacity > 0;
     }
     if root.close-dialog-open: FormDialog {
+        close-question: true;
         title: @tr("closeDialogTitle", "Shard");
         accessible-id: "close-dialog";
         // The button to quit changes when the work ends, and the focus goes with it.
@@ -345,12 +364,21 @@ export component MainWindow inherits Window {
             }
         }
     }
-    CurseforgeKeyLayer { }
+    property <int> clicks: DoubleClick.clicks;
+    changed clicks => { guard.restart(); }
+    guard := Timer { interval: 500ms; running: DoubleClick.recent; triggered => { DoubleClick.end(); } }
+    if DoubleClick.held: TouchArea {
+        x: DoubleClick.x;
+        y: DoubleClick.y;
+        width: DoubleClick.width;
+        height: DoubleClick.height;
+        clicked => { DoubleClick.ignored(); }
+    }
     // Menu of an open SelectButton (above dialogs and panels).
     SelectMenuLayer { }
     TipLayer { }
     // Edges to resize (without a frame the system does not provide them).
-    if !root.is-maximized: Rectangle {
+    if !root.is-maximized && !Chrome.native: Rectangle {
         ResizeHandle { edge: ResizeEdge.n; x: 8px; y: 0; width: parent.width - 16px; height: 4px; start(e) => { root.resize-start(e); } }
         ResizeHandle { edge: ResizeEdge.s; x: 8px; y: parent.height - 4px; width: parent.width - 16px; height: 4px; start(e) => { root.resize-start(e); } }
         ResizeHandle { edge: ResizeEdge.w; x: 0; y: 8px; width: 4px; height: parent.height - 16px; start(e) => { root.resize-start(e); } }

@@ -1,0 +1,23 @@
+{
+  "name": "neoforge-1.20.4-jei-for-forge",
+  "family": "other_loader",
+  "story": "The player moves from Forge to NeoForge and keeps the Forge file of JEI.",
+  "mc": "1.20.4",
+  "loader": "neoforge",
+  "mods": [
+    {
+      "p": "jei",
+      "loader": "forge"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "other_loader"
+    ],
+    "culprits": [
+      "jei"
+    ],
+    "why": "In 1.20.4 both loaders still read META-INF/mods.toml, so NeoForge does not skip the jar: it reads JEI for Forge, whose mods.toml requires `forge [49.0,)` and a javafml 49 or later, and stops.",
+    "repair": "replace jei with its neoforge file"
+  }
+}

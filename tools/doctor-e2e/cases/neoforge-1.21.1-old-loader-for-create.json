@@ -1,0 +1,23 @@
+{
+  "name": "neoforge-1.21.1-old-loader-for-create",
+  "family": "wrong_version",
+  "story": "The instance was made long ago and NeoForge was never updated; then the player adds the current Create.",
+  "mc": "1.21.1",
+  "loader": "neoforge",
+  "loader_version": "21.1.72",
+  "mods": [
+    {
+      "p": "create"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "loader_version"
+    ],
+    "culprits": [
+      "create"
+    ],
+    "why": "Current Create 6 for 1.21.1 requires a much later NeoForge 21.1 (its build asks for 21.1.219 or later) and the instance has 21.1.72.",
+    "repair": "update neoforge"
+  }
+}

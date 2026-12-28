@@ -12,6 +12,7 @@ const VERSION: &str = "0.1.1";
 const BASE: &str = "https://github.com/sebaspi0922/shard-launcher/releases/download/v0.1.1";
 const FILES: &[&str] = &[
     "Shard-0.1.1-linux-x86_64.AppImage",
+    "Shard-0.1.1-linux-x86_64.deb",
     "Shard-0.1.1-linux-x86_64.tar.gz",
     "Shard-0.1.1-macos-universal.dmg",
     "Shard-0.1.1-windows-x86_64-setup.exe",
@@ -72,7 +73,7 @@ fn la_app_lee_el_manifiesto_y_acepta_las_firmas() {
             appimage_key
         );
     }
-    // Each Windows and macOS installation finds its package in the manifest.
+    // Each of the other installations finds its package in the manifest.
     for (package, os, arch, file) in [
         (
             Package::WindowsInstaller,
@@ -91,6 +92,12 @@ fn la_app_lee_el_manifiesto_y_acepta_las_firmas() {
             "linux",
             "x86_64",
             "Shard-0.1.1-linux-x86_64.tar.gz",
+        ),
+        (
+            Package::Deb,
+            "linux",
+            "x86_64",
+            "Shard-0.1.1-linux-x86_64.deb",
         ),
         (
             Package::MacApp,
@@ -200,13 +207,13 @@ fn no_firma_con_una_clave_que_no_es_la_publica() {
 fn rechaza_paquetes_desconocidos_y_exige_el_appimage() {
     let (sk, pk, dir) = setup();
     let (sk, pk) = (read_secret_key(&sk).unwrap(), read_public_key(&pk).unwrap());
-    std::fs::write(dir.path().join("Shard-0.1.1-linux-x86_64.deb"), "x").unwrap();
+    std::fs::write(dir.path().join("Shard-0.1.1-linux-x86_64.rpm"), "x").unwrap();
     assert!(
         build(&release(dir.path()), &sk, &pk)
             .unwrap_err()
             .contains("unknown")
     );
-    std::fs::remove_file(dir.path().join("Shard-0.1.1-linux-x86_64.deb")).unwrap();
+    std::fs::remove_file(dir.path().join("Shard-0.1.1-linux-x86_64.rpm")).unwrap();
     std::fs::remove_file(dir.path().join("Shard-0.1.1-linux-x86_64.AppImage")).unwrap();
     assert!(
         build(&release(dir.path()), &sk, &pk)

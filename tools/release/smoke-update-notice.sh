@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Starts Shard against a local latest.json with a higher version and checks
-# that it warns and links its package's file (Windows, macOS and the tar.gz
+# that it warns and links its package's file (Windows, macOS, the tar.gz and the .deb
 # do not replace themselves).
 # Usage: smoke-update-notice.sh <ejecutable de shard-ui> <clave en latest.json>
 set -euo pipefail

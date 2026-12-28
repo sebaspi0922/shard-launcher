@@ -326,6 +326,110 @@ fn mundos_renombrar_y_borrar() {
     assert_eq!(st.get_items().row_count(), 2);
 }
 
+/// Deleting a world waits for the backup under way, which can take minutes. Meanwhile the page is
+/// not as if nothing had been asked for, and asking again does not delete it twice: the second one
+/// would end in an error, with the world already deleted.
+fn a_world_being_deleted_says_so_and_is_deleted_once() {
+    let a = app();
+    worlds_loaded(&a);
+    // Out of the way: what is under the pointer changes on its own.
+    let paint = || {
+        a.ui.window().dispatch_event(WindowEvent::PointerExited);
+        settle();
+        a.ui.window().take_snapshot().expect("snapshot")
+    };
+    let delete = || {
+        // The button can be off meanwhile.
+        click(&by_id(&a.ui, "delete-world")[0]);
+        if a.ui.global::<WorldsState>().get_delete_open() {
+            click(&button(&a.ui, "Borrar para siempre"));
+        }
+        a.rec.take()
+    };
+    let before = paint();
+    assert!(
+        before.as_bytes() == paint().as_bytes(),
+        "the page changes on its own"
+    );
+    assert_eq!(
+        delete(),
+        [format!("delete-world {ID} Mundo de verano Mundo de verano")]
+    );
+    let mut wrong = Vec::new();
+    if before.as_bytes() == paint().as_bytes() {
+        wrong.push("nothing on the page says that it is being deleted".to_owned());
+    }
+    let again = delete();
+    if !again.is_empty() {
+        wrong.push(format!("asked for again: {again:?}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // If it fails it can be asked for again.
+    let failed = Err(fail("io", "No se pudo borrar"));
+    a.worlds
+        .deleted(ID, "Mundo de verano", "Mundo de verano", failed);
+    a.worlds.listed(ID, Ok(fixtures::worlds::sample_worlds()));
+    settle();
+    a.rec.take();
+    assert_eq!(delete().len(), 1);
+}
+
+/// A world made in another program is not in the list: pressing the open tab reads it again.
+fn pressing_the_open_tab_reads_the_worlds_again() {
+    let a = app();
+    worlds_loaded(&a);
+    a.rec.take();
+    let tab = ElementHandle::find_by_accessible_label(&a.ui, "Mundos")
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Tab))
+        .expect("the Worlds tab");
+    click(&tab);
+    let asked = a.rec.take();
+    assert!(asked.contains(&format!("worlds {ID}")), "{asked:?}");
+}
+
+/// Deleting a world can wait for a backup, and by then the person may be on another page: a failure
+/// is said there too, with the world it is about.
+fn a_world_that_was_not_deleted_is_said_on_any_page() {
+    let disk = lcore::Error::Io {
+        path: "x".into(),
+        source: std::io::Error::other("x"),
+    };
+    let running = lcore::Error::InstanceRunning(ID.into());
+    let cases = [
+        (&disk, "No se pudo leer o escribir en el disco."),
+        // Not "this instance": it is not the one in view.
+        (
+            &running,
+            "El juego está abierto: ciérralo para editar el mundo.",
+        ),
+    ];
+    for (error, reason) in cases {
+        for on_another in [false, true] {
+            let a = app();
+            worlds_loaded(&a);
+            click(&by_id(&a.ui, "delete-world")[0]);
+            click(&button(&a.ui, "Borrar para siempre"));
+            a.detail.close();
+            if on_another {
+                a.detail.open("vanilla-puro", Some(InstanceTab::Worlds));
+            }
+            settle();
+            let failure = Err(Failure::new("es", error));
+            a.worlds
+                .deleted(ID, "Mundo de verano", "Mundo de verano", failure);
+            settle();
+            assert_eq!(
+                (toast(&a.ui), a.ui.get_toast_error()),
+                (
+                    format!("El mundo «Mundo de verano» no se borró. {reason}"),
+                    true
+                ),
+                "another instance: {on_another}"
+            );
+        }
+    }
+}
+
 fn mundos_datapacks() {
     let a = app();
     worlds_loaded(&a);
@@ -591,6 +695,179 @@ fn mundo_ilegible_en_el_idioma_de_la_interfaz() {
     }
 }
 
+/// The viewer on the third screenshot, in a window of 1280 × 800.
+fn viewer() -> App {
+    let a = app();
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 800.0));
+    open(&a, InstanceTab::Screenshots);
+    a.shots
+        .listed(ID, Ok(fixtures::screenshots::sample_screenshots()));
+    settle();
+    click(&by_id(&a.ui, "shot")[2]);
+    assert!(a.ui.global::<ScreenshotsState>().get_viewer_open());
+    a
+}
+
+/// Tab does not take the keyboard away from the viewer: the arrows and Esc still work.
+fn the_viewer_keeps_the_keyboard_after_tab() {
+    let a = viewer();
+    let st = a.ui.global::<ScreenshotsState>();
+    for _ in 0..3 {
+        teclado::tab(&a.ui);
+    }
+    key(&a.ui, Key::RightArrow);
+    settle();
+    assert_eq!(st.get_viewer_index(), 3, "the arrow after Tab");
+    teclado::esc(&a.ui);
+    assert!(!st.get_viewer_open(), "Esc after Tab");
+}
+
+/// Tab goes through the buttons of the viewer and nothing behind it.
+fn tab_stays_in_the_viewer() {
+    let a = viewer();
+    let stops: Vec<String> = teclado::recorrer_con_tab_focos(&a.ui, 40)
+        .into_iter()
+        .map(|f| f.id)
+        .filter(|id| id != "viewer")
+        .collect();
+    assert_eq!(
+        stops,
+        [
+            "viewer-open",
+            "viewer-delete",
+            "viewer-close",
+            "viewer-prev",
+            "viewer-next"
+        ]
+    );
+}
+
+/// The picture fills the space under the header, with the arrows at half its height.
+fn the_viewer_shows_the_picture_large() {
+    let a = viewer();
+    let px = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(1920, 1080);
+    a.shots.image_loaded(
+        std::path::Path::new("/tmp/shard-test/screenshots/shot-2.png"),
+        0,
+        Some(px),
+    );
+    settle();
+    let e = |id: &str| by_id(&a.ui, id).remove(0);
+    let middle = |e: &ElementHandle| e.absolute_position().y + e.size().height / 2.0;
+    let picture = e("viewer-image");
+    let size = picture.size();
+    assert!(
+        size.height > 400.0,
+        "the picture is {} x {} in a window of 1280 x 800",
+        size.width,
+        size.height
+    );
+    assert!((size.width / size.height - 16.0 / 9.0).abs() < 0.01);
+    for id in ["viewer-prev", "viewer-next"] {
+        let away = (middle(&e(id)) - middle(&picture)).abs();
+        assert!(away < 4.0, "{id} is {away} px from the middle");
+    }
+}
+
+/// The switch of a datapack keeps the focus after using it: Tab goes on from there.
+fn a_datapack_switch_keeps_the_focus() {
+    use comun::teclado;
+    let a = app();
+    worlds_loaded(&a);
+    let mut packs = fixtures::worlds::sample_datapacks();
+    let on_first = |f: &teclado::Foco| f.rol == "Switch" && f.etiqueta.contains(&packs[0].name);
+    let before = teclado::tab_hasta(&a.ui, 80, on_first).expect("Tab reaches the switch");
+    a.rec.take();
+    teclado::espacio(&a.ui);
+    let world = "Mundo de verano";
+    let name = packs[0].name.clone();
+    assert_eq!(
+        a.rec.take(),
+        [format!("set-datapack {ID} {world} {name} false")]
+    );
+    a.worlds.datapack_done(ID, world, Ok(()));
+    packs[0].enabled = false;
+    a.worlds.datapacks_listed(ID, world, Ok(packs));
+    settle();
+    let state = a.ui.global::<WorldsState>().get_datapacks();
+    assert!(!state.row_data(0).unwrap().enabled);
+    let after = teclado::focused(&a.ui);
+    assert_eq!(after, Some(before), "the focus is lost");
+}
+
+/// A double click on a thumbnail opens that picture: the second one does not press the arrow of
+/// the viewer that appears under the pointer.
+fn a_double_click_on_a_thumbnail_opens_that_picture() {
+    let a = viewer();
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    settle();
+    let next = edges(&by_id(&a.ui, "viewer-next")[0]);
+    teclado::esc(&a.ui);
+    let (i, point) = by_id(&a.ui, "shot")
+        .iter()
+        .map(edges)
+        .enumerate()
+        .find_map(|(i, s)| shared_point(s, next).map(|p| (i, p)))
+        .expect("a thumbnail under the arrow");
+    double_click_at(&a.ui, point);
+    let st = a.ui.global::<ScreenshotsState>();
+    assert!(st.get_viewer_open());
+    assert_eq!(st.get_viewer_index(), i as i32, "another picture");
+}
+
+/// Only that second click is ignored: one that goes to the arrow, far from the first, moves on.
+fn a_quick_click_on_the_arrow_after_opening_a_picture_moves_on() {
+    let a = viewer();
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    settle();
+    let next = edges(&by_id(&a.ui, "viewer-next")[0]);
+    let arrow = ((next[0] + next[2]) / 2.0, (next[1] + next[3]) / 2.0);
+    teclado::esc(&a.ui);
+    let (i, s) = by_id(&a.ui, "shot")
+        .iter()
+        .map(edges)
+        .enumerate()
+        .find(|(_, s)| arrow.0 > s[0] && arrow.0 < s[2] && arrow.1 > s[1] && arrow.1 < s[3])
+        .expect("a thumbnail under the arrow");
+    click_at(&a.ui, (s[0] + 20.0, s[1] + 20.0));
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(350);
+    let st = a.ui.global::<ScreenshotsState>();
+    assert_eq!(st.get_viewer_index(), i as i32);
+    click_at(&a.ui, arrow);
+    settle();
+    assert_eq!(
+        st.get_viewer_index(),
+        i as i32 + 1,
+        "the click on the arrow was lost"
+    );
+}
+
+/// The panel of a world with a damaged `level.dat` names that file and does not blame the disk.
+fn a_damaged_level_dat_is_not_a_disk_error() {
+    for lang in ["es", "en"] {
+        let a = app_in(lang);
+        open(&a, InstanceTab::Worlds);
+        let mut w = fixtures::worlds::sample_worlds().remove(0);
+        let why = lcore::notice::level_dat_no_data();
+        w.error = Some(why.message.clone());
+        w.error_notice = Some(why);
+        a.worlds.listed(ID, Ok(vec![w]));
+        settle();
+        let shown = |key| {
+            let text = shard_ui::i18n::text(lang, key);
+            ElementHandle::find_by_accessible_label(&a.ui, &text).count()
+        };
+        assert_eq!(shown("errIo"), 0, "{lang}: it blames the disk");
+        assert!(
+            shown("worldUnreadable") >= 2,
+            "{lang}: the row and the panel"
+        );
+    }
+}
+
 #[test]
 fn mundos_y_capturas() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -605,8 +882,18 @@ fn mundos_y_capturas() {
     mundos_lo_que_dice_cada_uno();
     mundos_modo_dificultad_hardcore_y_trucos();
     mundos_renombrar_y_borrar();
+    a_world_being_deleted_says_so_and_is_deleted_once();
+    pressing_the_open_tab_reads_the_worlds_again();
+    a_world_that_was_not_deleted_is_said_on_any_page();
     mundos_datapacks();
     mundo_ilegible_en_el_idioma_de_la_interfaz();
+    a_damaged_level_dat_is_not_a_disk_error();
     mundos_con_el_juego_abierto_y_estados();
     capturas_rejilla_y_visor();
+    the_viewer_keeps_the_keyboard_after_tab();
+    tab_stays_in_the_viewer();
+    the_viewer_shows_the_picture_large();
+    a_datapack_switch_keeps_the_focus();
+    a_double_click_on_a_thumbnail_opens_that_picture();
+    a_quick_click_on_the_arrow_after_opening_a_picture_moves_on();
 }

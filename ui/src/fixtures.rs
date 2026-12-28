@@ -242,6 +242,7 @@ pub fn sample_update() -> crate::notices::UpdateView {
         can_install: true,
         download_url:
             "https://dl.shardlauncher.com/linux/0.2.0.r40/Shard-0.2.0.r40-x86_64.AppImage".into(),
+        install_command: None,
     }
 }
 
@@ -939,11 +940,18 @@ impl crate::controller::Actions for Recorder {
     fn stop(&self, id: &str) {
         self.push(format!("stop {id}"));
     }
+    fn game_froze(&self, game: &crate::notices::StoppedGame) {
+        self.push(format!("froze {} {}", game.instance_id, game.started_at));
+    }
     fn join_server(&self, instance_id: &str, address: &str, account: Option<&str>) {
         self.push(format!("join {instance_id} {address} {account:?}"));
     }
     fn open_url(&self, url: &str) {
         self.push(format!("open {url}"));
+    }
+    fn copy_text(&self, text: &str) -> bool {
+        self.push(format!("copy {text}"));
+        true
     }
 }
 // --- Ajustes (fase 5) ------------------------------------------------------
@@ -1014,6 +1022,20 @@ pub fn flatpak_update() -> crate::notices::UpdateView {
         can_install: false,
         download_url: "https://dl.shardlauncher.com/linux/0.2.0.r40/Shard-0.2.0.r40-x86_64.flatpak"
             .into(),
+        install_command: None,
+    }
+}
+
+/// Installed with the `.deb`: the system updates it.
+pub fn deb_update() -> crate::notices::UpdateView {
+    crate::notices::UpdateView {
+        version: "0.2.2".into(),
+        current: "0.2.1".into(),
+        notes: Some("Arreglos del Doctor.".into()),
+        notes_url: Some("https://shardlauncher.com/novedades".into()),
+        can_install: false,
+        download_url: "https://example.invalid/Shard-0.2.2-linux-x86_64.deb".into(),
+        install_command: Some("sudo apt install ./Shard-0.2.2-linux-x86_64.deb".into()),
     }
 }
 
@@ -1071,7 +1093,7 @@ pub fn sample_report() -> Report {
                 id: "mod_dependency".into(),
                 category: "missing_dependency".into(),
                 severity: "critical".into(),
-                title: "Falta una dependencia de un mod".into(),
+                title: "sodium no es la versión correcta".into(),
                 explanation: "sodium-extra necesita una versión más nueva de Sodium. Actualiza Sodium o desactiva sodium-extra.".into(),
                 confidence: 92,
                 culprit: Some("sodium-extra-0.5.4+mc1.21.4.jar".into()),
@@ -1133,7 +1155,7 @@ pub fn sample_plan(applied: bool) -> crate::doctor::Plan {
     Plan {
         actions: vec![
             PlanAction {
-                title: "Falta una dependencia de un mod".into(),
+                title: "sodium no es la versión correcta".into(),
                 description:
                     "sodium-0.5.11.jar → sodium-fabric-0.6.13+mc1.21.4.jar (mc1.21.4-0.6.13-fabric)"
                         .into(),
@@ -1170,8 +1192,8 @@ use crate::other_launchers::{Launcher, OtherSource};
 /// `sources` de fake_bridge.dart.
 pub fn sample_sources() -> Sources {
     Sources {
-        roxy: Some("/home/user/.local/share/.roxy".into()),
-        minecraft: Some("/home/user/.minecraft".into()),
+        roxy: Some("~/.local/share/.roxy".into()),
+        minecraft: Some("~/.minecraft".into()),
         ..Default::default()
     }
 }

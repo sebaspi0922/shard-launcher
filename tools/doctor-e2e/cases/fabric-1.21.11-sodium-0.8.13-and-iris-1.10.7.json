@@ -1,0 +1,32 @@
+{
+  "name": "fabric-1.21.11-sodium-0.8.13-and-iris-1.10.7",
+  "family": "clash",
+  "story": "The player updates Sodium, and the Iris that was the latest stops being accepted.",
+  "mc": "1.21.11",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    },
+    {
+      "p": "sodium",
+      "v": "mc1.21.11-0.8.13-fabric"
+    },
+    {
+      "p": "iris",
+      "v": "1.10.7+1.21.11-fabric"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "mods_clash",
+      "wrong_version"
+    ],
+    "culprits": [
+      "sodium",
+      "iris"
+    ],
+    "why": "Sodium 0.8.13 declares `breaks: iris <=1.10.7`, while Iris itself accepts that Sodium. Many players reported it: https://github.com/IrisShaders/Iris/issues/3225. The declaration of the Sodium maintainers: https://github.com/CaffeineMC/sodium/blob/mc1.21.11-0.8.13/fabric/src/main/resources/fabric.mod.json",
+    "repair": "go back to sodium 0.8.12, or update iris"
+  }
+}

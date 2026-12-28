@@ -28,11 +28,6 @@ Known bugs are not on this page: they are in the [open issues](https://github.co
 - **Why:** with Shard's own buttons, the green button and full screen in its own space don't work.
 - **Direction:** native frame only on macOS; Windows and Linux stay as they are. It is written in [#543](https://github.com/sebaspi0922/shard-launcher/pull/543) and needs someone to look at it on a real Mac.
 
-### A `.deb` package for Debian and Ubuntu
-
-- **Why:** people on these systems expect to install, update and remove an app with the system's tools. It is planned for after 0.2.0.
-- **Direction:** it installs the app with its icon and menu entry, and the `shard` command, and declares its dependencies. Removing it leaves the player's data alone. The app's updater must not replace files of a system package: today [it only replaces the AppImage](../core/src/update.rs), but it doesn't know the `.deb` yet, so it needs its own kind there and in the release files. Try it on a clean Debian and a clean Ubuntu.
-
 ### Finish moving the repository to English
 
 - **Why:** anyone should be able to follow the code and the decisions.
@@ -46,11 +41,11 @@ These have no answer yet. A real case, a test or a comparison helps more than co
 
 Today the **Friends** tab sets up e4mc for a Java world, and an experimental server for Vanilla and Fabric can be run from the command line. [D10](decisiones.md#d10--playing-with-friends-third-party-services-eula-and-secrets-2026-12-19) covers how those use other people's services.
 
-A player asked to see which friends are online, invite them, have them receive the invitation and join the world from there. The options below cover different parts of that, and none has been chosen. Seeing friends and inviting them should also work with offline accounts. That doesn't change who can join a world: Minecraft still checks the account.
+A player asked to see which friends are online, invite them, have them receive the invitation and join the world from there. The options below cover different parts of that. The first one was chosen, and the rest are open. Seeing friends and inviting them should also work with offline accounts. That doesn't change who can join a world: Minecraft still checks the account.
 
 | Option | In favor | Against |
 |---|---|---|
-| Improve what exists: paste a friend's link and Shard opens the right version in their world | No accounts and no server of ours | The link still has to be sent through another app, and e4mc is run by one person |
+| **Chosen.** Improve what exists: paste a friend's link and Shard opens the right version in their world ([how it works](jugar-con-amigos.md#joining-a-friend)) | No accounts and no server of ours | The link still has to be sent through another app, and e4mc is run by one person |
 | Add a friends list without accounts: a code, a key kept on each computer and a notice when a world is open | No need to send the link every time | The notice has to travel through some service, and it is more to maintain |
 | Add a friends list with accounts and a server | Friends and notices on any computer | Personal data, moderation and a server to keep online, which goes against [D3](decisiones.md#d3--accounts-without-our-own-server-2026-10-11) |
 | Finish the player's own server: screens in the app and a public address through playit | Friends can join when the owner isn't playing | It uses the player's computer, and playit needs an account and a protocol without public documentation |

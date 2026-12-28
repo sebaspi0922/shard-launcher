@@ -1,0 +1,24 @@
+{
+  "name": "neoforge-26.3-immediatelyfast-1.17.0",
+  "family": "mixin",
+  "story": "The player installs the first ImmediatelyFast for 26.3 on a NeoForge beta of those days.",
+  "mc": "26.3",
+  "loader": "neoforge",
+  "loader_version": "26.3.0.3-beta",
+  "mods": [
+    {
+      "p": "immediatelyfast",
+      "v": "1.17.0+26.3-neoforge"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "broken_mod"
+    ],
+    "culprits": [
+      "immediatelyfast"
+    ],
+    "why": "The jar stores a `@Redirect` in a form that the MixinExtras 0.5.4 inside NeoForge cannot read. The game ends in a ClassCastException inside MixinExtras that names no mod. The maintainer fixed it in the next release, 1.17.1: https://github.com/RaphiMC/ImmediatelyFast/issues/584",
+    "repair": "update immediatelyfast to 1.17.1 or later, or remove it"
+  }
+}

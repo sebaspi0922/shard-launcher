@@ -1,0 +1,28 @@
+{
+  "name": "forge-1.20.1-balm-for-fabric-under-waystones",
+  "family": "other_loader",
+  "story": "The player gets Waystones for Forge but the Fabric file of its library Balm.",
+  "mc": "1.20.1",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "waystones"
+    },
+    {
+      "p": "balm",
+      "loader": "fabric"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "other_loader",
+      "missing_dependency"
+    ],
+    "culprits": [
+      "balm",
+      "waystones"
+    ],
+    "why": "Forge ignores a jar without mods.toml. Waystones declares `balm` with `mandatory=true` and Forge reports it as missing although a Balm file is in the folder.",
+    "repair": "replace balm with its forge file"
+  }
+}
