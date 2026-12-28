@@ -6,11 +6,22 @@ and in the activity pill (`Descargando 1834/3920`).
 
   tools/slint/tnum_fonts.py
 
-Only basic Latin and Latin-1 (what those texts use). Needs fonttools.
+Only the letters and punctuation of the languages in ui/i18n: Latin with its accents,
+Cyrillic, and the quotes, dashes, ellipsis and thin spaces they use. Needs fonttools.
 """
 import os
 from fontTools.ttLib import TTFont
 from fontTools import subset
+
+UNICODES = [
+    *range(0x20, 0x7F),
+    *range(0xA0, 0x180),  # Latin-1 and Latin Extended-A
+    *range(0x400, 0x460),  # Cyrillic
+    0x1E9E,  # capital sharp s
+    *range(0x2010, 0x2027),  # dashes, quotes, ellipsis
+    0x202F,  # narrow no-break space
+    0x2116,  # numero sign
+]
 
 root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 for weight in ["Medium", "Bold"]:
@@ -28,7 +39,7 @@ for weight in ["Medium", "Bold"]:
             if g in tnum:
                 table.cmap[cp] = tnum[g]
     opts = subset.Options(); opts.layout_features = ["kern"]; opts.name_IDs = ["*"]
-    s = subset.Subsetter(opts); s.populate(unicodes=list(range(0x20, 0x7f)) + list(range(0xa0, 0x100))); s.subset(f)
+    s = subset.Subsetter(opts); s.populate(unicodes=UNICODES); s.subset(f)
     for rec in f["name"].names:
         if rec.nameID in (1, 16):
             rec.string = "Inter Tnum"
