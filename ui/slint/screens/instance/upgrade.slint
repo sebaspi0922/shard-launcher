@@ -62,16 +62,16 @@ export global UpgradeState {
 }
 
 component Row inherits HorizontalLayout {
-    in property <UpgradeRow> row;
+    in property <UpgradeRow> entry;
     in property <bool> missing;
     height: 32px;
     spacing: 16px;
     accessible-role: groupbox;
-    accessible-label: root.row.name;
+    accessible-label: root.entry.name;
     accessible-id: root.missing ? "upgrade-missing" : "upgrade-row";
-    Txt { text: root.row.name; style: Type.body; horizontal-stretch: 1; preferred-width: 0; y: (parent.height - self.height) / 2; }
+    Txt { text: root.entry.name; style: Type.body; horizontal-stretch: 1; preferred-width: 0; y: (parent.height - self.height) / 2; }
     Txt {
-        text: root.row.note;
+        text: root.entry.note;
         style: Type.body-small;
         color: root.missing ? Palette.warning : Palette.text-secondary;
         horizontal-alignment: right;
@@ -84,7 +84,7 @@ component Group inherits VerticalLayout {
     in property <UpgradeGroup> group;
     property <bool> open;
     if root.group.title != "": Txt { text: root.group.title; style: Type.title-medium; }
-    for r in root.group.missing: Row { row: r; missing: true; }
+    for r in root.group.missing: Row { entry: r; missing: true; }
     if root.group.summary != "": HorizontalLayout {
         height: 36px;
         spacing: 8px;
@@ -108,7 +108,7 @@ component Group inherits VerticalLayout {
         }
     }
     if root.open: VerticalLayout {
-        for r in root.group.rest: Row { row: r; }
+        for r in root.group.rest: Row { entry: r; }
     }
 }
 
