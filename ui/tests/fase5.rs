@@ -2401,8 +2401,8 @@ fn lo_elegido_a_mano_queda_a_la_vista() {
         click(&source_box(&a, name));
         plan(key);
     }
+    // Its plan comes at once and is as tall as the one that was first: no row changes height.
     a.first_run.picked(Ok(other(Launcher::MultiMc, "/p/mmc")));
-    settle();
     plan("/p/mmc");
     let list = by_id(&a.ui, "txt-title")[0].absolute_position().y + 60.0;
     let head = ElementHandle::find_by_accessible_label(&a.ui, "MultiMC")
