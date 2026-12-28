@@ -18,6 +18,7 @@ use shard_ui::backend::Backend;
 use shard_ui::controller::Controller;
 use shard_ui::doctor::{CoreDoctor, Doctor};
 use shard_ui::first_run::{CoreFirstRun, FirstRun};
+use shard_ui::instance::{CoreInstance, InstanceDetail};
 use shard_ui::settings::Settings;
 use shard_ui::settings_backend::CoreSettings;
 use shard_ui::{DoctorState, FirstRunState, LoadState, MainWindow, Route, SettingsState};
@@ -35,6 +36,50 @@ fn pause(ms: u64) {
     wait("pausa", move || {
         start.elapsed() >= Duration::from_millis(ms)
     });
+}
+
+/// The Doctor changes the open instance: its page is read again, or the header, «Cambiar versión»
+/// and Settings keep what there was before the fix.
+fn the_open_page_is_read_again_after_a_fix(
+    ui: &MainWindow,
+    ctl: &std::rc::Rc<Controller>,
+    backend: &Backend,
+    doctor: &Doctor,
+) {
+    let (id, bad) = ("survival-amigos", "-XX:+UseFancyThing");
+    let args = |i: &lcore::instance::Instance| i.java.jvm_args.clone().unwrap_or_default();
+    let changed = backend
+        .core
+        .update_instance(id, |i| i.java.jvm_args = Some(vec![bad.into()]));
+    backend.rt.block_on(changed).unwrap();
+    let game = backend.core.instance_game_dir(id).unwrap();
+    std::fs::write(
+        game.join("logs/latest.log"),
+        "Unrecognized VM option 'UseFancyThing'\nError: Could not create the Java Virtual Machine.",
+    )
+    .unwrap();
+    let detail = InstanceDetail::new(ui, ctl.clone(), Box::new(CoreInstance(backend.clone())));
+    detail.open(id, None);
+    let d = detail.clone();
+    wait("the page", move || {
+        d.detail().is_some_and(|d| args(&d.instance) == [bad])
+    });
+    doctor.open(id);
+    let w = ui.as_weak();
+    wait("the diagnosis", move || {
+        w.unwrap().global::<DoctorState>().get_state() == LoadState::Ready
+    });
+    click(&by_id(ui, "apply-fix")[0]);
+    let d = detail.clone();
+    wait("the page without the argument", move || {
+        d.detail().is_some_and(|d| args(&d.instance).is_empty())
+    });
+    let w = ui.as_weak();
+    wait("the new analysis", move || {
+        w.unwrap().global::<DoctorState>().get_state() == LoadState::Ready
+    });
+    click(&by_label(ui, "Cerrar"));
+    detail.close();
 }
 
 #[test]
@@ -157,6 +202,7 @@ fn fase5_con_el_nucleo_real() {
         shard_ui::prefs::load(&data, || unreachable!()).style,
         shard_ui::theme::Style::Aurora
     );
+    a_look_that_cannot_be_saved_is_said(&ui, &data);
     // The backend started in Spanish. Both the suggestion and the result must follow the
     // language that was just chosen.
     let game = core.instance_game_dir("survival-amigos").unwrap();
@@ -191,6 +237,7 @@ fn fase5_con_el_nucleo_real() {
         )
     );
     click(&by_label(&ui, "Close"));
+    the_memory_fix_says_what_it_took_out(&ui, &core, &rt, &doctor);
 
     // Go back to Spanish for the texts below.
     settings.scroll_to(0.0);
@@ -220,6 +267,7 @@ fn fase5_con_el_nucleo_real() {
     assert_eq!(st.get_instance_name(), "Survival con amigos");
     click(&by_label(&ui, "Cerrar"));
     assert!(!st.get_open());
+    the_open_page_is_read_again_after_a_fix(&ui, &ctl, &backend, &doctor);
 
     // --- First launch: import a real .minecraft (Linux/macOS:
     // the folder comes from $HOME). -----------------------------------------
@@ -249,7 +297,10 @@ fn fase5_con_el_nucleo_real() {
                 && fr.get_roxy_plan_state() == LoadState::Ready
         });
         let fr = ui.global::<FirstRunState>();
-        assert_eq!(fr.get_minecraft_path(), mc.display().to_string());
+        assert_eq!(
+            fr.get_minecraft_path(),
+            format!("~/{}", mc.strip_prefix(&home).unwrap().display())
+        );
         assert_eq!(fr.get_roxy_count(), 1);
         let check = ElementHandle::find_by_accessible_label(&ui, "Launcher oficial (.minecraft)")
             .find(|e| e.accessible_checked().is_some())
@@ -333,8 +384,258 @@ fn fase5_con_el_nucleo_real() {
             std::fs::read_to_string(&path).is_ok_and(|t| t.contains("\"first_run_done\": true"))
         });
         assert!(!ui.get_first_run());
+
+        // --- Instancias → Importar: Prism found, ATLauncher chosen by hand. -------
+        let data_home = if cfg!(target_os = "macos") {
+            home.join("Library/Application Support")
+        } else {
+            home.join(".local/share")
+        };
+        let (prism, at) = (
+            data_home.join("PrismLauncher"),
+            home.join("juegos/ATLauncher"),
+        );
+        other_launchers_with_instances(&prism, &at);
+        let before = (files(&prism), files(&at));
+        ui.set_route(Route::Instances);
+        ui.invoke_route_changed(Route::Instances);
+        pause(100);
+        click(&by_id(&ui, "import-others")[0]);
+        let w = ui.as_weak();
+        wait("Prism", move || {
+            let ui = w.unwrap();
+            let st = ui.global::<FirstRunState>();
+            st.get_sources_state() == LoadState::Ready && st.get_others().row_count() == 1
+        });
+        click(
+            &ElementHandle::find_by_accessible_label(&ui, "Prism Launcher")
+                .find(|e| e.accessible_checked().is_some())
+                .expect("checkbox"),
+        );
+        let picked = rt.block_on(shard_ui::other_launchers::identify(&at));
+        again.picked(Ok(picked.unwrap()));
+        let w = ui.as_weak();
+        wait("their plans", move || {
+            let ui = w.unwrap();
+            let others = ui.global::<FirstRunState>().get_others();
+            others.iter().all(|o| o.plan_state == LoadState::Ready)
+        });
+        let others: Vec<_> = fr.get_others().iter().collect();
+        assert_eq!((others[0].count, others[1].count), (1, 2));
+        let broken = others[1].rows.iter().find(|r| r.name == "Rota").unwrap();
+        assert_eq!(broken.skipped, "Falta mmc-pack.json");
+        click(&by_id(&ui, "filled")[0]);
+        let w = ui.as_weak();
+        wait("imported", move || {
+            w.unwrap().global::<FirstRunState>().get_import_phase() == 2
+        });
+        assert_eq!(
+            (fr.get_import_error().as_str(), fr.get_import_count()),
+            ("", 3)
+        );
+        let w = ui.as_weak();
+        wait("10 instances", move || {
+            w.unwrap().global::<shard_ui::InstancesState>().get_total() == 10
+        });
+        let jar = |id: &str| core.instance_game_dir(id).unwrap().join("mods/a.jar");
+        for id in ["mundo", "mundo-2", "create"] {
+            assert!(jar(id).is_file(), "{id}");
+        }
+        assert_eq!((files(&prism), files(&at)), before, "it is a copy");
+        assert_eq!(
+            shard_ui::prefs::load(&data, || unreachable!()).first_run_done,
+            Some(true)
+        );
+        fr.set_import_open(false);
     }
     drop(first_run);
+    asistente_tras_una_importacion_cortada(&ui, &ctl, &backend, &data);
+    a_first_run_that_cannot_be_saved_is_said(&ui, &ctl, &backend);
+}
+
+/// A window opened while another process is importing does not show its pending wizard. If that
+/// import was cut (a killed process holds the lock until its last copy ends), the wizard comes
+/// back; if it finished, or the person already left Home or opened something in it, it does not.
+fn asistente_tras_una_importacion_cortada(
+    ui: &MainWindow,
+    ctl: &std::rc::Rc<Controller>,
+    backend: &Backend,
+    data: &std::path::Path,
+) {
+    use shard_ui::first_run::needs_first_run;
+    let mark = |done| {
+        let mut p = shard_ui::prefs::load(data, || unreachable!());
+        p.first_run_done = Some(done);
+        shard_ui::prefs::save_first_run(data, &p).unwrap();
+        p
+    };
+    let dialog = ui.global::<shard_ui::CreateInstanceState>();
+    for (finished, route, creating, launching, comes_back) in [
+        (true, Route::Home, false, false, false),
+        (false, Route::Instances, false, false, false),
+        (false, Route::Home, true, false, false),
+        (false, Route::Home, false, true, false),
+        (false, Route::Home, false, false, true),
+    ] {
+        ui.set_first_run(false);
+        ui.set_route(Route::Home);
+        let prefs = mark(false);
+        let lock = std::fs::File::create(data.join(".import.lock")).unwrap();
+        lock.lock().unwrap();
+        let shown = needs_first_run(&prefs, backend.core.import_running(), true, true);
+        assert!(!shown);
+        let window = FirstRun::new(
+            ui,
+            ctl.clone(),
+            Box::new(CoreFirstRun {
+                backend: backend.clone(),
+                lang: "es".into(),
+            }),
+            None,
+        );
+        window.start(shown, &prefs);
+        pause(1200);
+        assert!(!ui.get_first_run(), "still importing");
+        ui.set_route(route);
+        dialog.set_open(creating);
+        ui.set_activity(shard_ui::Activity {
+            present: launching,
+            ..Default::default()
+        });
+        if finished {
+            mark(true);
+        }
+        drop(lock);
+        if comes_back {
+            let w = ui.as_weak();
+            wait("the wizard", move || w.unwrap().get_first_run());
+        } else {
+            pause(2000);
+            assert!(!ui.get_first_run(), "finished: {finished}");
+        }
+        dialog.set_open(false);
+    }
+}
+
+/// The wizard and Home go on as if all was saved, and the next start asks again from the beginning,
+/// in the other language. Settings says it for the same change.
+fn a_first_run_that_cannot_be_saved_is_said(
+    ui: &MainWindow,
+    ctl: &std::rc::Rc<Controller>,
+    backend: &Backend,
+) {
+    let wizard = FirstRun::new(
+        ui,
+        ctl.clone(),
+        Box::new(CoreFirstRun {
+            backend: backend.clone(),
+            lang: "es".into(),
+        }),
+        None,
+    );
+    wizard.show(0);
+    pause(100);
+    // Folders where the files go: writing them fails, like on a full disk.
+    let data = backend.core.paths().root();
+    let settings = data.join("settings.json");
+    std::fs::rename(&settings, data.join("settings.bak")).unwrap();
+    std::fs::create_dir(&settings).unwrap();
+    std::fs::create_dir(data.join(".ui.json.tmp")).unwrap();
+    for (what, button) in [("language", "English"), ("end", "Skip setup")] {
+        ui.set_toast_message("".into());
+        click(&by_label(ui, button));
+        let w = ui.as_weak();
+        wait(&format!("the notice: {what} not saved"), move || {
+            let ui = w.unwrap();
+            ui.get_toast_error()
+                && ui.get_toast_message()
+                    == shard_ui::i18n::text("en", "settingsSaveFailed").as_str()
+        });
+    }
+}
+
+/// The style is on screen but not in `ui.json`: the app says so, like the rest of Settings.
+fn a_look_that_cannot_be_saved_is_said(ui: &MainWindow, data: &std::path::Path) {
+    // A folder where the temporary file goes: writing it fails.
+    let blocked = data.join(".ui.json.tmp");
+    std::fs::create_dir(&blocked).unwrap();
+    ui.set_toast_message("".into());
+    click(&by_label(ui, "Landscape"));
+    let w = ui.as_weak();
+    comun::wait_hasta("the notice that the style was not saved", 5, move || {
+        let ui = w.unwrap();
+        ui.get_toast_error()
+            && ui.get_toast_message() == shard_ui::i18n::text("en", "settingsSaveFailed").as_str()
+    });
+    std::fs::remove_dir(&blocked).unwrap();
+    click(&by_label(ui, "Aurora"));
+    ui.set_toast_message("".into());
+}
+
+/// More memory takes the player's own `-Xmx` out of the JVM arguments: the app says so.
+fn the_memory_fix_says_what_it_took_out(
+    ui: &MainWindow,
+    core: &Core,
+    rt: &tokio::runtime::Runtime,
+    doctor: &Doctor,
+) {
+    let id = "create-aeronautica";
+    rt.block_on(core.update_instance(id, |i| {
+        i.java.memory_mb = Some(2048);
+        i.java.jvm_args = Some(vec!["-Xmx1G".into(), "-XX:+UseZGC".into()]);
+    }))
+    .unwrap();
+    let logs = core.instance_game_dir(id).unwrap().join("logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::write(
+        logs.join("latest.log"),
+        "java.lang.OutOfMemoryError: Java heap space",
+    )
+    .unwrap();
+    doctor.open(id);
+    let w = ui.as_weak();
+    wait("memory report", move || {
+        w.unwrap().global::<DoctorState>().get_state() == LoadState::Ready
+    });
+    ui.set_toast_message("".into());
+    ui.global::<DoctorState>()
+        .invoke_apply("out_of_memory".into());
+    let w = ui.as_weak();
+    wait("memory fix", move || {
+        !w.unwrap().get_toast_message().is_empty()
+    });
+    assert!(!ui.get_toast_error(), "{}", ui.get_toast_message());
+    let args = rt.block_on(core.get_instance(id)).unwrap().java.jvm_args;
+    assert_eq!(args, Some(vec!["-XX:+UseZGC".into()]));
+    let said = ui.get_toast_message();
+    let w = ui.as_weak();
+    wait("new report", move || {
+        w.unwrap().global::<DoctorState>().get_state() == LoadState::Ready
+    });
+    assert!(said.contains("-Xmx1G"), "it only says: {said}");
+
+    // The same with «Review fixes», in the list of what was done.
+    rt.block_on(core.update_instance(id, |i| i.java.jvm_args = Some(vec!["-Xmx1G".into()])))
+        .unwrap();
+    let st = ui.global::<DoctorState>();
+    st.invoke_auto_fix();
+    let w = ui.as_weak();
+    wait("plan", move || {
+        w.unwrap().global::<DoctorState>().get_auto_stage() == 2
+    });
+    st.invoke_auto_apply();
+    let w = ui.as_weak();
+    wait("plan applied", move || {
+        let ui = w.unwrap();
+        let st = ui.global::<DoctorState>();
+        st.get_auto_stage() == 4 && !st.get_applying()
+    });
+    let done: Vec<_> = st.get_plan().iter().map(|p| p.description).collect();
+    assert!(
+        done.iter().any(|d| d.contains("-Xmx1G")),
+        "it only says: {done:?}"
+    );
+    click(&by_label(ui, "Close"));
 }
 
 /// A Roxy with one instance and the client jar of a version.
@@ -369,4 +670,49 @@ fn shard_minecraft(home: &std::path::Path) -> std::path::PathBuf {
     std::fs::write(w.join("level.dat"), b"x").unwrap();
     std::fs::write(mc.join("options.txt"), b"lang:es_es\n").unwrap();
     mc
+}
+
+/// Prism with two instances of the same name and a broken one, and ATLauncher with one.
+#[cfg(unix)]
+fn other_launchers_with_instances(prism: &std::path::Path, at: &std::path::Path) {
+    let write = |path: std::path::PathBuf, text: &str| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(prism.join("prismlauncher.cfg"), "InstanceDir=instances\n");
+    for (folder, name) in [("uno", "Mundo"), ("dos", "Mundo"), ("rota", "Rota")] {
+        let dir = prism.join("instances").join(folder);
+        write(dir.join("instance.cfg"), &format!("name={name}\n"));
+        write(dir.join(".minecraft/mods/a.jar"), folder);
+        if folder != "rota" {
+            write(
+                dir.join("mmc-pack.json"),
+                r#"{"components":[{"uid":"net.minecraft","version":"1.20.1"}],"formatVersion":1}"#,
+            );
+        }
+    }
+    let dir = at.join("instances/Create");
+    write(
+        dir.join("instance.json"),
+        r#"{"id":"1.20.1","launcher":{"name":"Create"}}"#,
+    );
+    write(dir.join("mods/a.jar"), "create");
+}
+
+/// Every file under `root` with its content and date.
+#[cfg(unix)]
+fn files(root: &std::path::Path) -> Vec<(std::path::PathBuf, std::time::SystemTime, Vec<u8>)> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(root).unwrap() {
+        let path = e.unwrap().path();
+        if path.is_dir() {
+            out.extend(files(&path));
+        } else {
+            let modified = path.metadata().unwrap().modified().unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            out.push((path, modified, bytes));
+        }
+    }
+    out.sort();
+    out
 }

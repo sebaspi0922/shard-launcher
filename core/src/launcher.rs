@@ -1,7 +1,6 @@
 //! `Core` facade: used by the CLI and the Flutter bridge (D7).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs::File;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,7 +9,7 @@ use tokio::sync::{Mutex, RwLock, broadcast};
 
 use crate::auth::Endpoints;
 use crate::events::{Event, EventBus};
-use crate::file_lock::{Busy, take_turn};
+use crate::file_lock::{Busy, Turn, take_turn};
 use crate::fsutil::{read_json, write_json};
 use crate::launch::GameInfo;
 use crate::net::{Http, RetryPolicy};
@@ -47,6 +46,9 @@ pub(crate) struct Inner {
     pub accounts_lock: Mutex<()>,
     /// Serializes the read-modify-write cycles of `instance.json`.
     pub instances_lock: Mutex<()>,
+    /// How many times each instance was deleted in this process: a launch being prepared does not
+    /// open the game of one that was deleted, even if it came back from the trash.
+    pub deletions: std::sync::Mutex<HashMap<String, u64>>,
     /// Serializes the read-modify-write cycles of the `server.json` files under `hosting/`.
     pub hosting_lock: Mutex<()>,
     /// Partidas en marcha por `game_id`.
@@ -60,6 +62,9 @@ pub(crate) struct Inner {
     pub stopped: std::sync::Mutex<HashSet<u64>>,
     /// Instances with a bisection running in this process.
     pub bisecting: std::sync::Mutex<HashSet<String>>,
+    /// Restores done in this process, so that an update under way does not change what one of
+    /// them put back.
+    pub restores: std::sync::Mutex<Restores>,
     /// Highest version that the updater left in each AppImage since this process
     /// started: until a restart, `current` is still the old one.
     pub instaladas: std::sync::Mutex<BTreeMap<PathBuf, crate::update::Version>>,
@@ -78,6 +83,22 @@ pub(crate) struct Inner {
     pub horizon_index: std::sync::Mutex<Option<crate::content::horizon::IndexCache>>,
 }
 
+#[derive(Default)]
+pub(crate) struct Restores {
+    pub count: HashMap<String, RestoreCount>,
+    /// The count when the backup before some updates was made, by instance and backup.
+    pub at_backup: HashMap<(String, String), RestoreCount>,
+}
+
+/// How many times something of an instance was put back.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct RestoreCount {
+    /// Everything, or the mods and settings.
+    pub files: u64,
+    /// Only the worlds, which have the data packs.
+    pub worlds: u64,
+}
+
 /// How long a save waits for the one of another process. They are short: after this, that process
 /// is stopped or the disk does not answer.
 const SAVE_WAIT: Duration = Duration::from_secs(5);
@@ -88,14 +109,19 @@ impl Core {
             Some(dir) => dir,
             None => Paths::default_root()?,
         };
+        // The game runs in its own folder, where a relative path would be another one.
+        let root = std::path::absolute(&root).map_err(|e| Error::io(&root, e))?;
         tokio::fs::create_dir_all(&root)
             .await
             .map_err(|e| Error::io(&root, e))?;
         let paths = Paths::new(root);
-        let settings = read_json::<Settings>(&paths.settings_file())
-            .await?
-            .unwrap_or_default()
-            .normalizado();
+        let settings = match read_json::<Settings>(&paths.settings_file()).await {
+            Ok(settings) => settings.unwrap_or_default().normalizado(),
+            // A typo in it must not lock the instances. The file stays as it is:
+            // `update_settings` does not write over it, and `damaged_settings` tells.
+            Err(Error::Json { .. }) => Settings::default(),
+            Err(e) => return Err(e),
+        };
         let mut http = Http::new(paths.http_cache_dir(), opts.offline);
         if let Some(retry) = opts.retry {
             http = http.with_retry(retry);
@@ -111,11 +137,13 @@ impl Core {
                 endpoints: opts.endpoints,
                 accounts_lock: Mutex::new(()),
                 instances_lock: Mutex::new(()),
+                deletions: std::sync::Mutex::new(HashMap::new()),
                 hosting_lock: Mutex::new(()),
                 games: Mutex::new(HashMap::new()),
                 sessions_lock: Mutex::new(()),
                 stopped: std::sync::Mutex::new(HashSet::new()),
                 bisecting: std::sync::Mutex::new(HashSet::new()),
+                restores: Default::default(),
                 instaladas: std::sync::Mutex::new(BTreeMap::new()),
                 instalando: Mutex::new(()),
                 candados_instalacion: Default::default(),
@@ -154,10 +182,19 @@ impl Core {
         }
     }
 
+    /// What is wrong in `settings.json` if it is damaged: its settings are not in use and no
+    /// change can be saved until the person fixes or deletes it. Whoever opens the core says so.
+    pub async fn damaged_settings(&self) -> Option<Error> {
+        match read_json::<Settings>(&self.inner.paths.settings_file()).await {
+            Err(e @ Error::Json { .. }) => Some(e),
+            _ => None,
+        }
+    }
+
     /// The turn between processes to read, change and write the files of kind `name`: without it,
     /// the last one to write erases what another one saved in between. It is taken after the lock
     /// in memory of those files. If it does not arrive, the save goes on without it.
-    pub(crate) async fn save_turn(&self, name: &str) -> Option<File> {
+    pub(crate) async fn save_turn(&self, name: &str) -> Option<Turn> {
         match take_turn(self.paths().root(), name, Some(SAVE_WAIT)).await {
             Ok(turn) => turn,
             Err(Busy) => {
@@ -206,12 +243,23 @@ impl Core {
         value: String,
     ) -> Result<()> {
         let store = self.inner.secrets.clone();
-        blocking(move || store.set(&service, &user, &value)).await
+        // A long secret is several entries on Windows, and two saves at once would spoil it.
+        let turn = self.save_turn("secrets").await;
+        blocking(move || {
+            let _turn = turn;
+            store.set(&service, &user, &value)
+        })
+        .await
     }
 
     pub(crate) async fn secret_delete(&self, service: String, user: String) -> Result<()> {
         let store = self.inner.secrets.clone();
-        blocking(move || store.delete(&service, &user)).await
+        let turn = self.save_turn("secrets").await;
+        blocking(move || {
+            let _turn = turn;
+            store.delete(&service, &user)
+        })
+        .await
     }
 }
 
@@ -312,6 +360,42 @@ mod tests {
                 Ok(())
             })?;
         }
+    }
+
+    /// `docs/horizon.md` tells people to edit `settings.json`. A comma missing there must not take
+    /// their instances away, nor what they wrote.
+    #[test]
+    fn a_damaged_settings_file_does_not_lock_the_instances() {
+        run(async {
+            let dir = tempfile::tempdir().unwrap();
+            let core = abrir(dir.path()).await;
+            core.create_instance(crate::instance::NewInstance {
+                name: "Survival".into(),
+                game: crate::instance::GameVersion {
+                    mc: "1.21.1".into(),
+                    loader: crate::instance::LoaderKind::Vanilla,
+                    loader_version: None,
+                    extra: Default::default(),
+                },
+            })
+            .await
+            .unwrap();
+            assert!(core.damaged_settings().await.is_none());
+            let file = dir.path().join("settings.json");
+            let damaged = r#"{"language": "es" "default_memory_mb": 6144}"#;
+            std::fs::write(&file, damaged).unwrap();
+
+            let core = abrir(dir.path()).await;
+            assert_eq!(core.list_instances().await.unwrap().len(), 1);
+            assert!(core.damaged_settings().await.is_some());
+            // Nothing is saved over what they wrote, and once fixed it counts again.
+            let saved = core.update_settings(|s| s.check_updates = false).await;
+            assert!(matches!(saved, Err(Error::Json { .. })), "{saved:?}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), damaged);
+            std::fs::write(&file, damaged.replace("\"es\"", "\"es\",")).unwrap();
+            assert!(core.damaged_settings().await.is_none());
+            assert_eq!(core.settings().await.default_memory_mb, 6144);
+        });
     }
 
     #[test]

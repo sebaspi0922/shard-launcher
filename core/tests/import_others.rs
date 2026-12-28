@@ -1171,3 +1171,274 @@ async fn importa_atlauncher() {
                 .is_some_and(|r| r.contains("already imported")))
     );
 }
+
+/// Every file and folder of `root` with its content and date, to see that nothing changed.
+#[cfg(unix)]
+fn snapshot(root: &Path) -> Vec<(PathBuf, std::time::SystemTime, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for e in fs::read_dir(&dir).unwrap() {
+            let path = e.unwrap().path();
+            let meta = fs::symlink_metadata(&path).unwrap();
+            let bytes = if meta.is_dir() {
+                dirs.push(path.clone());
+                Vec::new()
+            } else {
+                fs::read(&path).unwrap()
+            };
+            out.push((path, meta.modified().unwrap(), bytes));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// What cannot be read leaves out only its own instance, with the reason, and comes in once it is
+/// fixed. Two instances with the same name both come in. The source stays as it was.
+#[cfg(unix)]
+#[tokio::test]
+async fn lo_que_no_se_puede_leer_no_deja_fuera_al_resto() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path, mode| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    for atlauncher in [false, true] {
+        let e = env(|root| {
+            for (folder, name) in [
+                ("cerrada", "Cerrada"),
+                ("jar", "Jar"),
+                ("mundo", "Mundo"),
+                ("mundo-otra", "Mundo"),
+                ("saves", "Saves"),
+            ] {
+                let dir = root.join("instances").join(folder);
+                let game = if atlauncher {
+                    write(
+                        dir.join("instance.json"),
+                        json!({"id": "1.20.1", "launcher": {"name": name}}).to_string(),
+                    );
+                    dir
+                } else {
+                    write(root.join("multimc.cfg"), "Language=es\n");
+                    write(dir.join("instance.cfg"), format!("name={name}\n"));
+                    write(
+                        dir.join("mmc-pack.json"),
+                        pack(&[("net.minecraft", "1.20.1")]),
+                    );
+                    dir.join("minecraft")
+                };
+                write(game.join("saves/Mundo/level.dat"), folder);
+                write(game.join("mods/a.jar"), folder);
+            }
+        })
+        .await;
+        let before = snapshot(&e.src);
+        let at = |folder: &str, inside: &str| {
+            let dir = e.src.join("instances").join(folder);
+            match (inside, atlauncher) {
+                ("", _) => dir,
+                (_, true) => dir.join(inside),
+                (_, false) => dir.join("minecraft").join(inside),
+            }
+        };
+        let shut = [
+            (at("cerrada", ""), 0o755),
+            (at("saves", "saves/Mundo"), 0o755),
+            (at("jar", "mods/a.jar"), 0o644),
+        ];
+        shut.iter().for_each(|(path, _)| mode(path, 0));
+        if fs::read(at("jar", "mods/a.jar")).is_ok() {
+            // Root reads everything.
+            shut.iter().for_each(|(path, m)| mode(path, *m));
+            return;
+        }
+
+        let run = async |dry_run| {
+            let opts = PrismImport {
+                source: e.src.clone(),
+                dry_run,
+                ..PrismImport::default()
+            };
+            if atlauncher {
+                e.core.import_atlauncher(&opts).await.unwrap()
+            } else {
+                e.core.import_prism(&opts).await.unwrap()
+            }
+        };
+        let why = |r: &lcore::import::PrismReport, folder: &str| {
+            let i = r.instances.iter().find(|i| i.folder == folder).unwrap();
+            let why = i.skipped_notice.as_ref();
+            why.map(|n| (n.kind, n.params.get("path").cloned().unwrap_or_default()))
+        };
+        let path = |p: &Path| {
+            p.canonicalize()
+                .unwrap_or(p.to_path_buf())
+                .display()
+                .to_string()
+        };
+
+        let dry = run(true).await;
+        assert!(dry.failed.is_some());
+        assert_eq!(
+            why(&dry, "cerrada"),
+            Some(("unreadable_skipped", path(&shut[0].0)))
+        );
+        assert_eq!(
+            why(&dry, "saves"),
+            Some(("unreadable_skipped", path(&shut[1].0))),
+            "the folder itself, not the instance"
+        );
+        assert_eq!(why(&dry, "jar"), None, "known when it is copied");
+
+        let first = run(false).await;
+        assert_eq!(first.imported, ["mundo", "mundo-2"]);
+        assert_eq!(first.failed.unwrap().kind(), "io");
+        for (id, folder) in [("mundo", "mundo"), ("mundo-2", "mundo-otra")] {
+            let game = e.core.instance_game_dir(id).unwrap();
+            assert_eq!(fs::read_to_string(game.join("mods/a.jar")).unwrap(), folder);
+        }
+        let left: Vec<_> = fs::read_dir(e.data.join("instances"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left.len(), 2, "nothing half copied: {left:?}");
+
+        // Fixed, only what was left comes in.
+        shut.iter().for_each(|(path, m)| mode(path, *m));
+        let again = run(false).await;
+        assert!(again.failed.is_none());
+        assert_eq!(again.imported, ["cerrada", "jar", "saves"]);
+
+        assert_eq!(snapshot(&e.src), before);
+
+        // The root of a disk has a folder that only the system opens: it is no instance.
+        let system = at("lost+found", "");
+        fs::create_dir(&system).unwrap();
+        mode(&system, 0);
+        let disk = run(true).await;
+        mode(&system, 0o755);
+        fs::remove_dir(&system).unwrap();
+        assert!(disk.failed.is_none(), "{:?}", disk.failed);
+    }
+}
+
+/// Instances that the import leaves out are said, in the dry run too: a link to another disk or to
+/// one that is not there, and a folder whose name is not taken. Otherwise whoever deletes the other
+/// launcher afterwards loses their worlds. A link to another instance of the list leaves nothing out.
+#[cfg(unix)]
+#[tokio::test]
+async fn what_is_left_out_of_prism_and_atlauncher_is_said() {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::symlink;
+    // macOS does not take names that are not UTF-8.
+    let odd = cfg!(target_os = "linux").then(|| std::ffi::OsStr::from_bytes(b"caf\xe9"));
+    let instance = |dir: &Path| {
+        write(dir.join("instance.cfg"), "name=Some\n");
+        write(
+            dir.join("mmc-pack.json"),
+            r#"{"components":[{"uid":"net.minecraft","version":"1.20.1"}]}"#,
+        );
+        write(dir.join("instance.json"), r#"{"id":"1.20.1"}"#);
+    };
+    let e = env(|root| {
+        let disk = root.parent().unwrap().join("other-disk");
+        instance(&disk.join("away"));
+        // In Prism the instances folder is itself a link.
+        for (launcher, list) in [
+            ("prism", disk.join("prism-list")),
+            ("atlauncher", root.join("atlauncher/instances")),
+        ] {
+            instance(&list.join("one"));
+            instance(&list.join("_old"));
+            instance(&list.join(".old"));
+            if let Some(odd) = odd {
+                instance(&list.join(odd));
+            }
+            // The launcher's own folders hold no instance.
+            write(list.join(".tmp/x/instance.cfg"), "");
+            symlink(disk.join("away"), list.join("linked")).unwrap();
+            symlink(disk.join("unplugged"), list.join("gone")).unwrap();
+            symlink(list.join("one"), list.join("alias")).unwrap();
+            symlink("one", list.join("alias-relative")).unwrap();
+            fs::create_dir_all(root.join(launcher)).unwrap();
+        }
+        symlink(disk.join("prism-list"), root.join("prism/instances")).unwrap();
+        // Nothing but links: what is left out is still said.
+        fs::create_dir_all(root.join("links/instances")).unwrap();
+        symlink(disk.join("away"), root.join("links/instances/linked")).unwrap();
+        for list in ["unplugged/instances", "not-a-launcher"] {
+            fs::create_dir_all(root.join(list).join("photos")).unwrap();
+            symlink(disk.join("unplugged"), root.join(list).join("gone")).unwrap();
+        }
+    })
+    .await;
+    let opts = |launcher: &str, dry_run| PrismImport {
+        source: e.src.join(launcher),
+        dry_run,
+        ..PrismImport::default()
+    };
+    let check = |launcher: &str, report: lcore::import::PrismReport| {
+        // Which notice there is about the entry `name`. The whole path is not looked at: the
+        // temporary folder of the test is itself a `.tmp…`.
+        let about = |name: &str| {
+            let about_it = |p: &String| Path::new(p).ends_with(name);
+            let mut all = report.warnings.iter();
+            all.find(|w| w.params.get("path").is_some_and(about_it))
+                .map(|w| w.kind)
+        };
+        let folders: Vec<_> = report.instances.iter().map(|i| i.folder.as_str()).collect();
+        // ATLauncher only keeps to itself the names with a dot.
+        if launcher == "prism" {
+            assert_eq!(folders, ["one"]);
+            assert_eq!(about("_old"), Some("invalid_name_skipped"));
+        } else {
+            assert_eq!(folders, ["_old", "one"]);
+            assert_eq!(about("_old"), None);
+        }
+        assert_eq!(about("linked"), Some("symlink_skipped"), "{launcher}");
+        assert_eq!(about("gone"), Some("broken_symlink_skipped"), "{launcher}");
+        assert_eq!(about(".old"), Some("invalid_name_skipped"), "{launcher}");
+        if odd.is_some() {
+            let odd = about("caf\u{fffd}");
+            assert_eq!(odd, Some("invalid_name_skipped"), "{launcher}");
+        }
+        for name in ["alias", "alias-relative", ".tmp"] {
+            assert_eq!(about(name), None, "{launcher}: {name}");
+        }
+    };
+    for dry_run in [true, false] {
+        check(
+            "prism",
+            e.core.import_prism(&opts("prism", dry_run)).await.unwrap(),
+        );
+        check(
+            "atlauncher",
+            e.core
+                .import_atlauncher(&opts("atlauncher", dry_run))
+                .await
+                .unwrap(),
+        );
+    }
+    for (folder, name) in [
+        ("links", "linked"),
+        ("links/instances", "linked"),
+        ("unplugged", "gone"),
+    ] {
+        for report in [
+            e.core.import_prism(&opts(folder, false)).await.unwrap(),
+            e.core
+                .import_atlauncher(&opts(folder, false))
+                .await
+                .unwrap(),
+        ] {
+            assert!(report.instances.is_empty(), "{report:?}");
+            let path = &report.warnings[0].params["path"];
+            assert!(Path::new(path).ends_with(name), "{path}");
+        }
+    }
+    // A broken link does not make a launcher of any folder.
+    let wrong = opts("not-a-launcher", false);
+    assert!(e.core.import_prism(&wrong).await.is_err());
+    assert!(e.core.import_atlauncher(&wrong).await.is_err());
+}

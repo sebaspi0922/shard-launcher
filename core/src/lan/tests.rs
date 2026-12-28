@@ -14,7 +14,7 @@ use crate::instance::{Instance, NewInstance};
 use crate::net::RetryPolicy;
 use crate::proptest_util::config;
 use crate::secrets::MemoryStore;
-use crate::testutil::sha1_hex;
+use crate::testutil::{sha1_hex, zip_bytes};
 use crate::{Core, Options};
 
 const FABRIC_API: &str = "P7dR8mSH";
@@ -582,6 +582,103 @@ async fn al_subir_de_version_cambia_la_build_que_no_sirve() {
     assert!(!otra.changed);
 }
 
+/// The old e4mc and Fabric API are removed before downloading the new ones: if the download fails,
+/// they are back as they were.
+#[tokio::test]
+async fn if_the_download_fails_the_old_files_stay() {
+    let env = env_con(false).await;
+    Mock::given(method("GET"))
+        .and(path("/files/fabric-api-0.140.0+26.1.jar"))
+        .respond_with(ResponseTemplate::new(503))
+        .with_priority(1)
+        .mount(&env.server)
+        .await;
+    modrinth(&env.server).await;
+    let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+    env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    env.content
+        .set_enabled(&inst.id, "mod/e4mc-fabric-6.2.3.jar", false)
+        .await
+        .unwrap();
+    cambiar_juego(&env, &inst, "26.1", LoaderKind::Fabric).await;
+    let before = mods(&env, &inst);
+    let listed = env.content.list(&inst.id).await.unwrap();
+
+    env.content
+        .lan_setup(&inst.id, todo(false))
+        .await
+        .unwrap_err();
+    assert_eq!(mods(&env, &inst), before);
+    let now = env.content.list(&inst.id).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(now).unwrap(),
+        serde_json::to_value(listed).unwrap()
+    );
+}
+
+/// An e4mc that was off and fits is turned on before Fabric API is downloaded: if that fails, it is
+/// off again.
+#[tokio::test]
+async fn if_the_download_fails_an_e4mc_that_was_off_stays_off() {
+    let env = env_con(false).await;
+    Mock::given(method("GET"))
+        .and(path("/files/fabric-api-0.141.0+1.21.11.jar"))
+        .respond_with(ResponseTemplate::new(503))
+        .with_priority(1)
+        .mount(&env.server)
+        .await;
+    modrinth(&env.server).await;
+    let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+    env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    env.content
+        .set_enabled(&inst.id, "mod/e4mc-fabric-6.2.3.jar", false)
+        .await
+        .unwrap();
+    // The same e4mc is for both versions; Fabric API is not.
+    cambiar_juego(&env, &inst, "1.21.11", LoaderKind::Fabric).await;
+    let before = mods(&env, &inst);
+
+    env.content
+        .lan_setup(&inst.id, todo(false))
+        .await
+        .unwrap_err();
+    assert_eq!(mods(&env, &inst), before);
+}
+
+/// The instance is deleted while the new files are downloaded: putting the old ones back does not
+/// make its folder again, or it could not come back from the trash with its own id.
+#[tokio::test]
+async fn a_failed_setup_of_a_deleted_instance_leaves_nothing() {
+    let env = env_con(false).await;
+    let url = "/files/fabric-api-0.140.0+26.1.jar";
+    Mock::given(method("GET"))
+        .and(path(url))
+        .respond_with(ResponseTemplate::new(503).set_delay(Duration::from_millis(500)))
+        .with_priority(1)
+        .mount(&env.server)
+        .await;
+    modrinth(&env.server).await;
+    let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+    env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    cambiar_juego(&env, &inst, "26.1", LoaderKind::Fabric).await;
+
+    let delete = async {
+        loop {
+            let asked = env.server.received_requests().await.unwrap();
+            if asked.iter().any(|r| r.url.path() == url) {
+                break env.core.delete_instance(&inst.id).await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let (trashed, setup) = tokio::join!(delete, env.content.lan_setup(&inst.id, todo(false)));
+    setup.unwrap_err();
+    let left = env.core.paths().instances_dir().join(&inst.id);
+    assert!(!left.exists(), "its folder is there again");
+    let back = env.core.restore_instance(&trashed.trash_id).await.unwrap();
+    assert_eq!(back.id, inst.id);
+}
+
 /// 26.3 → 26.4: the active jar says `minecraft >=26.1-` and Fabric would load it, but its
 /// author does not list 26.4 and the game crashes with it.
 #[tokio::test]
@@ -689,6 +786,409 @@ async fn con_la_misma_build_de_e4mc_cambia_la_fabric_api_vieja() {
     assert!(r.status.enabled);
     let otra = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
     assert!(!otra.changed);
+}
+
+/// The download of the new Fabric API fails after the old one was removed: the next try installs
+/// it, it does not say that e4mc is ready without it.
+#[tokio::test]
+async fn a_retry_after_a_failed_fabric_api_download_installs_it() {
+    let env = env_con(false).await;
+    modrinth(&env.server).await;
+    let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+    env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    cambiar_juego(&env, &inst, "1.21.11", LoaderKind::Fabric).await;
+    Mock::given(method("GET"))
+        .and(path("/files/fabric-api-0.141.0+1.21.11.jar"))
+        .respond_with(ResponseTemplate::new(404))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&env.server)
+        .await;
+    env.content
+        .lan_setup(&inst.id, todo(false))
+        .await
+        .unwrap_err();
+
+    let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    assert_eq!(
+        mods(&env, &inst),
+        ["e4mc-fabric-6.2.3.jar", "fabric-api-0.141.0+1.21.11.jar"],
+        "changed: {}, enabled: {}",
+        r.changed,
+        r.status.enabled
+    );
+}
+
+/// e4mc turned off and Fabric API deleted: preparing again brings back both.
+#[tokio::test]
+async fn preparing_again_brings_back_a_deleted_fabric_api() {
+    let env = env_con(false).await;
+    modrinth(&env.server).await;
+    let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+    env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    env.content.lan_off(&inst.id).await.unwrap();
+    env.content
+        .remove(&inst.id, "mod/fabric-api-0.119.2+1.21.4.jar")
+        .await
+        .unwrap();
+
+    let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    assert_eq!(
+        mods(&env, &inst),
+        ["e4mc-fabric-6.2.3.jar", "fabric-api-0.119.2+1.21.4.jar"],
+        "changed: {}, enabled: {}",
+        r.changed,
+        r.status.enabled
+    );
+}
+
+/// The status agrees with what preparing would do: without the right Fabric API active, e4mc does
+/// not start and it is not ready.
+#[tokio::test]
+async fn without_its_fabric_api_e4mc_is_not_ready() {
+    let env = env_con(false).await;
+    modrinth(&env.server).await;
+    let file = "mod/fabric-api-0.119.2+1.21.4.jar";
+    // 1.21.1 has e4mc, but no Fabric API.
+    for case in ["1.21.11", "1.21.1", "off", "missing"] {
+        let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+        let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+        assert!(r.status.enabled);
+        match case {
+            "off" => drop(env.content.set_enabled(&inst.id, file, false).await),
+            "missing" => drop(env.content.remove(&inst.id, file).await),
+            mc => cambiar_juego(&env, &inst, mc, LoaderKind::Fabric).await,
+        }
+
+        let st = env.content.lan_status(&inst.id).await.unwrap();
+        assert!(st.installed && !st.enabled, "{case}: {st:?}");
+        assert_eq!(st.compatible, Some(true), "{case}");
+        match env.content.lan_setup(&inst.id, todo(false)).await {
+            Ok(r) => assert!(r.changed && r.status.enabled, "{case}: {:?}", r.status),
+            Err(e) => assert_eq!((case, e.kind()), ("1.21.1", "lan_unsupported")),
+        }
+    }
+}
+
+/// Fabric API is there but turned off: e4mc does not start without it, so preparing turns it on,
+/// as it does with e4mc itself.
+#[tokio::test]
+async fn preparing_turns_on_a_disabled_fabric_api() {
+    let env = env_con(false).await;
+    modrinth(&env.server).await;
+    let file = "mod/fabric-api-0.119.2+1.21.4.jar";
+    for with_e4mc in [false, true] {
+        let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+        if with_e4mc {
+            env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+        } else {
+            env.content
+                .install(&inst.id, Source::Modrinth, FABRIC_API, None, None)
+                .await
+                .unwrap();
+        }
+        env.content
+            .set_enabled(&inst.id, file, false)
+            .await
+            .unwrap();
+
+        let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+        assert_eq!(
+            mods(&env, &inst),
+            ["e4mc-fabric-6.2.3.jar", "fabric-api-0.119.2+1.21.4.jar"],
+            "with e4mc: {with_e4mc}, changed: {}, enabled: {}",
+            r.changed,
+            r.status.enabled
+        );
+        assert!(r.changed && r.removed.is_empty());
+        let again = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+        assert!(!again.changed);
+    }
+}
+
+/// A Fabric API added by hand is enough: nothing else is installed.
+#[tokio::test]
+async fn a_fabric_api_added_by_hand_counts() {
+    let env = env_con(false).await;
+    modrinth(&env.server).await;
+    let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+    env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    let file = "mod/fabric-api-0.119.2+1.21.4.jar";
+    env.content
+        .set_enabled(&inst.id, file, false)
+        .await
+        .unwrap();
+    let dir = env.core.instance_game_dir(&inst.id).unwrap().join("mods");
+    let jar = |meta: Value| zip_bytes(&[("fabric.mod.json", meta.to_string().as_bytes())]);
+    let e4mc = json!({
+        "schemaVersion": 1, "id": "e4mc_minecraft", "version": "6.2.3",
+        "depends": {"fabricloader": ">=0.15", "minecraft": ">=1.18", "fabric-api": "*"},
+    });
+    std::fs::write(dir.join("e4mc-fabric-6.2.3.jar"), jar(e4mc)).unwrap();
+    let by_hand = dir.join("my-fabric-api.jar");
+    let fabric_api = json!({"schemaVersion": 1, "id": "fabric-api", "version": "0.119.2"});
+    std::fs::write(&by_hand, jar(fabric_api)).unwrap();
+
+    // With Modrinth's turned off, and without it.
+    let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    assert!(!r.changed);
+    env.content.remove(&inst.id, file).await.unwrap();
+    let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    assert!(!r.changed);
+
+    std::fs::remove_file(by_hand).unwrap();
+    let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    assert!(r.changed && r.install.is_some());
+    assert_eq!(
+        mods(&env, &inst),
+        ["e4mc-fabric-6.2.3.jar", "fabric-api-0.119.2+1.21.4.jar"]
+    );
+}
+
+/// An e4mc that the person put in `mods/` publishes the world too: it is seen, turning e4mc off
+/// turns it off, and preparing leaves only Shard's active.
+#[tokio::test]
+async fn an_e4mc_added_by_hand_is_seen_and_turned_off() {
+    let env = env_con(false).await;
+    modrinth(&env.server).await;
+    // Its id changed in 6.0.
+    let jar = |id: &str, version: &str| {
+        let meta = json!({"schemaVersion": 1, "id": id, "version": version});
+        zip_bytes(&[("fabric.mod.json", meta.to_string().as_bytes())])
+    };
+    let (new, old) = (jar("e4mc", "6.2.2"), jar("e4mc_minecraft", "5.5.4"));
+    for (jar, setup_first) in [(&new, false), (&new, true), (&old, false), (&old, true)] {
+        let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+        let dir = env.core.instance_game_dir(&inst.id).unwrap().join("mods");
+        std::fs::create_dir_all(&dir).unwrap();
+        if setup_first {
+            env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+        }
+        std::fs::write(dir.join("e4mc-mine.jar"), jar).unwrap();
+        let st = env.content.lan_status(&inst.id).await.unwrap();
+        assert!(st.installed && st.enabled, "{st:?}");
+
+        let off = env.content.lan_off(&inst.id).await.unwrap();
+        assert!(off.installed && !off.enabled, "{off:?}");
+        let left = mods(&env, &inst);
+        assert!(
+            !left
+                .iter()
+                .any(|f| f.starts_with("e4mc") && f.ends_with(".jar")),
+            "{left:?}"
+        );
+
+        env.content
+            .set_enabled(&inst.id, "mod/e4mc-mine.jar", true)
+            .await
+            .unwrap();
+        let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+        assert!(r.changed && r.removed.is_empty() && r.status.enabled);
+        assert_eq!(
+            mods(&env, &inst),
+            [
+                "e4mc-fabric-6.2.3.jar",
+                "e4mc-mine.jar.disabled",
+                "fabric-api-0.119.2+1.21.4.jar"
+            ]
+        );
+        let again = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+        assert!(!again.changed);
+    }
+}
+
+/// The files added by hand are the ones Modrinth gives, and they are turned off: preparing
+/// takes them as they are and turns them on.
+#[tokio::test]
+async fn preparing_turns_on_the_same_files_added_by_hand() {
+    let env = env_con(false).await;
+    modrinth(&env.server).await;
+    let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+    let dir = env.core.instance_game_dir(&inst.id).unwrap().join("mods");
+    std::fs::create_dir_all(&dir).unwrap();
+    for b in [&E4MC[0], &FABRIC_API_BUILDS[0]] {
+        std::fs::write(dir.join(format!("{}.disabled", b.file)), datos(b)).unwrap();
+    }
+    let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    assert!(r.status.enabled, "{:?}", r.status);
+    assert_eq!(
+        mods(&env, &inst),
+        ["e4mc-fabric-6.2.3.jar", "fabric-api-0.119.2+1.21.4.jar"]
+    );
+}
+
+/// An old Fabric API that is turned off does nothing: with the right one active, e4mc is ready and
+/// the file that the person put aside stays.
+#[tokio::test]
+async fn an_old_fabric_api_turned_off_does_not_count() {
+    let env = env_con(false).await;
+    modrinth(&env.server).await;
+    let inst = instancia(&env, "1.21.11", LoaderKind::Fabric).await;
+    let install = env
+        .content
+        .install(&inst.id, Source::Modrinth, FABRIC_API, None, None);
+    install.await.unwrap();
+    let old = "fabric-api-0.141.0+1.21.11.jar";
+    env.content
+        .set_enabled(&inst.id, &format!("mod/{old}"), false)
+        .await
+        .unwrap();
+    let index = env.content.index_path(&inst.id).unwrap();
+    let mut entries = load_index(&index).await.unwrap().files;
+    env.content.remove(&inst.id, old).await.unwrap();
+    cambiar_juego(&env, &inst, "1.21.4", LoaderKind::Fabric).await;
+    env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    // Both known from Modrinth, as after the Doctor turns off a duplicate.
+    let dir = env.core.instance_game_dir(&inst.id).unwrap().join("mods");
+    std::fs::write(dir.join(format!("{old}.disabled")), b"old").unwrap();
+    let mut now = load_index(&index).await.unwrap();
+    now.files.append(&mut entries);
+    std::fs::write(&index, serde_json::to_vec(&now).unwrap()).unwrap();
+
+    let st = env.content.lan_status(&inst.id).await.unwrap();
+    assert!(st.enabled, "{st:?}");
+    let before = mods(&env, &inst);
+    assert_eq!(before.len(), 3, "{before:?}");
+    let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    assert!(!r.changed && r.removed.is_empty());
+    assert_eq!(mods(&env, &inst), before);
+}
+
+/// An e4mc added by hand that the game cannot load here, or not without what it asks for, is not
+/// ready, and preparing puts it right. Modrinth's next to it is the one that counts.
+#[tokio::test]
+async fn an_e4mc_added_by_hand_that_does_not_work_here_is_not_ready() {
+    let env = env_con(false).await;
+    modrinth(&env.server).await;
+    let fabric = |depends: Value| {
+        let meta = json!({
+            "schemaVersion": 1, "id": "e4mc_minecraft", "version": "6.2.3", "depends": depends,
+        });
+        zip_bytes(&[("fabric.mod.json", meta.to_string().as_bytes())])
+    };
+    let neoforge = zip_bytes(&[(
+        "META-INF/neoforge.mods.toml",
+        b"modLoader = \"javafml\"\nloaderVersion = \"*\"\nlicense = \"MIT\"\n\
+          [[mods]]\nmodId = \"e4mc_minecraft\"\nversion = \"6.2.3\"\n",
+    )]);
+    for (case, jar, works) in [
+        ("other loader", neoforge, false),
+        (
+            "other Minecraft",
+            fabric(json!({"minecraft": ">=26.1-"})),
+            false,
+        ),
+        ("no Fabric API", fabric(json!({"fabric-api": "*"})), false),
+        ("right", fabric(json!({"minecraft": ">=1.18"})), true),
+    ] {
+        let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+        let dir = env.core.instance_game_dir(&inst.id).unwrap().join("mods");
+        std::fs::create_dir_all(&dir).unwrap();
+        // Before Modrinth's in the list.
+        let by_hand = dir.join("a-e4mc.jar");
+        std::fs::write(&by_hand, &jar).unwrap();
+        let st = env.content.lan_status(&inst.id).await.unwrap();
+        assert!(st.installed && st.enabled == works, "{case}: {st:?}");
+        assert_eq!(st.compatible, None, "{case}");
+
+        let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+        assert!(r.changed && r.status.enabled, "{case}: {:?}", r.status);
+        std::fs::write(&by_hand, &jar).unwrap();
+        let st = env.content.lan_status(&inst.id).await.unwrap();
+        assert!(st.enabled, "{case}, with Modrinth's: {st:?}");
+    }
+}
+
+/// The same e4mc added by hand twice, active and `.disabled`: it can be turned off, and preparing
+/// works. If they are different files none is lost, and preparing says so before it downloads.
+#[tokio::test]
+async fn an_e4mc_added_by_hand_both_active_and_disabled_is_turned_off() {
+    let env = env_con(false).await;
+    modrinth(&env.server).await;
+    let jar = |version: &str| {
+        let meta = json!({"schemaVersion": 1, "id": "e4mc_minecraft", "version": version});
+        zip_bytes(&[("fabric.mod.json", meta.to_string().as_bytes())])
+    };
+    let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+    let dir = env.core.instance_game_dir(&inst.id).unwrap().join("mods");
+    std::fs::create_dir_all(&dir).unwrap();
+    let put = |file: &str, version: &str| std::fs::write(dir.join(file), jar(version)).unwrap();
+    put("e4mc-mine.jar", "6.2.3");
+    put("e4mc-mine.jar.disabled", "6.2.2");
+    let both = mods(&env, &inst);
+    env.content.lan_off(&inst.id).await.unwrap_err();
+    let setup = env.content.lan_setup(&inst.id, todo(false)).await;
+    assert_eq!(setup.unwrap_err().kind(), "invalid_input");
+    assert_eq!(mods(&env, &inst), both);
+
+    put("e4mc-mine.jar", "6.2.2");
+    let off = env.content.lan_off(&inst.id).await.unwrap();
+    assert!(off.installed && !off.enabled, "{off:?}");
+    assert_eq!(mods(&env, &inst), ["e4mc-mine.jar.disabled"]);
+
+    put("e4mc-mine.jar", "6.2.2");
+    env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    assert_eq!(
+        mods(&env, &inst),
+        [
+            "e4mc-fabric-6.2.3.jar",
+            "e4mc-mine.jar.disabled",
+            "fabric-api-0.119.2+1.21.4.jar"
+        ]
+    );
+}
+
+/// The first setup does not turn on Modrinth's Fabric API next to another one that is active.
+#[tokio::test]
+async fn the_first_setup_leaves_one_fabric_api() {
+    let env = env_con(false).await;
+    let jar = |meta: Value| zip_bytes(&[("fabric.mod.json", meta.to_string().as_bytes())]);
+    // The jar of e4mc says what it asks for.
+    let e4mc = jar(json!({
+        "schemaVersion": 1, "id": "e4mc_minecraft", "version": "6.2.3",
+        "depends": {"minecraft": ">=1.18", "fabric-api": "*"},
+    }));
+    let mut version = version_json(&env.server, &E4MC[0]);
+    version["files"][0]["hashes"]["sha1"] = sha1_hex(&e4mc).into();
+    version["files"][0]["size"] = e4mc.len().into();
+    let list = format!("/v2/project/{E4MC_PROJECT}/version");
+    let file = format!("/files/{}", E4MC[0].file);
+    for (url, answer) in [
+        (
+            list,
+            ResponseTemplate::new(200).set_body_json(json!([version])),
+        ),
+        (file, ResponseTemplate::new(200).set_body_bytes(e4mc)),
+    ] {
+        let mock = Mock::given(method("GET"))
+            .and(path(url))
+            .respond_with(answer);
+        mock.with_priority(1).mount(&env.server).await;
+    }
+    modrinth(&env.server).await;
+    let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+    let install = env
+        .content
+        .install(&inst.id, Source::Modrinth, FABRIC_API, None, None);
+    install.await.unwrap();
+    env.content
+        .set_enabled(&inst.id, "mod/fabric-api-0.119.2+1.21.4.jar", false)
+        .await
+        .unwrap();
+    let dir = env.core.instance_game_dir(&inst.id).unwrap().join("mods");
+    let fabric_api = json!({"schemaVersion": 1, "id": "fabric-api", "version": "0.119.3"});
+    std::fs::write(dir.join("my-fabric-api.jar"), jar(fabric_api)).unwrap();
+
+    let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    assert!(r.status.enabled, "{:?}", r.status);
+    assert_eq!(
+        mods(&env, &inst),
+        [
+            "e4mc-fabric-6.2.3.jar",
+            "fabric-api-0.119.2+1.21.4.jar.disabled",
+            "my-fabric-api.jar"
+        ]
+    );
 }
 
 #[tokio::test]
@@ -802,8 +1302,47 @@ async fn con_el_juego_cerrado_no_hay_link_aunque_el_log_lo_tenga() {
             instance_id: inst.id,
             running: false,
             domain: None,
+            invite: None,
         }
     );
+}
+
+/// Shard's copy of the log stops when Shard closes, and at midnight the game starts its own
+/// again: the domain can be only in the copy, and what the game wrote later only in its own.
+#[tokio::test]
+async fn the_link_from_before_midnight_is_still_there_with_shard_opened_again() {
+    let env = env_con(true).await;
+    let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+    env.core.inner.games.lock().await.insert(
+        1,
+        crate::launch::GameInfo {
+            game_id: 1,
+            instance_id: inst.id.clone(),
+            pid: None,
+            started_at: 0,
+        },
+    );
+    let write = |folder: std::path::PathBuf, text: &str, age: u64| {
+        std::fs::create_dir_all(folder.join("logs")).unwrap();
+        let path = folder.join("logs/latest.log");
+        std::fs::write(&path, format!("{text}\n")).unwrap();
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - Duration::from_secs(age))
+            .unwrap();
+    };
+    write(env.core.instance_dir(&inst.id).unwrap(), FABRIC_OK, 3600);
+    for (own, domain) in [
+        (
+            "[00:00:05] [Render thread/INFO]: Saving worlds",
+            Some("neurotic-slug.cl.e4mc.link"),
+        ),
+        (QUILT_OK, Some("partridge-chive.cl.e4mc.link")),
+        ("[00:00:05] [Server thread/INFO]: Stopping server", None),
+    ] {
+        write(env.core.instance_game_dir(&inst.id).unwrap(), own, 0);
+        let found = env.core.lan_domain(&inst.id).await.unwrap();
+        assert_eq!(found.as_deref(), domain, "{own}");
+    }
 }
 
 // ---- Reading the log ----

@@ -3,10 +3,31 @@
 //! Rust are read (search, errors).
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Languages with a translation. The first is the fallback (like `app.dart`).
 pub const LANGS: [&str; 2] = ["es", "en"];
+
+/// The window's language, shared with the tasks that write an error when it happens: a change in
+/// Settings reaches them all.
+#[derive(Clone)]
+pub struct Lang(Arc<Mutex<String>>);
+
+impl Lang {
+    pub fn get(&self) -> String {
+        self.0.lock().expect("language").clone()
+    }
+
+    pub fn set(&self, lang: &str) {
+        *self.0.lock().expect("language") = lang.to_owned();
+    }
+}
+
+impl From<&str> for Lang {
+    fn from(lang: &str) -> Self {
+        Self(Arc::new(Mutex::new(lang.to_owned())))
+    }
+}
 
 /// `es` or `en` from the core's setting or the system language.
 pub fn resolve(setting: Option<&str>, system: Option<&str>) -> &'static str {
@@ -323,7 +344,6 @@ mod tests {
         "kindAddons",
         "bedrockFilterPacks",
         "doctorTitle",
-        "firstRunFeatureDoctor",
         // Minecraft terms that are used as is in Spanish.
         "navSkins",
         "skinsTitle",
@@ -711,14 +731,13 @@ mod tests {
         "Marketplace",
         // Each language is named in its own tongue (first-run selector).
         "Español",
-        "España · Latinoamérica",
         "English",
-        "United Kingdom · United States",
         // Technical terms and examples of fields.
         "URL",
         "Java ",
         "-XX:+UseG1GC",
         "play.example.net:25565",
+        "quiet-otter.cl.e4mc.link",
         "https://cdn.modrinth.com/…/pack.mrpack",
         "https://…/skin.png",
     ];
