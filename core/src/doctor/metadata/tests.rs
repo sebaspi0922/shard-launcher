@@ -5,6 +5,7 @@ use serde_json::json;
 use super::*;
 
 mod connector;
+mod false_end_marks;
 mod like_the_loader;
 mod nested_and_lenient;
 

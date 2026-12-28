@@ -12,9 +12,12 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use self::open::open_jar;
 use super::version::{Version, fabric_matches_any, maven_cmp, maven_matches};
 use super::{Category, Diagnosis, FixAction, Severity, signatures};
 use crate::instance::LoaderKind;
+
+mod open;
 
 /// Maximum depth of jars inside jars.
 pub(crate) const MAX_NESTING: u32 = 3;
@@ -270,7 +273,7 @@ pub fn read_jar_for_old_forge(path: &Path, file: &str, enabled: bool) -> JarMeta
         && let JarMeta::Mods { mods, .. } = &mut meta
         && !mods.is_empty()
         && let Ok(f) = std::fs::File::open(path)
-        && let Ok(mut zip) = zip::ZipArchive::new(f)
+        && let Ok(mut zip) = open_jar(f)
     {
         // It does not know the services that find mods inside a jar either.
         if mods.iter().any(|m| m.format == MetaFormat::Fabric)
@@ -307,7 +310,7 @@ fn read_archive_as<R: Read + Seek>(
     enabled: bool,
     reading: LoaderReading,
 ) -> JarMeta {
-    match zip::ZipArchive::new(reader) {
+    match open_jar(reader) {
         Ok(mut zip) => {
             let mut budget = Budget::new();
             budget.line_breaks = reading.line_breaks;
@@ -740,7 +743,7 @@ fn mods_in<R: Read + Seek>(
             if !caben {
                 continue;
             }
-            let Ok(mut inner) = zip::ZipArchive::new(Cursor::new(lectura.bytes)) else {
+            let Ok(mut inner) = open_jar(Cursor::new(lectura.bytes)) else {
                 continue;
             };
             nested.push((formats, mods_in(&mut inner, &p, depth + 1, budget)));
@@ -839,7 +842,7 @@ pub enum FabricSide {
 /// `None` when the jar has none or cannot be read: not a Fabric mod.
 pub fn fabric_side(path: &Path) -> Option<FabricSide> {
     let file = std::fs::File::open(path).ok()?;
-    let mut zip = zip::ZipArchive::new(file).ok()?;
+    let mut zip = open_jar(file).ok()?;
     let text = read_text(&mut zip, "fabric.mod.json", 0, &mut Budget::new())?;
     let v = lenient_json(&text)?;
     Some(match v.get("environment").and_then(Value::as_str) {
@@ -857,7 +860,7 @@ pub fn adds_blocks_or_items(path: &Path) -> bool {
     let Ok(file) = std::fs::File::open(path) else {
         return false;
     };
-    let Ok(zip) = zip::ZipArchive::new(file) else {
+    let Ok(zip) = open_jar(file) else {
         return false;
     };
     zip.file_names().flatten().any(|name| {
@@ -950,7 +953,7 @@ fn parse_fabric(text: &str, budget: &mut Budget) -> Option<(ModMeta, Vec<String>
 pub(crate) fn own_provides(path: &Path, format: MetaFormat) -> Vec<(String, String)> {
     let budget = &mut Budget::new();
     let mut read = || {
-        let mut zip = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
+        let mut zip = open_jar(std::fs::File::open(path).ok()?).ok()?;
         let mut text = |name| read_text(&mut zip, name, 0, budget);
         match format {
             MetaFormat::Fabric => text("fabric.mod.json").and_then(|t| parse_fabric(&t, budget)),
@@ -968,7 +971,7 @@ pub(crate) fn described_mods(path: &Path, file: &str) -> Vec<ModMeta> {
     let budget = &mut Budget::new();
     let text = std::fs::File::open(path)
         .ok()
-        .and_then(|f| zip::ZipArchive::new(f).ok())
+        .and_then(|f| open_jar(f).ok())
         .and_then(|mut zip| read_text(&mut zip, "mcmod.info", 0, budget));
     let Some(info) = text.and_then(|t| lenient_json(&t)) else {
         return Vec::new();
