@@ -4894,7 +4894,7 @@ fn print_upgrade(plan: &UpgradePlan) {
         );
     }
     for w in &plan.warnings {
-        eprintln!("warning: {}", texto_seguro(w));
+        eprintln!("warning: {}", texto_seguro(&w.message));
     }
 }
 

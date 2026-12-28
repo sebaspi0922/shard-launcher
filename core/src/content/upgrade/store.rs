@@ -8,7 +8,7 @@ use std::time::Duration;
 use super::record::sha1_of;
 use crate::content::Content;
 use crate::content::modpack::each_override;
-use crate::fsutil::{BorraAlSoltar, write_atomic_std};
+use crate::fsutil::BorraAlSoltar;
 use crate::{Error, Result};
 
 /// What somebody who decided to wait leaves here is deleted after this time.
@@ -58,12 +58,6 @@ impl Store {
             }
             Ok(())
         })
-    }
-
-    pub fn put(&self, bytes: &[u8]) -> Result<String> {
-        let sha1 = sha1_of(bytes).map_err(|e| Error::io(&self.dir, e))?;
-        write_atomic_std(&self.path(&sha1), bytes)?;
-        Ok(sha1)
     }
 
     /// Whether the file is here, whole.
