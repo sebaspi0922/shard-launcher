@@ -140,7 +140,7 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
     let st = ui.global::<ContentState>();
 
     let mut asked: Vec<Ask> = Vec::new();
-    // Open page, its project and its query (`None` = no instance to query).
+    // Open page, its project and its query (`None` = nothing to query).
     let (mut open, mut project, mut query) = (false, "", None::<VersionsQuery>);
     // Request whose response would be valid now, and those not yet answered.
     let mut current: Option<usize> = None;
@@ -194,11 +194,13 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
         // Without its instance in the list, the page goes back to having none.
         let changed_sheet = open && matches!(op, Op::Open(_) | Op::Pick(_) | Op::Instances(_));
         if changed_sheet {
-            // The query that corresponds to the instance the page shows.
+            // The query that corresponds to the instance the page shows. The projects are mods:
+            // the Vanilla one does not load them, so there is nothing to ask.
             let instance = st.get_sheet_instance().to_string();
             query = INSTANCES
                 .iter()
                 .find(|(id, _, _)| *id == instance && ctl.model.borrow().by_id(id).is_some())
+                .filter(|(_, _, loader)| *loader != "vanilla")
                 .map(|(_, mc, loader)| VersionsQuery {
                     edition: lcore::instance::Edition::Java,
                     source: "modrinth".into(),

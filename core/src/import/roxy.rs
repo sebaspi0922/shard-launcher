@@ -212,7 +212,7 @@ impl Core {
             let result = match &no_room {
                 Some(why) => Err(Notice::clone(why)),
                 None => self.import_one(iw, opts, progress).await.map_err(|e| {
-                    let why = notice::import_failed(&e);
+                    let why = notice::import_error(&e);
                     if matches!(e.cause(), Some("disk_full" | "quota")) {
                         no_room = Some(why.clone());
                         failed = Some(e);
@@ -258,7 +258,7 @@ impl Core {
             report.linked_files += done.linked;
             plan.warnings.extend(done.warnings);
             if let Err(e) = result {
-                plan.warnings.push(notice::import_failed(&e));
+                plan.warnings.push(notice::import_error(&e));
                 failed.get_or_insert(e);
             }
         }
@@ -780,10 +780,10 @@ fn already_in<'a>(
 }
 
 /// Why what gave `e` while it was read is not imported.
-fn not_read(e: &Error) -> Notice {
+pub(super) fn not_read(e: &Error) -> Notice {
     match e {
         Error::Io { path, .. } => notice::unreadable_skipped(path.display()),
-        _ => notice::import_failed(e),
+        _ => notice::import_error(e),
     }
 }
 

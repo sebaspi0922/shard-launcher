@@ -24,15 +24,15 @@ use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Phase;
 use shard_ui::join::JoinFriend;
 use shard_ui::launch::Failure;
-use shard_ui::notices::CrashNotice;
+use shard_ui::notices::{CrashNotice, StoppedGame};
 use shard_ui::prefs::UiPrefs;
 use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
 use shard_ui::skins::Skins;
 use shard_ui::theme::Style;
 use shard_ui::{AccountsState, Backdrop, HomeState, InstContentState, InstanceTab, InstancesState};
+use shard_ui::{Chrome, change_version, create_instance, trash};
 use shard_ui::{MainWindow, Route, Theme};
-use shard_ui::{change_version, create_instance, trash};
 use slint::ComponentHandle;
 use slint::platform::{PointerEventButton, WindowEvent};
 
@@ -530,6 +530,19 @@ pub const SCENES: &[Scene] = &[
                 code: Some(1),
                 crash_report: None,
                 signal: None,
+            });
+        },
+    },
+    Scene {
+        name: "stopped_banner_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |x| {
+            let (c, ui) = (x.ctl, x.ui);
+            home(c, ui);
+            c.ask_froze(StoppedGame {
+                instance_id: "create-aeronautica".into(),
+                started_at: 0,
             });
         },
     },
@@ -1081,6 +1094,29 @@ pub const SCENES: &[Scene] = &[
         },
     },
     Scene {
+        name: "first_run_import_none_en",
+        lang: "en",
+        language: Some("en"),
+        setup: |c| {
+            c.acc.set_accounts(Ok(vec![]));
+            c.ctl.set_instances(vec![]);
+            c.first_run.show(1);
+            c.first_run
+                .sources(Ok(shard_ui::first_run::Sources::default()));
+        },
+    },
+    // What a new person sees: no account yet.
+    Scene {
+        name: "first_run_account_empty_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            c.acc.set_accounts(Ok(vec![]));
+            c.ctl.set_instances(vec![]);
+            c.first_run.show(2);
+        },
+    },
+    Scene {
         name: "first_run_account_en",
         lang: "en",
         language: Some("en"),
@@ -1391,6 +1427,11 @@ pub fn asentar(ui: &MainWindow) {
     // skeletons) is painted at its still frame instead of wherever the clock left it.
     // After the setup, which may apply preferences that turn it back on.
     ui.global::<Theme>().set_motion(false);
+    // `PARIDAD_MACOS=1`: Shard's side of the native macOS frame (no window buttons of its
+    // own, room for the traffic lights, which macOS draws). Not parity: no reference has it.
+    if std::env::var_os("PARIDAD_MACOS").is_some() {
+        ui.global::<Chrome>().set_native(true);
+    }
     // Let the transitions (150–260 ms) finish before capturing.
     i_slint_backend_testing::testing_backend::mock_elapsed_time(1000);
     // Another turn: the landscapes are painted in a 0 ms Timer that is armed with the last

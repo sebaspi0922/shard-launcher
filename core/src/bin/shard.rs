@@ -32,6 +32,43 @@ use lcore::world::{Difficulty, GameMode, WorldInfo, WorldPatch};
 use lcore::{Core, Error, Options, Result};
 use serde::Serialize;
 
+// The ones of `std` panic when the reader of the output is gone (`shard … | head`); these end
+// quietly. Restoring SIGPIPE instead would also kill the process on a connection that is reset.
+// A notice that nobody reads does not cut the command: its result is in stdout.
+macro_rules! print {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        crate::printed(write!(std::io::stdout(), $($arg)*))
+    }};
+}
+macro_rules! println {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        crate::printed(writeln!(std::io::stdout(), $($arg)*))
+    }};
+}
+macro_rules! eprint {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = write!(std::io::stderr(), $($arg)*);
+    }};
+}
+macro_rules! eprintln {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), $($arg)*);
+    }};
+}
+
+fn printed(result: std::io::Result<()>) {
+    match result {
+        Ok(()) => {}
+        // The code that shells give to a program ended by SIGPIPE.
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => std::process::exit(141),
+        Err(e) => panic!("failed printing: {e}"),
+    }
+}
+
 #[path = "shard/catalog.rs"]
 mod catalog;
 #[path = "shard/mcp.rs"]
@@ -273,8 +310,8 @@ enum ContentCmd {
         /// Show what would be installed without downloading or writing anything.
         #[arg(long)]
         dry_run: bool,
-        /// Target world (required for datapacks). Bedrock: world (folder or name) where the
-        /// installed packs are turned on.
+        /// Target world (required for datapacks; of a project that is also a mod, it installs the
+        /// datapack). Bedrock: world (folder or name) where the installed packs are turned on.
         #[arg(long)]
         world: Option<String>,
         /// Where to install from: modrinth, curseforge or horizon (the Horizon mod
@@ -316,7 +353,7 @@ enum ContentCmd {
     /// game first).
     Remove { instance: String, file: String },
     /// Look for updates on Modrinth. With --apply it first makes a backup of the instance and then
-    /// installs them.
+    /// installs them, with the required dependencies that are missing.
     Updates {
         instance: String,
         /// Install the updates (after a backup); without it, only list them.
@@ -595,7 +632,8 @@ enum BackupCmd {
     Pin { instance: String, backup_id: String },
     /// Unpin a backup: the automatic pruning may delete it again.
     Unpin { instance: String, backup_id: String },
-    /// Configure the automatic backups of the instance.
+    /// Configure the automatic backups of the instance. They are made while the app is open and
+    /// the game is closed, or by `backup run-scheduler`.
     Auto {
         instance: String,
         /// Turn the automatic backups on.
@@ -763,7 +801,7 @@ enum HorizonCmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Move the instance to the newest build; the previous one is kept.
+    /// Move the instance to the newest build (with a backup first); the previous one is kept.
     Update {
         instance: String,
         #[arg(long)]
@@ -785,6 +823,7 @@ enum EnginesCmd {
         /// Horizon only: `latest` (default) or the tag of a build.
         #[arg(long)]
         build: Option<String>,
+        /// Horizon only: check what would be downloaded without installing anything.
         #[arg(long)]
         dry_run: bool,
     },
@@ -843,7 +882,8 @@ enum HostCmd {
         /// Id of the server.
         server: String,
     },
-    /// Add a player to the running server's allowlist.
+    /// Add a player to the running server's allowlist. For now only this computer can reach the
+    /// server (127.0.0.1).
     Invite {
         /// Id of the server.
         server: String,
@@ -919,7 +959,8 @@ enum LanCmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Disable e4mc in the instance (`.disabled`, nothing deleted).
+    /// Disable e4mc in the instance (`.disabled`, nothing deleted). An open game keeps e4mc and
+    /// its link until it is closed.
     Off {
         /// Id, name or id prefix of the instance.
         instance: String,
@@ -988,7 +1029,8 @@ enum InstanceCmd {
     },
     /// One instance with its settings.
     Show { instance: String },
-    /// Change an instance setting (`default` goes back to the global value).
+    /// Change one of the instance settings: name, memory, JVM args, window size, full screen,
+    /// Java, dev console, Minecraft version or loader (`default` goes back to the global value).
     Set {
         instance: String,
         /// Setting to change.
@@ -1056,9 +1098,10 @@ struct LaunchArgs {
     /// java, bedrock or horizon.
     #[arg(long)]
     edition: Option<String>,
+    /// Account to play with instead of the usual one (not with Bedrock).
     #[arg(long)]
     account: Option<String>,
-    /// Join a server directly (host[:port]).
+    /// Join a server directly (host[:port]; not with Bedrock).
     #[arg(long)]
     server: Option<String>,
     /// Check the hash of every file before launching.
@@ -1080,7 +1123,7 @@ enum SettingsCmd {
     Set {
         /// Setting to change.
         key: SettingKey,
-        /// New value. language: e.g. "es" or "none" for the system one. close-behavior: ask,
+        /// New value. language: es, en or none (the one of the system). close-behavior: ask,
         /// tray or quit. allow-multiple-games, check-updates: true or false.
         /// default-memory-mb: at least 512. max-concurrent-downloads: 1 to 64. update-channel:
         /// stable or beta (beta also offers pre-releases).
@@ -1173,14 +1216,21 @@ enum CapeCmd {
     },
 }
 
+/// The commands run on a thread of their own: Windows gives the main one 1 MB, and the deepest
+/// commands of a debug build do not fit there. 8 MB is what Linux and macOS give.
+fn main() -> ExitCode {
+    std::thread::Builder::new()
+        .name("shard".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(start)
+        .expect("a thread for the command")
+        .join()
+        // The panic is already on stderr.
+        .unwrap_or(ExitCode::from(101))
+}
+
 #[tokio::main]
-async fn main() -> ExitCode {
-    // Make `shard … | head` end silently instead of aborting.
-    #[cfg(unix)]
-    // SAFETY: the default action for SIGPIPE is restored before any I/O threads are created.
-    unsafe {
-        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
-    }
+async fn start() -> ExitCode {
     // Hidden modes that the core itself starts: the log relay of `launch --detach`
     // and the supervisor of an own server.
     let mut argv = std::env::args_os().skip(1);
@@ -1208,6 +1258,14 @@ async fn main() -> ExitCode {
         Cli::command()
             .error(ErrorKind::UnknownArgument, message)
             .exit();
+    }
+    // An MCP client that closes its pipes does not cut the tools that are still running.
+    #[cfg(unix)]
+    if let Command::Mcp = cli.command {
+        // SAFETY: ignoring a signal installs no handler.
+        unsafe {
+            libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+        }
     }
     init_tracing(cli.verbose);
     let verbose = cli.verbose > 0;
@@ -1292,7 +1350,7 @@ fn error_json(e: &Error, out: &Out) -> serde_json::Value {
 fn exit_code(e: &Error) -> u8 {
     match e {
         Error::Io { .. } | Error::Json { .. } | Error::UpdateRejected(_) => 1,
-        Error::InvalidInput(_) | Error::InvalidPath(_) => 2,
+        Error::InvalidInput(_) | Error::AlreadyExists(_) | Error::InvalidPath(_) => 2,
         Error::InstanceNotFound(_)
         | Error::NoInstanceOfEdition(_)
         | Error::AccountNotFound(_)
@@ -1301,6 +1359,7 @@ fn exit_code(e: &Error) -> u8 {
         Error::AmbiguousInstance { .. } => 4,
         Error::HorizonPrepareFailed(_) => 1,
         Error::Network(_)
+        | Error::ProgramNetwork(_)
         | Error::HttpStatus { .. }
         | Error::Offline { .. }
         | Error::HashMismatch { .. }
@@ -1336,6 +1395,8 @@ fn init_tracing(verbose: u8) {
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
+        // With stderr closed, saying there that the log cannot be written would be a panic.
+        .log_internal_errors(false)
         .init();
 }
 
@@ -1355,12 +1416,26 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
         return mcp::serve(core).await;
     }
     out.vigilar_avisos(&core);
-    execute(&core, out, cli.command).await
+    // On Windows the main thread has 1 MB of stack: installing content nearly filled it.
+    Box::pin(execute(&core, out, cli.command)).await
+}
+
+/// What the commands and the MCP tools say with a damaged `settings.json`. A server that was
+/// already open keeps the settings it had, so it does not say which ones are in use.
+async fn damaged_settings_warning(core: &Core) -> Option<String> {
+    let e = core.damaged_settings().await?;
+    Some(format!(
+        "settings.json cannot be read, so what it says is not in use and no setting can be \
+         changed until you fix or delete that file: {e}"
+    ))
 }
 
 /// Runs a command with the core already open. The CLI calls it from `run` and the MCP from
 /// `run_command` (with `Out::capturing`), so both do exactly the same thing.
 async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
+    if let Some(w) = damaged_settings_warning(core).await {
+        out.warn(w);
+    }
     match command {
         Command::Paths => {
             let p = core.paths();
@@ -1385,6 +1460,9 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
         }
         Command::Settings(SettingsCmd::SetCurseforgeKey) => {
             // The key is read only from stdin: never from argv, and it is never shown.
+            if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+                eprint!("Paste the CurseForge API key and press Enter: ");
+            }
             let mut key = String::new();
             std::io::stdin()
                 .read_line(&mut key)
@@ -1439,7 +1517,7 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
             let kind = LoaderKind::parse_or_err(&loader)?;
             let list = core.loader_versions(kind, &mc).await?;
             out.value(&list, || {
-                for v in list.iter().take(30) {
+                for v in &list {
                     let mark = if v.stable { "" } else { " (unstable)" };
                     println!("{}{mark}", v.version);
                 }
@@ -1490,6 +1568,9 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
                         println!("{}", texto_seguro(notes));
                     }
                     println!("Download: {}", texto_seguro(i.download_url()));
+                    if let Some(command) = i.install_command() {
+                        println!("Then, in the folder where it is: {command}");
+                    }
                 }
             });
         }
@@ -1561,7 +1642,8 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
                 for s in &list {
                     println!(
                         "{}  {:>9}  {}",
-                        s.modified.map_or_else(|| "-".into(), fmt_utc),
+                        s.modified
+                            .map_or_else(|| "-".into(), |t| format!("{} UTC", fmt_utc(t))),
                         fmt_bytes(s.size),
                         s.file
                     );
@@ -1689,8 +1771,7 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
                 task.abort();
                 eprintln!();
             }
-            let report = report?;
-            out.value(&report, || print_prism(&report, dry_run));
+            finish_prism(report?, out, dry_run)?;
         }
         Command::Import(ImportCmd::Atlauncher {
             path,
@@ -1714,8 +1795,7 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
                 task.abort();
                 eprintln!();
             }
-            let report = report?;
-            out.value(&report, || print_prism(&report, dry_run));
+            finish_prism(report?, out, dry_run)?;
         }
         Command::Import(ImportCmd::Roxy {
             source,
@@ -1806,7 +1886,7 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             limit,
             offset,
         } => {
-            if content_edition(core, edition.as_deref(), instance.as_deref()).await?
+            if content_edition(core, edition.as_deref(), instance.as_deref(), source).await?
                 == Edition::Bedrock
             {
                 bedrock_only_curseforge(mc.is_some() || loader.is_some(), source)?;
@@ -1860,7 +1940,8 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             edition,
             source,
         } => {
-            let versions = if content_edition(core, edition.as_deref(), instance.as_deref()).await?
+            let versions = if content_edition(core, edition.as_deref(), instance.as_deref(), source)
+                .await?
                 == Edition::Bedrock
             {
                 bedrock_only_curseforge(mc.is_some() || loader.is_some(), source)?;
@@ -2020,11 +2101,13 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             apply,
             dry_run,
         } => {
+            let inst = core.find_instance(&instance).await?;
             if !apply {
-                let updates = core.check_content_updates(&instance).await?;
+                let updates = core.check_content_updates(&inst.id).await?;
+                let none = nothing_to_update(core, &inst, updates.is_empty()).await?;
                 out.value(&updates, || {
-                    if updates.is_empty() {
-                        println!("Everything is up to date.");
+                    if let Some(text) = none {
+                        println!("{text}");
                     }
                     for u in &updates {
                         print_update(u);
@@ -2035,19 +2118,20 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             let mut backup = None;
             let report = match core
                 .content()
-                .apply_updates(&instance, dry_run, &mut backup)
+                .apply_updates(&inst.id, dry_run, &mut backup)
                 .await
             {
                 Ok(r) => r,
                 Err(e) => {
-                    anotar_actualizacion_a_medias(out, &instance, backup);
+                    anotar_actualizacion_a_medias(out, &inst.id, backup);
                     return Err(e);
                 }
             };
             let r = &report;
+            let none = nothing_to_update(core, &inst, r.updates.is_empty()).await?;
             out.value(r, || {
-                if r.updates.is_empty() {
-                    println!("Everything is up to date.");
+                if let Some(text) = none {
+                    println!("{text}");
                 }
                 if r.dry_run && !r.updates.is_empty() {
                     println!("Would update (with a backup first):");
@@ -2065,6 +2149,12 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                         texto_seguro(d.from_version.as_deref().unwrap_or("?")),
                         texto_seguro(&d.to_version)
                     );
+                }
+                for i in &r.dependencies {
+                    println!("Installed: {} (dependency)", texto_seguro(&i.file));
+                }
+                for w in &r.warnings {
+                    eprintln!("warning: {}", texto_seguro(w));
                 }
             });
         }
@@ -2090,12 +2180,40 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
     Ok(())
 }
 
+/// What `content updates` says if there is nothing to update: like the app, it does not vouch for
+/// the files that `check_content_updates` does not look at.
+async fn nothing_to_update(
+    core: &Core,
+    inst: &Instance,
+    none: bool,
+) -> Result<Option<&'static str>> {
+    if !none {
+        return Ok(None);
+    }
+    if inst.game.loader == LoaderKind::Bedrock {
+        return Ok(Some("Bedrock content is not checked for updates."));
+    }
+    let list = core.list_content(&inst.id).await?;
+    let any = |s: Source| list.iter().any(|c| c.source == s.as_str() && !c.is_dir);
+    Ok(Some(if list.is_empty() {
+        "The instance has no content."
+    } else if !any(Source::Modrinth) && !any(Source::Horizon) {
+        "These files are not checked for updates."
+    } else if any(Source::CurseForge) {
+        "No updates on Modrinth."
+    } else {
+        "No updates."
+    }))
+}
+
 /// Edition of `content search|versions`: `--edition`, or that of `--instance`; Java if there
-/// is none. If the two disagree on whether it is Bedrock, `invalid_input`.
+/// is none. If the two disagree on whether it is Bedrock, `invalid_input`. Horizon also needs
+/// its registry or one of its instances: without them the search would go to Modrinth.
 async fn content_edition(
     core: &Core,
     edition: Option<&str>,
     instance: Option<&str>,
+    source: Option<SourceArg>,
 ) -> Result<Edition> {
     let explicit = edition.map(parse_edition).transpose()?;
     let of_instance = match instance {
@@ -2109,6 +2227,14 @@ async fn content_edition(
                 e.as_str(),
                 i.as_str()
             )))
+        }
+        (Some(Edition::Horizon), i)
+            if i != Some(Edition::Horizon) && !matches!(source, Some(SourceArg::Horizon)) =>
+        {
+            Err(Error::InvalidInput(
+                "--edition horizon needs --source horizon or the --instance of a Horizon instance."
+                    .into(),
+            ))
         }
         (Some(e), _) | (None, Some(e)) => Ok(e),
         (None, None) => Ok(Edition::Java),
@@ -2174,6 +2300,25 @@ async fn bedrock_instance(core: &Core, query: &str) -> Result<Option<Instance>> 
     let inst = core.find_instance(query).await?;
     Ok((inst.game.loader == LoaderKind::Bedrock).then_some(inst))
 }
+
+/// The instance, for the commands that only look at its `game/` folder: Bedrock does not use it, so
+/// there they would find nothing and say that all is well. `why` completes the error.
+async fn not_bedrock(core: &Core, query: &str, why: &str) -> Result<Instance> {
+    let inst = core.find_instance(query).await?;
+    if inst.game.loader == LoaderKind::Bedrock {
+        return Err(Error::InvalidInput(format!(
+            "{} is a Bedrock instance: {why}",
+            inst.id
+        )));
+    }
+    Ok(inst)
+}
+
+const NO_BEDROCK_BACKUPS: &str = "its worlds and packs live in the engine's folder, which Shard \
+                                  does not back up";
+const NO_BEDROCK_WORLDS: &str = "these commands only know Java worlds; `shard content list` shows \
+                                 the Bedrock ones";
+const NO_BEDROCK_DOCTOR: &str = "the Doctor does not check Bedrock";
 
 /// `content enable|disable` of a Bedrock instance (`None` if it is not one).
 async fn bedrock_set_enabled(
@@ -2363,7 +2508,7 @@ async fn version(core: &Core, out: &Out, cmd: VersionCmd) -> Result<()> {
                     "Latest: {} (snapshot {})",
                     m.latest.release, m.latest.snapshot
                 );
-                for v in list.iter().take(40) {
+                for v in &list {
                     println!("{:<24} {}", v.id, v.kind);
                 }
             });
@@ -2421,17 +2566,24 @@ fn instance_json(i: &Instance) -> Result<serde_json::Value> {
     Ok(v)
 }
 
+/// Adds up the play time of sessions that ended while the launcher was closed.
+async fn count_ended_games(core: &Core, out: &Out) {
+    if let Err(e) = core.reconcile_sessions().await {
+        out.warn(format!("could not check the running games: {e}"));
+    }
+}
+
 async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
     match cmd {
         InstanceCmd::List { edition } => {
             let edition = edition.as_deref().map(parse_edition).transpose()?;
-            // Adds up the play time of sessions that ended while the launcher was closed.
-            if let Err(e) = core.reconcile_sessions().await {
-                out.warn(format!("could not check the running games: {e}"));
-            }
+            count_ended_games(core, out).await;
             let mut list = core.list_instances().await?;
             for ids in lcore::instance::case_conflicts(&list) {
                 out.warn(lcore::instance::case_conflict_warning(&ids));
+            }
+            for e in core.unreadable_instances().await? {
+                out.warn(e.to_string());
             }
             if let Some(e) = edition {
                 list.retain(|i| i.game.loader.edition() == e);
@@ -2563,6 +2715,7 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
             }
         }
         InstanceCmd::Show { instance } => {
+            count_ended_games(core, out).await;
             let i = core.find_instance(&instance).await?;
             out.value(&instance_json(&i)?, || {
                 println!("{} ({})", i.name, i.id);
@@ -2585,6 +2738,24 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
                         .as_ref()
                         .map_or("global".into(), |a| a.join(" "))
                 );
+                if let Some(java) = &i.java.path {
+                    println!("  java:      {}", java.display());
+                }
+                let mut window = Vec::new();
+                if i.window.width.is_some() || i.window.height.is_some() {
+                    let size = |n: Option<u32>| n.map_or("default".into(), |n| n.to_string());
+                    let (width, height) = (size(i.window.width), size(i.window.height));
+                    window.push(format!("{width} x {height}"));
+                }
+                if i.window.fullscreen {
+                    window.push("fullscreen".into());
+                }
+                if !window.is_empty() {
+                    println!("  window:    {}", window.join(", "));
+                }
+                if i.dev_console {
+                    println!("  console:   on");
+                }
                 println!("  played:    {} min", i.playtime_seconds / 60);
                 if let Ok(dir) = core.instance_game_dir(&i.id) {
                     println!("  folder:    {}", dir.display());
@@ -2597,8 +2768,42 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
             value,
         } => {
             let i = core.find_instance(&instance).await?;
+            let bedrock = i.game.loader == LoaderKind::Bedrock;
+            if bedrock && matches!(key, InstanceKey::Loader) {
+                return Err(Error::InvalidInput(format!(
+                    "{} is a Bedrock instance and has no loader to change: create another one \
+                     with `shard instance create`",
+                    i.id
+                )));
+            }
+
             let apply = parse_instance_setting(key, &value)?;
-            let i = core.update_instance(&i.id, apply).await?;
+            let mc = value.trim();
+            let other_mc = matches!(key, InstanceKey::Mc) && mc != i.game.mc;
+            if other_mc && i.game.loader.edition() == Edition::Java {
+                check_mc_version(core, out, mc).await?;
+            }
+            let i = if matches!(key, InstanceKey::LoaderVersion)
+                && i.game.loader == LoaderKind::Horizon
+            {
+                // The build brings its Minecraft, as in `horizon update`. If it is another one, a
+                // backup goes first.
+                let mut changed = i.clone();
+                apply(&mut changed);
+                let mut game = changed.game;
+                if let Some(tag) = &game.loader_version {
+                    game.mc = core.horizon_build(tag).await?.info.minecraft;
+                }
+                let label = (game.mc != i.game.mc).then(|| {
+                    format!(
+                        "antes de cambiar Horizon desde {}",
+                        i.game.loader_version.as_deref().unwrap_or("?")
+                    )
+                });
+                core.change_instance_version(&i.id, game, label).await?.0
+            } else {
+                core.update_instance(&i.id, apply).await?
+            };
             out.value(&i, || println!("Saved."));
         }
         InstanceCmd::UpdateLoader { instance, dry_run } => {
@@ -2825,6 +3030,12 @@ async fn horizon(core: &Core, out: &Out, cmd: HorizonCmd) -> Result<()> {
                         r.from.as_deref().unwrap_or("?")
                     ),
                 }
+                if let Some(mc) = r.mc_to.as_ref().filter(|mc| **mc != r.mc_from) {
+                    println!("Minecraft: {} -> {mc}.", r.mc_from);
+                }
+                if let Some(b) = &r.backup {
+                    println!("Backup made before: {}.", b.id);
+                }
             });
         }
     }
@@ -2960,25 +3171,38 @@ async fn lan(core: &Core, out: &Out, cmd: LanCmd) -> Result<()> {
             };
             let r = core.lan_setup(&id, opts).await?;
             out.value(&r, || {
-                let would = if r.dry_run { "would " } else { "" };
+                let say = |would, did| if r.dry_run { would } else { did };
                 if r.switched_to_fabric {
-                    println!("{id} {would}move from Vanilla to Fabric.");
+                    let moved = say("would move", "moved");
+                    println!("{id} {moved} from Vanilla to Fabric.");
+                    if r.dry_run {
+                        println!("A backup would be made first.");
+                    }
                 }
                 if let Some(b) = &r.backup {
                     println!("Backup {} made first.", b.id);
                 }
                 for f in &r.removed {
-                    println!("{f}: {would}be removed (not for this loader or version).");
+                    let removed = say("would be removed", "removed");
+                    println!("{f}: {removed} (not for this loader or version).");
                 }
                 if r.reenabled {
-                    println!("e4mc {would}be enabled again.");
+                    let enabled = say("would be enabled", "is enabled");
+                    println!("e4mc {enabled} again.");
+                }
+                if let Some(o) = &r.install {
+                    print_outcome(o);
+                } else if r.dry_run && (r.switched_to_fabric || !r.removed.is_empty()) {
+                    // Here the core gives no plan of the install (see `LanSetup::install`).
+                    println!("e4mc and the mods it needs would be installed, if they are missing.");
                 }
                 if !r.changed {
                     println!("e4mc is already ready in {id}.");
                 } else if !r.dry_run {
                     println!(
-                        "e4mc is ready in {id}. Open the world to LAN in the game, then \
-                         `shard lan link {id}` gives the address for friends."
+                        "e4mc is ready in {id}. If the game is open, close it and open it again. \
+                         Open the world to LAN in the game, then `shard lan link {id}` gives the \
+                         address for friends."
                     );
                 }
             });
@@ -2992,9 +3216,14 @@ async fn lan(core: &Core, out: &Out, cmd: LanCmd) -> Result<()> {
                     "e4mc is installed ({f}), but it is not for this loader and Minecraft \
                      version: `shard lan setup {id}` installs the right build, if there is one."
                 ),
-                (Some(f), false) => {
-                    println!("e4mc is installed but off ({f}): `shard lan setup {id}` turns it on.")
-                }
+                (Some(f), false) if st.compatible == Some(true) => println!(
+                    "e4mc is installed ({f}), but a mod it needs is missing, off or for another \
+                     version: `shard lan setup {id}` puts it right, if there is a build for it."
+                ),
+                (Some(f), false) => println!(
+                    "e4mc is installed ({f}), but it is off or cannot work in this instance: \
+                     `shard lan setup {id}` puts it right, if there is a build for it."
+                ),
                 (None, _) => println!("e4mc is not installed: `shard lan setup {id}`."),
             });
         }
@@ -3008,8 +3237,18 @@ async fn lan(core: &Core, out: &Out, cmd: LanCmd) -> Result<()> {
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             };
+            // Without e4mc, opening the world to LAN gives no link.
+            let no_e4mc = !out.json
+                && link.invite.is_none()
+                && link.running
+                && core.lan_status(&id).await.is_ok_and(|st| !st.enabled);
             out.value(&link, || match (&link.invite, link.running) {
                 (Some(code), _) => println!("{code}"),
+                (None, true) if no_e4mc => println!(
+                    "No link: e4mc, which makes it, is not installed, is off or is not for this \
+                     version of the game: `shard lan setup {id}`, then close the game and open \
+                     it again."
+                ),
                 (None, true) => {
                     println!("No link yet: open the world to LAN in the game (Esc → Open to LAN).")
                 }
@@ -3088,9 +3327,16 @@ async fn lan(core: &Core, out: &Out, cmd: LanCmd) -> Result<()> {
         LanCmd::Off { instance } => {
             let id = core.find_instance(&instance).await?.id;
             let st = core.lan_off(&id).await?;
+            let running = core.is_instance_running(&id).await;
             out.value(&st, || {
                 if st.installed {
                     println!("e4mc disabled in {id}.");
+                    if running {
+                        println!(
+                            "The game is open: if it loaded e4mc, the link still works until you \
+                             close it."
+                        );
+                    }
                 } else {
                     println!("e4mc is not installed in {id}: nothing to do.");
                 }
@@ -3197,6 +3443,14 @@ async fn host(core: &Core, out: &Out, cmd: HostCmd) -> Result<()> {
             out.value(&v, || {
                 let ready = if st.ready { "ready" } else { "starting" };
                 match st.state {
+                    HostState::Stopped if st.ended_at.is_some() => {
+                        let code = st.exit_code.map(|c| format!(" (code {c})"));
+                        println!(
+                            "{id} closed by itself{}: `shard host logs {id}` shows why.",
+                            code.unwrap_or_default(),
+                            id = st.server_id,
+                        );
+                    }
                     HostState::Stopped => println!("{} is off.", st.server_id),
                     HostState::Stopping => println!("{} is stopping.", st.server_id),
                     HostState::Running => println!("{} is on ({ready}).", st.server_id),
@@ -3257,14 +3511,19 @@ async fn host(core: &Core, out: &Out, cmd: HostCmd) -> Result<()> {
         }
         HostCmd::Invite { server, player } => {
             let r = core.invite_to_server(&server, &player).await?;
-            out.value(&r, || {
-                if r.added {
-                    println!("{} can join {}.", r.player, r.server_id);
-                } else {
-                    println!("{} could already join {}.", r.player, r.server_id);
-                }
-                if let Some(a) = &r.address {
+            out.value(&r, || match &r.address {
+                Some(a) => {
+                    if r.added {
+                        println!("{} can join {}.", r.player, r.server_id);
+                    } else {
+                        println!("{} could already join {}.", r.player, r.server_id);
+                    }
                     println!("Address: {a}");
+                }
+                None => {
+                    let is = if r.added { "is" } else { "was already" };
+                    println!("{} {is} on the allowlist of {}.", r.player, r.server_id);
+                    println!("For now only this computer can reach the server (127.0.0.1).");
                 }
             });
         }
@@ -3409,10 +3668,23 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
             }
             i
         }
-        (None, Some(e)) => core.latest_instance_of(e).await?,
+        (None, Some(e)) => {
+            count_ended_games(core, out).await;
+            core.latest_instance_of(e).await?
+        }
         // clap requires one of the two.
         (None, None) => return Err(Error::InvalidInput("the instance is missing".into())),
     };
+    if instance.game.loader == LoaderKind::Bedrock {
+        for (option, given) in [("--server", &args.server), ("--account", &args.account)] {
+            if given.is_some() {
+                return Err(Error::InvalidInput(format!(
+                    "{} is a Bedrock instance: {option} does not work with it",
+                    instance.id
+                )));
+            }
+        }
+    }
     let opts = LaunchOptions {
         account: args.account,
         server: args.server,
@@ -3446,7 +3718,7 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
         );
         return Ok(());
     }
-    let mut events = core.subscribe();
+    let mut events = spawn_event_queue(core);
     let started = core.launch(&instance.id, opts).await;
     progress.abort();
     let info = started?;
@@ -3464,28 +3736,24 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
     loop {
         tokio::select! {
             ev = events.recv() => match ev {
-                Ok(Event::GameLog { game_id, line, .. }) if game_id == info.game_id => {
+                Some(Event::GameLog { game_id, line, .. }) if game_id == info.game_id => {
                     if !out.json { println!("{line}"); }
                 }
-                Ok(Event::BedrockSignIn { game_id, needed: true, .. }) if game_id == info.game_id => {
+                Some(Event::BedrockSignIn { game_id, needed: true, .. }) if game_id == info.game_id => {
                     if !out.json {
                         eprintln!("note: {XBOX_SIGNED_OUT_NOTE}");
                     }
                 }
-                Ok(Event::GameExited { game_id, code, seconds_played, .. }) if game_id == info.game_id => {
+                Some(Event::GameExited { game_id, code, seconds_played, .. }) if game_id == info.game_id => {
                     let summary = serde_json::json!({ "code": code, "seconds_played": seconds_played });
                     out.value(&summary, || {
                         eprintln!("Game closed (code {}, {} min).", code.map_or("?".into(), |c| c.to_string()), seconds_played / 60)
                     });
                     return Ok(());
                 }
-                Ok(_) => {}
-                // It includes the install progress accumulated before the launch.
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                    tracing::debug!(n, "events skipped");
-                }
+                Some(_) => {}
                 // Unreachable: the Core keeps the emitter for as long as the command runs.
-                Err(_) => return Ok(()),
+                None => return Ok(()),
             },
             _ = tokio::signal::ctrl_c() => {
                 eprintln!("The CLI is closing; the game stays open.");
@@ -3494,6 +3762,28 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
             }
         }
     }
+}
+
+/// The events from now on, in a queue without a limit. The Core drops the oldest ones for whoever
+/// falls behind, and printing the game's log waits for its reader (`| less`).
+fn spawn_event_queue(core: &Core) -> tokio::sync::mpsc::UnboundedReceiver<Event> {
+    use tokio::sync::broadcast::error::RecvError;
+    let mut events = core.subscribe();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        loop {
+            match events.recv().await {
+                Ok(event) => {
+                    if tx.send(event).is_err() {
+                        break;
+                    }
+                }
+                Err(RecvError::Lagged(n)) => tracing::debug!(n, "events skipped"),
+                Err(RecvError::Closed) => break,
+            }
+        }
+    });
+    rx
 }
 
 /// The stderr line of an `Event::Notice` (other events have none): with `--json`, the event
@@ -3664,6 +3954,13 @@ fn parse_instance_setting(key: InstanceKey, value: &str) -> Result<InstanceApply
             v.parse().map(Some).map_err(|_| bad(what))
         }
     };
+    let yes_or_no = |what: &str| -> Result<bool> {
+        if default {
+            Ok(false)
+        } else {
+            parse_bool(&v).ok_or_else(|| bad(what))
+        }
+    };
     Ok(match key {
         InstanceKey::Name => {
             if default {
@@ -3691,15 +3988,23 @@ fn parse_instance_setting(key: InstanceKey, value: &str) -> Result<InstanceApply
             Box::new(move |i| i.window.height = n)
         }
         InstanceKey::Fullscreen => {
-            let b = parse_bool(&v).ok_or_else(|| bad("fullscreen"))?;
+            let b = yes_or_no("fullscreen (true|false)")?;
             Box::new(move |i| i.window.fullscreen = b)
         }
         InstanceKey::JavaPath => {
-            let p = (!default).then(|| PathBuf::from(&v));
+            // From the current folder, not from the game's, where it runs. A bare name is looked for
+            // in the PATH.
+            let p = match PathBuf::from(&v) {
+                _ if default => None,
+                p if p.components().count() > 1 => {
+                    Some(std::path::absolute(&p).map_err(|_| bad("java-path"))?)
+                }
+                p => Some(p),
+            };
             Box::new(move |i| i.java.path = p)
         }
         InstanceKey::DevConsole => {
-            let b = parse_bool(&v).ok_or_else(|| bad("dev-console"))?;
+            let b = yes_or_no("dev-console (true|false)")?;
             Box::new(move |i| i.dev_console = b)
         }
         InstanceKey::Mc => {
@@ -3804,7 +4109,7 @@ fn print_java(j: &JavaInstall) {
 }
 
 async fn doctor(core: &Core, out: &Out, query: &str, fix: Option<&str>) -> Result<()> {
-    let instance = core.find_instance(query).await?;
+    let instance = not_bedrock(core, query, NO_BEDROCK_DOCTOR).await?;
     let report = core.diagnose(&instance.id).await?;
     let Some(fix_id) = fix else {
         out.value(&report, || {
@@ -3831,8 +4136,8 @@ async fn doctor(core: &Core, out: &Out, query: &str, fix: Option<&str>) -> Resul
             if let Some(b) = backup {
                 out.warn(format!(
                     "half-applied fix; to roll back: \
-                     `shard backup restore {query} {}`",
-                    b.id
+                     `shard backup restore {} {}`",
+                    instance.id, b.id
                 ));
                 out.set_backup(b);
             }
@@ -3847,7 +4152,7 @@ async fn doctor(core: &Core, out: &Out, query: &str, fix: Option<&str>) -> Resul
 }
 
 async fn doctor_auto(core: &Core, out: &Out, query: &str, dry_run: bool) -> Result<()> {
-    let instance = core.find_instance(query).await?;
+    let instance = not_bedrock(core, query, NO_BEDROCK_DOCTOR).await?;
     let plan = core.identify_and_fix(&instance.id, dry_run).await?;
     out.value(&plan, || {
         if plan.offline {
@@ -3881,7 +4186,7 @@ async fn doctor_auto(core: &Core, out: &Out, query: &str, dry_run: bool) -> Resu
             if let Some(e) = &a.error {
                 println!("    {e}");
             }
-            if let Some(r) = result.filter(|r| !r.ok) {
+            if let Some(r) = result {
                 println!("    {}", r.message);
             }
         }
@@ -3899,7 +4204,7 @@ async fn doctor_auto(core: &Core, out: &Out, query: &str, dry_run: bool) -> Resu
 
 async fn doctor_bisect(core: &Core, out: &Out, query: &str, timeout: u64) -> Result<()> {
     use lcore::doctor::BisectOutcome;
-    let instance = core.find_instance(query).await?;
+    let instance = not_bedrock(core, query, NO_BEDROCK_DOCTOR).await?;
     if !out.json {
         eprintln!(
             "Bisection of '{}': the game will be launched several times (up to {timeout} s each). Mods and settings are restored when done.",
@@ -3951,7 +4256,7 @@ async fn doctor_bisect(core: &Core, out: &Out, query: &str, timeout: u64) -> Res
 }
 
 async fn doctor_identify(core: &Core, out: &Out, query: &str) -> Result<()> {
-    let instance = core.find_instance(query).await?;
+    let instance = not_bedrock(core, query, NO_BEDROCK_DOCTOR).await?;
     let ident = core.content().identify_files(&instance.id, true).await?;
     out.value(&ident, || {
         if ident.offline {
@@ -4113,7 +4418,7 @@ async fn account(core: &Core, out: &Out, cmd: AccountCmd) -> Result<()> {
                     .accounts()
                     .await?
                     .active
-                    .ok_or_else(|| Error::AccountNotFound("(activa)".into()))?,
+                    .ok_or_else(|| Error::AccountNotFound(String::new()))?,
             };
             let a = core.refresh_account(&id).await?;
             out.value(&a, || println!("Session of {} renewed.", a.name));
@@ -4220,7 +4525,7 @@ async fn servers(core: &Core, out: &Out, cmd: ServersCmd, offline: bool) -> Resu
     Ok(())
 }
 
-/// Exact id, unique id prefix or unique name (case-insensitive).
+/// Exact id, unique name (case-insensitive) or unique id prefix.
 fn find_server<'a>(list: &'a [Server], query: &str) -> Result<&'a Server> {
     // With an empty query every id is a "prefix": the only server would be picked by itself.
     if query.trim().is_empty() {
@@ -4231,17 +4536,16 @@ fn find_server<'a>(list: &'a [Server], query: &str) -> Result<&'a Server> {
     if let Some(s) = list.iter().find(|s| s.id == query) {
         return Ok(s);
     }
-    let by_prefix: Vec<_> = list.iter().filter(|s| s.id.starts_with(query)).collect();
-    if let [one] = by_prefix.as_slice() {
-        return Ok(one);
-    }
-    let by_name: Vec<_> = list
+    let mut found: Vec<_> = list
         .iter()
-        .filter(|s| s.name.eq_ignore_ascii_case(query))
+        .filter(|s| s.name.to_lowercase() == query.to_lowercase())
         .collect();
-    match by_name.as_slice() {
+    if found.is_empty() {
+        found = list.iter().filter(|s| s.id.starts_with(query)).collect();
+    }
+    match found.as_slice() {
         [one] => Ok(one),
-        [] if by_prefix.is_empty() => Err(Error::InvalidInput(format!(
+        [] => Err(Error::InvalidInput(format!(
             "server {query} does not exist"
         ))),
         _ => Err(Error::InvalidInput(format!(
@@ -4383,6 +4687,31 @@ fn print_prism(report: &PrismReport, dry_run: bool) {
             report.copied_files
         );
     }
+}
+
+/// Prints what an import from Prism or ATLauncher did. If something did not come in, that error is
+/// the result; what did come in, and why the rest did not, is said before, as with Roxy.
+fn finish_prism(mut report: PrismReport, out: &Out, dry_run: bool) -> Result<()> {
+    let Some(e) = report.failed.take() else {
+        out.value(&report, || print_prism(&report, dry_run));
+        return Ok(());
+    };
+    if out.json {
+        for i in &report.instances {
+            if let Some(reason) = &i.skipped_reason {
+                out.warn(format!("{}: {reason}", i.name));
+            }
+        }
+        for w in &report.warnings {
+            out.warn(w.to_string());
+        }
+        if !report.imported.is_empty() {
+            out.warn(format!("imported: {}", report.imported.join(", ")));
+        }
+    } else {
+        print_prism(&report, dry_run);
+    }
+    Err(e)
 }
 
 fn print_import(report: &ImportReport, dry_run: bool) {
@@ -4698,7 +5027,15 @@ fn parse_setting(key: SettingKey, value: &str) -> Result<Apply> {
             Box::new(move |s| s.msa_client_id = id)
         }
         SettingKey::Language => {
-            let lang = opt(&v);
+            // The languages of the interface, read as the app does: `en-US` or `EN` is `en`. It
+            // ignores any other.
+            let lang = opt(&v).map(|l| {
+                let code = l.split(['_', '.', '-', '@']).next().unwrap_or("");
+                code.to_ascii_lowercase()
+            });
+            if !matches!(lang.as_deref(), None | Some("es" | "en")) {
+                return Err(bad("language (es|en|none)"));
+            }
             Box::new(move |s| s.language = lang)
         }
         SettingKey::CloseBehavior => {
@@ -4756,7 +5093,7 @@ async fn backup(core: &Core, out: &Out, cmd: BackupCmd) -> Result<()> {
             label,
             pin,
         } => {
-            let id = core.find_instance(&instance).await?.id;
+            let id = not_bedrock(core, &instance, NO_BEDROCK_BACKUPS).await?.id;
             let progress = (!out.json).then(|| spawn_progress(core, false));
             let entry = core
                 .create_backup(
@@ -4846,7 +5183,12 @@ async fn backup(core: &Core, out: &Out, cmd: BackupCmd) -> Result<()> {
             interval_hours,
             max,
         } => {
-            let inst = core.find_instance(&instance).await?;
+            // Those that an earlier version turned on there can still be turned off.
+            let inst = if disable {
+                core.find_instance(&instance).await?
+            } else {
+                not_bedrock(core, &instance, NO_BEDROCK_BACKUPS).await?
+            };
             let mut settings = inst.backups.clone();
             if enable {
                 settings.auto = true;
@@ -4871,21 +5213,23 @@ async fn backup(core: &Core, out: &Out, cmd: BackupCmd) -> Result<()> {
                     settings
                         .max_count
                         .unwrap_or(lcore::backup::DEFAULT_MAX_AUTOMATIC)
-                )
+                );
+                if settings.auto {
+                    println!(
+                        "They are made while the app is open and the game is closed, or by \
+                         `shard backup run-scheduler`."
+                    );
+                }
             });
         }
         BackupCmd::RunScheduler => {
+            // The pass only sees the instances that can be read.
+            for e in core.unreadable_instances().await? {
+                out.warn(e.to_string());
+            }
             let results = core.run_backup_scheduler_once().await;
-            let view: Vec<serde_json::Value> = results
-                .iter()
-                .map(|(id, r)| match r {
-                    Ok(entry) => serde_json::json!({ "instance": id, "backup": entry }),
-                    Err(e) => {
-                        serde_json::json!({ "instance": id, "error": e.kind(), "message": e.to_string() })
-                    }
-                })
-                .collect();
-            out.value(&view, || {
+            let failed = results.iter().any(|(_, r)| r.is_err());
+            if !out.json {
                 if results.is_empty() {
                     println!("Nothing to do: no instance needs a backup now.");
                 }
@@ -4895,7 +5239,26 @@ async fn backup(core: &Core, out: &Out, cmd: BackupCmd) -> Result<()> {
                         Err(e) => println!("{id}: error: {e}"),
                     }
                 }
-            });
+            } else if failed {
+                // The document is the error: the rest goes in its warnings.
+                for (id, r) in &results {
+                    out.warn(match r {
+                        Ok(e) => format!("{id}: backup {} made", e.id),
+                        Err(e) => format!("{id}: {e}"),
+                    });
+                }
+            } else {
+                let made: Vec<_> = results
+                    .iter()
+                    .filter_map(|(id, r)| Some((id, r.as_ref().ok()?)))
+                    .map(|(id, e)| serde_json::json!({ "instance": id, "backup": e }))
+                    .collect();
+                out.value(&made, || {});
+            }
+            // A system timer only sees the exit code.
+            for (_, r) in results {
+                r?;
+            }
         }
     }
     Ok(())
@@ -4950,7 +5313,7 @@ fn print_backup(b: &BackupEntry) {
         flags.push("auto");
     }
     println!(
-        "{:<22} {}  {:>9}  {:<11} {}",
+        "{:<22} {} UTC  {:>9}  {:<11} {}",
         b.id,
         fmt_utc(b.created_at),
         fmt_bytes(b.size_bytes),
@@ -4960,6 +5323,11 @@ fn print_backup(b: &BackupEntry) {
 }
 
 async fn world(core: &Core, out: &Out, cmd: WorldCmd) -> Result<()> {
+    let (WorldCmd::List { instance }
+    | WorldCmd::Rename { instance, .. }
+    | WorldCmd::Set { instance, .. }
+    | WorldCmd::Delete { instance, .. }) = &cmd;
+    not_bedrock(core, instance, NO_BEDROCK_WORLDS).await?;
     match cmd {
         WorldCmd::List { instance } => {
             let id = core.find_instance(&instance).await?.id;
@@ -5067,8 +5435,10 @@ fn print_world(w: &WorldInfo) {
         yes_no(w.hardcore),
         yes_no(w.cheats),
         fmt_bytes(w.size_bytes),
-        w.last_played_ms
-            .map_or_else(|| "never".into(), |ms| fmt_utc(ms / 1000)),
+        w.last_played_ms.map_or_else(
+            || "never".into(),
+            |ms| format!("{} UTC", fmt_utc(ms / 1000))
+        ),
     );
     if let Some(e) = &w.error {
         println!("  warning: {e}");
@@ -5135,7 +5505,7 @@ fn fmt_bytes(n: u64) -> String {
     }
 }
 
-/// `YYYY-MM-DD HH:MM` en UTC a partir de segundos Unix.
+/// `YYYY-MM-DD HH:MM` in UTC from Unix seconds. Print it with "UTC": the app shows local time.
 fn fmt_utc(secs: i64) -> String {
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
@@ -5247,6 +5617,7 @@ mod tests {
                 source: serde_json::from_str::<u8>("x").unwrap_err(),
             },
             Error::Network(net),
+            Error::ProgramNetwork("n".into()),
             Error::HttpStatus {
                 status: 500,
                 url: "u".into(),
@@ -5276,6 +5647,7 @@ mod tests {
             Error::CurseForgeKeyMissing,
             Error::UpdateRejected("r".into()),
             Error::InvalidInput("i".into()),
+            Error::AlreadyExists("i".into()),
             Error::SignatureInvalid { what: "w".into() },
             Error::HorizonIncompatible("h".into()),
             Error::HorizonPrepareFailed("h".into()),
@@ -5646,7 +6018,7 @@ mod tests {
                     let prefijos = lista.iter().filter(|x| x.id.starts_with(&q)).count();
                     prop_assert!(
                         q == s.id
-                            || s.name.eq_ignore_ascii_case(&q)
+                            || s.name.to_lowercase() == q.to_lowercase()
                             || (s.id.starts_with(&q) && prefijos == 1),
                         "consulta {:?} resolvió {:?}", q, s.id
                     );
@@ -5709,6 +6081,7 @@ mod codigos_de_salida {
                 source: serde_json::from_str::<u8>("x").unwrap_err(),
             },
             Error::Network(un_error_de_red()),
+            Error::ProgramNetwork("x".into()),
             Error::HttpStatus {
                 status: 500,
                 url: "x".into(),
@@ -5740,6 +6113,7 @@ mod codigos_de_salida {
             Error::CurseForgeKeyMissing,
             Error::UpdateRejected("x".into()),
             Error::InvalidInput("x".into()),
+            Error::AlreadyExists("x".into()),
             Error::SignatureInvalid { what: "x".into() },
             Error::HorizonIncompatible("x".into()),
             Error::HorizonPrepareFailed("x".into()),
@@ -5767,7 +6141,7 @@ mod codigos_de_salida {
     /// Number of `Error` variants. No wildcard: a new variant does not compile until it is
     /// added here, and then `VARIANTES` must be raised and the variant put in `errores()` (or
     /// in the `auth` test). Those of `Error::Invite` count one by one.
-    const VARIANTES: usize = 36;
+    const VARIANTES: usize = 38;
 
     fn numero(e: &Error) -> usize {
         match e {
@@ -5807,6 +6181,8 @@ mod codigos_de_salida {
             Error::Invite(InviteError::Unreachable(_)) => 33,
             Error::Invite(InviteError::UnknownVersion(_)) => 34,
             Error::JavaDownloadFailed { .. } => 35,
+            Error::AlreadyExists(_) => 36,
+            Error::ProgramNetwork(_) => 37,
         }
     }
 

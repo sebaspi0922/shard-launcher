@@ -12,12 +12,26 @@ Download the package for your system from [Releases](https://github.com/sebaspi0
 | Windows x86_64 | Open `Shard-<v>-windows-x86_64-setup.exe`. The installer works without administrator rights. For the portable version, extract `Shard-<v>-windows-x86_64.zip` and open `shard-ui.exe`. The first time, Windows may show a warning because Shard doesn't have an official signature yet. If you got the file from that page, choose **More info → Run anyway** ([details](releases.md#windows-smartscreen)). |
 | macOS Intel or Apple Silicon | Open `Shard-<v>-macos-universal.dmg` and drag Shard to Applications. The first time, on macOS 15 or later, try to open it once and then press **Open Anyway** in **System Settings → Privacy & Security**. Up to macOS 14, right-click Shard and choose **Open** twice ([details](releases.md#macos-gatekeeper)). |
 
+### Debian and Ubuntu
+
+On Debian 12, Ubuntu 22.04 or anything newer you can install Shard as a system package. Download `Shard-<v>-linux-x86_64.deb` and, in the folder where it is, run:
+
+```sh
+sudo apt install ./Shard-<v>-linux-x86_64.deb
+```
+
+It adds Shard to the applications menu and the `shard` command to the terminal. When there is a new version, Shard tells you and gives you the command, with a **Copy** button: it is the same one with the new file. If Shard is open, close it and open it again afterwards.
+
+To uninstall it, run `sudo apt remove shard-launcher`. Your instances, worlds and settings stay in `~/.local/share/shard`; delete that folder yourself if you don't want them any more.
+
 ## Create your first instance
 
 1. In the setup assistant, pick the language and press **Get started**. If it finds another launcher and you'd rather start from scratch, press **Not now**.
-2. Add an account. For single player, an offline account is enough. For servers that verify accounts, use Microsoft. Press **Next** and then **Go to Shard**.
+2. Add an account. For single player, an offline account is enough. For servers that verify accounts, use Microsoft. Press **Next** and then **Go to Home**.
 3. Open **Instances → New instance** and choose **Java**. Type a name, for example `Forest`, and pick the Minecraft version.
 4. To start without mods, choose **Vanilla** under **Loader** and press **Create**. On the instance card, press **Play**.
+
+To bring the instances you have in Prism Launcher, PolyMC, MultiMC, ATLauncher or Roxy, use the same assistant or **Instances → Import**. You see what would be copied first, and the originals stay as they are.
 
 To use **Fabric**, select it under **Loader**, as in this example.
 
@@ -33,6 +47,8 @@ For **Bedrock**, choose that card instead. Shard opens it with another program, 
 ## Use the Doctor when the game closes
 
 When a Java game crashes, press **Diagnose** in the notice. You can also open the instance and choose **More options (…) → Diagnose**. The Doctor reads the logs, the mods and the settings. Read the proposal before you press **Apply**. In the screenshot, for example, a mod needs `fabric-language-kotlin` and the Doctor would install it.
+
+If a Java game freezes after you entered a world and you close it with **Stop**, press **Did it freeze?** in the notice that appears for 30 seconds. The Doctor then checks the mods again as if you had not played. If Shard had to force the game to close, it already knows and does not ask.
 
 **Review fixes** prepares a plan. Read the actions. If you decide to apply them, Shard first saves a copy of the instance. **Undo** puts back the mods and settings from that copy. Worlds are not touched. Use it before you change the Minecraft version or loader: after that, those mods are for the other version and Undo leaves everything as it is.
 
@@ -54,6 +70,8 @@ Horizon is a client for Minecraft: Java Edition written in Rust by [another proj
 
 In **New instance**, choose **Horizon**. Under **Build**, choose an installed build or **Latest**. In **Explore** you'll find the mods, shaders, resource packs and datapacks that work with it. Regular Java mods don't.
 
+The build decides the version of Minecraft. When there is a newer one, open the instance and choose **… → Update loader to …**. Shard makes a backup first.
+
 ## Import from Prism, PolyMC, MultiMC or ATLauncher
 
 ```sh
@@ -67,7 +85,7 @@ The `shard` command comes with every download, but you have to [add it to the PA
 
 ## Use the terminal and MCP
 
-All five packages include `shard`. None of them adds it to the PATH: see [where the executable is](releases.md#the-cli). If you already have it on the PATH, try these commands with an instance named `Forest`.
+All six packages include `shard`. Only the `.deb` adds it to the PATH: for the others, see [where the executable is](releases.md#the-cli). Once you have it on the PATH, try these commands with an instance named `Forest`.
 
 ```sh
 shard --help

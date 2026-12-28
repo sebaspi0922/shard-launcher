@@ -1,5 +1,5 @@
-//! Where a managed Java is downloaded from: Adoptium (Eclipse Temurin) and, if it fails or does
-//! not have that version, Azul (Zulu) and then Amazon (Corretto). Each package is checked against
+//! Where a managed Java is downloaded from: Azul (Zulu) and, if it fails or does not have that
+//! version, Amazon (Corretto) and then Adoptium (Eclipse Temurin). Each package is checked against
 //! the SHA-256 that its own source publishes, over HTTPS; one that does not match is never
 //! installed.
 //!
@@ -18,11 +18,13 @@ use crate::{Error, Result};
 
 /// The sources of the app, in the order they are tried.
 pub(super) const SOURCES: &[Source<'static>] = &[
-    Source::adoptium("https://api.adoptium.net"),
     Source::azul("https://api.azul.com"),
-    // The last one: it is on another network than the other two (both on Cloudflare), but almost
-    // always has only the JDK, four times the size.
+    // On another network than the other two (both on Cloudflare), but almost always has only the
+    // JDK, four times the size.
     Source::corretto("https://corretto.aws"),
+    // The last one until Adoptium says that its infrastructure is clean after the security
+    // incident of December 2026: its API gives both the link and the SHA-256.
+    Source::adoptium("https://api.adoptium.net"),
 ];
 
 /// How long a source that has another one behind may take to say which package it has.

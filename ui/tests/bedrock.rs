@@ -82,6 +82,37 @@ fn abrir_bedrock(ui: &MainWindow, ctl: &Controller, rec: &Recorder) {
     );
 }
 
+/// The Store, Blockintosh and mcpelauncher open the game on their own and Shard receives nothing
+/// of what it writes: Logs does not ask to launch the instance to see it.
+fn logs_do_not_promise_the_output_of_a_handoff() {
+    let ui = MainWindow::new().unwrap();
+    ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    ui.set_animate_background(false);
+    let rec = Recorder::default();
+    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(rec.clone()));
+    let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(rec.clone()));
+    let _console = shard_ui::console::Console::new(&ui, &detail);
+    ui.set_route(Route::Instances);
+    ui.show().unwrap();
+    let asks_to_launch = |engine: &str| {
+        let mut d = fixtures::detail::sample_detail("survival-amigos").unwrap();
+        d.instance.game = comun::game(lcore::instance::LoaderKind::Bedrock, "latest", Some(engine));
+        ctl.set_instances(vec![Record::from(d.instance.clone())]);
+        detail.open("survival-amigos", Some(InstanceTab::Logs));
+        detail.loaded("survival-amigos", Ok(d));
+        comun::settle();
+        !comun::all_by_label(&ui, &shard_ui::i18n::text("es", "consoleEmptyBody")).is_empty()
+    };
+    assert!(
+        asks_to_launch("bedrock_on_linux"),
+        "Shard does see what BedrockOnLinux writes"
+    );
+    for engine in ["windows_store", "blockintosh", "mcpelauncher"] {
+        assert!(!asks_to_launch(engine), "{engine}");
+    }
+    ui.hide().unwrap();
+}
+
 #[test]
 fn bedrock_en_crear_y_en_el_detalle() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -141,6 +172,23 @@ fn bedrock_en_crear_y_en_el_detalle() {
     assert_eq!(fila(1).status, "Instalando y comprobando…");
     assert_eq!(fila(1).action, "");
     snap(&ui, &out.join("1b-crear-bedrock-instalando.png"));
+    // The download fails: the dialog says so, and «Instalar» is there again.
+    create_instance::with(|d| {
+        d.engine_installed(Err(shard_ui::errors::Failure {
+            kind: "network".into(),
+            cause: None,
+            message: "Sin conexión".into(),
+            detail: "network: x".into(),
+        }));
+        d.engines_loaded(Ok(linux(None)));
+    });
+    assert_eq!(st.get_error(), "Sin conexión");
+    assert_eq!(fila(1).action, "Instalar");
+    // Trying again clears the error of the first try, like «Crear» does.
+    st.invoke_engine_action("bedrock_on_linux".into());
+    assert_eq!(rec.take(), ["engine-action bedrock_on_linux"]);
+    assert_eq!(fila(1).status, "Instalando y comprobando…");
+    assert_eq!(st.get_error(), "", "while retrying");
     create_instance::with(|d| {
         d.engine_installed(Ok(()));
         d.engines_loaded(Ok(linux(Some("3.0.2"))));
@@ -150,6 +198,7 @@ fn bedrock_en_crear_y_en_el_detalle() {
         Some("bedrock_on_linux"),
         "recién instalado, queda elegido"
     );
+    assert_eq!(st.get_error(), "", "once installed");
     create.close();
 
     // 2. Linux with BedrockOnLinux: it is chosen by itself and requests its versions.
@@ -183,6 +232,45 @@ fn bedrock_en_crear_y_en_el_detalle() {
             .any(|l| l.starts_with("create Bedrock|1.21.130.4|bedrock|bedrock_on_linux")),
         "crea con el motor y la build"
     );
+    create.close();
+
+    // 2b. The dialog is closed while the engine is still being installed (nothing stops the
+    // download) and opened again: it is still being installed, and it cannot be repeated.
+    abrir_bedrock(&ui, &ctl, &rec);
+    create_instance::with(|d| d.engines_loaded(Ok(linux(None))));
+    by_id(&ui, "engine-action")[0].invoke_accessible_default_action();
+    assert_eq!(rec.take(), ["engine-action bedrock_on_linux"]);
+    by_label(&ui, "Cancelar").invoke_accessible_default_action();
+    assert!(!st.get_open());
+    abrir_bedrock(&ui, &ctl, &rec);
+    create_instance::with(|d| d.engines_loaded(Ok(linux(None))));
+    let reabierto = fila(1);
+    st.invoke_engine_action("bedrock_on_linux".into());
+    assert_eq!(
+        (
+            reabierto.status.as_str(),
+            reabierto.action.as_str(),
+            rec.take()
+        ),
+        ("Instalando y comprobando…", "", vec![]),
+        "reopened while it installs: a second install of the same engine"
+    );
+    // It fails with the dialog closed: a notice says so, and it can be installed again.
+    create.close();
+    create_instance::with(|d| {
+        d.engine_installed(Err(shard_ui::errors::Failure {
+            kind: "network".into(),
+            cause: None,
+            message: "Sin conexión".into(),
+            detail: "network: x".into(),
+        }));
+        d.engines_loaded(Ok(linux(None)));
+    });
+    assert_eq!(ui.get_toast_message(), "Sin conexión");
+    ui.set_toast_message("".into());
+    abrir_bedrock(&ui, &ctl, &rec);
+    create_instance::with(|d| d.engines_loaded(Ok(linux(None))));
+    assert_eq!(fila(1).action, "Instalar");
     create.close();
 
     // 3. Windows: only the Store, without choosing a version.
@@ -463,4 +551,5 @@ fn bedrock_en_crear_y_en_el_detalle() {
     ui.hide().unwrap();
 
     comun::la_partida_se_para(comun::mixta(), "survival-amigos");
+    logs_do_not_promise_the_output_of_a_handoff();
 }

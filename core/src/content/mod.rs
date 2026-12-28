@@ -37,7 +37,7 @@ pub use types::{
     ReleaseType, SortOrder, Source, VersionFile,
 };
 
-use crate::fsutil::{read_json, write_json};
+use crate::fsutil::{now_secs, read_json, write_json};
 use crate::instance::LoaderKind;
 use crate::launcher::Core;
 use crate::net::{Http, check_status};
@@ -125,9 +125,28 @@ impl ContentIndex {
     }
 }
 
-/// Reads `content.json`; if it does not exist, an empty index.
+/// Reads `content.json`; if it does not exist, or is damaged, an empty index: what is lost is
+/// where each file came from, not the files.
 pub async fn load_index(path: &Path) -> Result<ContentIndex> {
-    Ok(read_json(path).await?.unwrap_or_default())
+    match read_json(path).await {
+        Err(Error::Json { .. }) => {
+            tracing::warn!(path = %path.display(), "unreadable content.json; ignored");
+            Ok(ContentIndex::default())
+        }
+        index => Ok(index?.unwrap_or_default()),
+    }
+}
+
+/// Before writing over a damaged `content.json`, it is set aside like a damaged `backups.json`.
+/// Only with the turn to write: a reader could take away the one just saved.
+async fn set_aside_if_damaged(path: &Path) {
+    if matches!(
+        read_json::<ContentIndex>(path).await,
+        Err(Error::Json { .. })
+    ) {
+        let aside = path.with_extension(format!("json.corrupto-{}", now_secs()));
+        let _ = tokio::fs::rename(path, &aside).await;
+    }
 }
 
 pub async fn save_index(path: &Path, index: &ContentIndex) -> Result<()> {
@@ -149,8 +168,11 @@ pub(crate) async fn update_index<T>(
     let path = content.index_path(instance_id)?;
     let _guard = INDEX_LOCK.lock().await;
     let _turn = content.core.save_turn("content").await;
+    // Deleted meanwhile: saving would create its folder again.
+    content.core.get_instance(instance_id).await?;
     let mut index = load_index(&path).await?;
     let out = f(&mut index)?;
+    set_aside_if_damaged(&path).await;
     save_index(&path, &index).await?;
     Ok(out)
 }
@@ -348,7 +370,7 @@ impl Content {
         }
         let loaders: Vec<String> = loader
             .map(|l| {
-                types::loader_names(l)
+                types::loader_names(l, mc.unwrap_or_default())
                     .into_iter()
                     .map(str::to_owned)
                     .collect()
@@ -361,13 +383,22 @@ impl Content {
                     .await?
             }
             Source::CurseForge => {
-                self.curseforge
-                    .project_versions(project, mc, &loaders)
-                    .await?
+                // Its files are only listed by the numeric id.
+                let id = if project.bytes().all(|b| b.is_ascii_digit()) {
+                    project.to_owned()
+                } else {
+                    self.curseforge.project(project).await?.id
+                };
+                self.curseforge.project_versions(&id, mc, &loaders).await?
             }
             Source::Horizon => unreachable!("handled above"),
         };
         versions.retain(|v| is_compatible(v, mc, &loaders));
+        // NeoForge 1.20.1 never went past Forge 47.1: what is made for it goes before what is only
+        // for Forge, which may ask for a later one.
+        if loader == Some(LoaderKind::NeoForge) && versions.iter().any(types::is_for_neoforge) {
+            versions.retain(types::is_for_neoforge);
+        }
         versions.sort_by(|a, b| b.date_published.cmp(&a.date_published));
         Ok(versions)
     }
@@ -415,10 +446,12 @@ pub fn pick_best(versions: Vec<ContentVersion>) -> Option<ContentVersion> {
 
 /// What to offer when updating `instalada`: `ultima` (what Modrinth gives as newest) if its
 /// channel is the same or more stable; if not, the newest of `todas` with such a channel
-/// that is also later than the installed one. It never goes down a channel (release > beta >
+/// that is also later than the installed one, if that one `fits` the instance: after changing
+/// Minecraft, the newest that fits may be older. It never goes down a channel (release > beta >
 /// alpha).
 pub(crate) fn elegir_actualizacion(
     instalada: &ContentVersion,
+    fits: bool,
     ultima: ContentVersion,
     todas: Vec<ContentVersion>,
 ) -> Option<ContentVersion> {
@@ -431,7 +464,7 @@ pub(crate) fn elegir_actualizacion(
         .filter(|v| {
             v.release.rank() >= minimo
                 && v.id != instalada.id
-                && v.date_published > instalada.date_published
+                && (!fits || v.date_published > instalada.date_published)
         })
         .max_by(|a, b| a.date_published.cmp(&b.date_published))
 }
@@ -478,6 +511,12 @@ impl Core {
         self.content().find(instance, file).await
     }
 
+    /// Fails if there is nothing that `remove_content` would delete for `file`.
+    pub async fn check_content_to_remove(&self, instance: &str, file: &str) -> Result<()> {
+        self.content().find_to_remove(instance, file).await?;
+        Ok(())
+    }
+
     pub async fn set_content_enabled(
         &self,
         instance: &str,
@@ -504,16 +543,14 @@ impl Core {
         self.content().update(instance, file).await
     }
 
-    /// Like `update_content`, to update several files with a single backup.
-    pub async fn update_content_with_backup(
+    /// Like `update_content`, for several `files` with a single backup (see
+    /// `Content::update_files`).
+    pub async fn update_content_files(
         &self,
         instance: &str,
-        file: &str,
-        backup: &mut Option<crate::backup::BackupEntry>,
-    ) -> Result<Option<UpdatedContent>> {
-        self.content()
-            .update_with_backup(instance, file, backup)
-            .await
+        files: &[String],
+    ) -> Result<Vec<Result<Option<UpdatedContent>>>> {
+        self.content().update_files(instance, files).await
     }
 
     /// Changes an installed file to another version of its project, with a backup first, and

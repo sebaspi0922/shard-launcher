@@ -374,6 +374,13 @@ impl Appearance {
                             slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: s },
                         );
                     }
+                    // Slint drops the shaped texts without repainting them, and one that is not
+                    // painted again no longer notices that it changes (its language, say). The
+                    // background, there and back, repaints the whole window.
+                    let bd = ui.global::<Backdrop>();
+                    let hidden = bd.get_hidden();
+                    bd.set_hidden(!hidden);
+                    bd.set_hidden(hidden);
                 },
             );
         }

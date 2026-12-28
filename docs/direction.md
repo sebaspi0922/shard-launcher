@@ -28,11 +28,6 @@ Known bugs are not on this page: they are in the [open issues](https://github.co
 - **Why:** with Shard's own buttons, the green button and full screen in its own space don't work.
 - **Direction:** native frame only on macOS; Windows and Linux stay as they are. It is written in [#543](https://github.com/sebaspi0922/shard-launcher/pull/543) and needs someone to look at it on a real Mac.
 
-### A `.deb` package for Debian and Ubuntu
-
-- **Why:** people on these systems expect to install, update and remove an app with the system's tools. It is planned for after 0.2.0.
-- **Direction:** it installs the app with its icon and menu entry, and the `shard` command, and declares its dependencies. Removing it leaves the player's data alone. The app's updater must not replace files of a system package: today [it only replaces the AppImage](../core/src/update.rs), but it doesn't know the `.deb` yet, so it needs its own kind there and in the release files. Try it on a clean Debian and a clean Ubuntu.
-
 ### Finish moving the repository to English
 
 - **Why:** anyone should be able to follow the code and the decisions.

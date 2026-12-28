@@ -86,7 +86,7 @@ impl Env {
         std::fs::write(
             &exe,
             format!(
-                "#!/bin/sh\n[ -n \"$SHARD_FAKE_PROBE\" ] && exit 0\necho \"$*\" >> '{}'\ncase \"$1\" in\n  --version) echo 'BedrockOnLinux {version}';;\n  login)\n{login}\n;;\n  play)\n{play}\n;;\n  *) exit 2;;\nesac\n",
+                "#!/bin/sh\n[ -n \"$SHARD_FAKE_PROBE\" ] && exit 0\necho \"$*\" >> '{}'\ncase \"$1\" in\n  --version) echo 'BedrockOnLinux {version}';;\n  login)\n{login}\n;;\n  store-login) echo 'ok     A Microsoft account is already linked for the download.';;\n  play)\n{play}\n;;\n  *) exit 2;;\nesac\n",
                 log.display()
             ),
         )
@@ -162,7 +162,8 @@ fn ya_vinculada_quita_el_aviso() {
         .filter(|l| *l != "--version")
         .map(str::to_owned)
         .collect();
-    assert_eq!(ordenes, ["login"]);
+    // The last launch may have missed the account of the download, which `login` does not look at.
+    assert_eq!(ordenes, ["login", "store-login"]);
 }
 
 /// Linked now, in text mode: BoL's lines on stderr as they arrive, the result on stdout.
@@ -298,4 +299,56 @@ fn launch_sin_sesion_avisa_en_texto() {
         "{}",
         text.stdout
     );
+}
+
+/// Shard as an AppImage: its runtime leaves `APPIMAGE`, `APPDIR`, `ARGV0` and `OWD` in the
+/// environment. BedrockOnLinux takes `APPIMAGE` for its own file and points its shortcuts at it.
+#[test]
+fn the_appimage_variables_of_shard_do_not_reach_the_engine() {
+    let env = Env::new();
+    env.bol("3.0.2", "exit 0");
+    // The same fake, noting also those variables.
+    let exe = env.bin().join("bedrock-on-linux");
+    let seen = env.dir.path().join("env.log");
+    let script = std::fs::read_to_string(&exe).unwrap().replace(
+        "case \"$1\" in\n",
+        &format!(
+            "echo \"$1=$APPIMAGE$APPDIR$ARGV0$OWD\" >> '{}'\ncase \"$1\" in\n  setup|versions|play) exit 0;;\n",
+            seen.display()
+        ),
+    );
+    std::fs::write(&exe, script).unwrap();
+    let shard = |args: &str| {
+        let bin = std::path::Path::new(env!("CARGO_BIN_EXE_shard"));
+        let out = Command::new(bin)
+            .arg("--data-dir")
+            .arg(env.data())
+            .args(args.split(' '))
+            .env_remove("SHARD_DATA_DIR")
+            .env("HOME", env.home())
+            .env("XDG_DATA_HOME", env.home().join(".local/share"))
+            .env("PATH", env.bin())
+            .env("RUST_LOG", "off")
+            .env("APPIMAGE", env.dir.path().join("Shard.AppImage"))
+            .env("APPDIR", bin.parent().unwrap())
+            .env("ARGV0", "Shard.AppImage")
+            .env("OWD", env.dir.path())
+            .output()
+            .expect("shard starts");
+        assert!(
+            out.status.success(),
+            "{args}: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    shard("instance create Roca --edition bedrock --engine bedrock_on_linux --build 1.26.70.3");
+    shard("launch roca");
+    shard("bedrock versions bedrock_on_linux");
+    shard("bedrock login");
+    let seen = std::fs::read_to_string(&seen).unwrap();
+    for command in ["--version", "versions", "setup", "play", "login"] {
+        assert!(seen.contains(&format!("{command}=")), "{seen}");
+    }
+    assert!(seen.lines().all(|l| l.ends_with('=')), "{seen}");
 }
