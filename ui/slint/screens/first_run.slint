@@ -699,11 +699,14 @@ export component ImportBody inherits VerticalLayout {
                                 toggled(v) => { FirstRunState.other-toggled(i, v); }
                                 // Like the plan of `.minecraft`, and only for the last one ticked: one chosen
                                 // by hand comes in first, with the list anywhere.
-                                changed height => {
-                                    if !FirstRunState.running && i == FirstRunState.last-other {
+                                property <string> last: i == FirstRunState.last-other ? o.path : "";
+                                function to-view() {
+                                    if !FirstRunState.running && self.last != "" {
                                         flick.content-y = max(-cell.y - self.y, min(flick.content-y, flick.height - cell.y - self.y - self.height));
                                     }
                                 }
+                                changed last => { self.to-view(); }
+                                changed height => { self.to-view(); }
                                 if o.plan-state == LoadState.loading: Help { text: @tr("firstRunPlanning"); }
                                 if o.plan-state == LoadState.failed: ErrorNote { message: o.plan-error; }
                                 if o.plan-state == LoadState.ready: PlanRows {
