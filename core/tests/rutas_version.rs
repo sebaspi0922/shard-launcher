@@ -8,14 +8,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use comun::{sha1_hex, write};
+use comun::{config, sha1_hex, write};
 use lcore::download::Verify;
 use lcore::install::Installed;
 use lcore::paths::single_segment;
 use lcore::secrets::MemoryStore;
 use lcore::{Core, Options};
 use proptest::prelude::*;
-use proptest::test_runner::{Config, RngSeed};
 use serde_json::json;
 
 const URL: &str = "http://sin-red.invalid/x";
@@ -23,15 +22,6 @@ const CLIENTE: &[u8] = b"jar del cliente";
 const SONIDO: &[u8] = b"OggS sonido";
 /// Replaced by a sibling folder of the data, to test absolute paths.
 const FUERA: &str = "{FUERA}";
-
-fn config(cases: u32) -> Config {
-    Config {
-        cases,
-        rng_seed: RngSeed::Fixed(0x53_4841_5244),
-        failure_persistence: None,
-        ..Config::default()
-    }
-}
 
 /// Resolves `.` and `..` by hand, without touching the disk or symbolic links.
 fn normalizar(p: &Path) -> PathBuf {

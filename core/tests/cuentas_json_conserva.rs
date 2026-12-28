@@ -7,19 +7,9 @@ mod comun;
 
 use std::path::Path;
 
-use comun::abrir;
+use comun::{abrir, config};
 use proptest::prelude::*;
-use proptest::test_runner::{Config, RngSeed};
 use serde_json::{Map, Value, json};
-
-fn config(cases: u32) -> Config {
-    Config {
-        cases,
-        rng_seed: RngSeed::Fixed(0x53_4841_5244),
-        failure_persistence: None,
-        ..Config::default()
-    }
-}
 
 fn rt() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()

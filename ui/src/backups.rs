@@ -293,11 +293,6 @@ impl Backups {
         self.list.borrow().clone()
     }
 
-    /// Ajustes a la vista.
-    pub fn auto(&self) -> Option<Auto> {
-        self.shown.get()
-    }
-
     fn lang(&self) -> String {
         self.detail.lang()
     }

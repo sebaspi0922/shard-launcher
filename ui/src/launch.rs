@@ -149,14 +149,6 @@ impl Launches {
         self.unverified.get(id).map_or(&[], Vec::as_slice)
     }
 
-    /// Ids with something to show (not idle).
-    pub fn ids(&self) -> impl Iterator<Item = &str> {
-        self.states
-            .iter()
-            .filter(|(_, s)| s.phase != Phase::Idle)
-            .map(|(k, _)| k.as_str())
-    }
-
     fn set(&mut self, id: &str, s: State) {
         // The notice is a detail of the preparation: it does not outlive it.
         if !matches!(s.phase, Phase::Preparing | Phase::Downloading { .. }) {
@@ -1171,18 +1163,9 @@ mod tests {
     // report path together.
 
     use proptest::prelude::*;
-    use proptest::test_runner::{Config, RngSeed};
 
     use crate::notices::{CrashNotice, Crashes};
-
-    fn config(cases: u32) -> Config {
-        Config {
-            cases,
-            rng_seed: RngSeed::Fixed(0x53_4841_5244),
-            failure_persistence: None,
-            ..Config::default()
-        }
-    }
+    use crate::proptest_util::config;
 
     #[derive(Debug, Clone, Copy)]
     enum Arranque {
