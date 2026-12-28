@@ -115,7 +115,7 @@ TLS and certificate errors are not retried: repeating does not fix them.
 | 4 | ambiguous | `ambiguous_instance` |
 | 5 | network or download | `network`, `http_status`, `offline`, `hash_mismatch`, `java_download_failed`, `signature_invalid`, `invite_unreachable` |
 | 6 | account or credentials | `auth` errors (also `microsoft_required`), `curseforge_key_missing`, `secrets` |
-| 7 | requirement or state | `java_required`, `game_already_running`, `instance_running`, `horizon_incompatible`, `instance_id_case_conflict`, `import_running`, `lan_unsupported`, `invite_world_closed`, `invite_unknown_version`, `consent_required`, `server_running`, `server_not_running` |
+| 7 | requirement or state | `java_required`, `game_already_running`, `instance_running`, `horizon_incompatible`, `instance_id_case_conflict`, `import_running`, `upgrade_changed`, `lan_unsupported`, `invite_world_closed`, `invite_unknown_version`, `consent_required`, `server_running`, `server_not_running` |
 
 ### `--offline`
 

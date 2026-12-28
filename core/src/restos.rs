@@ -114,6 +114,9 @@ pub(crate) struct RestorePlan {
     /// What the swap sets aside: `game`, `saves` or the entries of the mods and settings.
     pub(crate) set_aside: Vec<String>,
     pub(crate) content: Option<(Option<String>, String)>,
+    /// The record of the pack (`upgrade.json`).
+    #[serde(default)]
+    pub(crate) upgrade: Option<(Option<String>, Option<String>)>,
     pub(crate) game: Option<(GameVersion, GameVersion)>,
     pub(crate) java: Option<(JavaSettings, JavaSettings)>,
     /// See `Core::last_game_opened`.
@@ -189,6 +192,11 @@ impl Core {
     /// It is best effort: a failure does not prevent opening.
     pub(crate) async fn barrer_restos(&self) {
         for dir in instance_dirs(self.paths()) {
+            if let Some(id) = dir.file_name().and_then(|n| n.to_str())
+                && let Err(e) = self.content().recover_upgrade(id).await
+            {
+                tracing::warn!(error = %e, instance = %id, "could not undo an interrupted upgrade");
+            }
             for epoch in pending_plans(&dir) {
                 let owner = Owner::of(&dir, epoch);
                 if owner.is_gone(epoch)

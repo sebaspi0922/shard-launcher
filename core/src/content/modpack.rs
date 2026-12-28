@@ -2,7 +2,7 @@
 //! extract the `overrides` with zip-slip protection into a hidden folder, which is placed as an
 //! instance when it is complete. If something fails, the folder is deleted.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -12,6 +12,7 @@ use sha1::{Digest, Sha1};
 
 use super::manage::{DISABLED_SUFFIX, classify};
 use super::types::{ContentKind, Source};
+use super::upgrade::record::{PackRecord, RECORD_FILE, UpgradeRecord, files_in, sha1_of};
 use super::{Content, ContentFile, ContentIndex, save_index};
 use crate::download::{
     DownloadTask, Mirrors, Verify, download_all_with, download_one_with, sha1_file,
@@ -67,7 +68,7 @@ pub struct ModpackPreview {
     pub warnings: Warnings,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PackFormat {
     Modrinth,
@@ -100,6 +101,8 @@ type PackDownloads = (Vec<DownloadTask>, Mirrors, Vec<(String, ContentFile)>);
 /// A modpack read and validated, before creating the instance.
 struct PackPlan<T> {
     name: String,
+    /// The one its author gave it; `name` can be the person's.
+    pack_name: String,
     game: GameVersion,
     files: Vec<T>,
     warnings: Warnings,
@@ -334,7 +337,7 @@ fn index_files(files: Vec<MrFile>) -> Result<Vec<MrFile>> {
 
 /// Game path -> (type, name in `content.json`, active). An empty name (or world), `.` or one
 /// with separators belongs to nobody: `None`.
-fn classify_path(path: &str) -> Option<(ContentKind, String, bool)> {
+pub(super) fn classify_path(path: &str) -> Option<(ContentKind, String, bool)> {
     let parts: Vec<&str> = path.split('/').collect();
     let (kind, prefix, name) = match parts.as_slice() {
         ["mods", name] => (ContentKind::Mod, None, *name),
@@ -357,6 +360,23 @@ fn classify_path(path: &str) -> Option<(ContentKind, String, bool)> {
     Some((kind, file, enabled))
 }
 
+/// The id of the file in its address on CurseForge: `https://edge.forgecdn.net/files/<4>/<3>/<name>`,
+/// with the id in two pieces, or `https://www.curseforge.com/api/v1/mods/<project>/files/<id>/…`.
+pub(super) fn curseforge_file_id(url: &str) -> Option<u64> {
+    let u = url::Url::parse(url).ok()?;
+    let host = u.host_str()?;
+    let ours = |s: &&str| host == *s || host.ends_with(&format!(".{s}"));
+    CURSEFORGE_HOST_SUFFIXES.iter().find(ours)?;
+    let segs: Vec<&str> = u.path_segments()?.collect();
+    let at = segs.iter().position(|s| *s == "files")?;
+    let first: u64 = segs.get(at + 1)?.parse().ok()?;
+    if !host.ends_with("forgecdn.net") {
+        return Some(first);
+    }
+    let rest: u64 = segs.get(at + 2)?.parse().ok().filter(|r| *r < 1000)?;
+    first.checked_mul(1000)?.checked_add(rest)
+}
+
 /// Project and version of `https://cdn.modrinth.com/data/<proyecto>/versions/<versión>/<archivo>`.
 /// Old files have the version's number there instead of its id (8 letters and digits): `None`.
 fn modrinth_ids(url: &str) -> Option<(String, Option<String>)> {
@@ -372,6 +392,119 @@ fn modrinth_ids(url: &str) -> Option<(String, Option<String>)> {
         }
         _ => None,
     }
+}
+
+/// The name in the index of the pack; without one, that of its file.
+fn pack_name(name: Option<String>, pack: &Path) -> String {
+    let name = name
+        .or_else(|| pack.file_stem().map(|s| s.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| "Modpack".into());
+    one_line_name(&name)
+}
+
+/// What a pack puts in `game/`.
+pub(super) struct PackContents {
+    pub format: PackFormat,
+    pub name: String,
+    pub sha1: String,
+    pub game: GameVersion,
+    pub files: Vec<PackContent>,
+    /// Folders of the zip with the files that are not downloaded.
+    pub overrides: Vec<String>,
+    pub warnings: Warnings,
+}
+
+pub(super) struct PackContent {
+    /// In `game/`, with `/`.
+    pub path: String,
+    pub sha1: Option<String>,
+    /// None: it is inside the zip.
+    pub urls: Vec<String>,
+    pub size: Option<u64>,
+    pub entry: Option<ContentFile>,
+}
+
+fn mrpack_overrides() -> Vec<String> {
+    vec!["overrides".to_owned(), "client-overrides".to_owned()]
+}
+
+fn mrpack_downloads(game_dir: &Path, planned: &[(String, MrFile)]) -> Result<PackDownloads> {
+    let mut tasks = Vec::new();
+    let mut mirrors = Mirrors::new();
+    let mut entries: Vec<(String, ContentFile)> = Vec::new();
+    for (path, f) in planned {
+        let sha1 = f.hashes.get("sha1").cloned();
+        let dest = safe_join(game_dir, path)?;
+        mirrors.insert(dest.clone(), f.downloads[1..].to_vec());
+        tasks.push(DownloadTask {
+            url: f.downloads[0].clone(),
+            dest,
+            sha1: sha1.clone(),
+            size: f.file_size,
+        });
+        if let Some((kind, file, enabled)) = classify_path(path) {
+            // Any of them may be the one that works; Modrinth's says which mod it is.
+            let known = f.downloads.iter().find(|u| modrinth_ids(u).is_some());
+            let url = known.unwrap_or(&f.downloads[0]);
+            let (project_id, version_id, source) = match modrinth_ids(url) {
+                Some((p, v)) => (Some(p), v, Source::Modrinth.as_str()),
+                None => (None, None, super::SOURCE_UNKNOWN),
+            };
+            entries.push((
+                path.clone(),
+                ContentFile {
+                    kind: kind.as_str().into(),
+                    file,
+                    enabled,
+                    source: source.into(),
+                    project_id,
+                    project_name: None,
+                    version_id,
+                    version_number: None,
+                    sha1,
+                    url: Some(url.clone()),
+                    category: None,
+                },
+            ));
+        }
+    }
+    Ok((tasks, mirrors, entries))
+}
+
+fn curseforge_downloads(
+    game_dir: &Path,
+    planned: &[(String, super::ContentVersion, super::ProjectHit)],
+) -> Result<PackDownloads> {
+    let mut tasks = Vec::new();
+    let mut entries = Vec::new();
+    for (rel, version, project) in planned {
+        let file = version.primary_file().expect("checked before");
+        tasks.push(DownloadTask {
+            url: file.url.clone(),
+            dest: safe_join(game_dir, rel)?,
+            sha1: file.sha1.clone(),
+            size: (file.size > 0).then_some(file.size),
+        });
+        if let Some((kind, name, enabled)) = classify_path(rel) {
+            entries.push((
+                rel.clone(),
+                ContentFile {
+                    kind: kind.as_str().into(),
+                    file: name,
+                    enabled,
+                    source: Source::CurseForge.as_str().into(),
+                    project_id: Some(project.id.clone()),
+                    project_name: Some(project.title.clone()),
+                    version_id: Some(version.id.clone()),
+                    version_number: Some(version.version_number.clone()),
+                    sha1: file.sha1.clone(),
+                    url: Some(file.url.clone()),
+                    category: None,
+                },
+            ));
+        }
+    }
+    Ok((tasks, Mirrors::new(), entries))
 }
 
 fn read_zip_entry(archive: &Path, name: &str) -> Result<Vec<u8>> {
@@ -412,10 +545,50 @@ pub(crate) fn extract_overrides(
     prefixes: &[String],
     dest: &Path,
 ) -> Result<Vec<String>> {
+    let mut written = Vec::new();
+    each_override(archive, prefixes, |rel, entry| {
+        // Extra defense besides `enclosed_name`.
+        let out = safe_join(dest, rel)?;
+        if entry.is_dir() {
+            return std::fs::create_dir_all(&out).map_err(|e| Error::io(&out, e));
+        }
+        if let Some(parent) = out.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
+        }
+        let mut f = std::fs::File::create(&out).map_err(|e| Error::io(&out, e))?;
+        std::io::copy(entry, &mut f).map_err(|e| Error::io(&out, e))?;
+        written.push(rel.to_owned());
+        Ok(())
+    })?;
+    Ok(written)
+}
+
+/// The SHA-1 of what [`extract_overrides`] would write, by path.
+fn override_hashes(archive: &Path, prefixes: &[String]) -> Result<BTreeMap<String, String>> {
+    let mut hashes = BTreeMap::new();
+    each_override(archive, prefixes, |rel, entry| {
+        safe_join(Path::new("/"), rel)?;
+        if !entry.is_dir() {
+            hashes.insert(
+                rel.to_owned(),
+                sha1_of(entry).map_err(|e| Error::io(archive, e))?,
+            );
+        }
+        Ok(())
+    })?;
+    Ok(hashes)
+}
+
+/// Passes to `each` the entries of the zip under `prefixes`, one prefix after the other, with their
+/// path in the game.
+pub(super) fn each_override(
+    archive: &Path,
+    prefixes: &[String],
+    mut each: impl FnMut(&str, &mut zip::read::ZipFile<'_, std::fs::File>) -> Result<()>,
+) -> Result<()> {
     let file = std::fs::File::open(archive).map_err(|e| Error::io(archive, e))?;
     let mut zip = zip::ZipArchive::new(file)
         .map_err(|e| Error::InvalidInput(format!("{}: {e}", archive.display())))?;
-    let mut written = Vec::new();
     let mut total = 0u64;
     for prefix in prefixes {
         let prefix_path = Path::new(prefix.trim_matches('/'));
@@ -433,36 +606,27 @@ pub(crate) fn extract_overrides(
             if rel.as_os_str().is_empty() {
                 continue;
             }
-            let rel_str = rel.to_string_lossy().replace('\\', "/");
-            // Extra defense besides `enclosed_name`.
-            let out = safe_join(dest, &rel_str)?;
-            if entry.is_dir() {
-                std::fs::create_dir_all(&out).map_err(|e| Error::io(&out, e))?;
-                continue;
+            if !entry.is_dir() {
+                total = total.saturating_add(entry.size());
             }
-            total = total.saturating_add(entry.size());
             if total > MAX_OVERRIDES_BYTES {
                 return Err(Error::InvalidInput(
                     "the modpack overrides are too large".into(),
                 ));
             }
-            if let Some(parent) = out.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
-            }
-            let mut f = std::fs::File::create(&out).map_err(|e| Error::io(&out, e))?;
-            std::io::copy(&mut entry, &mut f).map_err(|e| Error::io(&out, e))?;
-            written.push(rel_str);
+            let rel = rel.to_string_lossy().replace('\\', "/");
+            each(&rel, &mut entry)?;
         }
     }
-    Ok(written)
+    Ok(())
 }
 
 /// What a downloaded pack can spend in `cache/modpacks/` without being used.
 const PACK_CACHE_TTL: Duration = Duration::from_secs(24 * 3600);
 
 /// Un modpack en disco.
-struct FetchedPack {
-    path: PathBuf,
+pub(super) struct FetchedPack {
+    pub path: PathBuf,
     /// It comes from a URL (it is not a user path).
     cached: Option<CachedPack>,
     /// It was checked against a known SHA-1 (the one the API gives).
@@ -495,7 +659,7 @@ impl FetchedPack {
     }
 
     /// Leaves the cache copy for the next one that asks for the same URL.
-    async fn keep(self) {
+    pub(super) async fn keep(self) {
         let Some(copy) = self.cached else { return };
         if std::fs::rename(&copy.own.0, &copy.shared).is_ok()
             && let Some(validators) = copy.validators
@@ -593,7 +757,7 @@ impl Content {
     /// checked and so is the cache copy before reusing it; without it, the server is asked whether
     /// it still serves that copy, if it said how to know. A copy that does not match is discarded
     /// and downloaded again.
-    async fn fetch_pack(&self, source: &str, sha1: Option<&str>) -> Result<FetchedPack> {
+    pub(super) async fn fetch_pack(&self, source: &str, sha1: Option<&str>) -> Result<FetchedPack> {
         if source.starts_with("http://") || source.starts_with("https://") {
             let url = url::Url::parse(source)
                 .map_err(|e| Error::InvalidInput(format!("invalid URL: {e}")))?;
@@ -715,7 +879,11 @@ impl Content {
         let pack = self.fetch_pack(source, sha1).await?;
         let r = match detect_format(&pack.path).await {
             Ok(PackFormat::Modrinth) => self.install_mrpack_file(pack.path.clone(), name).await,
-            Ok(PackFormat::CurseForge) => self.install_curseforge_pack(&pack.path, name).await,
+            Ok(PackFormat::CurseForge) => {
+                let file_id = curseforge_file_id(source);
+                self.install_curseforge_file(&pack.path, name, file_id)
+                    .await
+            }
             Err(e) => Err(e),
         };
         let aviso = pack.aviso_sin_hash();
@@ -779,12 +947,14 @@ impl Content {
     async fn run_pack_install<T>(
         &self,
         plan: PackPlan<T>,
+        (format, curseforge_file): (PackFormat, Option<u64>),
         pack: &Path,
         override_prefixes: Vec<String>,
         armar: impl FnOnce(&Path, &[T]) -> Result<PackDownloads>,
     ) -> Result<ModpackInstall> {
         let PackPlan {
             name,
+            pack_name,
             game,
             files: planned,
             warnings,
@@ -792,6 +962,15 @@ impl Content {
         let planned_id = self.check_new_instance(&name, &game).await?;
         let name = name.trim();
         let base = slugify(name);
+        let origin = PackRecord {
+            format,
+            name: pack_name,
+            sha1: String::new(),
+            curseforge_file,
+            game: game.clone(),
+            files: Vec::new(),
+            extra: Default::default(),
+        };
         let new = Instance::nueva(name, game);
         let staged = self.core.import_staging_dir().await?;
         let task_id = next_task_id();
@@ -802,7 +981,7 @@ impl Content {
                 .await
                 .map_err(|e| Error::io(&game_dir, e))?;
             let downloads = armar(&game_dir, &planned)?;
-            self.fill_pack(task_id, &staged, pack, downloads, override_prefixes)
+            self.fill_pack(task_id, &staged, pack, downloads, override_prefixes, origin)
                 .await
         }
         .await;
@@ -846,50 +1025,9 @@ impl Content {
         name: Option<String>,
     ) -> Result<ModpackInstall> {
         let plan = self.plan_mrpack(&pack, name).await?;
-        let prefixes = vec!["overrides".to_owned(), "client-overrides".to_owned()];
-        self.run_pack_install(plan, &pack, prefixes, |game_dir, planned| {
-            let mut tasks = Vec::new();
-            let mut mirrors = Mirrors::new();
-            let mut entries: Vec<(String, ContentFile)> = Vec::new();
-            for (path, f) in planned {
-                let sha1 = f.hashes.get("sha1").cloned();
-                let dest = safe_join(game_dir, path)?;
-                mirrors.insert(dest.clone(), f.downloads[1..].to_vec());
-                tasks.push(DownloadTask {
-                    url: f.downloads[0].clone(),
-                    dest,
-                    sha1: sha1.clone(),
-                    size: f.file_size,
-                });
-                if let Some((kind, file, enabled)) = classify_path(path) {
-                    // Any of them may be the one that works; Modrinth's says which mod it is.
-                    let known = f.downloads.iter().find(|u| modrinth_ids(u).is_some());
-                    let url = known.unwrap_or(&f.downloads[0]);
-                    let (project_id, version_id, source) = match modrinth_ids(url) {
-                        Some((p, v)) => (Some(p), v, Source::Modrinth.as_str()),
-                        None => (None, None, super::SOURCE_UNKNOWN),
-                    };
-                    entries.push((
-                        path.clone(),
-                        ContentFile {
-                            kind: kind.as_str().into(),
-                            file,
-                            enabled,
-                            source: source.into(),
-                            project_id,
-                            project_name: None,
-                            version_id,
-                            version_number: None,
-                            sha1,
-                            url: Some(url.clone()),
-                            category: None,
-                        },
-                    ));
-                }
-            }
-            Ok((tasks, mirrors, entries))
-        })
-        .await
+        let origin = (PackFormat::Modrinth, None);
+        self.run_pack_install(plan, origin, &pack, mrpack_overrides(), mrpack_downloads)
+            .await
     }
 
     /// Installs a CurseForge modpack (zip with `manifest.json`). It needs the API key.
@@ -898,40 +1036,81 @@ impl Content {
         path: &Path,
         name: Option<String>,
     ) -> Result<ModpackInstall> {
+        self.install_curseforge_file(path, name, None).await
+    }
+
+    /// `file_id`: which file of CurseForge it is, if known.
+    async fn install_curseforge_file(
+        &self,
+        path: &Path,
+        name: Option<String>,
+        file_id: Option<u64>,
+    ) -> Result<ModpackInstall> {
         let (plan, overrides_dir) = self.plan_curseforge(path, name).await?;
-        self.run_pack_install(plan, path, vec![overrides_dir], |game_dir, planned| {
-            let mut tasks = Vec::new();
-            let mut entries = Vec::new();
-            for (rel, version, project) in planned {
-                let file = version.primary_file().expect("checked before");
-                tasks.push(DownloadTask {
-                    url: file.url.clone(),
-                    dest: safe_join(game_dir, rel)?,
-                    sha1: file.sha1.clone(),
-                    size: (file.size > 0).then_some(file.size),
-                });
-                if let Some((kind, name, enabled)) = classify_path(rel) {
-                    entries.push((
-                        rel.clone(),
-                        ContentFile {
-                            kind: kind.as_str().into(),
-                            file: name,
-                            enabled,
-                            source: Source::CurseForge.as_str().into(),
-                            project_id: Some(project.id.clone()),
-                            project_name: Some(project.title.clone()),
-                            version_id: Some(version.id.clone()),
-                            version_number: Some(version.version_number.clone()),
-                            sha1: file.sha1.clone(),
-                            url: Some(file.url.clone()),
-                            category: None,
-                        },
-                    ));
-                }
-            }
-            Ok((tasks, Mirrors::new(), entries))
-        })
+        let origin = (PackFormat::CurseForge, file_id);
+        self.run_pack_install(
+            plan,
+            origin,
+            path,
+            vec![overrides_dir],
+            curseforge_downloads,
+        )
         .await
+    }
+
+    /// What the pack at `path` puts in an instance, for the upgrade of one that already exists.
+    pub(super) async fn pack_contents(&self, path: &Path) -> Result<PackContents> {
+        // Only to know the path of each file inside `game/`.
+        let root = Path::new("/");
+        let format = detect_format(path).await?;
+        let (name, game, warnings, overrides, (tasks, mut mirrors, entries)) = match format {
+            PackFormat::Modrinth => {
+                let p = self.plan_mrpack(path, None).await?;
+                let downloads = mrpack_downloads(root, &p.files)?;
+                (p.name, p.game, p.warnings, mrpack_overrides(), downloads)
+            }
+            PackFormat::CurseForge => {
+                let (p, dir) = self.plan_curseforge(path, None).await?;
+                let downloads = curseforge_downloads(root, &p.files)?;
+                (p.name, p.game, p.warnings, vec![dir], downloads)
+            }
+        };
+        let mut entries: HashMap<String, ContentFile> = entries.into_iter().collect();
+        let mut files: Vec<PackContent> = Vec::with_capacity(tasks.len());
+        for task in tasks {
+            let rel = task.dest.strip_prefix(root).unwrap_or(&task.dest);
+            let path = rel.to_string_lossy().replace('\\', "/");
+            let mut urls = vec![task.url];
+            urls.extend(mirrors.remove(&task.dest).unwrap_or_default());
+            files.push(PackContent {
+                entry: entries.remove(&path),
+                path,
+                sha1: task.sha1.map(|h| h.trim().to_ascii_lowercase()),
+                urls,
+                size: task.size,
+            });
+        }
+        let pack = path.to_owned();
+        let prefixes = overrides.clone();
+        let inside = blocking(move || override_hashes(&pack, &prefixes)).await?;
+        files.retain(|f| !inside.contains_key(&f.path));
+        files.extend(inside.into_iter().map(|(path, sha1)| PackContent {
+            path,
+            sha1: Some(sha1),
+            urls: Vec::new(),
+            size: None,
+            entry: None,
+        }));
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(PackContents {
+            format,
+            name,
+            sha1: sha1_file(path).await?,
+            game,
+            files,
+            overrides,
+            warnings,
+        })
     }
 
     /// Reads and validates a `.mrpack` without creating anything. The files keep only their
@@ -980,12 +1159,10 @@ impl Content {
             planned.push((f.path.clone(), f));
         }
 
-        let display_name = name
-            .or(index.name.clone())
-            .or_else(|| pack.file_stem().map(|s| s.to_string_lossy().into_owned()))
-            .unwrap_or_else(|| "Modpack".into());
+        let pack_name = pack_name(index.name, pack);
         Ok(PackPlan {
-            name: one_line_name(&display_name),
+            name: name.map_or_else(|| pack_name.clone(), |n| one_line_name(&n)),
+            pack_name,
             game,
             files: planned,
             warnings,
@@ -1132,13 +1309,11 @@ impl Content {
             });
         }
 
-        let display_name = name
-            .or(manifest.name.clone())
-            .or_else(|| path.file_stem().map(|s| s.to_string_lossy().into_owned()))
-            .unwrap_or_else(|| "Modpack".into());
+        let pack_name = pack_name(manifest.name, path);
         Ok((
             PackPlan {
-                name: one_line_name(&display_name),
+                name: name.map_or_else(|| pack_name.clone(), |n| one_line_name(&n)),
+                pack_name,
                 game,
                 files: planned,
                 warnings,
@@ -1156,6 +1331,7 @@ impl Content {
         pack: &Path,
         (tasks, mirrors, entries): PackDownloads,
         override_prefixes: Vec<String>,
+        mut origin: PackRecord,
     ) -> Result<(usize, usize)> {
         let events = self.core.inner.events.clone();
         let concurrency = self.core.settings().await.max_concurrent_downloads;
@@ -1186,13 +1362,24 @@ impl Content {
         };
         let overwritten: HashSet<&str> = written.iter().map(String::as_str).collect();
         // An override that overwrites a downloaded file invalidates its provenance.
-        let files: Vec<ContentFile> = entries
+        let entries: Vec<(String, ContentFile)> = entries
             .into_iter()
             .filter(|(path, _)| !overwritten.contains(path.as_str()))
-            .map(|(_, e)| e)
             .collect();
+        let projects = entries
+            .iter()
+            .filter_map(|(path, e)| Some((path.clone(), (e.source.clone(), e.project_id.clone()?))))
+            .collect();
+        let files = entries.into_iter().map(|(_, e)| e).collect();
         let index = ContentIndex { schema: 1, files };
         save_index(&staged.join("content.json"), &index).await?;
+        // What the pack left, to update it later without taking anything from the person.
+        origin.sha1 = sha1_file(pack).await?;
+        origin.files = {
+            let game_dir = staged.join("game");
+            blocking(move || files_in(&game_dir, &projects)).await?
+        };
+        write_json(&staged.join(RECORD_FILE), &UpgradeRecord::new(Some(origin))).await?;
         // Its `instance.json` says that the instance is complete: after a power cut too.
         let game_dir = staged.join("game");
         blocking(move || sync_tree(&game_dir)).await?;

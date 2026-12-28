@@ -10,8 +10,8 @@ use lcore::auth::{Account, AccountKind};
 use lcore::backup::{BackupEntry, BackupRequest, RestoreMode};
 use lcore::bedrock::curseforge::{BedrockClass, BedrockInstall, BedrockQuery};
 use lcore::content::{
-    ContentKind, ContentQuery, ContentVersion, InstallOutcome, InstalledContent, ProjectHit,
-    SortOrder, Source, UpdateAvailable,
+    ContentKind, ContentQuery, ContentVersion, InstallOutcome, InstalledContent, PackState,
+    ProjectHit, SortOrder, Source, UpdateAvailable, UpgradeAction, UpgradePlan, UpgradeReason,
 };
 use lcore::download::Verify;
 use lcore::events::Event;
@@ -1051,6 +1051,25 @@ enum InstanceCmd {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Move the instance to a newer Minecraft with everything in it: its modpack, the mods you
+    /// added and the settings nobody changed (with a backup first). Mods without a version for it
+    /// stop the upgrade, unless you turn them off.
+    Upgrade {
+        instance: String,
+        /// Minecraft version to move to (defaults to the newest one its loader has).
+        #[arg(long)]
+        mc: Option<String>,
+        /// Show what would happen to each file, without changing the instance.
+        #[arg(long)]
+        dry_run: bool,
+        /// Go on without the mods that have no version: they stay, turned off, and the next
+        /// upgrade turns them on again when there is one.
+        #[arg(long)]
+        turn_off_missing: bool,
+        /// Only if the plan is still this one: the `id` that `--dry-run` gave.
+        #[arg(long)]
+        plan: Option<String>,
+    },
     /// Send the instance to the trash (30 days).
     Delete { instance: String },
     /// Instances in the trash.
@@ -1377,6 +1396,7 @@ fn exit_code(e: &Error) -> u8 {
         | Error::HorizonIncompatible(_)
         | Error::InstanceIdCaseConflict { .. }
         | Error::ImportRunning
+        | Error::UpgradeChanged(_)
         | Error::LanUnsupported { .. }
         | Error::ConsentRequired(_)
         | Error::ServerRunning(_)
@@ -2823,6 +2843,24 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
                         println!("{} now uses {} (was {from}).", r.instance_id, r.to)
                     }
                 }
+            });
+        }
+        InstanceCmd::Upgrade {
+            instance,
+            mc,
+            dry_run,
+            turn_off_missing,
+            plan: shown,
+        } => {
+            let plan = upgrade_plan(core, &instance, mc.as_deref(), shown.as_deref()).await?;
+            if dry_run || plan.is_empty() {
+                out.value(&plan, || print_upgrade(&plan));
+                return Ok(());
+            }
+            let r = core.apply_upgrade(&plan, turn_off_missing, None).await?;
+            out.value(&r, || {
+                print_upgrade(&r.plan);
+                println!("Done. Previous backup: {}", r.backup.id);
             });
         }
         InstanceCmd::Delete { instance } => {
@@ -4780,6 +4818,102 @@ fn warn_import(report: &ImportReport, out: &Out) {
     }
     if !report.imported.is_empty() {
         out.warn(format!("imported: {}", report.imported.join(", ")));
+    }
+}
+
+/// The upgrade of the instance. `shown`: the id of the plan that the person has seen, which has to
+/// be this one.
+async fn upgrade_plan(
+    core: &Core,
+    instance: &str,
+    mc: Option<&str>,
+    shown: Option<&str>,
+) -> Result<UpgradePlan> {
+    let plan = core.plan_upgrade(instance, mc).await?;
+    if shown.is_some_and(|id| id != plan.id) {
+        return Err(Error::UpgradeChanged(plan.instance_id));
+    }
+    Ok(plan)
+}
+
+fn print_upgrade(plan: &UpgradePlan) {
+    let id = &plan.instance_id;
+    if plan.is_empty() {
+        println!("{id} is already up to date (Minecraft {}).", plan.to.mc);
+        return;
+    }
+    let loader = |g: &GameVersion| {
+        let version = g.loader_version.as_deref().unwrap_or("latest");
+        format!("Minecraft {} ({} {version})", g.mc, g.loader.as_str())
+    };
+    println!("{id}: {} -> {}", loader(&plan.from), loader(&plan.to));
+    println!("Plan {}", plan.id);
+    if let Some(pack) = &plan.pack {
+        let name = texto_seguro(&pack.name);
+        let version = |v: &Option<String>| texto_seguro(v.as_deref().unwrap_or("?")).into_owned();
+        match pack.state {
+            PackState::Ready => println!(
+                "Modpack {name}: {} -> {}",
+                version(&pack.from_version),
+                version(&pack.to_version)
+            ),
+            PackState::Current => println!("Modpack {name}: already on its newest version"),
+            PackState::NotYet | PackState::Unknown => {
+                println!(
+                    "Modpack {name}: no version for Minecraft {}; its mods go one by one",
+                    plan.to.mc
+                );
+                if let Some(mc) = &pack.newest_mc {
+                    println!("  It has one for Minecraft {mc} (--mc {mc})");
+                }
+            }
+        }
+    }
+    for item in &plan.items {
+        let name = texto_seguro(&item.name);
+        let from = texto_seguro(item.from_version.as_deref().unwrap_or("?"));
+        let to = texto_seguro(item.to_version.as_deref().unwrap_or("?"));
+        let whose = if item.from_pack { "pack" } else { "yours" };
+        let why = item.reason.as_ref().map(why_upgrade).unwrap_or_default();
+        match item.action {
+            UpgradeAction::TurnOff => println!("  missing  [{whose}] {name}{why}"),
+            UpgradeAction::Update => println!("  update   [{whose}] {name} ({from} -> {to})"),
+            UpgradeAction::Add => println!("  add      [{whose}] {name} {to}{why}"),
+            UpgradeAction::Remove => println!("  remove   [{whose}] {name}{why}"),
+            UpgradeAction::Keep => println!("  keep     [{whose}] {name}"),
+        }
+    }
+    let s = &plan.settings;
+    if (s.updated, s.added, s.removed) != (0, 0, 0) || !s.kept.is_empty() {
+        println!(
+            "Settings of the pack: {} updated, {} added, {} removed, {} of yours kept",
+            s.updated,
+            s.added,
+            s.removed,
+            s.kept.len()
+        );
+    }
+    for w in &plan.warnings {
+        eprintln!("warning: {}", texto_seguro(w));
+    }
+}
+
+fn why_upgrade(reason: &UpgradeReason) -> String {
+    let named = |text: &str, name: &str| format!(": {text} {}", texto_seguro(name));
+    match reason {
+        UpgradeReason::NoVersion => ": no version yet".into(),
+        UpgradeReason::OnlyBeta => ": only a beta or alpha yet".into(),
+        UpgradeReason::OtherMinecraft { asks } => named("it asks for Minecraft", asks),
+        UpgradeReason::UndeclaredMinecraft => {
+            ": no site knows it and it does not say its Minecraft".into()
+        }
+        UpgradeReason::OtherLoader => ": it is for another loader".into(),
+        UpgradeReason::LoaderTooOld => ": it asks for a newer loader".into(),
+        UpgradeReason::Needs { name } => named("it needs", name),
+        UpgradeReason::Clash { name } => named("it does not work with", name),
+        UpgradeReason::InPack { name } => named("the pack brings", name),
+        UpgradeReason::NotInPack => ": the pack no longer has it".into(),
+        UpgradeReason::DependencyOf { name } => named("needed by", name),
     }
 }
 

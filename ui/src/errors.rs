@@ -59,6 +59,7 @@ fn kind_key(kind: &str) -> &'static str {
         "instance_not_found" => "errInstanceNotFound",
         "instance_id_case_conflict" => "errInstanceIdCase",
         "import_running" => "errImportRunning",
+        "upgrade_changed" => "errUpgradeChanged",
         "account_not_found" => "errAccountNotFound",
         "version_not_found" => "errVersionNotFound",
         "hash_mismatch" => "errHashMismatch",
@@ -236,6 +237,7 @@ mod tests {
             "instance_running",
             "instance_not_found",
             "import_running",
+            "upgrade_changed",
             "account_not_found",
             "instance_id_case_conflict",
             "version_not_found",
@@ -341,6 +343,7 @@ mod tests {
                 existing: "A".into(),
             },
             Error::ImportRunning,
+            Error::UpgradeChanged("a".into()),
             Error::AccountNotFound("a".into()),
             Error::CurseForgeKeyMissing,
             Error::UpdateRejected("r".into()),
@@ -391,7 +394,9 @@ mod tests {
             | Error::NoInstanceOfEdition(_)
             | Error::AmbiguousInstance { .. }
             | Error::AccountNotFound(_) => {}
-            Error::InstanceIdCaseConflict { .. } | Error::ImportRunning => {}
+            Error::InstanceIdCaseConflict { .. }
+            | Error::ImportRunning
+            | Error::UpgradeChanged(_) => {}
             Error::CurseForgeKeyMissing
             | Error::UpdateRejected(_)
             | Error::InvalidInput(_)
