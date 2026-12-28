@@ -529,6 +529,27 @@ fn muchos_fines_de_directorio_en_un_anidado_no_releen_el_directorio() {
     );
 }
 
+/// A comment full of false end marks, all of them an empty zip: they are gone through once, not
+/// once for each one, and the mod is found.
+#[test]
+fn a_comment_full_of_false_end_marks_is_read_once() {
+    let mut comment = b"PK\x05\x06".to_vec();
+    comment.resize(22, 0);
+    let mut comment = comment.repeat(usize::from(u16::MAX) / 22);
+    // The last one does not close the file.
+    comment.push(0);
+    let meta = json!({"id": "real", "version": "1"}).to_string();
+    let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    w.start_file("fabric.mod.json", opts).unwrap();
+    w.write_all(meta.as_bytes()).unwrap();
+    w.set_raw_comment(comment.into()).unwrap();
+    let bytes = w.finish().unwrap().into_inner();
+    let (j, t) = leer_con_tope(bytes, std::time::Duration::from_secs(1));
+    eprintln!("false marks: {t:?}");
+    assert_eq!(mods_de(&j)[0].id, "real");
+}
+
 /// Which metadata file is filled past the limit.
 #[derive(Debug, Clone, Copy)]
 enum Archivo {
