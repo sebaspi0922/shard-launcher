@@ -168,7 +168,11 @@ impl Content {
         // 1. Hash of each file (reuses the one from the cache if it did not change).
         let mut hashed: Vec<(InstalledContent, String, Option<u32>)> = Vec::new();
         for item in items {
-            let path = disk_path(&game_dir, item.kind, &item.file, item.enabled)?;
+            // A file whose path cannot be told from its name does not stop the others.
+            let Ok(path) = disk_path(&game_dir, item.kind, &item.file, item.enabled) else {
+                tracing::warn!(file = %item.file, "not identified: its path is not known");
+                continue;
+            };
             let meta = tokio::fs::metadata(&path)
                 .await
                 .map_err(|e| Error::io(&path, e))?;

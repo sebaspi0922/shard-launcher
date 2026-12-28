@@ -163,10 +163,98 @@ pub fn click(e: &ElementHandle) {
     e.mock_single_click(PointerEventButton::Left);
 }
 
+/// Moves the pointer to (`x`, `y`) and clicks.
+pub fn click_at(ui: &MainWindow, (x, y): (f32, f32)) {
+    let position = slint::LogicalPosition::new(x, y);
+    let button = PointerEventButton::Left;
+    for event in [
+        WindowEvent::PointerMoved { position },
+        WindowEvent::PointerPressed { position, button },
+        WindowEvent::PointerReleased { position, button },
+    ] {
+        ui.window().dispatch_event(event);
+    }
+}
+
+/// Two clicks on the same point, 450 ms apart, and a [`settle`]: a slow double click, that Windows
+/// still counts as one (up to 500 ms).
+pub fn double_click_at(ui: &MainWindow, point: (f32, f32)) {
+    click_at(ui, point);
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(450);
+    click_at(ui, point);
+    settle();
+}
+
+/// Presses at `from`, moves 14 px every 15 ms up to `to` and releases, as a hand does.
+pub fn drag(ui: &MainWindow, from: (f32, f32), to: (f32, f32)) {
+    let button = PointerEventButton::Left;
+    let position = slint::LogicalPosition::new(from.0, from.1);
+    ui.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    ui.window()
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let steps = (dx.hypot(dy) / 14.0).ceil();
+    for i in 1..=steps as i32 {
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(15);
+        let t = i as f32 / steps;
+        let position = slint::LogicalPosition::new(from.0 + dx * t, from.1 + dy * t);
+        ui.window()
+            .dispatch_event(WindowEvent::PointerMoved { position });
+    }
+    let position = slint::LogicalPosition::new(to.0, to.1);
+    ui.window()
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
+    settle();
+}
+
+/// Left, top, right and bottom.
+pub fn edges(e: &ElementHandle) -> [f32; 4] {
+    let (p, s) = (e.absolute_position(), e.size());
+    [p.x, p.y, p.x + s.width, p.y + s.height]
+}
+
+/// The middle of what two boxes share.
+pub fn shared_point(a: [f32; 4], b: [f32; 4]) -> Option<(f32, f32)> {
+    let (x0, y0) = (a[0].max(b[0]), a[1].max(b[1]));
+    let (x1, y1) = (a[2].min(b[2]), a[3].min(b[3]));
+    (x1 - x0 > 4.0 && y1 - y0 > 4.0).then(|| ((x0 + x1) / 2.0, (y0 + y1) / 2.0))
+}
+
 /// Like [`click`], and lets a [`settle`] pass (what most of the tests' local `click`
 /// helpers did).
 pub fn click_y_settle(e: &ElementHandle) {
     click(e);
+    settle();
+}
+
+/// The whole element is inside the window.
+#[track_caller]
+pub fn assert_in_window(ui: &MainWindow, e: &ElementHandle, what: &str) {
+    let window = ui.window().size().to_logical(ui.window().scale_factor());
+    let (p, s) = (e.absolute_position(), e.size());
+    let (right, bottom) = (p.x + s.width, p.y + s.height);
+    assert!(
+        p.x >= 0.0 && p.y >= 0.0 && right <= window.width && bottom <= window.height,
+        "{what}: from ({}, {}) to ({right}, {bottom}), out of the window of {} x {}",
+        p.x,
+        p.y,
+        window.width,
+        window.height
+    );
+}
+
+/// Turns the wheel over the centre of the element: a negative `delta_y` goes down.
+pub fn wheel(ui: &MainWindow, e: &ElementHandle, delta_y: f32) {
+    let (p, s) = (e.absolute_position(), e.size());
+    let position = slint::LogicalPosition::new(p.x + s.width / 2.0, p.y + s.height / 2.0);
+    ui.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    ui.window().dispatch_event(WindowEvent::PointerScrolled {
+        position,
+        delta_x: 0.0,
+        delta_y,
+    });
     settle();
 }
 

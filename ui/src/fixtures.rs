@@ -242,6 +242,7 @@ pub fn sample_update() -> crate::notices::UpdateView {
         can_install: true,
         download_url:
             "https://dl.shardlauncher.com/linux/0.2.0.r40/Shard-0.2.0.r40-x86_64.AppImage".into(),
+        install_command: None,
     }
 }
 
@@ -939,11 +940,18 @@ impl crate::controller::Actions for Recorder {
     fn stop(&self, id: &str) {
         self.push(format!("stop {id}"));
     }
+    fn game_froze(&self, game: &crate::notices::StoppedGame) {
+        self.push(format!("froze {} {}", game.instance_id, game.started_at));
+    }
     fn join_server(&self, instance_id: &str, address: &str, account: Option<&str>) {
         self.push(format!("join {instance_id} {address} {account:?}"));
     }
     fn open_url(&self, url: &str) {
         self.push(format!("open {url}"));
+    }
+    fn copy_text(&self, text: &str) -> bool {
+        self.push(format!("copy {text}"));
+        true
     }
 }
 // --- Ajustes (fase 5) ------------------------------------------------------
@@ -1014,6 +1022,20 @@ pub fn flatpak_update() -> crate::notices::UpdateView {
         can_install: false,
         download_url: "https://dl.shardlauncher.com/linux/0.2.0.r40/Shard-0.2.0.r40-x86_64.flatpak"
             .into(),
+        install_command: None,
+    }
+}
+
+/// Installed with the `.deb`: the system updates it.
+pub fn deb_update() -> crate::notices::UpdateView {
+    crate::notices::UpdateView {
+        version: "0.2.2".into(),
+        current: "0.2.1".into(),
+        notes: Some("Arreglos del Doctor.".into()),
+        notes_url: Some("https://shardlauncher.com/novedades".into()),
+        can_install: false,
+        download_url: "https://example.invalid/Shard-0.2.2-linux-x86_64.deb".into(),
+        install_command: Some("sudo apt install ./Shard-0.2.2-linux-x86_64.deb".into()),
     }
 }
 
@@ -1165,12 +1187,13 @@ pub fn sample_plan(applied: bool) -> crate::doctor::Plan {
 use lcore::notice::Notice;
 
 use crate::first_run::{FirstRunActions, MinecraftPlan, Planned, RoxyPlan, Section, Sources};
+use crate::other_launchers::{Launcher, OtherSource};
 
 /// `sources` de fake_bridge.dart.
 pub fn sample_sources() -> Sources {
     Sources {
-        roxy: Some("/home/user/.local/share/.roxy".into()),
-        minecraft: Some("/home/user/.minecraft".into()),
+        roxy: Some("~/.local/share/.roxy".into()),
+        minecraft: Some("~/.minecraft".into()),
         ..Default::default()
     }
 }
@@ -1197,6 +1220,7 @@ pub fn sample_roxy_plan() -> RoxyPlan {
             kind: "ejemplo",
             params: Default::default(),
             message: m.to_owned(),
+            error: None,
         }),
     };
     RoxyPlan {
@@ -1244,6 +1268,30 @@ pub fn sample_roxy_plan() -> RoxyPlan {
     }
 }
 
+/// Prism with one instance that cannot come in, and ATLauncher.
+pub fn sample_others() -> Vec<OtherSource> {
+    [
+        (Launcher::Prism, "/home/user/.local/share/PrismLauncher"),
+        (Launcher::Atlauncher, "/home/user/Juegos/ATLauncher"),
+    ]
+    .map(|(launcher, path)| OtherSource {
+        launcher,
+        path: path.into(),
+    })
+    .into()
+}
+
+/// The plan of the Prism of [`sample_others`].
+pub fn sample_prism_plan() -> RoxyPlan {
+    let mut plan = sample_roxy_plan();
+    plan.shared_bytes = 0;
+    plan.instances.iter_mut().for_each(|i| i.backups = 0);
+    let why = lcore::notice::instance_file_missing("mmc-pack.json");
+    plan.instances[3].skipped = Some(why);
+    plan.instances[3].mc.clear();
+    plan
+}
+
 /// `sampleMinecraftPlan`.
 pub fn sample_minecraft_plan() -> MinecraftPlan {
     const MB: u64 = 1024 * 1024;
@@ -1279,8 +1327,18 @@ impl FirstRunActions for Recorder {
     fn plan_minecraft(&self) {
         self.push("plan-minecraft".into());
     }
-    fn import(&self, roxy: bool, minecraft: bool) {
-        self.push(format!("import roxy={roxy} minecraft={minecraft}"));
+    fn import(&self, roxy: bool, minecraft: bool, others: Vec<OtherSource>) {
+        let mut asked = format!("import roxy={roxy} minecraft={minecraft}");
+        for o in others {
+            asked += &format!(" {}", o.key());
+        }
+        self.push(asked);
+    }
+    fn plan_other(&self, source: OtherSource) {
+        self.push(format!("plan-other {}", source.key()));
+    }
+    fn pick_folder(&self) {
+        self.push("pick-folder".into());
     }
     fn save_language(&self, language: Option<String>) {
         self.push(format!("language {language:?}"));
@@ -1290,5 +1348,8 @@ impl FirstRunActions for Recorder {
     }
     fn reload(&self) {
         self.push("reload".into());
+    }
+    fn watch_import(&self) {
+        self.push("watch-import".into());
     }
 }

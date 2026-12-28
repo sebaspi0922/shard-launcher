@@ -7,10 +7,14 @@ The oracle evaluates a tree that is built before printing the expression (AND
 binds tighter than OR), so it does not repeat the parser in licencias.py. Malformed
 expressions come from spoiling a well-formed one in a way that always invalidates it.
 """
+import contextlib
 import importlib.util
+import io
+import json
 import random
 import unittest
 from pathlib import Path
+from unittest import mock
 
 # With `-I` the script's folder is not in sys.path: it is loaded by path.
 _spec = importlib.util.spec_from_file_location("licencias", Path(__file__).resolve().parent / "licencias.py")
@@ -398,6 +402,23 @@ class Licencias(unittest.TestCase):
                 para = [("(", "(")] + list(e) + [(")", ")"), ("and", "AND")] + malo_toks
                 texto = imprimir(para, r)
                 self.assertFalse(lic.compatible(texto), repr(texto))
+
+    def test_the_crates_come_out_in_order(self):
+        # Eight versions of one crate: by chance they would come out in order 1 in 40320 times.
+        ids = {f"id-{n}": f"1.{n}.0" for n in range(8)}
+        packages = [{"id": "app", "name": "lcore", "version": "1.0.0", "license": "MIT"}]
+        packages += [{"id": i, "name": "same", "version": v, "license": "MIT"} for i, v in ids.items()]
+        nodes = [{"id": "app", "deps": [{"pkg": i, "dep_kinds": [{"kind": None}]} for i in ids]}]
+        nodes += [{"id": i, "deps": []} for i in ids]
+        meta = json.dumps({"packages": packages, "resolve": {"nodes": nodes}})
+        out = io.StringIO()
+        with (
+            mock.patch.object(lic.subprocess, "check_output", return_value=meta),
+            mock.patch.object(lic.sys, "argv", ["licencias.py", "--todas"]),
+            contextlib.redirect_stdout(out),
+        ):
+            self.assertEqual(lic.main(), 0)
+        self.assertEqual(out.getvalue().splitlines()[1:9], [f"same {v}: MIT" for v in ids.values()])
 
 
 if __name__ == "__main__":

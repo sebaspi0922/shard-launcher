@@ -22,16 +22,17 @@ use shard_ui::inst_content::{InstContent, Item};
 use shard_ui::inst_settings::InstSettings;
 use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Phase;
+use shard_ui::join::JoinFriend;
 use shard_ui::launch::Failure;
-use shard_ui::notices::CrashNotice;
+use shard_ui::notices::{CrashNotice, StoppedGame};
 use shard_ui::prefs::UiPrefs;
 use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
 use shard_ui::skins::Skins;
 use shard_ui::theme::Style;
 use shard_ui::{AccountsState, Backdrop, HomeState, InstContentState, InstanceTab, InstancesState};
+use shard_ui::{Chrome, change_version, create_instance, trash};
 use shard_ui::{MainWindow, Route, Theme};
-use shard_ui::{change_version, create_instance, trash};
 use slint::ComponentHandle;
 use slint::platform::{PointerEventButton, WindowEvent};
 
@@ -55,6 +56,7 @@ pub struct Ctx<'a> {
     // Fase 4.
     pub content: &'a Content,
     pub servers: &'a Servers,
+    pub join: &'a JoinFriend,
     pub settings: &'a std::rc::Rc<Settings>,
     pub doctor: &'a Doctor,
     pub first_run: &'a FirstRun,
@@ -528,6 +530,19 @@ pub const SCENES: &[Scene] = &[
                 code: Some(1),
                 crash_report: None,
                 signal: None,
+            });
+        },
+    },
+    Scene {
+        name: "stopped_banner_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |x| {
+            let (c, ui) = (x.ctl, x.ui);
+            home(c, ui);
+            c.ask_froze(StoppedGame {
+                instance_id: "create-aeronautica".into(),
+                started_at: 0,
             });
         },
     },
@@ -1019,6 +1034,33 @@ pub const SCENES: &[Scene] = &[
             c.servers.open_dialog(None);
         },
     },
+    // The friend's world has mods that the instance does not: what the dialog says at its longest.
+    Scene {
+        name: "join_mods_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            servers_ready(c);
+            let st = c.ui.global::<shard_ui::JoinState>();
+            st.invoke_show();
+            st.set_code("quiet-otter.cl.e4mc.link neoforge create farmersdelight".into());
+            c.join.planned(
+                c.join.attempt(),
+                Ok(lcore::lan::JoinPlan {
+                    address: "quiet-otter.cl.e4mc.link".into(),
+                    mc: "1.21.1".into(),
+                    loader: lcore::instance::LoaderKind::NeoForge,
+                    instance: Some(lcore::lan::JoinInstance {
+                        id: "create-aeronautica".into(),
+                        name: "Create: Aeronáutica".into(),
+                    }),
+                    missing_mods: vec!["create".into(), "farmersdelight".into()],
+                    unnamed_mods: 0,
+                    account: Some("nadia".into()),
+                }),
+            );
+        },
+    },
     // Fase 5.
     // First launch. Welcome: system language (in the test, Spanish, like the scene's name).
     Scene {
@@ -1049,6 +1091,29 @@ pub const SCENES: &[Scene] = &[
             st.invoke_minecraft_toggled(true);
             c.first_run
                 .minecraft_plan(Ok(fixtures::sample_minecraft_plan()));
+        },
+    },
+    Scene {
+        name: "first_run_import_none_en",
+        lang: "en",
+        language: Some("en"),
+        setup: |c| {
+            c.acc.set_accounts(Ok(vec![]));
+            c.ctl.set_instances(vec![]);
+            c.first_run.show(1);
+            c.first_run
+                .sources(Ok(shard_ui::first_run::Sources::default()));
+        },
+    },
+    // What a new person sees: no account yet.
+    Scene {
+        name: "first_run_account_empty_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            c.acc.set_accounts(Ok(vec![]));
+            c.ctl.set_instances(vec![]);
+            c.first_run.show(2);
         },
     },
     Scene {
@@ -1193,6 +1258,7 @@ pub struct Montada {
     pub shots: Rc<shard_ui::screenshots::Screenshots>,
     pub content: Rc<Content>,
     pub servers: Rc<Servers>,
+    pub join: Rc<JoinFriend>,
     pub settings: Rc<Settings>,
     pub doctor: Rc<Doctor>,
     pub first_run: Rc<FirstRun>,
@@ -1210,6 +1276,7 @@ impl Montada {
             skins: &self.skins,
             content: &self.content,
             servers: &self.servers,
+            join: &self.join,
             detail: &self.detail,
             worlds: &self.worlds,
             shots: &self.shots,
@@ -1270,6 +1337,7 @@ pub fn montar(scene: &Scene, refs: &Path, viewport: Option<(u32, u32, f32)>) -> 
     let skins = Skins::new(&ui, ctl.clone(), acc.clone(), Box::new(rec.clone()));
     let content = Content::new(&ui, ctl.clone(), Box::new(rec.clone()));
     let servers = Servers::new(&ui, ctl.clone(), acc.clone(), Box::new(rec.clone()));
+    let join = JoinFriend::new(&ui, ctl.clone(), Box::new(rec.clone()));
     {
         let s = servers.clone();
         ctl.on_refresh(move |_| s.refresh());
@@ -1341,6 +1409,7 @@ pub fn montar(scene: &Scene, refs: &Path, viewport: Option<(u32, u32, f32)>) -> 
         shots,
         content,
         servers,
+        join,
         settings,
         doctor,
         first_run,
@@ -1358,6 +1427,11 @@ pub fn asentar(ui: &MainWindow) {
     // skeletons) is painted at its still frame instead of wherever the clock left it.
     // After the setup, which may apply preferences that turn it back on.
     ui.global::<Theme>().set_motion(false);
+    // `PARIDAD_MACOS=1`: Shard's side of the native macOS frame (no window buttons of its
+    // own, room for the traffic lights, which macOS draws). Not parity: no reference has it.
+    if std::env::var_os("PARIDAD_MACOS").is_some() {
+        ui.global::<Chrome>().set_native(true);
+    }
     // Let the transitions (150–260 ms) finish before capturing.
     i_slint_backend_testing::testing_backend::mock_elapsed_time(1000);
     // Another turn: the landscapes are painted in a 0 ms Timer that is armed with the last

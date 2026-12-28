@@ -147,6 +147,14 @@ impl Content {
             });
         }
 
+        // What another action replaces is not disabled as well.
+        let replaced: Vec<String> = (actions.iter().flat_map(|a| &a.changes))
+            .filter_map(|c| c.replaces.clone())
+            .collect();
+        actions.retain(
+            |a| !matches!(&a.fix, FixAction::DisableMod { file_name } if replaced.contains(file_name)),
+        );
+
         let mut plan = FixPlan {
             instance_id: inst.id.clone(),
             dry_run,

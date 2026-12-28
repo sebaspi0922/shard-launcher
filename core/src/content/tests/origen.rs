@@ -280,7 +280,7 @@ async fn actualizar_no_baja_de_un_servidor_ajeno() {
     let content = env.content.clone().with_extra_download_hosts(Vec::new());
 
     let err = content
-        .update_with_backup(&inst.id, "a-1.jar", &mut None)
+        .update_with_backup(&inst.id, "a-1.jar", &[], &mut None)
         .await
         .unwrap_err();
     assert_eq!(err.kind(), "invalid_input", "{err}");
@@ -321,4 +321,76 @@ async fn el_doctor_no_baja_candidatas_de_un_servidor_ajeno() {
         "se pidió un archivo"
     );
     assert!(!game_dir(&env, &inst).join("mods/libx.jar").exists());
+}
+
+/// A dependency that was already there from Modrinth, asked for by a CurseForge mod whose newest
+/// file is the same jar: nothing is downloaded, and its record (and so its updates) stays.
+#[tokio::test]
+async fn a_curseforge_dependency_keeps_the_modrinth_record_of_the_same_file() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let (name, data) = (
+        "fabric-api-0.105.0.jar",
+        fabric_mod("fabric-api", "0.105.0", json!({})),
+    );
+    mount_simple(&env.server, "FA", "mod", name, &data).await;
+    env.content
+        .install(&inst.id, Source::Modrinth, "FA", None, None)
+        .await
+        .unwrap();
+    let newer = fabric_mod("fabric-api", "0.106.0", json!({}));
+    let mut v2 = Ver::new("fa-2", "FA", "fabric-api-0.106.0.jar", &newer);
+    v2.number = "0.106.0";
+    v2.date = "2024-07-01T00:00:00Z";
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            sha1_hex(&data): v2.json(&env.server)
+        })))
+        .mount(&env.server)
+        .await;
+    let updates = env.content.check_updates(&inst.id).await.unwrap();
+    assert_eq!(updates.len(), 1, "before: the update is offered");
+
+    // The same Fabric API in CurseForge (project 2), required by project 1.
+    env.core.set_curseforge_key("k").await.unwrap();
+    let a = fabric_mod("a", "1.0.0", json!({"depends": {"fabric-api": "*"}}));
+    mount_file(&env.server, "a.jar", &a).await;
+    for (id, file, bytes, deps) in [
+        (1, "a.jar", &a, json!([{"modId": 2, "relationType": 3}])),
+        (2, name, &data, json!([])),
+    ] {
+        let url = format!("{}/files/{file}", env.server.uri());
+        let mut f = cf_file(id * 10, id, file, Some(url), bytes);
+        f["dependencies"] = deps;
+        Mock::given(method("GET"))
+            .and(path(format!("/cf/v1/mods/{id}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": {
+                "id": id, "slug": "x", "name": file, "summary": "", "classId": 6
+            }})))
+            .mount(&env.server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/cf/v1/mods/{id}/files")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": [f],
+                "pagination": {"index": 0, "pageSize": 50, "resultCount": 1, "totalCount": 1}
+            })))
+            .mount(&env.server)
+            .await;
+    }
+    env.content
+        .install(&inst.id, Source::CurseForge, "1", None, None)
+        .await
+        .unwrap();
+    let index = index_of(&env, &inst).await;
+    assert_eq!(index.find("mod", "a.jar").unwrap().source, "curseforge");
+
+    let updates = env.content.check_updates(&inst.id).await.unwrap();
+    let updates: Vec<_> = updates.iter().map(|u| u.file.as_str()).collect();
+    let fa = index.find("mod", name).unwrap();
+    assert_eq!(
+        (fa.source.as_str(), fa.project_id.as_deref(), updates),
+        ("modrinth", Some("FA"), vec![name])
+    );
 }

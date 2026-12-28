@@ -8,10 +8,14 @@ use serde::Serialize;
 
 use super::types::ContentKind;
 use super::{Content, SOURCE_UNKNOWN, horizon, load_index, update_index};
+use crate::doctor::{SHADER_SETTINGS, shader_line, shader_of_line};
 use crate::fsutil::{blocking, copy_whole};
 use crate::instance::LoaderKind;
 use crate::paths::{safe_join, single_segment};
-use crate::world::{DISABLED_DIR as DATAPACK_DISABLED_DIR, datapack_disabled_paths, datapack_off};
+use crate::world::{
+    DISABLED_DIR as DATAPACK_DISABLED_DIR, datapack_disabled_paths, datapack_off, lower_zip,
+    move_datapack,
+};
 use crate::{Error, Result};
 
 pub(super) const DISABLED_SUFFIX: &str = ".disabled";
@@ -82,11 +86,7 @@ pub(crate) fn disabled_path(path: &Path) -> PathBuf {
 /// `datapacks/.disabled/`, as in Worlds: Minecraft loads a folder `<nombre>.disabled`, so
 /// that form is not written.
 pub(crate) fn disabled_paths(kind: ContentKind, active: &Path) -> Vec<PathBuf> {
-    match (
-        kind,
-        active.parent(),
-        active.file_name().and_then(|n| n.to_str()),
-    ) {
+    match (kind, active.parent(), active.file_name()) {
         (ContentKind::Datapack, Some(packs), Some(name)) => {
             datapack_disabled_paths(packs, name).to_vec()
         }
@@ -94,16 +94,58 @@ pub(crate) fn disabled_paths(kind: ContentKind, active: &Path) -> Vec<PathBuf> {
     }
 }
 
+/// Where the disabled copy `off` goes back to: the inverse of [`disabled_paths`].
+fn enabled_path(kind: ContentKind, off: &Path) -> PathBuf {
+    match (off.parent(), off.file_name()) {
+        (Some(dir), Some(name))
+            if kind == ContentKind::Datapack && dir.ends_with(DATAPACK_DISABLED_DIR) =>
+        {
+            dir.with_file_name(name)
+        }
+        _ => off.with_extension(""),
+    }
+}
+
 /// The disabled copy of `active` that is on disk, if there is one.
 pub(crate) fn existing_off(kind: ContentKind, active: &Path) -> Option<PathBuf> {
-    match (
-        kind,
-        active.parent(),
-        active.file_name().and_then(|n| n.to_str()),
-    ) {
+    match (kind, active.parent(), active.file_name()) {
         (ContentKind::Datapack, Some(packs), Some(name)) => datapack_off(packs, name),
         _ => Some(disabled_path(active)).filter(|p| p.symlink_metadata().is_ok()),
     }
+}
+
+/// Finds in `game_dir` the file that the list shows as `path`: a name that is not UTF-8 is shown
+/// with a `�` for what cannot be read, so it is not the one on disk. If two are shown the same,
+/// there is no telling which one it is. What is not found stays as it is.
+fn real_path(game_dir: &Path, path: PathBuf) -> Result<PathBuf> {
+    let Ok(shown) = path.strip_prefix(game_dir) else {
+        return Ok(path);
+    };
+    let mut real = game_dir.to_path_buf();
+    for part in shown {
+        let name = part.to_string_lossy();
+        if !name.contains(char::REPLACEMENT_CHARACTER) {
+            real.push(part);
+            continue;
+        }
+        let mut same = std::fs::read_dir(&real)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name())
+            .filter(|n| n.to_string_lossy() == name);
+        match (same.next(), same.next()) {
+            (Some(found), None) => real.push(found),
+            (None, _) => return Ok(path),
+            _ => {
+                return Err(Error::InvalidInput(format!(
+                    "several files show up as {}: rename one of them first",
+                    real.join(part).display()
+                )));
+            }
+        }
+    }
+    Ok(real)
 }
 
 /// Real path on disk depending on whether it is active or not. A disabled datapack may be in
@@ -116,9 +158,16 @@ pub(crate) fn disk_path(
 ) -> Result<PathBuf> {
     let p = content_path(game_dir, kind, file)?;
     if enabled {
-        return Ok(p);
+        return real_path(game_dir, p);
     }
-    Ok(existing_off(kind, &p).unwrap_or_else(|| disabled_paths(kind, &p).swap_remove(0)))
+    let mut off = disabled_paths(kind, &p);
+    for shown in &off {
+        let real = real_path(game_dir, shown.clone())?;
+        if real != *shown && real.symlink_metadata().is_ok() {
+            return Ok(real);
+        }
+    }
+    Ok(existing_off(kind, &p).unwrap_or_else(|| off.swap_remove(0)))
 }
 
 /// Folder entry: is it content? Returns the base name and whether it is active.
@@ -318,21 +367,105 @@ pub(crate) fn resolve_one<'a>(
             .filter(|c| c.file == q || format!("{}/{}", c.kind.as_str(), c.file) == q)
             .collect()
     };
-    let mut q = query;
-    let mut found = find(q);
+    let mut found = find(query);
     if let (true, Some(base)) = (found.is_empty(), query.strip_suffix(DISABLED_SUFFIX)) {
-        q = base;
-        found = find(q);
+        found = find(base);
     }
     match found.as_slice() {
         [one] => Ok(one),
         [] => Err(Error::InvalidInput(format!(
             "no content named '{query}' in the instance"
         ))),
-        _ => Err(Error::InvalidInput(format!(
-            "'{query}' is ambiguous: give the type (e.g. mod/{q})"
-        ))),
+        several => {
+            let names: Vec<_> = several
+                .iter()
+                .map(|c| format!("{}/{}", c.kind.as_str(), c.file))
+                .collect();
+            Err(Error::InvalidInput(format!(
+                "'{query}' is ambiguous: it could be {}",
+                names.join(", ")
+            )))
+        }
     }
+}
+
+/// If the game's settings choose the shader or resource pack `old`, they choose `new` instead,
+/// in the same place. The rest of each file stays as it was.
+pub(super) async fn follow_pack_choice(
+    game_dir: &Path,
+    kind: ContentKind,
+    old: &str,
+    new: &str,
+) -> Result<()> {
+    let files: &[&str] = match kind {
+        ContentKind::Shader => &SHADER_SETTINGS,
+        ContentKind::ResourcePack => &["options.txt"],
+        _ => return Ok(()),
+    };
+    for file in files {
+        let path = game_dir.join(file);
+        let Ok(text) = tokio::fs::read_to_string(&path).await else {
+            continue;
+        };
+        let mut changed = false;
+        let mut out = String::with_capacity(text.len());
+        for full in text.split_inclusive('\n') {
+            let line = full.trim_end_matches(['\r', '\n']);
+            let followed = match kind {
+                ContentKind::Shader => {
+                    (shader_of_line(line).as_deref() == Some(old)).then(|| shader_line(new))
+                }
+                _ => follow_in_pack_list(line, old, new),
+            };
+            changed |= followed.is_some();
+            out.push_str(followed.as_deref().unwrap_or(line));
+            out.push_str(&full[line.len()..]);
+        }
+        if changed {
+            // If it is a link (settings shared by several instances), the file it leads to is
+            // written.
+            let path = tokio::fs::canonicalize(&path).await.unwrap_or(path);
+            crate::fsutil::write_atomic(&path, out.as_bytes()).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Iris, Oculus and OptiFine keep the options of a shader in `<its file>.txt`: those of `old` are
+/// now of `new`, unless it already has its own. If they cannot be renamed, returns what to say.
+pub(super) async fn follow_shader_options(game_dir: &Path, old: &str, new: &str) -> Option<String> {
+    let path = |pack: &str| game_dir.join("shaderpacks").join(format!("{pack}.txt"));
+    let (from, to) = (path(old), path(new));
+    if tokio::fs::symlink_metadata(&to).await.is_ok() {
+        return None;
+    }
+    let e = tokio::fs::rename(&from, &to).await.err()?;
+    (e.kind() != std::io::ErrorKind::NotFound).then(|| {
+        format!("{new}: its options could not follow it, they are still in {old}.txt ({e})")
+    })
+}
+
+/// The line of `options.txt` with `new` instead of `old`, if it is a list of packs that has it.
+/// The game writes `file/<name>`, and only `<name>` up to 1.12.
+fn follow_in_pack_list(line: &str, old: &str, new: &str) -> Option<String> {
+    let (key, list) = line.split_once(':')?;
+    if !matches!(key, "resourcePacks" | "incompatibleResourcePacks") {
+        return None;
+    }
+    let mut packs: Vec<String> = serde_json::from_str(list).ok()?;
+    let mut changed = false;
+    for pack in &mut packs {
+        let prefix = if pack.starts_with("file/") {
+            "file/"
+        } else {
+            ""
+        };
+        if pack[prefix.len()..] == *old {
+            *pack = format!("{prefix}{new}");
+            changed = true;
+        }
+    }
+    changed.then(|| format!("{key}:{}", serde_json::json!(packs)))
 }
 
 impl Content {
@@ -432,7 +565,7 @@ impl Content {
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or_else(|| Error::InvalidPath(format!("invalid name: {}", source.display())))?;
-        let name = single_segment(name)?.to_owned();
+        let name = lower_zip(single_segment(name)?);
         let kind = match kind {
             Some(k) => k,
             None if name.to_ascii_lowercase().ends_with(".hshader") => ContentKind::Shader,
@@ -452,7 +585,7 @@ impl Content {
         let dest = content_path(&game_dir, kind, &name)?;
         for p in [&dest, &disabled_path(&dest)] {
             if tokio::fs::try_exists(p).await.unwrap_or(false) {
-                return Err(Error::InvalidInput(format!("{name} already exists")));
+                return Err(Error::AlreadyExists(format!("{name} already exists")));
             }
         }
         if let Some(dir) = dest.parent() {
@@ -462,8 +595,19 @@ impl Content {
         }
         let from = source.to_path_buf();
         blocking(move || copy_whole(&from, &dest).map_err(|e| Error::io(&from, e))).await?;
+        self.forget(&inst.id, kind, &name).await?;
         let list = self.list(&inst.id).await?;
         Ok(resolve_one(&list, &format!("{}/{name}", kind.as_str()))?.clone())
+    }
+
+    /// Removes the `content.json` entry that a deleted file left behind: another file added by
+    /// hand with its name is not that project.
+    pub(crate) async fn forget(&self, instance: &str, kind: ContentKind, file: &str) -> Result<()> {
+        update_index(self, instance, |idx| {
+            idx.remove(kind.as_str(), file);
+            Ok(())
+        })
+        .await
     }
 
     /// Enables or disables a file (`<f>` ↔ `<f>.disabled`). In Horizon, a shader is chosen in
@@ -520,19 +664,19 @@ impl Content {
             .await?;
             return Ok(item);
         }
-        let active = content_path(&game_dir, item.kind, &item.file)?;
-        let (from, to, taken) = if enabled {
-            let from = disk_path(&game_dir, item.kind, &item.file, false)?;
-            let taken = Some(active.clone()).filter(|p| p.symlink_metadata().is_ok());
-            (from, active, taken)
+        // The other path comes from the one on disk, whose name may not be the one shown.
+        let from = disk_path(&game_dir, item.kind, &item.file, !enabled)?;
+        let (to, taken) = if enabled {
+            let to = enabled_path(item.kind, &from);
+            let taken = Some(to.clone()).filter(|p| p.symlink_metadata().is_ok());
+            (to, taken)
         } else {
             // No other disabled copy: it is neither overwritten nor duplicated.
-            let to = disabled_paths(item.kind, &active).swap_remove(0);
-            let taken = existing_off(item.kind, &active);
-            (active, to, taken)
+            let to = disabled_paths(item.kind, &from).swap_remove(0);
+            (to, existing_off(item.kind, &from))
         };
         if let Some(p) = taken {
-            return Err(Error::InvalidInput(format!(
+            return Err(Error::AlreadyExists(format!(
                 "cannot rename: {} already exists",
                 p.display()
             )));
@@ -542,9 +686,13 @@ impl Content {
                 .await
                 .map_err(|e| Error::io(dir, e))?;
         }
-        tokio::fs::rename(&from, &to)
-            .await
-            .map_err(|e| Error::io(&from, e))?;
+        if item.kind == ContentKind::Datapack {
+            blocking(move || move_datapack(&from, &to).map_err(|e| Error::io(&from, e))).await?;
+        } else {
+            tokio::fs::rename(&from, &to)
+                .await
+                .map_err(|e| Error::io(&from, e))?;
+        }
         item.enabled = enabled;
         let (kind, name) = (item.kind.as_str(), item.file.clone());
         update_index(self, &inst.id, |idx| {
@@ -608,13 +756,70 @@ impl Content {
         Ok(())
     }
 
-    /// Deletes the file and its `content.json` entry (and, for a `.hmod`, its line in
-    /// `horizon-mods.txt`).
+    /// What `remove` deletes for `file`, and whether it is the disabled copy of an active one:
+    /// `x.jar.disabled` with `x.jar` active too. The list only shows the active one, but the one
+    /// asked for is the other.
+    pub(crate) async fn find_to_remove(
+        &self,
+        id: &str,
+        file: &str,
+    ) -> Result<(InstalledContent, bool)> {
+        let item = resolve_one(&self.list_disk(id).await?, file)?.clone();
+        if !item.enabled || file.ends_with(&item.file) {
+            return Ok((item, false));
+        }
+        let path = disk_path(
+            &self.core.instance_game_dir(id)?,
+            item.kind,
+            &item.file,
+            false,
+        )?;
+        let Ok(meta) = tokio::fs::metadata(&path).await else {
+            return Err(Error::InvalidInput(format!(
+                "no content named '{file}' in the instance"
+            )));
+        };
+        // What `content.json` says is about the active one.
+        let copy = InstalledContent {
+            kind: item.kind,
+            file: item.file,
+            enabled: false,
+            source: SOURCE_UNKNOWN.into(),
+            project_id: None,
+            project_name: None,
+            version_id: None,
+            version_number: None,
+            sha1: None,
+            url: None,
+            size: meta.len(),
+            is_dir: meta.is_dir(),
+            tracked: false,
+            world: item.world,
+        };
+        Ok((copy, true))
+    }
+
+    /// Deletes the file and its `content.json` entry (and, for the only `.hmod` of a mod, its line
+    /// in `horizon-mods.txt`).
     pub async fn remove(&self, instance: &str, file: &str) -> Result<InstalledContent> {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
-        let list = self.list_disk(&inst.id).await?;
-        let item = resolve_one(&list, file)?.clone();
+        let (item, beside_active) = self.find_to_remove(&inst.id, file).await?;
+        // A datapack is in a world: as `Core::remove_datapack`, not while the game has it open.
+        if let Some(world) = &item.world {
+            let world = game_dir.join("saves").join(world);
+            self.core.ensure_worlds_free(&inst.id, &[world]).await?;
+        }
+        if beside_active {
+            let path = disk_path(&game_dir, item.kind, &item.file, false)?;
+            let removed = if item.is_dir {
+                tokio::fs::remove_dir_all(&path).await
+            } else {
+                tokio::fs::remove_file(&path).await
+            };
+            removed.map_err(|e| Error::io(&path, e))?;
+            return Ok(item);
+        }
         let path = disk_path(&game_dir, item.kind, &item.file, item.enabled)?;
         // A `.hmod`'s id is read from its manifest: before deleting it.
         let mod_id = if item.kind == ContentKind::Mod && is_hmod(&item.file) {
@@ -637,8 +842,17 @@ impl Content {
         self.follow_horizon_shader(&inst, item.kind, &item.file, None)
             .await?;
         // Last: if it fails, only a line for a mod that is no longer there is left, which Horizon
-        // ignores.
+        // ignores. Another copy of the mod, with another file name, still needs the line.
         if let Some(id) = mod_id {
+            let left = self.list_disk(&inst.id).await?;
+            for other in left
+                .iter()
+                .filter(|c| c.kind == ContentKind::Mod && is_hmod(&c.file))
+            {
+                if horizon::hmod_mod_id(&game_dir, &other.file).await.as_ref() == Some(&id) {
+                    return Ok(item);
+                }
+            }
             horizon::set_mod(&self.core, &game_dir, &id, false).await?;
         }
         Ok(item)

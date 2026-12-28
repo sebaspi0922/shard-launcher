@@ -129,17 +129,18 @@ async fn el_link_llega_por_el_bus_y_se_lee_del_log() {
     }
 
     // With the session open, also from the log (what is used by whoever opened the game detached).
-    let mut leido = None;
+    let (mut leido, mut codigo) = (None, None);
     for _ in 0..200 {
         let link = core.lan_link(&id).await.unwrap();
         assert!(link.running);
-        leido = link.domain;
+        (leido, codigo) = (link.domain, link.invite);
         if leido.is_some() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert_eq!(leido.as_deref(), Some("entree-consumer.cl.e4mc.link"));
+    assert_eq!(codigo, leido, "sin mods, el código es el link");
 
     // When the game closes, the link ends before `GameExited`.
     assert!(core.stop_game(info.game_id).await);
