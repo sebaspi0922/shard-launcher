@@ -51,6 +51,8 @@ pub enum DetailEvent<'a> {
     Loaded(&'a Detail),
     /// «Cambiar versión» ("Change version") in the menu.
     ChangeVersion(&'a Detail),
+    /// «Actualizar a la nueva versión» (Upgrade), to a Minecraft version (`None` = the newest one).
+    Upgrade(&'a Detail, Option<&'a str>),
 }
 
 /// What the detail requests outside the UI.
@@ -150,6 +152,7 @@ impl InstanceDetail {
             }
         });
         on!(me, st, on_update_loader, |d| d.update_loader());
+        on!(me, st, on_upgrade, |d| d.upgrade(None));
         on!(me, st, on_xbox_sign_in, |d| d.xbox_sign_in());
         on!(me, st, on_diagnose, |d| {
             if let Some(id) = d.id() {
@@ -254,6 +257,7 @@ impl InstanceDetail {
             if let Some(ui) = self.ui.upgrade() {
                 ui.global::<InstanceState>().set_loader_version("".into());
                 ui.global::<InstanceState>().set_loader_update("".into());
+                ui.global::<InstanceState>().set_upgrade_to("".into());
                 ui.global::<InstanceState>().set_bedrock_worlds("".into());
                 ui.global::<InstanceState>().set_bedrock_handoff(false);
                 ui.global::<InstanceState>().set_xbox_signed_out(false);
@@ -370,6 +374,27 @@ impl InstanceDetail {
             && let Some(ui) = self.ui.upgrade()
         {
             ui.global::<InstanceState>().set_loader_update(to.into());
+        }
+    }
+
+    /// The Minecraft that `id` can be upgraded to with its mods ("" = there is nothing to upgrade):
+    /// with it «Actualizar a la nueva versión» (Upgrade) appears.
+    pub fn upgrade_checked(&self, id: &str, to: &str) {
+        if self.id().as_deref() == Some(id)
+            && let Some(ui) = self.ui.upgrade()
+        {
+            let st = ui.global::<InstanceState>();
+            let same = (self.detail.borrow().as_ref()).is_some_and(|d| d.instance.game.mc == to);
+            st.set_upgrade_same_mc(same);
+            st.set_upgrade_to(to.into());
+        }
+    }
+
+    /// Opens «Actualizar a la nueva versión» (Upgrade) to `mc` (`None` = the newest one).
+    pub fn upgrade(&self, mc: Option<&str>) {
+        let detail = self.detail.borrow().clone();
+        if let Some(d) = detail {
+            self.emit(&DetailEvent::Upgrade(&d, mc));
         }
     }
 
@@ -716,7 +741,15 @@ impl InstanceActions for CoreInstance {
                 tracing::debug!(id, error = %e, "no se pudo mirar si hay un loader más nuevo");
                 String::new()
             });
-            post(move |d| d.loader_checked(&id, &to));
+            {
+                let id = id.clone();
+                post(move |d| d.loader_checked(&id, &to));
+            }
+            let to = core.upgrade_available(&id).await.unwrap_or_else(|e| {
+                tracing::debug!(id, error = %e, "could not tell whether it can be upgraded");
+                None
+            });
+            post(move |d| d.upgrade_checked(&id, &to.unwrap_or_default()));
         });
     }
 

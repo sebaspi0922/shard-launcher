@@ -534,12 +534,22 @@ impl Content {
             .map_err(|_| Error::InvalidInput(format!("{id} is already being upgraded")))
     }
 
-    /// Tests: waits for the upgrade that nobody waits for any more.
-    #[cfg(test)]
+    /// Waits for an upgrade that was dropped.
     pub(crate) async fn upgrade_ends(&self, id: &str) {
         while self.upgrade_turn(id).await.is_err() {
-            tokio::time::sleep(Duration::from_millis(2)).await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
+    }
+
+    /// Whether `plan` was done, after dropping its [`Content::apply_upgrade`]: once the files start to
+    /// change place, they all do. It waits until it stops.
+    pub async fn upgrade_was_done(&self, plan: &UpgradePlan) -> Result<bool> {
+        let id = &plan.instance_id;
+        self.upgrade_ends(id).await;
+        let game = self.core.get_instance(id).await?.game;
+        let record = UpgradeRecord::load(&self.core.instance_dir(id)?).await;
+        let new = game == plan.to && record == plan.work.record;
+        Ok(new && self.ensure_same(plan).await.is_err())
     }
 
     /// Puts back what an upgrade whose Shard was killed left halfway.
@@ -596,6 +606,10 @@ impl Core {
 
     pub async fn plan_upgrade(&self, instance: &str, mc: Option<&str>) -> Result<UpgradePlan> {
         self.content().plan_upgrade(instance, mc).await
+    }
+
+    pub async fn upgrade_was_done(&self, plan: &UpgradePlan) -> Result<bool> {
+        self.content().upgrade_was_done(plan).await
     }
 
     pub async fn apply_upgrade(

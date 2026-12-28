@@ -5,7 +5,7 @@
 import { Palette, Theme, Type } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
 import { Txt, Icon, Wrapped } from "../../components/base.slint";
-import { FilledButton, TextButton } from "../../components/buttons.slint";
+import { FilledButton, OutlinedButton, TextButton } from "../../components/buttons.slint";
 import { FormDialog, DialogActions, ErrorNote } from "../../components/feedback.slint";
 import { FocusRing } from "../../components/focus.slint";
 import { PickerData, VersionPicker, LoaderColumn } from "create_instance.slint";
@@ -22,6 +22,8 @@ export global ChangeVersionState {
     // What the change can break: worlds (going down) and mods (another loader).
     in property <bool> downgrade;
     in property <bool> mods-at-risk;
+    // It goes up with mods: there is another way that takes them too.
+    in property <bool> mods-left-behind;
     in property <PickerData> picker;
     in-out property <string> search;
     in property <bool> backup: true;
@@ -31,6 +33,7 @@ export global ChangeVersionState {
     in property <string> error-detail;
     callback cancel();
     callback apply();
+    callback with-mods();
     callback backup-toggled(bool);
     callback search-edited(string);
     callback snapshots(bool);
@@ -164,6 +167,13 @@ component ChangeVersionDialog inherits FormDialog {
                 style: Type.body-small;
                 accessible-id: "warning";
             }
+            if ChangeVersionState.mods-left-behind: Wrapped { text: @tr("changeVersionModsOld"); style: Type.body-small; accessible-id: "warning"; }
+        }
+        if ChangeVersionState.mods-left-behind: OutlinedButton {
+            text: @tr("changeVersionWithMods");
+            enabled: !ChangeVersionState.busy;
+            accessible-id: "with-mods";
+            clicked => { ChangeVersionState.with-mods(); }
         }
     }
     if ChangeVersionState.error != "": VerticalLayout {

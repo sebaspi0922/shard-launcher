@@ -1,0 +1,235 @@
+// «Actualizar a la nueva versión» (Upgrade): what happens to each mod when the instance goes to a new
+// Minecraft, those of its modpack and those of the person; then the progress and the result. Rust
+// (upgrade.rs) decides.
+
+import { Palette, Theme, Type } from "../../theme.slint";
+import { Icons } from "../../icons.slint";
+import { Txt, Icon, Wrapped } from "../../components/base.slint";
+import { FilledButton, OutlinedButton, TextButton } from "../../components/buttons.slint";
+import { FormDialog, DialogActions, ErrorNote } from "../../components/feedback.slint";
+
+export enum UpgradePhase { planning, failed, plan, working, done }
+
+export struct UpgradeRow {
+    name: string,
+    // «Todavía sin versión», «9.1.0 → 10.2.0».
+    note: string,
+}
+
+export struct UpgradeGroup {
+    // "" = there is no pack, and so there is only one group.
+    title: string,
+    missing: [UpgradeRow],
+    // «32 se actualizan, 1 se quita»; "" = nothing else.
+    summary: string,
+    rest: [UpgradeRow],
+}
+
+export global UpgradeState {
+    in property <bool> open;
+    in property <UpgradePhase> phase;
+    in property <string> name;
+    // «1.21.4 · Fabric» and «26.2 · Fabric».
+    in property <string> from;
+    in property <string> to;
+    // The answer, before the lists: everything is ready, how many are missing or that the pack is not
+    // out yet.
+    in property <string> verdict;
+    in property <string> advice;
+    in property <[UpgradeGroup]> groups;
+    in property <[string]> notes;
+    in property <bool> missing;
+    // «Actualizar», «Seguir con 2 apagados».
+    in property <string> go-label;
+    // The pack has no version yet: waiting is the main button.
+    in property <bool> wait;
+    // The newest Minecraft that the pack does have, if it is newer than the current one.
+    in property <string> other-mc;
+    in property <bool> nothing;
+    in property <string> status;
+    // < 0 = not known.
+    in property <float> progress: -1;
+    in property <bool> cancelling;
+    in property <string> error;
+    in property <string> error-detail;
+    callback close();
+    callback retry();
+    callback apply();
+    callback stop();
+    callback choose-other();
+    callback show-backups();
+}
+
+component Row inherits HorizontalLayout {
+    in property <UpgradeRow> row;
+    in property <bool> missing;
+    height: 32px;
+    spacing: 16px;
+    accessible-role: groupbox;
+    accessible-label: root.row.name;
+    accessible-id: root.missing ? "upgrade-missing" : "upgrade-row";
+    Txt { text: root.row.name; style: Type.body; horizontal-stretch: 1; preferred-width: 0; y: (parent.height - self.height) / 2; }
+    Txt {
+        text: root.row.note;
+        style: Type.body-small;
+        color: root.missing ? Palette.warning : Palette.text-secondary;
+        horizontal-alignment: right;
+        max-width: 280px;
+        y: (parent.height - self.height) / 2;
+    }
+}
+
+component Group inherits VerticalLayout {
+    in property <UpgradeGroup> group;
+    property <bool> open;
+    if root.group.title != "": Txt { text: root.group.title; style: Type.title-medium; }
+    for r in root.group.missing: Row { row: r; missing: true; }
+    if root.group.summary != "": HorizontalLayout {
+        height: 36px;
+        spacing: 8px;
+        Txt {
+            text: root.group.summary;
+            style: Type.body;
+            color: Palette.text-secondary;
+            horizontal-stretch: 1;
+            preferred-width: 0;
+            accessible-id: "upgrade-summary";
+            y: (parent.height - self.height) / 2;
+        }
+        TextButton {
+            text: root.open ? @tr("detailsHide") : @tr("details");
+            // One per group: its name says which.
+            label: root.group.title == "" ? self.text : self.text + ": " + root.group.title;
+            accessible-expandable: true;
+            accessible-expanded: root.open;
+            accessible-id: "upgrade-more";
+            clicked => { root.open = !root.open; }
+        }
+    }
+    if root.open: VerticalLayout {
+        for r in root.group.rest: Row { row: r; }
+    }
+}
+
+component Progress inherits VerticalLayout {
+    Txt { text: UpgradeState.status; style: Type.body-medium; accessible-id: "upgrade-status"; }
+    Rectangle { height: 8px; }
+    Rectangle {
+        height: 6px;
+        border-radius: 3px;
+        clip: true;
+        background: Palette.progress-track;
+        accessible-role: progress-indicator;
+        accessible-label: UpgradeState.status;
+        accessible-value: UpgradeState.progress < 0 ? "" : round(UpgradeState.progress * 100) + " %";
+        accessible-id: "progress";
+        Rectangle {
+            property <float> t: Theme.motion && UpgradeState.progress < 0 ? mod(animation-tick() / 1800ms, 1) : 0.3;
+            x: UpgradeState.progress >= 0 ? 0px : (self.t * 1.4 - 0.4) * parent.width;
+            width: parent.width * (UpgradeState.progress >= 0 ? UpgradeState.progress : 0.4);
+            background: Palette.accent;
+        }
+    }
+}
+
+component UpgradeDialog inherits FormDialog {
+    property <bool> working: UpgradeState.phase == UpgradePhase.working;
+    title: UpgradeState.phase == UpgradePhase.done ? @tr("upgradeDoneTitle") : @tr("upgradeTitle", UpgradeState.name);
+    panel-width: 600px;
+    dismissible: !root.working;
+    accessible-id: "upgrade-dialog";
+    dismissed => { UpgradeState.close(); }
+    // The button with the focus goes away with its phase.
+    property <UpgradePhase> phase: UpgradeState.phase;
+    changed phase => { root.take-focus(); }
+
+    if UpgradeState.phase == UpgradePhase.planning || root.working: Progress { }
+    if UpgradeState.phase == UpgradePhase.plan: HorizontalLayout {
+        alignment: start;
+        spacing: 8px;
+        Txt { text: UpgradeState.from; style: Type.body; color: Palette.text-secondary; }
+        if UpgradeState.from != UpgradeState.to: Icon { glyph: Icons.arrow-forward; size: 16px; color: Palette.text-muted; y: (parent.height - self.height) / 2; }
+        if UpgradeState.from != UpgradeState.to: Txt { text: UpgradeState.to; style: Type.body; accessible-id: "upgrade-to"; }
+    }
+    if UpgradeState.phase == UpgradePhase.plan || UpgradeState.phase == UpgradePhase.done: VerticalLayout {
+        padding-top: UpgradeState.phase == UpgradePhase.plan ? 12px : 0px;
+        spacing: 4px;
+        Wrapped { text: UpgradeState.verdict; style: Type.title-medium; color: Palette.text; spaced: true; accessible-id: "upgrade-verdict"; }
+        if UpgradeState.advice != "": Wrapped { text: UpgradeState.advice; spaced: true; accessible-id: "upgrade-advice"; }
+        if UpgradeState.phase == UpgradePhase.plan && UpgradeState.other-mc != "": HorizontalLayout {
+            alignment: start;
+            TextButton {
+                text: @tr("upgradeOther", UpgradeState.other-mc);
+                pad: 0px;
+                tint: Palette.accent;
+                accessible-id: "upgrade-other";
+                clicked => { UpgradeState.choose-other(); }
+            }
+        }
+    }
+    if UpgradeState.phase == UpgradePhase.plan: Flickable {
+        // What the window leaves with the header, the notes and the buttons.
+        height: min(list.preferred-height, max(96px, root.height - 440px));
+        list := VerticalLayout {
+            padding-top: 16px;
+            // The focus ring sticks out, and the Flickable clips.
+            padding-right: 4px;
+            padding-bottom: 4px;
+            spacing: 12px;
+            for g in UpgradeState.groups: Group { group: g; }
+        }
+    }
+    if UpgradeState.phase == UpgradePhase.plan || UpgradeState.phase == UpgradePhase.done: VerticalLayout {
+        for n in UpgradeState.notes: VerticalLayout {
+            padding-top: 8px;
+            Wrapped { text: n; style: Type.body-small; spaced: true; accessible-id: "upgrade-note"; }
+        }
+    }
+    if UpgradeState.error != "" && !root.working: VerticalLayout {
+        padding-top: UpgradeState.phase == UpgradePhase.plan ? 16px : 0px;
+        ErrorNote { message: UpgradeState.error; detail: UpgradeState.error-detail; details-label: @tr("details"); accessible-id: "error"; }
+    }
+
+    if UpgradeState.phase == UpgradePhase.planning: DialogActions {
+        TextButton { height: 48px; text: @tr("cancel"); accessible-id: "cancel"; clicked => { UpgradeState.close(); } }
+    }
+    if UpgradeState.phase == UpgradePhase.failed: DialogActions {
+        TextButton { height: 48px; text: @tr("close"); accessible-id: "cancel"; clicked => { UpgradeState.close(); } }
+        FilledButton { text: @tr("retry"); accessible-id: "filled"; clicked => { UpgradeState.retry(); } }
+    }
+    if UpgradeState.phase == UpgradePhase.plan && UpgradeState.nothing: DialogActions {
+        FilledButton { text: @tr("close"); accessible-id: "filled"; clicked => { UpgradeState.close(); } }
+    }
+    if UpgradeState.phase == UpgradePhase.plan && !UpgradeState.nothing && UpgradeState.wait: DialogActions {
+        OutlinedButton {
+            text: UpgradeState.go-label;
+            accessible-id: "upgrade-go-on";
+            clicked => { UpgradeState.apply(); }
+        }
+        FilledButton { text: @tr("upgradeWait"); accessible-id: "filled"; clicked => { UpgradeState.close(); } }
+    }
+    if UpgradeState.phase == UpgradePhase.plan && !UpgradeState.nothing && !UpgradeState.wait: DialogActions {
+        TextButton {
+            height: 48px;
+            text: UpgradeState.missing ? @tr("upgradeWait") : @tr("cancel");
+            accessible-id: "cancel";
+            clicked => { UpgradeState.close(); }
+        }
+        FilledButton {
+            text: UpgradeState.go-label;
+            accessible-id: "filled";
+            clicked => { UpgradeState.apply(); }
+        }
+    }
+    if root.working: DialogActions {
+        TextButton { height: 48px; text: @tr("cancel"); enabled: !UpgradeState.cancelling; accessible-id: "cancel"; clicked => { UpgradeState.stop(); } }
+    }
+    if UpgradeState.phase == UpgradePhase.done: DialogActions {
+        TextButton { height: 48px; text: @tr("upgradeShowBackups"); accessible-id: "upgrade-backups"; clicked => { UpgradeState.show-backups(); } }
+        FilledButton { text: @tr("close"); accessible-id: "filled"; clicked => { UpgradeState.close(); } }
+    }
+}
+
+export component UpgradeLayer inherits Rectangle {
+    if UpgradeState.open: UpgradeDialog { }
+}

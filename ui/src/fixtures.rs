@@ -11,6 +11,7 @@ pub mod inst_content;
 pub mod logs;
 pub mod screenshots;
 pub mod trash;
+pub mod upgrade;
 pub mod versions;
 pub mod worlds;
 

@@ -22,6 +22,7 @@ import { SelectMenuLayer, SelectMenu, SelectOption } from "components/select.sli
 import { InstancePage, InstanceLayer, InstanceState, InstanceTab } from "screens/instance.slint";
 import { CreateInstanceLayer } from "screens/instance/create_instance.slint";
 import { ChangeVersionLayer } from "screens/instance/change_version.slint";
+import { UpgradeLayer } from "screens/instance/upgrade.slint";
 import { TrashLayer } from "screens/instance/trash.slint";
 // F3 contenido
 import { ContentTabLayer, InstContentState, ContentRow } from "screens/instance/content.slint";
@@ -32,6 +33,7 @@ import { ScreenshotsLayer, ScreenshotsState, ShotItem } from "screens/instance/s
 import { FriendsLayer, FriendsState, FriendsView } from "screens/instance/friends.slint";
 import { CreateInstanceLayer, CreateInstanceState, PickerData, VersionRow } from "screens/instance/create_instance.slint";
 import { ChangeVersionLayer, ChangeVersionState } from "screens/instance/change_version.slint";
+import { UpgradeState, UpgradePhase, UpgradeGroup, UpgradeRow } from "screens/instance/upgrade.slint";
 import { TrashLayer, TrashState, TrashItem } from "screens/instance/trash.slint";
 import { CurseforgeKey, CurseforgeKeyLayer } from "components/curseforge_key.slint";
 import { ContentPage, ContentLayer, ContentState, ProjectItem, SheetVersion, ModpackPhase } from "screens/content.slint";
@@ -57,6 +59,7 @@ export { BackupsState, BackupItem } // F3 copias
 export { WorldsState, WorldItem, DatapackItem, ScreenshotsState, ShotItem }
 export { FriendsState, FriendsView }
 export { CreateInstanceState, PickerData, VersionRow, ChangeVersionState, TrashState, TrashItem }
+export { UpgradeState, UpgradePhase, UpgradeGroup, UpgradeRow }
 export { ContentState, ProjectItem, SheetVersion, ModpackPhase, CurseforgeKey }
 export { ServersState, ServerCard, ServerMenu }
 export { JoinState }
@@ -297,6 +300,7 @@ export component MainWindow inherits Window {
     CreateInstanceLayer { }
     ImportLayer { covered: root.close-dialog-open; }
     ChangeVersionLayer { }
+    UpgradeLayer { }
     TrashLayer { }
     ContentTabLayer { }
     BedrockContentLayer { }

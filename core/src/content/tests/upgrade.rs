@@ -1237,7 +1237,7 @@ async fn cancelling_leaves_it_whole() {
             break;
         }
         // What was already on its way ends by itself.
-        world.env.content.upgrade_ends(&inst.id).await;
+        assert!(!world.env.content.upgrade_was_done(&plan).await.unwrap());
         assert!(world.tree(inst) == before, "poll {k}");
         cancelled += 1;
     }
@@ -1247,8 +1247,9 @@ async fn cancelling_leaves_it_whole() {
     for k in 0.. {
         let apply = world.env.content.apply_upgrade(&plan, true, None);
         let done = hasta_k_consultas(apply, k).await;
-        world.env.content.upgrade_ends(&inst.id).await;
-        if world.tree(inst) != before {
+        let was_done = world.env.content.upgrade_was_done(&plan).await.unwrap();
+        assert_eq!(was_done, world.tree(inst) != before, "poll {k}");
+        if was_done {
             assert_eq!(world.mods(inst), usual.new_files());
             break;
         }
@@ -1397,4 +1398,40 @@ async fn linked_folders_are_left_alone() {
     std::os::unix::fs::symlink(elsewhere.path().join("mods"), game.join("mods")).unwrap();
     let plan = world.env.content.plan_upgrade(&inst.id, None).await;
     assert_eq!(plan.unwrap_err().kind(), "invalid_input");
+}
+
+/// The new files do not fit, before there is a backup.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_disk_that_takes_no_more_files_changes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let usual = Usual::new().await;
+    let (world, inst) = (&usual.world, &usual.inst);
+    let plan = world.plan(inst).await;
+    let before = world.tree(inst);
+    let mode = |m| std::fs::set_permissions(world.dir(inst), PermissionsExt::from_mode(m)).unwrap();
+    mode(0o555);
+    let e = world.env.content.apply_upgrade(&plan, true, None).await;
+    mode(0o755);
+    assert_eq!(e.unwrap_err().kind(), "io");
+    assert!(world.tree(inst) == before);
+    let backups = world.env.core.list_backups(&inst.id).await.unwrap();
+    assert!(backups.is_empty(), "{backups:?}");
+}
+
+/// A copy of the instance also knows its pack.
+#[tokio::test]
+async fn a_duplicate_is_upgraded_like_the_original() {
+    let usual = Usual::new().await;
+    let (world, inst) = (&usual.world, &usual.inst);
+    let copy = (world.env.core)
+        .duplicate_instance(&inst.id, None)
+        .await
+        .unwrap();
+    let (one, two) = (world.plan(inst).await, world.plan(&copy).await);
+    assert_eq!(one.items, two.items);
+    assert!(!two.pack.as_ref().unwrap().detected);
+    world.apply(&two).await;
+    assert_eq!(world.mods(&copy), usual.new_files());
+    assert_ne!(world.mods(inst), usual.new_files(), "only the copy");
 }
