@@ -15,7 +15,7 @@ Basis: inventory of phase 1 and D1 (Rust + Flutter). This document fixes what is
 - Real multiplatform: library and natives rules for linux/windows/osx and x86_64/aarch64; the original only knew linux x86_64.
 - Downloads with retries and backoff, cache of the JSON files (manifest, version, loaders) and offline mode when everything is installed.
 - Version JSON stored on disk in the standard layout `versions/<id>/<id>.json` (the original asked for it at every startup). The `inheritsFrom` merge is done on load.
-- JRE verified with the Adoptium checksum.
+- Java from Azul or, if it fails, from Amazon Corretto or Adoptium, verified with the SHA-256 that each one publishes.
 - Resolution applied (`--width/--height`), which the original stored but did not use.
 - Several games at once (optional by setting).
 - Launcher metadata outside the `gameDir` and backups outside the instance.
@@ -54,7 +54,7 @@ Dependency rule: `core` knows nothing about Flutter or frb. `app/rust` depends o
 | `auth` | `msa` (SISU login with `minecraft-auth`, device code), `xbox` (XErr messages), `mc` (profile, skins, capes), `offline` (UUID v3 `OfflinePlayer:<nombre>`), `yggdrasil` (Shard accounts); `accounts` stores the public accounts in JSON and the secrets in the keyring |
 | `meta` | Mojang manifest, version JSON, `inheritsFrom` and merge, rules (`os`, `arch`, `features`), assets index |
 | `loader` | `fabric`, `quilt` (JSON profile from meta), `forge`/`neoforge` (official installer `--installClient`, see D6) |
-| `java` | Detection (override, managed, PATH, typical paths per OS), installation from Adoptium with checksum, selection by major (a newer one is fine for vanilla; with a loader, the exact one) |
+| `java` | Detection (override, managed, PATH, typical paths per OS), installation from Azul and, if it fails or lacks that version, from Amazon Corretto and then Adoptium (`java/sources.rs`), always with checksum, selection by major (a newer one is fine for vanilla; with a loader, the exact one) |
 | `instance` | Model, CRUD, 30-day trash, version change, icon, playtime |
 | `launch` | Launch plan (pending downloads), natives, classpath, argument substitution, quickPlay/`--server`, resolution, process, logs, crash, exit |
 | `logs` | Strips ANSI, crash report path, tail of `latest.log`/crash report |
@@ -115,6 +115,7 @@ The CLI prints them (progress bar with `indicatif`, logs in the terminal). The a
 - Microsoft refresh token: in the OS keyring (Secret Service, Credential Manager, Keychain), service `<app-id>.msa`, user = UUID of the Minecraft account.
 - Minecraft access token: in memory. Optionally in the keyring with its expiry, so as not to redo the chain at every startup.
 - CurseForge key: in the keyring, service `<app-id>.curseforge`.
+- Windows takes 2560 bytes per entry, in UTF-16, and a Microsoft session is longer. There, a secret that does not fit is saved in parts (`<user>.a0`, `<user>.a1`… or `<user>.b0`…), and its own entry says which group is the good one and the SHA-256 of the whole secret. A save writes the other group and changes that entry at the end, so one that is cut leaves the previous session.
 - If there is no keyring (e.g. a session without Secret Service): a clear error and an explicit option to save to a file with `0600` permissions, off by default.
 - Tokens are never written to logs; the launch command that is logged masks `--accessToken`.
 
@@ -164,11 +165,11 @@ Root `<data>`: `~/.local/share/<app-id>` (Linux), `%APPDATA%\<app-id>` (Windows)
   settings.json            global settings (language, theme, close, default memory and JVM, rpc…)
   accounts.json            accounts: uuid, name, type (msa|offline), cached skin, active account. No tokens
   servers.json             quick servers
-  update-installed.json    last version the updater left in the AppImage, with its path and date: it does not go down in version between processes
+  update-installed.json    last version the updater left in each AppImage, with its path and date: it does not go down in version between processes
   .import.lock             locked while an import from another launcher runs
   locks/                   empty files that order the work of several Shard processes (`core/src/file_lock.rs`)
   cache/http/              JSON responses with cache metadata
-  cache/java-probe.json    version of each Java already probed, with the fingerprint of its files
+  cache/java-probe.json    version of each Java already probed, with the fingerprint of its files and the processor
   versions/<id>/<id>.json  version JSON as is (Mojang, loader profiles, installers)
   versions/<id>/<id>.jar   client
   libraries/               Maven layout (compatible with Roxy's and Mojang's)
@@ -184,7 +185,7 @@ Root `<data>`: `~/.local/share/<app-id>` (Linux), `%APPDATA%\<app-id>` (Windows)
     game/                  --gameDir: mods, config, saves, options.txt…
   backups/<instance-id>/   zips and backups.json
   trash/<instance-id>/     deleted instances (30 days)
-  logs/                    launcher logs
+  logs/                    launcher-crash.log: why Shard closed on its own (128 KiB at most)
 ```
 
 ### 4.1 `instance.json`

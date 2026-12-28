@@ -22,6 +22,9 @@ fn variant(d: &Diagnosis) -> &str {
         "java_version_mismatch" if has("only_for") => "java_version_mismatch_only",
         "java_version_mismatch" if has("class_file_major") => "java_version_mismatch_tool",
         "java_version_mismatch" if has("flag") => "java_version_mismatch_flag",
+        "java_version_mismatch" if has("required") && has("required_by") => {
+            "java_version_mismatch_required_by"
+        }
         "java_version_mismatch" if has("required") => "java_version_mismatch_required",
         "out_of_memory" if param(d, "scope") == Some("native") => "out_of_memory_native",
         "bad_jvm_flag"
@@ -43,6 +46,8 @@ fn variant(d: &Diagnosis) -> &str {
         "dependency_version_mismatch" if has("expected") && has("actual") => {
             "dependency_version_mismatch_exact"
         }
+        "loader_too_old" if has("class") => "loader_too_old_class",
+        "mod_code_crash" if has("settings") => "mod_code_crash_settings",
         "duplicate_mods" if has("files") && has("mod_id") => "duplicate_mods_files",
         "corrupted_archive" if has("mod_file") => "corrupted_archive_mod",
         "bisect_culprit" if param(d, "files").is_some_and(|s| s.contains(", ")) => {

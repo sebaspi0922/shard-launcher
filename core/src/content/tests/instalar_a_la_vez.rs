@@ -79,8 +79,8 @@ async fn an_install_puts_back_the_dependency_that_a_failed_one_deleted() {
 }
 
 /// `Y` and `LIB` were deleted by hand, so their entries are still in `content.json`, and installing
-/// them again fails halfway. Those entries are not another install's: with its file left there, `Y`
-/// would pass for installed and the next try would skip it, without its dependency.
+/// them again fails halfway. Those entries are not another install's: with its file left there,
+/// `LIB` would pass for installed.
 #[tokio::test]
 async fn a_failed_reinstall_leaves_no_file_for_its_old_entry() {
     let env = env().await;
@@ -89,17 +89,16 @@ async fn a_failed_reinstall_leaves_no_file_for_its_old_entry() {
     let mut y = Ver::new("v-Y", "Y", "y.jar", b"Y");
     y.deps = vec![("LIB", "required")];
     mount_versions(&env.server, "Y", vec![y.json(&env.server)]).await;
-    mount_file(&env.server, "y.jar", b"Y").await;
-    // The second time, `LIB` gives a 404 when the file of `Y` is already on disk.
+    // The second time, `Y` gives a 404 when the file of `LIB` is already on disk.
     Mock::given(method("GET"))
-        .and(path("/files/lib.jar"))
-        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"lib"))
+        .and(path("/files/y.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"Y"))
         .up_to_n_times(1)
         .mount(&env.server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/files/lib.jar"))
-        .respond_with(ResponseTemplate::new(404).set_delay(Duration::from_millis(300)))
+        .and(path("/files/y.jar"))
+        .respond_with(ResponseTemplate::new(404))
         .mount(&env.server)
         .await;
     mount_simple(&env.server, "LIB", "mod", "lib.jar", b"lib").await;
@@ -113,7 +112,71 @@ async fn a_failed_reinstall_leaves_no_file_for_its_old_entry() {
         std::fs::remove_file(mods.join(jar)).unwrap();
     }
 
-    assert!(install().await.is_err(), "the file of LIB gives a 404");
+    assert!(install().await.is_err(), "the file of Y gives a 404 now");
     let left = std::fs::read_dir(&mods).unwrap().count();
     assert_eq!(left, 0, "the failed install left its file");
+}
+
+/// `A` asks for an older version of `P` than the newest, and both are installed. Returns the jars
+/// of `P`.
+async fn versions_of_p(env: &Env, inst: &Instance, at_once: bool) -> Vec<String> {
+    let install = |id| {
+        env.content
+            .install(&inst.id, Source::Modrinth, id, None, None)
+    };
+    if at_once {
+        let (a, p) = tokio::join!(install("A"), install("P"));
+        a.unwrap();
+        p.unwrap();
+    } else {
+        install("A").await.unwrap();
+        install("P").await.unwrap();
+    }
+    let mods = game_dir(env, inst).join("mods");
+    std::fs::read_dir(&mods)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.starts_with('p'))
+        .collect()
+}
+
+/// Two cards of Explore pressed one after the other: a mod that needs an exact version of
+/// another, and that other. One after the other, `P` is skipped because it is already there; at
+/// once, two versions of it must not stay, because Fabric does not start with both.
+#[tokio::test]
+async fn installing_a_mod_and_its_dependency_at_once_leaves_one_version() {
+    let env = env().await;
+    mount_project(&env.server, "P", "mod").await;
+    let old = Ver::new("p1", "P", "p-1.jar", b"p-1").json(&env.server);
+    let mut new = Ver::new("p2", "P", "p-2.jar", b"p-2");
+    new.date = "2024-07-01T00:00:00Z";
+    mount_versions(&env.server, "P", vec![new.json(&env.server), old.clone()]).await;
+    Mock::given(method("GET"))
+        .and(path("/v2/version/p1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(old))
+        .mount(&env.server)
+        .await;
+    mount_file(&env.server, "p-1.jar", b"p-1").await;
+    Mock::given(method("GET"))
+        .and(path("/files/p-2.jar"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_bytes(b"p-2")
+                .set_delay(Duration::from_millis(500)),
+        )
+        .mount(&env.server)
+        .await;
+    mount_project(&env.server, "A", "mod").await;
+    let mut a = Ver::new("a1", "A", "a.jar", b"a");
+    a.deps = vec![("P", "required")];
+    let mut a = a.json(&env.server);
+    a["dependencies"][0]["version_id"] = json!("p1");
+    mount_versions(&env.server, "A", vec![a]).await;
+    mount_file(&env.server, "a.jar", b"a").await;
+
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    assert_eq!(versions_of_p(&env, &inst, false).await, ["p-1.jar"]);
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    assert_eq!(versions_of_p(&env, &inst, true).await, ["p-1.jar"]);
+    assert!(index_of(&env, &inst).await.find("mod", "p-2.jar").is_none());
 }

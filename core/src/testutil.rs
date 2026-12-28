@@ -12,8 +12,8 @@ use crate::meta::VersionInfo;
 use crate::net::RetryPolicy;
 use crate::secrets::MemoryStore;
 use std::io::Write;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// An offline `Core`, with the data in `dir` and the keychain in memory.
@@ -60,6 +60,18 @@ pub(crate) async fn core_un_intento(dir: &Path, offline: bool) -> Core {
     })
     .await
     .unwrap()
+}
+
+/// Pauses the clock of tokio: until the returned value is dropped it only moves with
+/// `tokio::time::advance`, also while a process is waited for.
+#[cfg(unix)]
+#[must_use]
+pub(crate) fn clock_by_hand() -> std::sync::mpsc::Sender<()> {
+    tokio::time::pause();
+    // With a blocking task alive, tokio does not move it by itself.
+    let (alive, end) = std::sync::mpsc::channel();
+    tokio::task::spawn_blocking(move || end.recv());
+    alive
 }
 
 /// The SHA-1 of `data` in lowercase hexadecimal.
@@ -126,6 +138,46 @@ pub(crate) fn tareas_bien_cerradas(
         }
     }
     Ok(con_progreso)
+}
+
+/// Drops `op` at its first `Progress` (the interface cancels) and returns every event up to the
+/// close of the task: what was already on a blocking thread goes on.
+pub(crate) async fn drop_at_first_progress<T>(
+    core: &Core,
+    op: impl std::future::Future<Output = T>,
+) -> Vec<crate::events::Event> {
+    use crate::events::Event;
+    let mut rx = core.subscribe();
+    let mut watch = core.subscribe();
+    tokio::select! {
+        biased;
+        () = async { while !matches!(watch.recv().await, Ok(Event::Progress { .. })) {} } => {}
+        _ = op => panic!("it was not cut"),
+    }
+    let mut events = Vec::new();
+    let closed = async {
+        while !matches!(events.last(), Some(Event::TaskFinished { .. })) {
+            events.push(rx.recv().await.unwrap());
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), closed)
+        .await
+        .expect("the task never closes");
+    events.extend(vaciar(&mut rx));
+    // No `Progress` after the close.
+    assert!(matches!(events.last(), Some(Event::TaskFinished { .. })));
+    events
+}
+
+/// `ok` and `message` of each `TaskFinished` in `events`, in order.
+pub(crate) fn closes(events: &[crate::events::Event]) -> Vec<(bool, Option<String>)> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            crate::events::Event::TaskFinished { ok, message, .. } => Some((*ok, message.clone())),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Whatever is in the receiver right now.
@@ -200,4 +252,93 @@ fn los_zips_de_prueba_no_dependen_de_la_hora() {
         zip.by_index(0).unwrap().last_modified(),
         Some(zip::DateTime::default())
     );
+}
+
+/// Runs `fut` until it ends or `stop`, asked after each poll that leaves it waiting, drops it.
+/// There is a single blocking thread and it is busy during each poll, so what `fut` was waiting
+/// for from it only starts after the drop. Returns once that work has ended too.
+pub(crate) fn drop_before_the_pool_starts<T>(
+    fut: impl Future<Output = T>,
+    mut stop: impl FnMut() -> bool,
+) -> Option<T> {
+    use std::task::Poll;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let mut fut = Some(Box::pin(fut));
+        let output = std::future::poll_fn(|cx| {
+            // The thread is let go when `_busy` is dropped, at the end of this poll.
+            let (_busy, wait) = std::sync::mpsc::channel::<()>();
+            tokio::task::spawn_blocking(move || wait.recv());
+            match fut.as_mut().unwrap().as_mut().poll(cx) {
+                Poll::Ready(output) => Poll::Ready(Some(output)),
+                Poll::Pending if stop() => {
+                    fut = None;
+                    Poll::Ready(None)
+                }
+                Poll::Pending => Poll::Pending,
+            }
+        })
+        .await;
+        // It runs in order: this is the last one.
+        tokio::task::spawn_blocking(|| ()).await.unwrap();
+        output
+    })
+}
+
+/// A `rename` that a test wants to stop halfway: where it goes, whom to tell that it began and
+/// until when it waits.
+type RenamePause = (
+    PathBuf,
+    tokio::sync::oneshot::Sender<()>,
+    std::sync::mpsc::Receiver<()>,
+);
+static RENAME_PAUSES: Mutex<Vec<RenamePause>> = Mutex::new(Vec::new());
+
+/// `rename_guarded` calls it on its thread, right before renaming to `to`.
+pub(crate) fn pause_rename(to: &Path) {
+    let pause = {
+        let mut pauses = RENAME_PAUSES.lock().unwrap();
+        let i = pauses.iter().position(|(path, ..)| path == to);
+        i.map(|i| pauses.remove(i))
+    };
+    if let Some((_, began, go_on)) = pause {
+        let _ = began.send(());
+        let _ = go_on.recv();
+    }
+}
+
+/// Drops `fut` with a thread halfway through its `rename` to `to`, which goes on a moment later,
+/// and returns what `look` sees right after the drop.
+pub(crate) fn drop_during_its_rename<T: std::fmt::Debug, R>(
+    fut: impl Future<Output = T>,
+    to: &Path,
+    look: impl FnOnce() -> R,
+) -> R {
+    let (began, has_begun) = tokio::sync::oneshot::channel();
+    let (go_on, wait) = std::sync::mpsc::channel::<()>();
+    RENAME_PAUSES
+        .lock()
+        .unwrap()
+        .push((to.to_path_buf(), began, wait));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let mut fut = Box::pin(fut);
+        tokio::select! {
+            output = &mut fut => panic!("it ended without the pause: {output:?}"),
+            began = has_begun => began.unwrap(),
+        }
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(go_on);
+        });
+        drop(fut);
+        look()
+    })
 }

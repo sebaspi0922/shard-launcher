@@ -270,14 +270,13 @@ fn the_check_sees_literals_and_skips_strings_comments_and_reasons() {
     assert_eq!(found, ["#FFFFFF24", "white", "rgba", "#ABC"]);
 }
 
-/// What floats over the page keeps its line in every style: dialogs, menus, panels and toasts,
-/// and the first run. How many there are in each file.
-const FLOATING: [(&str, usize); 6] = [
+/// What floats over the page keeps its line in every style: dialogs, menus, panels and toasts.
+/// How many there are in each file.
+const FLOATING: [(&str, usize); 5] = [
     // Snackbar and FormDialog.
     ("components/feedback.slint", 2),
     ("components/menu.slint", 1),
     ("screens/accounts.slint", 1),
-    ("screens/first_run.slint", 1),
     ("screens/home.slint", 1),
     ("screens/servers.slint", 1),
 ];

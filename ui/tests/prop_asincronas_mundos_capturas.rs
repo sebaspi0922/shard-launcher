@@ -16,4 +16,7 @@ fn mundos_y_capturas_asincronas() {
     comun::iniciar_backend();
     mundos_capturas::mundos_respuesta_vieja();
     mundos_capturas::capturas_respuesta_vieja();
+    let worlds = std::panic::catch_unwind(mundos_capturas::mundos_lectura_anterior_al_cambio);
+    let shots = std::panic::catch_unwind(mundos_capturas::capturas_lectura_anterior_al_borrado);
+    assert!(worlds.is_ok() && shots.is_ok());
 }

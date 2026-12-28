@@ -529,6 +529,27 @@ fn muchos_fines_de_directorio_en_un_anidado_no_releen_el_directorio() {
     );
 }
 
+/// A comment full of false end marks, all of them an empty zip: they are gone through once, not
+/// once for each one, and the mod is found.
+#[test]
+fn a_comment_full_of_false_end_marks_is_read_once() {
+    let mut comment = b"PK\x05\x06".to_vec();
+    comment.resize(22, 0);
+    let mut comment = comment.repeat(usize::from(u16::MAX) / 22);
+    // The last one does not close the file.
+    comment.push(0);
+    let meta = json!({"id": "real", "version": "1"}).to_string();
+    let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    w.start_file("fabric.mod.json", opts).unwrap();
+    w.write_all(meta.as_bytes()).unwrap();
+    w.set_raw_comment(comment.into()).unwrap();
+    let bytes = w.finish().unwrap().into_inner();
+    let (j, t) = leer_con_tope(bytes, std::time::Duration::from_secs(1));
+    eprintln!("false marks: {t:?}");
+    assert_eq!(mods_de(&j)[0].id, "real");
+}
+
 /// Which metadata file is filled past the limit.
 #[derive(Debug, Clone, Copy)]
 enum Archivo {
@@ -606,7 +627,10 @@ proptest! {
 fn salida(j: &JarMeta) -> (usize, usize) {
     let mut texto = 0;
     let mut reglas = 0;
-    for m in mods_de(j) {
+    for m in mods_de(j)
+        .iter()
+        .flat_map(|m| std::iter::once(m).chain(&m.nested))
+    {
         texto += m.id.len() + m.version.len() + m.name.as_ref().map_or(0, String::len);
         texto += m
             .provides
@@ -712,6 +736,33 @@ fn la_version_en_cada_provides_tiene_tope() {
         cabe_en_el_tope(&j).unwrap();
         assert_eq!(mods_de(&j)[0].version, version, "{nombre}");
     }
+}
+
+/// A jar for several loaders gives each format a copy of what it carries, also in each of the
+/// levels: the copies fit in the limit too.
+#[test]
+fn what_each_format_carries_has_a_limit() {
+    let version = "9".repeat(ENTRADA as usize / 2);
+    let provides: Vec<String> = (0..20_000).map(|i| format!("p{i}")).collect();
+    let leaf = json!({"id": "f", "version": version, "provides": provides});
+    let mut inner = jar(&[("fabric.mod.json", leaf.to_string().as_bytes())]);
+    for _ in 0..MAX_NESTING {
+        let fabric = json!({"id": "c", "version": "1", "jars": [{"file": "n.jar"}]});
+        let quilt = json!({"quilt_loader": {"id": "c", "version": "1", "jars": ["n.jar"]}});
+        let toml = "[[mods]]\nmodId=\"c\"\nversion=\"1\"\n";
+        inner = jar(&[
+            ("fabric.mod.json", fabric.to_string().as_bytes()),
+            ("quilt.mod.json", quilt.to_string().as_bytes()),
+            ("META-INF/mods.toml", toml.as_bytes()),
+            ("META-INF/neoforge.mods.toml", toml.as_bytes()),
+            (
+                "META-INF/jarjar/metadata.json",
+                br#"{"jars": [{"path": "n.jar"}]}"#,
+            ),
+            ("n.jar", &inner),
+        ]);
+    }
+    cabe_en_el_tope(&leer("copies.jar", inner)).unwrap();
 }
 
 proptest! {
