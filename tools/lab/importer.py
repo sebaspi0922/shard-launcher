@@ -132,7 +132,14 @@ def finished(app, seconds=120):
 def choose(app, folder):
     """The folder picker of the system."""
     before = set(host.describe())
+    if WIN:  # it would open in the folder of the run before, where typing it again goes nowhere
+        subprocess.run(["reg", "delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ComDlg32", "/f"], check=False)
     app.press(app.t("importPickFolder"))
+    if LINUX:
+        for _ in range(60):
+            if [w for w in host.describe() if w not in before]:
+                break
+            time.sleep(0.5)
     time.sleep(4)
     host.shot(z.OUT / f"{app.name}-picker.png")
     if LINUX:
@@ -341,6 +348,47 @@ def keyboard(exe, lang, size=None):
         return "see the pictures"
     check(f"keyboard {lang}: Tab reaches everything", it)
     app.kill()
+    if MAC:  # its window buttons are the system's: the count of stops is another
+        return
+    app = App(exe, f"ki-{lang}", lang, size)
+
+    def whole():
+        to_import(app)
+        for _ in range(4):  # the three buttons of the window, and the first launcher
+            host.key("tab")
+            time.sleep(0.3)
+        host.key("space")
+        time.sleep(1.5)
+        for _ in range(6 if REAL else 5):  # the other launchers, the folder, Back, Not now, Import
+            host.key("tab")
+            time.sleep(0.3)
+        app.picture(f"{app.name}-1-ready")
+        host.key("enter")
+        finished(app)
+        app.picture(f"{app.name}-2-imported")
+        assert len(app.instances()) == 2, app.instances()
+        return compare(app)
+    check(f"keyboard {lang}: a whole import", whole)
+    app.kill()
+
+
+def before(exe, lang):
+    """How it was without this change: the same launchers, the page and Instances."""
+    launchers()
+    app = App(exe, f"b-{lang}", lang)
+
+    def look():
+        app.language()
+        app.press(app.t("firstRunStart"), last=True)
+        app.step("firstRunImportNoneTitle")
+        time.sleep(1.5)
+        app.picture(f"{app.name}-1-wizard")
+        app.press(app.t("firstRunSkip"))
+        time.sleep(1)
+        app.press(app.t("navInstances"))
+        app.picture(f"{app.name}-2-instances")
+    check(f"before {lang}", look)
+    app.kill()
 
 
 def main():
@@ -366,7 +414,8 @@ def main():
             "fail-es": lambda: failing(exe, "es"), "fail-en": lambda: failing(exe, "en"),
             "fail-small-es": lambda: failing(exe, "es", small, "-small"),
             "fail-small-en": lambda: failing(exe, "en", small, "-small"),
-            "quit": lambda: leaving(exe, "es"), "keys": lambda: keyboard(exe, "es")}
+            "quit": lambda: leaving(exe, "es"), "keys": lambda: keyboard(exe, "es"),
+            "before": lambda: before(exe, "en")}
     for name, run in runs.items():
         if not a.only or name in a.only.split(","):
             try:

@@ -2,6 +2,7 @@
 with no panel that paints it. So the two checks of how the icon looks fail here. Run it with
 try_linux.sh."""
 
+import contextlib
 import subprocess
 import time
 
@@ -55,7 +56,9 @@ def nodes(pid):
                 out.append((c.get_role_name(), c.get_name() or "", (r.x, r.y, r.width, r.height)))
             except (AttributeError, GLib.Error):
                 pass
-            walk(c)
+            # One that went away while it was read is not in the window any more.
+            with contextlib.suppress(GLib.Error):
+                walk(c)
 
     desktop = Atspi.get_desktop(0)
     for i in range(desktop.get_child_count()):
