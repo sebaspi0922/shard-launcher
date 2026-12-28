@@ -102,6 +102,9 @@ exact action; without it nothing changes.
    `backup delete` or `content remove` unless the user asks in those words. To
    get rid of a mod that gets in the way, prefer `content disable`.
 4. **Do not touch accounts or keys** (`account ...`, `settings set-curseforge-key`).
+   To play once with another saved account, only if the user names or describes it, use
+   `launch --account <name>` or, over MCP, `account` and `account_type` in
+   `launch_instance`: the selected account does not change.
 5. **Do not launch the game** unless asked; to check that everything downloads
    and installs, use `shard --json launch <id> --print` (installs and returns
    the command without opening the game). It needs an active account; if there

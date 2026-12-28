@@ -9,7 +9,7 @@ use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
-use crate::auth::Session;
+use crate::auth::{AccountKind, AuthError, Session};
 use crate::bedrock::bol;
 use crate::bedrock::host::engine_command;
 use crate::download::Verify;
@@ -606,8 +606,11 @@ impl Core {
     ) -> Result<(Instance, LaunchCommand, String)> {
         use crate::horizon::api;
         let account = self.resolve(opts.account.as_deref()).await?;
+        // Before the session: signing in again would not make another account valid.
+        if account.kind != AccountKind::Msa {
+            return Err(AuthError::MicrosoftRequired.into());
+        }
         let (session, _) = self.session_with_account(&account).await?;
-        // Before preparing: without a Microsoft account it does not continue.
         let session_json = api::session_json(&session)?;
         let build = self
             .horizon_ready_build(&instance, opts.account.as_deref())
