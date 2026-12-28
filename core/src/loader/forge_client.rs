@@ -6,13 +6,14 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 
 use serde::Deserialize;
 
 use crate::download::{DownloadTask, Verify, download_all, sha1_file};
+use crate::file_lock::{Turn, stdin_with};
 use crate::fsutil::blocking;
+use crate::launch::hide_console;
 use crate::launcher::Core;
 use crate::meta::library::{Coordinate, Library};
 use crate::meta::rules::{Features, Platform};
@@ -73,6 +74,8 @@ pub(super) struct ClientInstall<'a> {
     pub log: &'a Path,
     /// For each processor.
     pub timeout: Duration,
+    /// The turn to install loaders, which each processor keeps too.
+    pub turn: Option<&'a Turn>,
 }
 
 impl ClientInstall<'_> {
@@ -250,13 +253,13 @@ impl ClientInstall<'_> {
             .map_err(|e| Error::io(self.log, e))?;
         let err = out.try_clone().map_err(|e| Error::io(self.log, e))?;
         tracing::info!(processor = %processor.jar, "running an installer processor");
-        let mut child = tokio::process::Command::new(self.java)
+        let mut child = hide_console(&mut tokio::process::Command::new(self.java))
             .arg("-cp")
             .arg(&classpath)
             .arg(&main)
             .args(&args)
             .current_dir(self.core.paths().installers_dir())
-            .stdin(Stdio::null())
+            .stdin(stdin_with(self.turn))
             .stdout(out)
             .stderr(err)
             .kill_on_drop(true)
@@ -270,7 +273,16 @@ impl ClientInstall<'_> {
             }
         };
         if !status.success() {
-            return Err(self.failed(processor, &format!("failed ({status})")));
+            let error = self.failed(processor, &format!("failed ({status})"));
+            let log = tokio::fs::read(self.log).await.unwrap_or_default();
+            let log = String::from_utf8_lossy(&log);
+            // Only what this step wrote.
+            let output = log.rsplit("\n== ").next().unwrap_or_default();
+            return Err(if output.lines().any(super::forge::connection_exception) {
+                Error::ProgramNetwork(error.to_string())
+            } else {
+                error
+            });
         }
         if let Some(wrong) = self.wrong_output(&outputs).await {
             // A bad file must not be taken as good the next time.

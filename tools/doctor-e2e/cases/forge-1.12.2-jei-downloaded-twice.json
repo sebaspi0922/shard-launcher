@@ -1,0 +1,28 @@
+{
+  "name": "forge-1.12.2-jei-downloaded-twice",
+  "family": "duplicate",
+  "story": "The browser saved JEI twice and both files went to the mods folder.",
+  "mc": "1.12.2",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "jei",
+      "v": "4.16.1.301"
+    },
+    {
+      "p": "jei",
+      "v": "4.16.1.301",
+      "as": "jei_1.12.2-4.16.1.301 (1).jar"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "duplicate"
+    ],
+    "culprits": [
+      "jei"
+    ],
+    "why": "Two files have the mod id `jei`. Forge for 1.12.2 does not choose one: `Loader.identifyDuplicates` throws `DuplicateModsFoundException`.",
+    "repair": "remove one of the two jars"
+  }
+}

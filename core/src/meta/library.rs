@@ -171,8 +171,9 @@ impl Library {
                 kind: LibraryKind::Classpath,
             }),
             // Without `downloads.artifact`: it is either Maven with a base (`url`) or an old
-            // Mojang library. The old natives ones only have classifiers.
-            None if self.natives.is_none() || self.url.is_some() || self.downloads.is_none() => {
+            // Mojang library. The old natives ones only have classifiers, also when an old Forge
+            // lists them without `downloads`.
+            None if self.natives.is_none() => {
                 let path = coord.path();
                 let base = self.url.as_deref().unwrap_or(MOJANG_LIBRARIES);
                 out.push(ResolvedLibrary {

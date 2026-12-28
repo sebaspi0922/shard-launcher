@@ -1,0 +1,28 @@
+{
+  "name": "neoforge-1.21.1-sodium-and-embeddium",
+  "family": "clash",
+  "story": "The player keeps Embeddium out of habit and adds Sodium when it comes out for NeoForge.",
+  "mc": "1.21.1",
+  "loader": "neoforge",
+  "mods": [
+    {
+      "p": "sodium",
+      "v": "mc1.21.1-0.6.13-neoforge"
+    },
+    {
+      "p": "embeddium",
+      "v": "1.0.11+mc1.21.1"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "mods_clash"
+    ],
+    "culprits": [
+      "sodium",
+      "embeddium"
+    ],
+    "why": "Embeddium is a fork of Sodium and both replace the same renderer. Each one declares the other as `type = \"incompatible\"` in its neoforge.mods.toml, with the reason \"Sodium and Embeddium cannot be used together\": https://github.com/CaffeineMC/sodium/blob/mc1.21.1-0.6.13/neoforge/src/main/resources/META-INF/neoforge.mods.toml",
+    "repair": "remove embeddium or sodium"
+  }
+}

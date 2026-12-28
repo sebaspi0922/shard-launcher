@@ -13,7 +13,8 @@ use serde::Deserialize;
 
 use super::common::{MAX_META_BYTES, read_capped, split_jvm_args};
 use super::prism::{
-    PrismImport, PrismInfo, PrismInstanceInfo, PrismReport, Source, folder_name, look_in, some_open,
+    PrismImport, PrismInfo, PrismInstanceInfo, PrismReport, Source, folder_name, instance_folders,
+    left_out, look_in, some_open,
 };
 use crate::fsutil::blocking;
 use crate::instance::{GameVersion, LoaderKind};
@@ -85,14 +86,8 @@ fn inspect(path: &Path) -> Result<PrismInfo> {
     } else {
         path.to_path_buf()
     };
-    let mut names: Vec<String> = fs::read_dir(&list_dir)
-        .map_err(|e| Error::io(&list_dir, e))?
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .filter_map(|e| e.file_name().to_str().map(str::to_owned))
-        .filter(|n| !n.starts_with('.'))
-        .collect();
-    names.sort();
+    let names = instance_folders(&list_dir, "instance.json", b".", &mut warnings)?;
+    let left_out = left_out(path, &list_dir, &warnings);
     let mut instances = Vec::new();
     for name in names {
         let dir = list_dir.join(&name);
@@ -101,8 +96,11 @@ fn inspect(path: &Path) -> Result<PrismInfo> {
             None => warnings.push(notice::atlauncher_no_instance_json(&name)),
         }
     }
-    some_open(&instances)?;
-    if instances.is_empty() {
+    // With some left out, the report is what says which.
+    if !left_out {
+        some_open(&instances)?;
+    }
+    if instances.is_empty() && !left_out {
         return Err(Error::InvalidInput(format!(
             "{} is neither an ATLauncher instance nor its data folder (no instance.json or instances/)",
             path.display()

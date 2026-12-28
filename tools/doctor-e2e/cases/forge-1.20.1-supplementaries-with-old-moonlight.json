@@ -1,0 +1,27 @@
+{
+  "name": "forge-1.20.1-supplementaries-with-old-moonlight",
+  "family": "wrong_version",
+  "story": "The player updates Supplementaries and leaves the Moonlight Lib of last year.",
+  "mc": "1.20.1",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "supplementaries"
+    },
+    {
+      "p": "moonlight",
+      "v": "forge_1.20-2.13.0"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "wrong_version"
+    ],
+    "culprits": [
+      "moonlight",
+      "supplementaries"
+    ],
+    "why": "Current Supplementaries for 1.20.1 requires Moonlight 1.20-2.16.x or later in its mods.toml and the installed one is 1.20-2.13.0.",
+    "repair": "update moonlight"
+  }
+}

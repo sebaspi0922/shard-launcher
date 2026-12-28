@@ -12,13 +12,13 @@ use comun::{by_id, by_label, teclado};
 
 use std::rc::Rc;
 
-use i_slint_backend_testing::ElementHandle;
+use i_slint_backend_testing::{ElementHandle, ElementRoot};
 use shard_ui::accounts::Accounts;
 use shard_ui::controller::{Actions, Controller};
 use shard_ui::curseforge::KeyActions;
 use shard_ui::doctor::Doctor;
 use shard_ui::errors::Failure;
-use shard_ui::first_run::FirstRun;
+use shard_ui::first_run::{ART_SEED, FirstRun, Planned, RoxyPlan, Sources};
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::other_launchers::{Launcher, OtherSource};
 use shard_ui::prefs::{AccentMode, UiPrefs};
@@ -27,16 +27,18 @@ use shard_ui::theme::Style;
 use shard_ui::{
     AccountsState, DoctorState, FirstRunState, LoadState, MainWindow, Notices, Route, SettingsState,
 };
-use slint::platform::{PointerEventButton, WindowEvent};
+use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
 
-/// Apunta `diagnose` para comprobar que Doctor se abre desde Inicio.
+/// Notes `diagnose`, to check that Doctor opens from Inicio, and `new_instance`.
 struct Act(Recorder);
 
 impl Actions for Act {
     fn open_instance(&self, _: &str) {}
     fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
+    fn new_instance(&self) {
+        self.0.push("new-instance".into());
+    }
     fn show_trash(&self) {}
     fn diagnose(&self, id: &str) {
         self.0.0.borrow_mut().push(format!("diagnose-from-ui {id}"));
@@ -48,7 +50,9 @@ impl Actions for Act {
 struct Keys(Recorder);
 
 impl KeyActions for Keys {
-    fn check(&self) {}
+    fn check(&self) {
+        self.0.0.borrow_mut().push("cf-check".into());
+    }
     fn set(&self, _: &str) {
         self.0.0.borrow_mut().push("cf-set".into());
     }
@@ -61,6 +65,7 @@ struct App {
     keys: Rc<shard_ui::curseforge::Keys>,
     ui: MainWindow,
     ctl: Rc<Controller>,
+    acc: Rc<Accounts>,
     settings: Rc<Settings>,
     doctor: Rc<Doctor>,
     first_run: Rc<FirstRun>,
@@ -104,6 +109,7 @@ fn app(lang: &str) -> App {
         keys,
         ui,
         ctl,
+        acc,
         settings,
         doctor,
         first_run,
@@ -115,7 +121,28 @@ fn settle() {
     i_slint_backend_testing::testing_backend::mock_elapsed_time(600);
 }
 
-/// Botón principal del paso del asistente.
+fn shown(ui: &MainWindow, label: &str) -> bool {
+    ElementHandle::find_by_accessible_label(ui, label)
+        .next()
+        .is_some()
+}
+
+fn failure(kind: &str) -> Failure {
+    Failure {
+        kind: kind.into(),
+        cause: None,
+        message: "No se pudo".into(),
+        detail: "d".into(),
+    }
+}
+
+/// Right and bottom edges of an element, in logical pixels.
+fn corner(e: &ElementHandle) -> (f32, f32) {
+    let (p, s) = (e.absolute_position(), e.size());
+    (p.x + s.width, p.y + s.height)
+}
+
+/// Main button of the step of the wizard.
 fn primary(ui: &MainWindow) -> ElementHandle {
     by_id(ui, "filled")
         .into_iter()
@@ -144,7 +171,7 @@ fn open_settings(a: &App) {
     a.ui.invoke_route_changed(Route::Settings);
     settle();
     let asked = a.rec.take();
-    for want in ["settings", "autostart?", "java"] {
+    for want in ["settings", "autostart?", "java", "cf-check"] {
         assert!(
             asked.iter().any(|x| x == want),
             "al entrar se pide {want}: {asked:?}"
@@ -331,6 +358,24 @@ fn acento_guardado_sin_usar(a: &App) {
 }
 
 /// El último guardado de ajustes apuntado.
+/// The card of Graphite shows its own grey, whatever the style in use.
+fn the_graphite_card_has_its_own_colour(a: &App) {
+    open_settings(a);
+    scroll(a, 300.0);
+    let seen = ["Paisaje", "Grafito"].map(|style| {
+        click(&by_label(&a.ui, style));
+        let card = by_id(&a.ui, "option")
+            .into_iter()
+            .find(|e| e.accessible_label().as_deref() == Some("Grafito"))
+            .expect("the card of Graphite");
+        let shot = a.ui.window().take_snapshot().unwrap();
+        let (at, size) = (card.absolute_position(), card.size());
+        let (x, y) = ((at.x + size.width * 0.7) as usize, (at.y + 25.0) as usize);
+        shot.as_slice()[y * shot.width() as usize + x]
+    });
+    assert_eq!(seen[0], seen[1], "with Paisaje in use and with Grafito");
+}
+
 fn last_save(rec: &Recorder) -> String {
     rec.take()
         .into_iter()
@@ -1000,6 +1045,148 @@ fn planes_que_no_arreglan(a: &App) {
     click(&by_id(&a.ui, "close")[0]);
 }
 
+/// Opens the Doctor and leaves «Aplicar 2 arreglos» running; it gives its `seq`.
+fn apply_the_plan(a: &App) -> u64 {
+    a.doctor.open("survival-amigos");
+    let seq = last_seq(&a.rec.take());
+    a.doctor.report(seq, Ok(fixtures::sample_report()));
+    settle();
+    click(&by_id(&a.ui, "auto-fix")[0]);
+    let seq = last_seq(&a.rec.take());
+    a.doctor.planned(seq, Ok(fixtures::sample_plan(false)));
+    settle();
+    click(&by_id(&a.ui, "auto-apply")[0]);
+    let asked = a.rec.take();
+    assert!(asked[0].ends_with(" apply"), "{asked:?}");
+    last_seq(&asked)
+}
+
+/// Fixes being applied are still so after closing and opening the dialog: nothing else starts
+/// meanwhile, and their result is told.
+fn applying_survives_reopening(a: &App) {
+    let st = a.ui.global::<DoctorState>();
+    let applying = apply_the_plan(a);
+    click(&by_id(&a.ui, "close")[0]);
+    assert!(!st.get_open());
+    a.doctor.open("survival-amigos");
+    let seq = last_seq(&a.rec.take());
+    a.doctor.report(seq, Ok(fixtures::sample_report()));
+    settle();
+    a.ui.set_toast_message("".into());
+    assert!(st.get_applying(), "the first run has not ended");
+    assert_eq!(status(a), "Aplicando…");
+    st.invoke_auto_fix();
+    st.invoke_apply("mod_dependency".into());
+    assert!(a.rec.take().is_empty(), "one operation at a time");
+    a.doctor.planned(applying, Ok(fixtures::sample_plan(true)));
+    settle();
+    assert_eq!(
+        a.ui.get_toast_message(),
+        "Arreglos aplicados; hay una copia por si quieres deshacerlos"
+    );
+    let asked = a.rec.take();
+    assert_eq!(asked.len(), 1, "the findings are the old ones: {asked:?}");
+    assert!(asked[0].starts_with("diagnose survival-amigos "));
+    a.doctor
+        .report(last_seq(&asked), Ok(fixtures::sample_report()));
+    settle();
+    assert!(!st.get_applying());
+    assert_eq!(status(a), "2 problemas y 1 nota");
+    click(&by_id(&a.ui, "close")[0]);
+}
+
+/// The notice does not say «applied» if every fix of the list below failed.
+fn no_success_notice_if_every_fix_failed(a: &App) {
+    let seq = apply_the_plan(a);
+    let mut failed = fixtures::sample_plan(true);
+    for action in &mut failed.actions {
+        action.result = action.result.take().map(|(_, m)| (false, m));
+    }
+    a.ui.set_toast_message("".into());
+    a.doctor.planned(seq, Ok(failed));
+    let (message, error) = (a.ui.get_toast_message(), a.ui.get_toast_error());
+    click(&by_id(&a.ui, "close")[0]);
+    a.rec.take();
+    assert!(message.is_empty() || error, "success notice: {message}");
+}
+
+/// With the dialog closed there is no list that says why: the notice does.
+fn the_notice_says_why_every_fix_failed_with_the_dialog_closed(a: &App) {
+    let seq = apply_the_plan(a);
+    click(&by_id(&a.ui, "close")[0]);
+    let mut failed = fixtures::sample_plan(true);
+    for action in &mut failed.actions {
+        action.result = action.result.take().map(|_| (false, "No".into()));
+    }
+    a.ui.set_toast_message("".into());
+    a.doctor.planned(seq, Ok(failed));
+    assert_eq!(
+        (a.ui.get_toast_message().as_str(), a.ui.get_toast_error()),
+        ("No", true)
+    );
+    a.rec.take();
+}
+
+/// Undo takes a while (it makes a copy first): closing the dialog does not hide that it failed.
+fn undo_tells_its_result_with_the_dialog_closed(a: &App) {
+    a.doctor.open("survival-amigos");
+    let mut r = fixtures::sample_report();
+    r.can_undo = true;
+    a.doctor.report(last_seq(&a.rec.take()), Ok(r));
+    settle();
+    click(&by_id(&a.ui, "undo")[0]);
+    assert_eq!(a.rec.take(), ["undo survival-amigos"]);
+    click(&by_id(&a.ui, "close")[0]);
+    a.ui.set_toast_message("".into());
+    a.doctor.undone(
+        "survival-amigos",
+        Err(Failure {
+            kind: "io".into(),
+            cause: None,
+            message: "No".into(),
+            detail: "d".into(),
+        }),
+    );
+    assert_eq!(
+        (a.ui.get_toast_message().as_str(), a.ui.get_toast_error()),
+        ("No", true)
+    );
+    assert!(a.rec.take().is_empty(), "nothing to analyze: it is closed");
+}
+
+/// Undo goes on too after closing and opening the dialog.
+fn undoing_survives_reopening(a: &App) {
+    let st = a.ui.global::<DoctorState>();
+    let mut r = fixtures::sample_report();
+    r.can_undo = true;
+    a.doctor.open("survival-amigos");
+    a.doctor.report(last_seq(&a.rec.take()), Ok(r.clone()));
+    settle();
+    click(&by_id(&a.ui, "undo")[0]);
+    click(&by_id(&a.ui, "close")[0]);
+    a.rec.take();
+    // Another instance waits, and its report stays when the undo ends.
+    a.doctor.open("create-aeronautica");
+    a.doctor.report(last_seq(&a.rec.take()), Ok(r.clone()));
+    assert!(st.get_applying());
+    // The same one says what is going on.
+    a.doctor.open("survival-amigos");
+    a.doctor.report(last_seq(&a.rec.take()), Ok(r.clone()));
+    settle();
+    assert_eq!(status(a), "Deshaciendo…");
+    st.invoke_undo();
+    st.invoke_auto_fix();
+    assert!(a.rec.take().is_empty(), "one operation at a time");
+    a.doctor.open("create-aeronautica");
+    a.doctor.report(last_seq(&a.rec.take()), Ok(r));
+    a.doctor.undone("survival-amigos", Ok(()));
+    settle();
+    assert!(!st.get_applying());
+    assert_eq!(status(a), "2 problemas y 1 nota");
+    assert!(a.rec.take().is_empty(), "the other one is not analyzed");
+    click(&by_id(&a.ui, "close")[0]);
+}
+
 /// With the keyboard, the focus never stays on a button that is gone: Esc keeps closing.
 fn doctor_con_teclado(a: &App) {
     let st = a.ui.global::<DoctorState>();
@@ -1161,9 +1348,14 @@ fn primer_arranque(a: &App) {
         .minecraft_plan(Ok(fixtures::sample_minecraft_plan()));
     settle();
     assert_eq!(
-        st.get_minecraft_tags().split(" · ").count(),
+        st.get_minecraft_tags().split("\u{a0}· ").count(),
         5,
         "solo las secciones presentes"
+    );
+    assert!(
+        st.get_minecraft_tags()
+            .starts_with("Mundos\u{a0}640\u{a0}MB"),
+        "no line ends between a number and its unit"
     );
 
     // Importar: progreso por origen y resultado.
@@ -1199,7 +1391,7 @@ fn primer_arranque(a: &App) {
             .is_some()
     );
 
-    // Siguiente → cuenta: las tarjetas abren los diálogos de cuentas.
+    // Siguiente → cuenta: los botones abren los diálogos de cuentas.
     click(&primary(&a.ui));
     assert_eq!(st.get_step(), 2);
     assert_eq!(
@@ -1207,16 +1399,22 @@ fn primer_arranque(a: &App) {
         2,
         "Microsoft y offline (sin cuenta Shard)"
     );
-    click(&by_label(&a.ui, "Añadir cuenta offline"));
+    click(&by_label(&a.ui, "Usar una cuenta offline"));
     assert!(a.ui.global::<AccountsState>().get_offline_open());
     a.ui.global::<AccountsState>().set_offline_open(false);
     settle();
     assert_eq!(by_id(&a.ui, "account").len(), 2, "las cuentas añadidas");
 
-    // Siguiente → listo, con el resumen, y «Ir a Shard».
+    // Siguiente → listo, con el resumen, y «Ir a Inicio».
     click(&primary(&a.ui));
     assert_eq!(st.get_step(), 3);
     assert_eq!(a.ui.global::<shard_ui::InstancesState>().get_total(), 5);
+    assert_eq!(
+        by_id(&a.ui, "txt-done-summary")[0]
+            .accessible_label()
+            .as_deref(),
+        Some(format!("5 instancias · {}", a.ui.get_account().name).as_str())
+    );
     click(&primary(&a.ui));
     assert!(!a.ui.get_first_run());
     assert_eq!(a.ui.get_route(), Route::Home);
@@ -1345,19 +1543,20 @@ fn importar_que_falla() {
     assert_eq!(a.rec.take()[1..], ["import roxy=true minecraft=true"]);
     a.first_run.importing("roxy");
     assert_eq!(status(), (1, 0), "one after the other");
+    assert!(shown(
+        &a.ui,
+        "Shard copia lo que elegiste. Los originales no se tocan."
+    ));
     a.first_run.importing("minecraft");
     a.first_run.source_failed();
-    a.first_run.imported(
-        2,
-        Some(Failure {
-            kind: "io".into(),
-            cause: None,
-            message: "No hay espacio".into(),
-            detail: "d".into(),
-        }),
-    );
+    a.first_run.imported(2, Some(failure("io")));
     settle();
     assert_eq!(status(), (2, 3), "the one that failed says so");
+    // What failed and what did come in, 16 above it and centred on its icon of 20.
+    let note = by_label(&a.ui, "No se pudo").absolute_position().y;
+    let line = by_label(&a.ui, "2 instancias importadas");
+    let centre = line.absolute_position().y + line.size().height / 2.0;
+    assert!((note - centre - 26.0).abs() <= 1.0, "{centre}, {note}");
     assert_eq!(a.rec.take(), ["reload"], "what did come in is listed");
 
     // Trying again is the main action, and going on without it is next to it.
@@ -1373,11 +1572,443 @@ fn importar_que_falla() {
     settle();
     assert_eq!(status(), (2, 2));
     by_label(&a.ui, "3 instancias importadas");
-    assert!(
-        ElementHandle::find_by_accessible_label(&a.ui, "Reintentar")
+    assert!(!shown(&a.ui, "Reintentar"));
+}
+
+/// The landscape is painted at the size of its column, with the steps in its sky. In a tall
+/// window the actions stay near what they act on.
+fn paisaje_del_asistente() {
+    let a = app("es");
+    let ui = &a.ui;
+    a.first_run.show(0);
+    // The column tells its size, and the landscape is painted on the next turn.
+    settle();
+    settle();
+    let st = ui.global::<FirstRunState>();
+    assert!(st.get_art() == a.ctl.landscape(ART_SEED, 18.0, 396.0, 800.0));
+    let steps = by_id(ui, "step");
+    assert_eq!(steps.len(), 4);
+    assert!(corner(&steps[3]).1 <= 252.0);
+
+    // 1707 × 960 logical: the UI scale stops at 1.5.
+    resize_physical(ui, 2560.0, 1440.0);
+    settle();
+    assert_eq!(by_id(ui, "steps")[0].size().width, 558.0);
+    assert!(corner(&primary(ui)).1 <= 792.5);
+}
+
+/// A double click on an action does not act on the next step, which has another one at the same
+/// place: it would start to copy, or go past the account.
+fn el_doble_clic_no_pasa_dos_pasos() {
+    let a = app("es");
+    let st = a.ui.global::<FirstRunState>();
+    a.acc.set_accounts(Ok(vec![]));
+    a.first_run.show(0);
+    a.first_run.sources(Ok(fixtures::sample_sources()));
+    a.first_run.roxy_plan(Ok(fixtures::sample_roxy_plan()));
+    settle();
+    a.rec.take();
+    primary(&a.ui).mock_single_click(PointerEventButton::Left);
+    assert_eq!(st.get_step(), 1);
+    click(&by_label(&a.ui, "Importar"));
+    assert!(a.rec.take().is_empty(), "nothing is copied unseen");
+    let skip = by_label(&a.ui, "Ahora no");
+    skip.mock_single_click(PointerEventButton::Left);
+    assert_eq!(st.get_step(), 2);
+    click(&by_label(&a.ui, "Ahora no"));
+    assert_eq!(st.get_step(), 2);
+    // Once the step has been seen, they do.
+    click(&by_label(&a.ui, "Ahora no"));
+    assert_eq!(st.get_step(), 3);
+}
+
+/// With instances and no account, the last step says first what is missing to play.
+fn terminar_sin_cuenta() {
+    let a = app("es");
+    a.acc.set_accounts(Ok(vec![]));
+    a.ctl.set_account(None);
+    a.first_run.show(3);
+    settle();
+    let needs = "Para jugar necesitas una cuenta: añádela desde el avatar, abajo a la izquierda. \
+                 Luego elige una instancia y pulsa Jugar.";
+    assert!(shown(&a.ui, needs));
+    assert!(!shown(
+        &a.ui,
+        "Elige una instancia en Inicio y pulsa Jugar."
+    ));
+}
+
+/// In a small window the list goes to the source being copied, and then to the one that failed.
+fn la_lista_sigue_a_lo_que_se_copia() {
+    let a = app("es");
+    let ui = &a.ui;
+    let st = ui.global::<FirstRunState>();
+    resize_physical(ui, 768.0, 480.0);
+    a.first_run.show(1);
+    a.first_run.sources(Ok(fixtures::sample_sources()));
+    a.first_run.roxy_plan(Ok(roxy_plan(40)));
+    st.set_minecraft_selected(true);
+    st.invoke_minecraft_toggled(true);
+    a.first_run
+        .minecraft_plan(Ok(fixtures::sample_minecraft_plan()));
+    settle();
+    // Whole in view: the paths are in the heads.
+    let head = |path: &str| {
+        let list = by_id(ui, "txt-title")[0].absolute_position().y + 60.0;
+        let actions = primary(ui).absolute_position().y;
+        ElementHandle::find_by_accessible_label(ui, path)
             .next()
-            .is_none()
+            .is_some_and(|e| e.absolute_position().y > list && corner(&e).1 < actions)
+    };
+    let (roxy, minecraft) = ("~/.local/share/.roxy", "~/.minecraft");
+    assert!(!head(roxy) && head(minecraft), "it went down to its plan");
+    click(&primary(ui));
+    a.first_run.importing("roxy");
+    settle();
+    assert!(head(roxy));
+    // A plan that arrives late does not take it away.
+    let mut plan = fixtures::sample_minecraft_plan();
+    plan.warnings = vec![lcore::notice::section_missing("shaderpacks")];
+    a.first_run.minecraft_plan(Ok(plan));
+    settle();
+    assert!(head(roxy));
+    a.first_run.source_failed();
+    a.first_run.importing("minecraft");
+    settle();
+    assert!(head(minecraft));
+    a.first_run.imported(1, Some(failure("io")));
+    settle();
+    assert!(head(roxy), "the one that failed");
+}
+
+/// What came in and the error go under the list, which gets shorter: the source that failed is still
+/// whole above them, also with the details open.
+fn el_origen_que_fallo_queda_a_la_vista() {
+    let long = "Shard no tiene permiso para leer o escribir un archivo o una carpeta. \
+                Revisa sus permisos.";
+    for (w, h, n) in [(768.0, 480.0, 4), (768.0, 480.0, 12), (960.0, 600.0, 12)] {
+        for failed in ["~/.local/share/.roxy", "~/.minecraft"] {
+            let a = app("es");
+            let ui = &a.ui;
+            let st = ui.global::<FirstRunState>();
+            resize_physical(ui, w, h);
+            a.first_run.show(1);
+            a.first_run.sources(Ok(fixtures::sample_sources()));
+            a.first_run.roxy_plan(Ok(roxy_plan(n)));
+            st.set_minecraft_selected(true);
+            st.invoke_minecraft_toggled(true);
+            a.first_run
+                .minecraft_plan(Ok(fixtures::sample_minecraft_plan()));
+            settle();
+            click(&primary(ui));
+            a.first_run.importing("roxy");
+            settle();
+            if failed != "~/.minecraft" {
+                a.first_run.source_failed();
+            }
+            a.first_run.importing("minecraft");
+            settle();
+            if failed == "~/.minecraft" {
+                a.first_run.source_failed();
+            }
+            a.first_run.imported(
+                2,
+                Some(Failure {
+                    message: long.into(),
+                    ..failure("io")
+                }),
+            );
+            settle();
+            let in_view = |when: &str| {
+                let top = by_id(ui, "txt-title")[0].absolute_position().y + 60.0;
+                let line = by_label(ui, "2 instancias importadas")
+                    .absolute_position()
+                    .y;
+                for text in [failed, "Falló"] {
+                    let y = ElementHandle::find_by_accessible_label(ui, text)
+                        .next()
+                        .map(|e| (e.absolute_position().y, corner(&e).1));
+                    assert!(
+                        y.is_some_and(|(from, to)| from > top && to <= line - 16.0),
+                        "{w}, {n}, {failed}, {when}: {text} is at {y:?}, and the list ends at {}",
+                        line - 16.0
+                    );
+                }
+            };
+            in_view("closed");
+            click(&by_label(ui, "Detalles"));
+            in_view("details");
+        }
+    }
+}
+
+fn importar_sin_origenes() {
+    let a = app("es");
+    a.first_run.show(1);
+    a.first_run.sources(Ok(Sources::default()));
+    settle();
+    assert_eq!(
+        by_id(&a.ui, "txt-title")[0].accessible_label().as_deref(),
+        Some("No encontramos otros launchers")
     );
+    assert!(by_id(&a.ui, "source").is_empty());
+    click(&primary(&a.ui));
+    assert_eq!(a.ui.global::<FirstRunState>().get_step(), 2);
+}
+
+/// A Roxy plan with `n` instances: «Instancia 1», «Instancia 2»...
+fn roxy_plan(n: usize) -> RoxyPlan {
+    let one = |i| Planned {
+        original_id: format!("i{i}"),
+        name: format!("Instancia {i}"),
+        mc: "1.21.4".into(),
+        loader: "fabric".into(),
+        bytes: 1 << 30,
+        backups: 0,
+        skipped: None,
+    };
+    RoxyPlan {
+        instances: (1..=n).map(one).collect(),
+        ..Default::default()
+    }
+}
+
+/// With many instances only the first ones are listed: `.minecraft` stays in reach.
+fn importar_muchas_instancias() {
+    let a = app("es");
+    a.first_run.show(1);
+    a.first_run.sources(Ok(fixtures::sample_sources()));
+    a.first_run.roxy_plan(Ok(roxy_plan(40)));
+    settle();
+    assert!(shown(&a.ui, "Instancia 6") && !shown(&a.ui, "Instancia 7"));
+    // Fewer in a small window.
+    resize_physical(&a.ui, 768.0, 480.0);
+    settle();
+    assert!(shown(&a.ui, "Instancia 2") && !shown(&a.ui, "Instancia 3"));
+    let path = by_label(&a.ui, "~/.minecraft");
+    assert!(corner(&path).1 <= primary(&a.ui).absolute_position().y - 20.0);
+    click(&by_id(&a.ui, "show-all")[0]);
+    // One of the first that were folded: the last ones are out of view.
+    assert!(shown(&a.ui, "Instancia 3"));
+
+    // Only with the keyboard: the rows take no focus, and these keys go through the list.
+    assert!(!shown(&a.ui, "Instancia 20"));
+    teclado::tab_hasta(&a.ui, 30, |f| f.etiqueta == "Roxy Launcher").expect("its checkbox");
+    teclado::pulsar(&a.ui, &[], Key::PageDown);
+    assert!(shown(&a.ui, "Instancia 12") && !shown(&a.ui, "Instancia 1"));
+    teclado::pulsar(&a.ui, &[], Key::PageDown);
+    assert!(shown(&a.ui, "Instancia 20"));
+    teclado::pulsar(&a.ui, &[], Key::End);
+    assert!(shown(&a.ui, "~/.minecraft") && !shown(&a.ui, "Instancia 20"));
+    teclado::abajo(&a.ui, &[]);
+    assert!(shown(&a.ui, "~/.minecraft"), "it stops at the end");
+    teclado::pulsar(&a.ui, &[], Key::Home);
+    assert!(shown(&a.ui, "Instancia 1") && !shown(&a.ui, "Instancia 12"));
+}
+
+/// The notices of a source are under its instances. Many of them are folded too, and `.minecraft`
+/// stays in view; opened, the last line counts the ones that are not listed.
+fn los_avisos_de_un_origen_se_pliegan() {
+    let a = app("es");
+    a.first_run.show(1);
+    a.first_run.sources(Ok(fixtures::sample_sources()));
+    let plan = |n: usize| RoxyPlan {
+        warnings: (1..=n)
+            .map(|i| lcore::notice::unreadable_skipped(format!("/r/{i}")))
+            .collect(),
+        unread: true,
+        ..roxy_plan(40)
+    };
+    let notice = |i: usize| shown(&a.ui, &format!("· No se puede leer /r/{i}; no se importa"));
+    a.first_run.roxy_plan(Ok(plan(3)));
+    settle();
+    assert!((1..=3).all(notice));
+    assert!(by_id(&a.ui, "show-notices").is_empty());
+
+    a.first_run.roxy_plan(Ok(plan(25)));
+    settle();
+    assert!(notice(2) && !notice(3));
+    let path = by_label(&a.ui, "~/.minecraft");
+    assert!(corner(&path).1 <= primary(&a.ui).absolute_position().y - 20.0);
+    teclado::tab_hasta(&a.ui, 30, |f| f.etiqueta == "Y 23 avisos más").expect("its button");
+    // Its focus ring goes 4 px out, and not over the last notice.
+    let last = corner(&by_label(&a.ui, "· No se puede leer /r/2; no se importa")).1;
+    let button = by_id(&a.ui, "show-notices")[0].absolute_position().y;
+    assert!(last <= button - 4.0, "{last}, {button}");
+    teclado::enter(&a.ui);
+    assert!(notice(3));
+    teclado::pulsar(&a.ui, &[], Key::End);
+    assert!(notice(20) && !notice(21));
+    assert!(shown(&a.ui, "· Y 5 avisos más"));
+    click(&by_id(&a.ui, "show-notices")[0]);
+    assert!(notice(2) && !notice(3));
+}
+
+/// The offline account stays where it was after a sign-in that failed, which recommends it, and when
+/// an account arrives.
+fn la_cuenta_offline_no_se_mueve() {
+    for (lang, offline) in [
+        ("es", "Usar una cuenta offline"),
+        ("en", "Use an offline account"),
+    ] {
+        for (w, h) in [(1280.0, 800.0), (960.0, 600.0), (768.0, 480.0)] {
+            let a = app(lang);
+            let acc = a.ui.global::<AccountsState>();
+            resize_physical(&a.ui, w, h);
+            a.acc.set_accounts(Ok(vec![]));
+            a.first_run.show(2);
+            settle();
+            let y = || by_label(&a.ui, offline).absolute_position().y;
+            let before = y();
+            acc.invoke_add_microsoft();
+            a.acc.login_failed(1, failure("network"));
+            acc.invoke_login_cancel();
+            settle();
+            assert_eq!(by_id(&a.ui, "sign-in-failed").len(), 1);
+            assert_eq!(y(), before, "{lang}, {w}: failed");
+            a.acc.set_accounts(Ok(fixtures::sample_accounts()));
+            settle();
+            assert_eq!(y(), before, "{lang}, {w}: with an account");
+        }
+    }
+}
+
+/// Without network, or with a code that expired, the wizard goes on: it says what can be done now
+/// and nothing has to be pressed again.
+fn cuenta_que_no_entra() {
+    let a = app("es");
+    let acc = a.ui.global::<AccountsState>();
+    a.acc.set_accounts(Ok(vec![]));
+    a.first_run.show(2);
+    settle();
+    // Starting and cancelling count one attempt each.
+    for (attempt, kind) in [(1, "network"), (3, "auth_device_code_expired")] {
+        acc.invoke_add_microsoft();
+        settle();
+        assert!(by_id(&a.ui, "sign-in-failed").is_empty(), "trying: {kind}");
+        a.acc.login_failed(attempt, failure(kind));
+        settle();
+        assert!(acc.get_login_open(), "{kind}");
+        acc.invoke_login_cancel();
+        settle();
+        assert!(!acc.get_login_open(), "{kind}");
+        assert_eq!(by_id(&a.ui, "sign-in-failed").len(), 1, "{kind}");
+    }
+    // The main action is one of the two accounts.
+    assert_eq!(by_id(&a.ui, "choice").len(), 2);
+    assert!(by_id(&a.ui, "filled").is_empty());
+    click(&by_label(&a.ui, "Ahora no"));
+    assert_eq!(a.ui.global::<FirstRunState>().get_step(), 3);
+}
+
+fn terminar_sin_instancias() {
+    let a = app("es");
+    a.ctl.set_instances(vec![]);
+    a.first_run.show(3);
+    settle();
+    a.rec.take();
+    click(&by_label(&a.ui, "Crear una instancia"));
+    assert!(!a.ui.get_first_run());
+    let asked = a.rec.take();
+    assert!(asked.iter().any(|x| x == "new-instance"), "{asked:?}");
+    assert!(
+        asked.iter().any(|x| x.contains("\"first_run_done\":true")),
+        "{asked:?}"
+    );
+}
+
+fn asistente_con_teclado() {
+    let a = app("es");
+    let ui = &a.ui;
+    let st = ui.global::<FirstRunState>();
+    let focus = || teclado::focused(ui).map(|f| (f.rol, f.etiqueta));
+    let on = |rol: &str, label: &str| Some((rol.to_owned(), label.to_owned()));
+    a.first_run.show(0);
+    settle();
+    a.rec.take();
+
+    // The languages are one stop, and the arrows choose.
+    teclado::tab_hasta(ui, 10, |f| f.etiqueta == "Español").expect("Tab reaches the languages");
+    assert_eq!(focus(), on("RadioButton", "Español"));
+    teclado::abajo(ui, &[]);
+    assert_eq!(a.rec.take(), ["language Some(\"en\")"]);
+    assert_eq!(focus(), on("RadioButton", "English"));
+    teclado::arriba(ui, &[]);
+    assert_eq!(a.rec.take(), ["language Some(\"es\")"]);
+
+    // Enter goes on, and the focus stays on the main button.
+    teclado::tab(ui);
+    assert_eq!(focus(), on("Button", "Empezar"));
+    teclado::enter(ui);
+    assert_eq!(st.get_step(), 1);
+    assert_eq!(focus(), on("Button", "Siguiente"));
+
+    // The list goes to the checkbox that takes the focus: under this plan it is out of view.
+    a.first_run.sources(Ok(fixtures::sample_sources()));
+    a.first_run.roxy_plan(Ok(roxy_plan(40)));
+    resize_physical(ui, 768.0, 480.0);
+    settle();
+    click(&by_id(ui, "show-all")[0]);
+    let label = "Launcher oficial (.minecraft)";
+    let bottom = || {
+        let mut all = ElementHandle::find_by_accessible_label(ui, label);
+        let head = all.find(|e| e.accessible_checked().is_some());
+        // `None`: whole out of view.
+        head.map(|e| corner(&e).1)
+    };
+    let actions = primary(ui).absolute_position().y;
+    assert!(
+        bottom().is_none_or(|y| y > actions),
+        "{:?} above {actions}",
+        bottom()
+    );
+    teclado::tab_hasta(ui, 30, |f| f.rol == "Checkbox" && f.etiqueta == label)
+        .expect("Tab reaches .minecraft");
+    settle();
+    let in_view = |y: Option<f32>| y.is_some_and(|y| y <= actions);
+    assert!(in_view(bottom()), "{:?} below {actions}", bottom());
+
+    // Ticked, its plan is whole in view: no key scrolls to it.
+    teclado::espacio(ui);
+    assert!(st.get_minecraft_selected());
+    a.first_run
+        .minecraft_plan(Ok(fixtures::sample_minecraft_plan()));
+    settle();
+    let includes = by_label(ui, &format!("Incluye: {}", st.get_minecraft_tags()));
+    assert!(
+        in_view(Some(corner(&includes).1)),
+        "{:?}",
+        corner(&includes)
+    );
+    assert!(in_view(bottom()), "its head stays in view");
+}
+
+/// Every step is whole in the smallest windows: 960 × 600, and 960 × 566 on a small screen.
+fn el_asistente_cabe_en_la_ventana_minima() {
+    for lang in ["es", "en"] {
+        let a = app(lang);
+        let ui = &a.ui;
+        a.acc.set_accounts(Ok(vec![]));
+        a.ctl.set_instances(vec![]);
+        a.first_run.sources(Ok(fixtures::sample_sources()));
+        for h in [600.0, 566.0] {
+            resize_physical(ui, 768.0, h * 0.8);
+            for step in 0..=3 {
+                a.first_run.show(step);
+                settle();
+                assert_eq!(by_id(ui, "steps")[0].size().width, 324.0);
+                for (id, most) in [("txt-title", h), ("filled", h), ("choice", h - 80.0)] {
+                    for e in by_id(ui, id) {
+                        let (x, y) = corner(&e);
+                        assert!(
+                            x <= 960.5 && y <= most + 0.5,
+                            "{lang}, {h}, step {step}: {id} ends at {x}, {y}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// The only instance still to come cannot be read: that is not «nothing new», and once the folder
@@ -1567,6 +2198,90 @@ fn importar_lo_que_quedo_sin_marcar() {
         primary(&a.ui).accessible_label().as_deref(),
         Some("Siguiente")
     );
+}
+
+/// The warning of too much memory is read whole: in the 320 px of its column it needs two lines.
+fn memory_warning_is_read_whole() {
+    for (lang, start) in [("es", "Supera el 75 %"), ("en", "Over 75%")] {
+        let a = app(lang);
+        a.ui.set_route(Route::Settings);
+        a.ui.invoke_route_changed(Route::Settings);
+        a.settings.loaded(
+            a.settings.last_load(),
+            Ok(fixtures::sample_values(Some(lang))),
+        );
+        a.ui.global::<SettingsState>()
+            .invoke_memory_changed(fixtures::TOTAL_MB as i32);
+        settle();
+        scroll(&a, 900.0);
+        let warning =
+            a.ui.root_element()
+                .query_descendants()
+                .match_predicate(move |e| {
+                    e.accessible_label()
+                        .is_some_and(|label| label.starts_with(start))
+                })
+                .find_first()
+                .expect("the warning");
+        let (text, size) = (warning.accessible_label().unwrap(), warning.size());
+        assert!(
+            size.height > 30.0,
+            "{lang}: «{text}» has one line of {} x {} px",
+            size.width,
+            size.height
+        );
+        a.ui.hide().unwrap();
+    }
+}
+
+/// The description of "Install Java" is written in Rust: it changes with the language like the
+/// rest of the page.
+fn the_java_description_follows_the_language() {
+    let a = app("es");
+    open_settings(&a);
+    let st = a.ui.global::<SettingsState>();
+    let text = |lang| shard_ui::i18n::text(lang, "javaInstallDesc");
+    assert_eq!(st.get_install_description(), text("es").as_str());
+    st.invoke_language_changed(2);
+    settle();
+    assert_eq!(a.ctl.lang(), "en");
+    assert_eq!(st.get_install_description(), text("en").as_str());
+}
+
+/// Import fails, Back, another language, forward again: the error is still on the page.
+fn the_import_error_follows_the_language() {
+    let a = app("es");
+    let st = a.ui.global::<FirstRunState>();
+    a.first_run.show(1);
+    a.first_run.sources(Ok(fixtures::sample_sources()));
+    let offline = lcore::Error::Offline { url: "x".into() };
+    a.first_run
+        .minecraft_plan(Err(Failure::new("es", &offline)));
+    settle();
+    click(&primary(&a.ui));
+    a.first_run.importing("roxy");
+    a.first_run.source_failed();
+    a.first_run.imported(0, Some(Failure::new("es", &offline)));
+    settle();
+    click(&by_label(&a.ui, "Volver"));
+    assert_eq!(st.get_step(), 0);
+    click(&by_label(&a.ui, "English"));
+    assert_eq!(a.ctl.lang(), "en");
+    click(&primary(&a.ui));
+    assert_eq!(st.get_step(), 1);
+    assert_eq!(st.get_import_phase(), 2);
+    let en = shard_ui::i18n::text("en", "errOffline");
+    assert_eq!(st.get_minecraft_plan_error(), en.as_str(), "plan");
+    assert_eq!(st.get_import_error(), en.as_str(), "import");
+    // Trying again and skipping while it copies: the notice is in one language.
+    click(&primary(&a.ui));
+    assert_eq!(st.get_import_error(), "");
+    a.first_run.importing("roxy");
+    click(&by_label(&a.ui, "Skip setup"));
+    a.first_run.source_failed();
+    a.first_run.imported(0, Some(Failure::new("es", &offline)));
+    let toast = shard_ui::i18n::text("en", "firstRunImportCut").replace("{reason}", &en);
+    assert_eq!(a.ui.get_toast_message(), toast.as_str());
 }
 
 fn other(launcher: Launcher, path: &str) -> OtherSource {
@@ -1876,11 +2591,18 @@ fn fase5() {
     indice_de_ajustes(&app("es"));
     acento_guardado(&app("es"));
     acento_guardado_sin_usar(&app("es"));
+    the_java_description_follows_the_language();
+    the_graphite_card_has_its_own_colour(&app("es"));
     let a = app("es");
     ajustes(&a);
     doctor(&a);
     identificar_y_arreglar(&a);
     planes_que_no_arreglan(&a);
+    applying_survives_reopening(&a);
+    no_success_notice_if_every_fix_failed(&a);
+    the_notice_says_why_every_fix_failed_with_the_dialog_closed(&a);
+    undo_tells_its_result_with_the_dialog_closed(&a);
+    undoing_survives_reopening(&a);
     doctor_con_teclado(&a);
     doctor_en_bedrock(&a);
     primer_arranque(&a);
@@ -1890,9 +2612,24 @@ fn fase5() {
     lo_que_no_se_puede_leer_se_puede_reintentar();
     saltar_mientras_importa();
     importar_lo_que_quedo_sin_marcar();
+    paisaje_del_asistente();
+    el_doble_clic_no_pasa_dos_pasos();
+    la_lista_sigue_a_lo_que_se_copia();
+    el_origen_que_fallo_queda_a_la_vista();
+    terminar_sin_cuenta();
+    importar_sin_origenes();
+    importar_muchas_instancias();
+    los_avisos_de_un_origen_se_pliegan();
+    cuenta_que_no_entra();
+    la_cuenta_offline_no_se_mueve();
+    terminar_sin_instancias();
+    asistente_con_teclado();
+    el_asistente_cabe_en_la_ventana_minima();
     otros_launchers_en_el_asistente();
     el_motivo_de_omitir_se_lee_entero();
     salir_mientras_importa();
     importar_con_teclado();
     importar_desde_instancias();
+    memory_warning_is_read_whole();
+    the_import_error_follows_the_language();
 }

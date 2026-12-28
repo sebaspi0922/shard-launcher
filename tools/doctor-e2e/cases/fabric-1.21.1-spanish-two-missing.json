@@ -1,0 +1,31 @@
+{
+  "name": "fabric-1.21.1-spanish-two-missing",
+  "family": "missing_dependency",
+  "story": "The system is in Spanish, so Fabric Loader writes its message in Spanish. Two mods need others that are missing.",
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "continuity"
+    },
+    {
+      "p": "iris"
+    }
+  ],
+  "env": {
+    "JAVA_TOOL_OPTIONS": "-Duser.language=es -Duser.country=ES"
+  },
+  "truth": {
+    "causes": [
+      "missing_dependency"
+    ],
+    "culprits": [
+      "fabric-api",
+      "sodium",
+      "continuity",
+      "iris"
+    ],
+    "why": "Continuity needs Fabric API and Iris needs Sodium.",
+    "repair": "install fabric-api and sodium"
+  }
+}

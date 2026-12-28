@@ -8,6 +8,7 @@ use std::process::Command;
 
 use lcore::Error;
 use lcore::auth::AuthError;
+use lcore::lan::InviteError;
 
 fn es_espanol(c: char) -> bool {
     "áéíóúüñÁÉÍÓÚÜÑ¿¡«»".contains(c)
@@ -83,6 +84,7 @@ fn muestras() -> Vec<Error> {
             context: "x.json".into(),
             source: json,
         },
+        Error::ProgramNetwork("n".into()),
         Error::Offline { url: "u".into() },
         Error::InvalidPath("p".into()),
         Error::Secrets("s".into()),
@@ -93,6 +95,10 @@ fn muestras() -> Vec<Error> {
         },
         Error::VersionNotFound("1".into()),
         Error::JavaRequired { major: 21 },
+        Error::JavaDownloadFailed {
+            major: 21,
+            failures: vec![("Adoptium", "HTTP 403".into())],
+        },
         Error::GameAlreadyRunning,
         Error::InstanceRunning("a".into()),
         Error::InstanceNotFound("a".into()),
@@ -110,6 +116,7 @@ fn muestras() -> Vec<Error> {
         Error::CurseForgeKeyMissing,
         Error::UpdateRejected("r".into()),
         Error::InvalidInput("i".into()),
+        Error::AlreadyExists("i".into()),
         Error::SignatureInvalid { what: "w".into() },
         Error::HorizonIncompatible("h".into()),
         Error::HorizonPrepareFailed("h".into()),
@@ -127,6 +134,11 @@ fn muestras() -> Vec<Error> {
         Error::ConsentRequired("s".into()),
         Error::ServerRunning("s".into()),
         Error::ServerNotRunning("s".into()),
+        Error::Invite(InviteError::Damaged),
+        Error::Invite(InviteError::NotE4mc("a.example".into())),
+        Error::Invite(InviteError::WorldClosed),
+        Error::Invite(InviteError::Unreachable("x".into())),
+        Error::Invite(InviteError::UnknownVersion("x".into())),
     ]);
     // Disk: one text per cause, and the neutral one.
     use std::io::ErrorKind as K;
@@ -171,6 +183,7 @@ fn sin_variantes_olvidadas(e: &Error, a: &AuthError) {
         Error::Io { .. }
         | Error::Json { .. }
         | Error::Network(_)
+        | Error::ProgramNetwork(_)
         | Error::HttpStatus { .. }
         | Error::Offline { .. }
         | Error::InvalidPath(_)
@@ -179,6 +192,7 @@ fn sin_variantes_olvidadas(e: &Error, a: &AuthError) {
         | Error::HashMismatch { .. }
         | Error::VersionNotFound(_)
         | Error::JavaRequired { .. }
+        | Error::JavaDownloadFailed { .. }
         | Error::GameAlreadyRunning
         | Error::InstanceRunning(_)
         | Error::InstanceNotFound(_)
@@ -189,6 +203,7 @@ fn sin_variantes_olvidadas(e: &Error, a: &AuthError) {
         | Error::CurseForgeKeyMissing
         | Error::UpdateRejected(_)
         | Error::InvalidInput(_)
+        | Error::AlreadyExists(_)
         | Error::SignatureInvalid { .. }
         | Error::HorizonIncompatible(_)
         | Error::HorizonPrepareFailed(_)
@@ -197,6 +212,13 @@ fn sin_variantes_olvidadas(e: &Error, a: &AuthError) {
         | Error::ConsentRequired(_)
         | Error::ServerRunning(_)
         | Error::ServerNotRunning(_)
+        | Error::Invite(
+            InviteError::Damaged
+            | InviteError::NotE4mc(_)
+            | InviteError::WorldClosed
+            | InviteError::Unreachable(_)
+            | InviteError::UnknownVersion(_),
+        )
         | Error::ImportRunning => {}
     }
     match a {
@@ -284,6 +306,16 @@ const PERMITIDOS: &[(&str, &str, &str)] = &[
         "doctor/fabric_messages.rs",
         "{0} {1} không tương thích với {3} của {2}, nhưng{5} phiên bản phù hợp{5} có mặt: {4}!",
         "what Fabric Loader writes in Vietnamese, to recognize it",
+    ),
+    (
+        "lan.rs",
+        "Se ha dejado de compartir públicamente tu partida",
+        "what e4mc writes in Spanish, to recognize it",
+    ),
+    (
+        "lan.rs",
+        "Le jeu local n'est plus hébergé publiquement",
+        "what e4mc writes in French, to recognize it",
     ),
 ];
 

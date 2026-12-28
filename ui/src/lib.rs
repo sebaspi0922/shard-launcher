@@ -34,6 +34,7 @@ pub mod content;
 pub mod content_backend;
 pub mod controller;
 pub mod core_notice;
+pub mod crash_log;
 pub mod curseforge;
 pub mod doctor;
 pub mod errors;
@@ -44,6 +45,7 @@ pub mod fixtures;
 pub mod home;
 pub mod i18n;
 pub mod instances;
+pub mod join;
 pub mod launch;
 #[cfg(target_os = "linux")]
 pub mod libs_linux;

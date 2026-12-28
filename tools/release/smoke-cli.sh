@@ -12,6 +12,7 @@ shift 2
 case "$key" in
     *-appimage) kind=app_image ;;
     *-tar | *-zip) kind=archive ;;
+    *-deb) kind=deb ;;
     *-nsis) kind=windows_installer ;;
     *-dmg) kind=mac_app ;;
     *) echo "unknown key: $key" >&2; exit 2 ;;

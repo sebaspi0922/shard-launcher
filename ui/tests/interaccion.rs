@@ -5,33 +5,39 @@
 //! a new window.
 
 mod comun;
-use comun::{by_id, by_label, click_y_settle as click, mixta, settle, teclado, type_text};
+use comun::{
+    by_id, by_label, click_y_settle as click, double_click_at, edges, mixta, settle, shared_point,
+    teclado, type_text,
+};
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use i_slint_backend_testing::testing_backend::mock_elapsed_time;
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use lcore::events::{Event, LogStream, ProgressUnit};
 use lcore::settings::CloseBehavior;
+use shard_ui::Chrome;
 use shard_ui::controller::{Actions, Controller};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Phase;
 use shard_ui::launch::Failure;
-use shard_ui::notices::{CrashNotice, UpdateView};
+use shard_ui::notices::{CrashNotice, StoppedGame, UpdateView};
 use shard_ui::prefs::UiPrefs;
 use shard_ui::theme::Style;
 use shard_ui::window::{Shell, scale_changed};
 use shard_ui::{
-    AccountsState, Backdrop, BackdropKind, ContentState, Fmt, HeroSun, HomeState, InstanceState,
-    InstancesState, LaunchPhase, LoadState, MainWindow, ModpackNotice, Notices, Palette, Route,
-    StopState, Theme, Tips, UpdatePhase, fixtures,
+    AccountsState, Backdrop, BackdropKind, ContentRow, ContentState, Fmt, HeroSun, HomeState,
+    InstContentState, InstanceState, InstanceTab, InstancesState, LaunchPhase, LoadState,
+    MainWindow, ModpackNotice, Notices, Palette, ProjectItem, Route, ScreenshotsState, ServerCard,
+    ServersState, ShotItem, StopState, Theme, Tips, UpdatePhase, WorldItem, WorldsState, fixtures,
 };
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
 
 /// Actions recorded instead of going to the core.
 #[derive(Clone, Default)]
-struct Log(Rc<RefCell<Vec<String>>>);
+struct Log(Rc<RefCell<Vec<String>>>, Rc<Cell<bool>>); // `true` = the clipboard fails
 
 impl Actions for Log {
     fn open_instance(&self, id: &str) {
@@ -46,8 +52,9 @@ impl Actions for Log {
     fn show_trash(&self) {
         self.0.borrow_mut().push("trash".into());
     }
-    fn load_instances(&self) {
+    fn load_instances(&self) -> bool {
         self.0.borrow_mut().push("load".into());
+        true
     }
     fn join_server(&self, id: &str, address: &str, account: Option<&str>) {
         self.0
@@ -56,6 +63,11 @@ impl Actions for Log {
     }
     fn diagnose(&self, id: &str) {
         self.0.borrow_mut().push(format!("diagnose {id}"));
+    }
+    fn game_froze(&self, game: &StoppedGame) {
+        self.0
+            .borrow_mut()
+            .push(format!("froze {} {}", game.instance_id, game.started_at));
     }
     fn show_logs(&self, id: &str) {
         self.0.borrow_mut().push(format!("logs {id}"));
@@ -70,6 +82,10 @@ impl Actions for Log {
     }
     fn open_url(&self, url: &str) {
         self.0.borrow_mut().push(format!("url {url}"));
+    }
+    fn copy_text(&self, text: &str) -> bool {
+        self.0.borrow_mut().push(format!("copy {text}"));
+        !self.1.get()
     }
 }
 
@@ -202,6 +218,26 @@ fn biblioteca_vacia_y_con_error() {
     settle();
     assert_eq!(by_id(&a.ui, "card").len(), 5);
     assert_eq!(by_id(&a.ui, "search").len(), 1);
+}
+
+/// Without a core (`NoCore` in `main.rs`) nobody reads the list again: the error that explains why
+/// must not give way to a wait without end.
+fn retrying_without_a_core_keeps_the_error() {
+    let ui = MainWindow::new().unwrap();
+    ui.set_animate_background(false);
+    let now = Box::new(|| fixtures::NOW);
+    let ctl = Controller::new(&ui, "en", now, Box::new(comun::NoActions));
+    ctl.set_failed("Disk error".into(), "io: denied".into());
+    ui.set_route(Route::Instances);
+    ui.show().unwrap();
+    settle();
+    assert_eq!(by_id(&ui, "error").len(), 1);
+    // If it cannot be tried again, the button may not be there at all.
+    for retry in by_id(&ui, "retry") {
+        click(&retry);
+    }
+    assert!(by_id(&ui, "loading").is_empty(), "it waits for nobody");
+    assert_eq!(by_id(&ui, "error").len(), 1);
 }
 
 /// The key `k` pressed `n` times in a row. Arrow keys are used to go to the start or the
@@ -559,6 +595,75 @@ fn sin_bandeja_minimiza_en_vez_de_ocultar() {
     drop(shell);
 }
 
+/// Playing from the library, in cards or in a list: if the game does not open, it says why there.
+fn a_failed_launch_in_the_library_says_why() {
+    use i_slint_backend_testing::ElementRoot;
+    for (list, button) in [(false, "card-play"), (true, "row-play")] {
+        let a = app("es");
+        if list {
+            click(&by_label(&a.ui, "Lista"));
+        }
+        settle();
+        click(&by_id(&a.ui, button)[0]);
+        assert_eq!(*a.log.0.borrow(), ["play survival-amigos"]);
+        a.ctl.launch_done(
+            "survival-amigos",
+            Err(Failure::Launch {
+                kind: "java_required".into(),
+                cause: None,
+                message: "hace falta Java 21".into(),
+            }),
+        );
+        settle();
+        let told = |text: &str| text.contains("Falta la versión de Java");
+        let toast = a.ui.get_toast_shown() && told(&a.ui.get_toast_message());
+        let on_page =
+            a.ui.root_element()
+                .query_descendants()
+                .match_predicate(move |e| e.accessible_label().is_some_and(|l| told(&l)))
+                .find_first()
+                .is_some();
+        assert!(toast || on_page, "{button}: the reason is nowhere");
+    }
+}
+
+/// Joining from Home with an instance that is not in sight: if the game does not open, it says so.
+fn a_failed_join_is_told_on_home() {
+    let a = home_app("es");
+    let mut servers = fixtures::sample_servers();
+    servers[0].instance_id = Some("quilt-pruebas".into());
+    a.ctl.set_servers(servers);
+    settle();
+    let name = "Pruebas de shaders";
+    assert!(!labels(&a.ui, "recent").iter().any(|r| r == name));
+    click(&by_id(&a.ui, "server-join")[0]);
+    assert_eq!(
+        *a.log.0.borrow(),
+        ["join quilt-pruebas mc.amigos.example None"]
+    );
+    a.ctl.launch_done(
+        "quilt-pruebas",
+        Err(Failure::Launch {
+            kind: "java_required".into(),
+            cause: None,
+            message: "hace falta Java 21".into(),
+        }),
+    );
+    settle();
+    use i_slint_backend_testing::ElementRoot;
+    let told = |text: &str| {
+        text.contains("No se pudo iniciar") || text.contains("Falta la versión de Java")
+    };
+    let toast = a.ui.get_toast_shown() && told(&a.ui.get_toast_message());
+    let on_page =
+        a.ui.root_element()
+            .query_descendants()
+            .match_predicate(move |e| e.accessible_label().is_some_and(|l| told(&l)))
+            .find_first()
+            .is_some();
+    assert!(toast || on_page, "the join failed and Home says nothing");
+}
+
 /// Inicio with the sample data.
 fn home_app(lang: &str) -> App {
     let a = app(lang);
@@ -843,6 +948,30 @@ fn fallo_al_lanzar_y_cerrar_el_aviso() {
     assert_eq!(f.tech, "network/dns: dns error");
 }
 
+/// Servers has no note for a failed launch: Join says why in a toast. Home has the note.
+fn a_failed_join_says_why_in_servers() {
+    let a = home_app("en");
+    for (route, toast) in [(Route::Home, false), (Route::Servers, true)] {
+        a.ui.set_route(route);
+        a.ctl.join("s1");
+        a.ctl.launch_done(
+            "survival-amigos",
+            Err(Failure::Launch {
+                kind: "game_already_running".into(),
+                cause: None,
+                message: String::new(),
+            }),
+        );
+        settle();
+        assert_eq!(a.ui.get_toast_shown(), toast, "{route:?}");
+    }
+    assert!(a.ui.get_toast_error());
+    assert_eq!(
+        a.ui.get_toast_message(),
+        "Couldn’t launch “Survival con amigos”. A game is already running. Turn on “Allow multiple games” in Settings to open another."
+    );
+}
+
 /// Where the hero and what is always in it are: position and size.
 fn sitio_del_hero(ui: &MainWindow) -> [[f32; 4]; 4] {
     ["hero", "txt-hero-name", "hero-play-btn", "hero-picker-btn"].map(|id| {
@@ -1045,6 +1174,176 @@ fn aviso_de_cierre_inesperado() {
     assert_eq!(a.log.0.borrow().last().unwrap(), "logs vanilla-puro");
 }
 
+/// The event that says that the game `game_id` started, and the one that says that Stop closed it.
+fn game_events(game_id: u64, id: &str) -> [Event; 2] {
+    [
+        Event::GameStarted {
+            game_id,
+            instance_id: id.into(),
+            pid: Some(1),
+        },
+        Event::GameExited {
+            game_id,
+            instance_id: id.into(),
+            code: None,
+            seconds_played: 60,
+        },
+    ]
+}
+
+/// «¿Se congeló?» after Stop: in its strip, without a dialog, with its name for a screen reader.
+/// It is answered once, and it goes away by itself, when it is closed or when the player plays
+/// again.
+fn a_stopped_game_may_have_frozen() {
+    let (id, name) = ("create-aeronautica", "Create: Aeronáutica");
+    let ask = |a: &App, started_at| {
+        a.ctl.ask_froze(StoppedGame {
+            instance_id: id.into(),
+            started_at,
+        });
+        settle();
+    };
+    let there = |a: &App| !by_id(&a.ui, "stopped-banner").is_empty();
+    for (lang, title, question) in [
+        ("es", "El juego se cerró", "¿Se congeló?"),
+        ("en", "The game closed", "Did it freeze?"),
+    ] {
+        let a = home_app(lang);
+        resize_physical(&a.ui, 1280.0, 720.0);
+        let froze = || by_id(&a.ui, "stopped-froze")[0].clone();
+        let answers = || {
+            let log = a.log.0.borrow();
+            log.iter().filter(|l| l.starts_with("froze ")).count()
+        };
+        assert!(!there(&a), "{lang}");
+
+        ask(&a, 5);
+        let strip = by_id(&a.ui, "stopped-banner")[0].clone();
+        assert_eq!(strip.accessible_label().as_deref(), Some(title));
+        assert_eq!(a.ui.global::<Notices>().get_stopped_line(), name);
+        assert_eq!(froze().accessible_label().as_deref(), Some(question));
+        assert_eq!(froze().accessible_role(), Some(AccessibleRole::Button));
+        assert!(by_id(&a.ui, "dialog").is_empty(), "{lang}");
+        click(&froze());
+        assert_eq!(a.log.0.borrow().last().unwrap(), &format!("froze {id} 5"));
+        assert!(!there(&a) && answers() == 1, "{lang}: once per game");
+        // Nothing of the same game brings it back.
+        a.ctl.refresh();
+        mock_elapsed_time(60_000);
+        settle();
+        assert!(!there(&a) && answers() == 1, "{lang}");
+
+        ask(&a, 6);
+        let strip = by_id(&a.ui, "stopped-banner")[0].clone();
+        click(&inside(
+            &strip,
+            if lang == "es" { "Cerrar" } else { "Close" },
+        ));
+        assert!(!there(&a) && answers() == 1, "{lang}: closed is no answer");
+
+        // By itself, unless the keyboard is on it.
+        ask(&a, 7);
+        mock_elapsed_time(28_000);
+        assert!(there(&a), "{lang}: too soon");
+        mock_elapsed_time(3_000);
+        settle();
+        assert!(!there(&a), "{lang}: it stays");
+        ask(&a, 8);
+        let reached = (0..80).any(|_| {
+            teclado::tab(&a.ui);
+            teclado::focused(&a.ui).is_some_and(|f| f.id == "stopped-froze")
+        });
+        assert!(reached, "{lang}: Tab does not reach it");
+        mock_elapsed_time(60_000);
+        settle();
+        assert!(there(&a), "{lang}: it goes away under the keyboard");
+        teclado::enter(&a.ui);
+        assert_eq!(a.log.0.borrow().last().unwrap(), &format!("froze {id} 8"));
+        assert!(!there(&a) && answers() == 2, "{lang}");
+    }
+
+    // The answer of Stop may come before or after the event that says that the game ended.
+    for stop_first in [true, false] {
+        let a = home_app("es");
+        let [_, exited] = game_events(20, id);
+        a.ctl.restore_game(id, 20);
+        a.ctl.ask_stop(id);
+        a.ctl.accept_stop();
+        if stop_first {
+            a.ctl.stop_done(id, Ok(true));
+            ask(&a, 9);
+            a.ctl.on_event(&exited);
+        } else {
+            a.ctl.on_event(&exited);
+            a.ctl.stop_done(id, Ok(true));
+            ask(&a, 9);
+        }
+        settle();
+        assert!(there(&a), "stop first: {stop_first}");
+
+        // The next game takes it away, and with it the answer.
+        a.ctl.on_event(&game_events(21, id)[0]);
+        settle();
+        assert!(!there(&a), "stop first: {stop_first}");
+        // Too late: the game that it is about is not the last one any more.
+        ask(&a, 9);
+        assert!(!there(&a), "stop first: {stop_first}");
+    }
+
+    // Play takes it away at once, another instance does not, and a deleted one does.
+    let a = home_app("es");
+    ask(&a, 10);
+    a.ctl.on_event(&game_events(30, "vanilla-puro")[0]);
+    settle();
+    assert!(there(&a), "the game of another instance");
+    a.ctl.play(id);
+    settle();
+    assert!(!there(&a), "Play");
+    let a = home_app("es");
+    ask(&a, 11);
+    a.ctl.instance_deleted(id);
+    settle();
+    assert!(!there(&a), "deleted");
+
+    // There is one strip for how a game closed, and it is for the last one: the question covers an
+    // earlier crash while it lasts, and a new crash ends it.
+    let a = home_app("es");
+    let crash = |a: &App| !by_id(&a.ui, "crash-banner").is_empty();
+    let crashes = |a: &App, game_id| {
+        a.ctl.on_event(&Event::GameCrashed {
+            game_id,
+            instance_id: "vanilla-puro".into(),
+            crash_report: None,
+            signal: None,
+        });
+        settle();
+    };
+    crashes(&a, 40);
+    assert!(crash(&a));
+    ask(&a, 12);
+    assert!(there(&a) && !crash(&a));
+    mock_elapsed_time(31_000);
+    settle();
+    assert!(!there(&a) && crash(&a));
+    ask(&a, 13);
+    crashes(&a, 41);
+    assert!(!there(&a) && crash(&a));
+    click(&inside(&by_id(&a.ui, "crash-banner")[0], "Cerrar"));
+    assert!(!there(&a) && !crash(&a), "it came back");
+
+    // Each game has its own time, also with the same name.
+    let a = home_app("es");
+    ask(&a, 14);
+    mock_elapsed_time(20_000);
+    ask(&a, 15);
+    mock_elapsed_time(20_000);
+    settle();
+    assert!(there(&a), "the time of the game before");
+    mock_elapsed_time(11_000);
+    settle();
+    assert!(!there(&a));
+}
+
 /// A game that dies from a signal (SIGSEGV from the driver, OOM killer): the notice and the
 /// card say which one, even without an exit code. Only Unix knows the names; outside Unix
 /// the bare number is shown.
@@ -1156,6 +1455,192 @@ fn aviso_de_version_nueva() {
     assert!(!n.get_update_shown());
 }
 
+/// Installed with the `.deb`, the app does not offer to replace itself: it links the new file and
+/// says how to install it, in the strip and in Ajustes.
+fn the_deb_notice_says_how_to_update() {
+    let command = "sudo apt install ./Shard-0.2.2-linux-x86_64.deb";
+    for (lang, hint, download) in [
+        (
+            "es",
+            "Descárgala y, en la carpeta donde quede, ejecuta: ",
+            "Descargar",
+        ),
+        (
+            "en",
+            "Download it and, in the folder where it is, run: ",
+            "Download",
+        ),
+    ] {
+        let a = home_app(lang);
+        a.ctl.update_checked(Some(fixtures::deb_update()), false);
+        settle();
+        let n = a.ui.global::<Notices>();
+        assert!(n.get_update_shown());
+        assert_eq!(n.get_update_status(), format!("{hint}{command}"));
+        assert_eq!(n.get_update_line(), hint.trim_end());
+        assert_eq!(labels(&a.ui, "notice-command"), [command]);
+        assert!(by_id(&a.ui, "update-install").is_empty(), "{lang}");
+        // Not even if something asks for it.
+        n.invoke_update_install();
+        assert_eq!(n.get_update_phase(), UpdatePhase::Available);
+        assert!(!a.log.0.borrow().iter().any(|l| l == "install"), "{lang}");
+        click(&inside(&by_id(&a.ui, "update-banner")[0], download));
+        assert_eq!(
+            a.log.0.borrow().last().unwrap(),
+            "url https://example.invalid/Shard-0.2.2-linux-x86_64.deb"
+        );
+    }
+}
+
+/// «Copiar» puts on the clipboard the command that is on screen, says so only if it did, and is
+/// not there when the notice says something else.
+fn the_deb_notice_copies_its_command() {
+    for (lang, name, copied, failed) in [
+        (
+            "es",
+            "Copiar comando",
+            "Copiado",
+            "No se pudo copiar el comando.",
+        ),
+        (
+            "en",
+            "Copy command",
+            "Copied",
+            "The command couldn't be copied.",
+        ),
+    ] {
+        let a = home_app(lang);
+        a.ctl.update_checked(Some(fixtures::deb_update()), false);
+        settle();
+        let strip = by_id(&a.ui, "update-banner").remove(0);
+        // What is on screen, not the property.
+        let command = labels(&a.ui, "notice-command").remove(0);
+        assert_eq!(command, "sudo apt install ./Shard-0.2.2-linux-x86_64.deb");
+        let button = inside(&strip, name);
+        assert_eq!(button.accessible_role(), Some(AccessibleRole::Button));
+
+        click(&button);
+        assert_eq!(*a.log.0.borrow().last().unwrap(), format!("copy {command}"));
+        assert!(a.ui.get_toast_shown());
+        assert_eq!(a.ui.get_toast_message(), copied);
+        assert!(!a.ui.get_toast_error());
+
+        a.log.1.set(true);
+        a.log.0.borrow_mut().clear();
+        // What a screen reader presses.
+        button.invoke_accessible_default_action();
+        settle();
+        assert_eq!(*a.log.0.borrow(), [format!("copy {command}")]);
+        assert_eq!(a.ui.get_toast_message(), failed);
+        assert!(a.ui.get_toast_error());
+
+        // A search that fails puts its error where the command was.
+        a.ctl.update_check_failed(
+            shard_ui::errors::Failure {
+                kind: "network".into(),
+                cause: None,
+                message: "sin red".into(),
+                detail: "network: x".into(),
+            },
+            true,
+        );
+        settle();
+        assert!(by_id(&a.ui, "notice-command").is_empty(), "{lang}");
+        assert!(by_id(&a.ui, "update-copy").is_empty(), "{lang}");
+    }
+}
+
+/// The other packages have no command to copy: their notices stay as they were.
+fn only_the_deb_notice_has_a_copy_button() {
+    use lcore::update::{Artifact, Package, UpdateInfo};
+    let a = home_app("es");
+    for package in [
+        Package::Deb,
+        Package::AppImage {
+            path: "/home/ana/Shard.AppImage".into(),
+        },
+        Package::Archive,
+        Package::WindowsInstaller,
+        Package::MacApp,
+        Package::Flatpak,
+        Package::Arch,
+        Package::Unpackaged,
+    ] {
+        let info = UpdateInfo {
+            version: "0.2.2".into(),
+            current: "0.2.1".into(),
+            pub_date: None,
+            notes: None,
+            notes_url: Some("https://shardlauncher.com/novedades".into()),
+            package,
+            artifact: Some(Artifact {
+                url: "https://example.invalid/Shard".into(),
+                size: 1,
+                sha256: String::new(),
+                signature: String::new(),
+            }),
+        };
+        a.ctl.update_checked(Some(UpdateView::from(&info)), true);
+        settle();
+        let strip = by_id(&a.ui, "update-banner").remove(0);
+        let buttons: Vec<_> = strip
+            .query_descendants()
+            .match_accessible_role(AccessibleRole::Button)
+            .find_all()
+            .iter()
+            .map(|b| b.accessible_label().unwrap().to_string())
+            .collect();
+        let want: &[&str] = match info.package {
+            Package::Deb => &["Descargar", "Copiar comando", "Novedades", "Cerrar"],
+            Package::AppImage { .. } => &["Actualizar", "Novedades", "Cerrar"],
+            _ => &["Descargar", "Novedades", "Cerrar"],
+        };
+        assert_eq!(buttons, want, "{:?}", info.package);
+    }
+}
+
+/// The `.deb` notice at 1280 × 720 and in the smallest window: the command is whole and no
+/// button covers it, another one or the edge.
+fn the_deb_notice_fits() {
+    for (lang, buttons) in [
+        ("es", ["Descargar", "Copiar comando", "Novedades", "Cerrar"]),
+        ("en", ["Download", "Copy command", "What’s new", "Close"]),
+    ] {
+        let a = home_app(lang);
+        a.ctl.update_checked(Some(fixtures::deb_update()), false);
+        settle();
+        let whole = by_id(&a.ui, "notice-command")[0].size().width;
+        // Physical: the last one is 960 × 600 logical, the smallest window.
+        for (w, h) in [(1280.0, 800.0), (1280.0, 720.0), (768.0, 480.0)] {
+            a.ui.window().dispatch_event(WindowEvent::PointerExited);
+            resize_physical(&a.ui, w, h);
+            let at = format!("{lang} {w} × {h}");
+            let strip = by_id(&a.ui, "update-banner").remove(0);
+            let line = inside(&strip, &a.ui.global::<Notices>().get_update_line());
+            let command = by_id(&a.ui, "notice-command").remove(0);
+            let width = command.size().width;
+            assert!((width - whole).abs() < 1.0, "{at}: {width} of {whole}");
+            assert!(bottom(&line) <= command.absolute_position().y + 0.5, "{at}");
+            assert!(bottom(&command) <= bottom(&strip), "{at}");
+            let mut end = right(&line).max(right(&command));
+            for b in buttons {
+                let b = inside(&strip, b);
+                let from = b.absolute_position().x;
+                assert!(from >= end - 0.5, "{at}: {end} over {from}");
+                assert!(b.absolute_position().y >= strip.absolute_position().y);
+                assert!(bottom(&b) <= bottom(&strip) + 0.5, "{at}");
+                end = right(&b);
+            }
+            assert!(end <= right(&strip), "{at}: {end}");
+            // The first line has a tooltip if it is cut.
+            point_at(&a.ui, &line);
+            settle();
+            slint::platform::update_timers_and_animations();
+            assert!(!a.ui.global::<Tips>().get_shown(), "{at}: the text is cut");
+        }
+    }
+}
+
 /// The notices have their own room: strips of 52 px under the page, the crash on top, right of
 /// the rail. They cover neither «Jugar» nor the toast.
 fn los_avisos_ocupan_su_sitio() {
@@ -1204,6 +1689,22 @@ fn los_avisos_ocupan_su_sitio() {
             near(bottom(&by_id(&a.ui, "toast")[0]), top - 24.0, "the toast");
         }
     }
+}
+
+/// A notice that has gone from the screen is not read on every page as if it were happening now.
+fn an_old_toast_is_not_said() {
+    let a = home_app("es");
+    let said = || {
+        ElementHandle::find_by_accessible_label(&a.ui, "Copiado")
+            .filter(|e| e.accessible_role() == Some(AccessibleRole::Text))
+            .count()
+    };
+    a.ctl.toast("Copiado", false);
+    settle();
+    assert!(said() > 0 && by_id(&a.ui, "toast").len() == 1);
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(4_000);
+    settle();
+    assert_eq!(said(), 0);
 }
 
 /// Home with the crash and another notice docked, at 960 × 600 and in the smallest window: the
@@ -1804,8 +2305,15 @@ fn el_rail_lleva_nombres_que_caben() {
 
 fn el_rail_cabe_en_600_de_alto() {
     let a = home_app("es");
-    // 1200 × 600 logical (names) and 960 × 600 (only icons).
-    for (w, rail_width) in [(960.0, 76.0), (768.0, 60.0)] {
+    // 1200 × 600 logical (names) and 960 × 600 (only icons), with Shard's frame and with the
+    // native one of macOS, which pushes the entries down.
+    for (w, rail_width, native) in [
+        (960.0, 76.0, false),
+        (768.0, 60.0, false),
+        (960.0, 76.0, true),
+        (768.0, 60.0, true),
+    ] {
+        a.ui.global::<Chrome>().set_native(native);
         resize_physical(&a.ui, w, 480.0);
         let rail = by_id(&a.ui, "rail")[0].size();
         assert!((rail.height - 600.0).abs() < 0.01, "alto {}", rail.height);
@@ -2018,6 +2526,40 @@ fn se_adapta_al_ancho_de_la_ventana() {
     );
 }
 
+/// Shard stays open for two days: Home and Instances say how long ago it was played now, not when
+/// they were last painted.
+fn last_played_is_up_to_date_when_a_page_opens() {
+    let ui = MainWindow::new().unwrap();
+    ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    ui.set_animate_background(false);
+    let now = Rc::new(Cell::new(fixtures::NOW));
+    let clock = now.clone();
+    let ctl = Controller::new(
+        &ui,
+        "es",
+        Box::new(move || clock.get()),
+        Box::new(Log::default()),
+    );
+    ctl.set_instances(fixtures::sample_instances());
+    ui.set_route(Route::Instances);
+    ui.show().unwrap();
+    settle();
+    assert_eq!(
+        labels(&ui, "card-line")[0],
+        "1.21.4 · Fabric · hace 2 horas"
+    );
+
+    now.set(fixtures::NOW + 48 * 3600);
+    click(&by_label(&ui, "Inicio"));
+    assert_eq!(
+        labels(&ui, "hero-meta"),
+        ["1.21.4 · Fabric · 86 h jugadas · última partida hace 2 días"]
+    );
+    now.set(fixtures::NOW + 72 * 3600);
+    click(&by_label(&ui, "Instancias"));
+    assert_eq!(labels(&ui, "card-line")[0], "1.21.4 · Fabric · hace 3 días");
+}
+
 /// Resize as winit sends it: physical size converted with the window's current scale (the
 /// test backend would use scale 1).
 fn resize_physical(ui: &MainWindow, w: f32, h: f32) {
@@ -2026,6 +2568,346 @@ fn resize_physical(ui: &MainWindow, w: f32, h: f32) {
         size: slint::LogicalSize::new(w / sf, h / sf),
     });
     settle();
+}
+
+/// The library at 1280 × 720 and a point that a card, out of its button, shares with an element
+/// of the page it opens.
+fn card_over(id: &str, wanted: impl Fn(&ElementHandle) -> bool) -> (App, (f32, f32)) {
+    let a = app("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    let detail = InstanceDetail::new(
+        &a.ui,
+        a.ctl.clone(),
+        Box::new(fixtures::Recorder::default()),
+    );
+    settle();
+    let cards: Vec<_> = by_id(&a.ui, "card").iter().map(edges).collect();
+    let play: Vec<_> = by_id(&a.ui, "card-play").iter().map(edges).collect();
+    click(&by_id(&a.ui, "card")[0]);
+    let point = by_id(&a.ui, id)
+        .iter()
+        .filter(|e| wanted(e))
+        .find_map(|e| {
+            let under = |c: &[f32; 4]| shared_point(*c, edges(e));
+            let free = |p: &(f32, f32)| {
+                let here = [p.0 - 3.0, p.1 - 3.0, p.0 + 3.0, p.1 + 3.0];
+                !play.iter().any(|b| shared_point(*b, here).is_some())
+            };
+            cards.iter().filter_map(under).find(free)
+        })
+        .unwrap_or_else(|| panic!("no card over «{id}»"));
+    detail.close();
+    settle();
+    assert_eq!(by_id(&a.ui, "card").len(), cards.len());
+    a.log.0.borrow_mut().clear();
+    (a, point)
+}
+
+/// A double click on a card opens its instance, like a click: the second one does not choose the
+/// tab that appears under the pointer.
+fn a_double_click_on_a_card_does_not_change_the_tab() {
+    let other = |e: &ElementHandle| e.accessible_item_selected() == Some(false);
+    let (a, point) = card_over("tab", other);
+    double_click_at(&a.ui, point);
+    let st = a.ui.global::<InstanceState>();
+    assert_ne!(st.get_id(), "", "the instance opens");
+    assert_eq!(st.get_tab(), InstanceTab::Settings);
+}
+
+/// Nor does it start the game of the instance it opens.
+fn a_double_click_on_a_card_does_not_play() {
+    let (a, point) = card_over("header-play", |_| true);
+    double_click_at(&a.ui, point);
+    assert_ne!(a.ui.global::<InstanceState>().get_id(), "", "it opens");
+    let asked = a.log.0.borrow().clone();
+    assert!(
+        asked.is_empty(),
+        "the second click asked for this: {asked:?}"
+    );
+}
+
+/// A double click in «Cambiar instancia» chooses one, like a click: the second one does not open
+/// the recent instance that was behind the menu.
+fn a_double_click_in_the_picker_stays_on_home() {
+    let a = home_app("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    let _detail = InstanceDetail::new(
+        &a.ui,
+        a.ctl.clone(),
+        Box::new(fixtures::Recorder::default()),
+    );
+    settle();
+    let recent: Vec<_> = by_id(&a.ui, "recent").iter().map(edges).collect();
+    click(&by_id(&a.ui, "hero-picker-btn")[0]);
+    // The places inside a popup are relative to it, and it opens 6 px under its button.
+    let button = edges(&by_id(&a.ui, "hero-picker-btn")[0]);
+    let (x, y) = (button[0], button[3] + 6.0);
+    let point = by_id(&a.ui, "picker-item")
+        .iter()
+        .map(edges)
+        .map(|b| [b[0] + x, b[1] + y, b[2] + x, b[3] + y])
+        .find_map(|b| recent.iter().find_map(|r| shared_point(b, *r)))
+        .expect("an entry of the menu over a recent instance");
+    double_click_at(&a.ui, point);
+    assert_ne!(hero_id(&a.ui), "survival-amigos", "the first click chooses");
+    assert_eq!(
+        a.ui.get_route(),
+        Route::Home,
+        "the second click leaves Home"
+    );
+}
+
+/// Once the menu closes, a quick click on a recent instance that was under it, away from the entry
+/// chosen, opens it.
+fn a_quick_click_on_a_recent_after_the_picker_opens_it() {
+    let a = home_app("es");
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 720.0));
+    let _detail = InstanceDetail::new(
+        &a.ui,
+        a.ctl.clone(),
+        Box::new(fixtures::Recorder::default()),
+    );
+    settle();
+    click(&by_id(&a.ui, "hero-picker-btn")[0]);
+    let button = edges(&by_id(&a.ui, "hero-picker-btn")[0]);
+    let (x, y) = (button[0], button[3] + 6.0);
+    let entries: Vec<_> = by_id(&a.ui, "picker-item").iter().map(edges).collect();
+    let menu = [x, y, x + entries[0][2], y + entries[4][3]];
+    let entry = (
+        x + entries[1][0] + 60.0,
+        y + (entries[1][1] + entries[1][3]) / 2.0,
+    );
+    comun::click_at(&a.ui, entry);
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(350);
+    assert_ne!(hero_id(&a.ui), "survival-amigos", "the entry is chosen");
+    let recent = by_id(&a.ui, "recent")
+        .iter()
+        .map(edges)
+        .rev()
+        .find_map(|r| shared_point(menu, r))
+        .expect("a recent instance under the menu");
+    let away = (recent.0 - entry.0).hypot(recent.1 - entry.1);
+    assert!(away > 60.0, "not the same place: {away}");
+    comun::click_at(&a.ui, recent);
+    settle();
+    assert_ne!(
+        a.ui.get_route(),
+        Route::Home,
+        "the click, {away} px away, was lost"
+    );
+}
+
+/// Only the second click of a double click is ignored: one that goes to a tab right after opening
+/// the instance chooses it, although the card or the row was there too.
+fn a_quick_click_on_a_tab_after_opening_chooses_it() {
+    for grid in [true, false] {
+        let a = app("es");
+        a.ui.window()
+            .set_size(slint::LogicalSize::new(1280.0, 720.0));
+        let _detail = InstanceDetail::new(
+            &a.ui,
+            a.ctl.clone(),
+            Box::new(fixtures::Recorder::default()),
+        );
+        settle();
+        if !grid {
+            click(&by_label(&a.ui, "Lista"));
+        }
+        let item = edges(&by_id(&a.ui, if grid { "card" } else { "row" })[0]);
+        // The name: at the bottom of the card, at the left of the row.
+        let name = if grid {
+            (item[0] + 40.0, item[3] - 20.0)
+        } else {
+            (item[0] + 80.0, (item[1] + item[3]) / 2.0)
+        };
+        comun::click_at(&a.ui, name);
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(350);
+        let st = a.ui.global::<InstanceState>();
+        assert_ne!(st.get_id(), "", "the instance opens");
+        assert_eq!(st.get_tab(), InstanceTab::Settings);
+        // The last tab, of the ones not open, whose middle was over the card or the row.
+        let tab = by_id(&a.ui, "tab")
+            .iter()
+            .filter(|e| e.accessible_item_selected() == Some(false))
+            .map(edges)
+            .map(|b| ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0))
+            .rfind(|p| p.0 > item[0] && p.0 < item[2] && p.1 > item[1] && p.1 < item[3])
+            .expect("a tab over the card");
+        let away = (tab.0 - name.0).hypot(tab.1 - name.1);
+        assert!(away > 60.0, "not the same place: {away}");
+        comun::click_at(&a.ui, tab);
+        settle();
+        assert_ne!(
+            st.get_tab(),
+            InstanceTab::Settings,
+            "the click on the tab, {away} px away, was lost (cards: {grid})"
+        );
+    }
+}
+
+/// The software renderer of Slint 1.19.0 closed the app with a rounded clip past 32,767 physical
+/// pixels, even out of view: lists of hundreds of rows with an image open and scroll.
+fn a_long_list_with_images_opens_and_scrolls() {
+    const ROWS: usize = 1200;
+    fn rows<T: Clone + 'static>(row: T) -> slint::ModelRc<T> {
+        slint::ModelRc::new(slint::VecModel::from(vec![row; ROWS]))
+    }
+    let a = app("es");
+    let picture = slint::Image::from_rgba8(slint::SharedPixelBuffer::new(40, 40));
+    let scroll = |list: &str| {
+        for delta_y in [0.0, -1.0e6] {
+            a.ui.window().dispatch_event(WindowEvent::PointerScrolled {
+                position: slint::LogicalPosition::new(640.0, 600.0),
+                delta_x: 0.0,
+                delta_y,
+            });
+            settle();
+            // Panics if a picture is too far away.
+            let shot = a.ui.window().take_snapshot().unwrap();
+            assert_eq!(shot.width(), 1280, "{list}");
+        }
+    };
+
+    let library = a.ui.global::<InstancesState>();
+    let instance = library.get_items().row_data(0).unwrap();
+    library.set_items(rows(instance.clone()));
+    for grid in [true, false] {
+        library.set_grid(grid);
+        scroll("instances");
+    }
+
+    a.ui.set_route(Route::Content);
+    let explore = a.ui.global::<ContentState>();
+    explore.set_items(rows(ProjectItem {
+        has_icon: true,
+        icon: picture.clone(),
+        ..Default::default()
+    }));
+    scroll("Explore");
+
+    a.ui.set_route(Route::Servers);
+    let servers = a.ui.global::<ServersState>();
+    servers.set_loaded(true);
+    servers.set_items(rows(ServerCard {
+        icon: picture.clone(),
+        ..Default::default()
+    }));
+    scroll("servers");
+
+    let _detail = InstanceDetail::new(
+        &a.ui,
+        a.ctl.clone(),
+        Box::new(fixtures::Recorder::default()),
+    );
+    a.ctl
+        .open_instance("survival-amigos", Some(InstanceTab::Content));
+    let content = a.ui.global::<InstContentState>();
+    content.set_load(LoadState::Ready);
+    content.set_any(true);
+    content.set_rows(rows(ContentRow {
+        has_icon: true,
+        icon: picture.clone(),
+        ..Default::default()
+    }));
+    scroll("content");
+
+    a.ctl
+        .open_instance("survival-amigos", Some(InstanceTab::Worlds));
+    a.ui.global::<WorldsState>().set_items(rows(WorldItem {
+        icon: picture.clone(),
+        ..Default::default()
+    }));
+    scroll("worlds");
+
+    a.ctl
+        .open_instance("survival-amigos", Some(InstanceTab::Screenshots));
+    a.ui.global::<ScreenshotsState>().set_items(rows(ShotItem {
+        image: picture,
+        ..Default::default()
+    }));
+    scroll("screenshots");
+}
+
+/// The menu that chooses an instance has a rounded picture in each row too.
+fn a_long_menu_with_images_opens() {
+    let a = app("es");
+    let option = shard_ui::SelectOption {
+        value: "x".into(),
+        label: "Instance".into(),
+        subtitle: "1.21.4 · Fabric".into(),
+        lead_image: slint::Image::from_rgba8(slint::SharedPixelBuffer::new(40, 40)),
+    };
+    let options = slint::ModelRc::new(slint::VecModel::from(vec![option; 1200]));
+    a.ui.global::<shard_ui::SelectMenu>().invoke_show(
+        1,
+        options,
+        "".into(),
+        100.0,
+        900.0,
+        90.0,
+        300.0,
+        48.0,
+    );
+    settle();
+    // Panics if a picture is too far away.
+    a.ui.window().take_snapshot().unwrap();
+}
+
+/// The system can maximize and restore the window without Shard's button (Win+Up, Win+Down, a
+/// menu of the window manager): the button says what the window is.
+fn maximize_button_follows_the_system() {
+    let a = app("es");
+    let shell = Shell::new(&a.ui, CloseBehavior::Ask, None);
+    shell.pause_background(&a.ctl.appearance);
+    let by_the_system = |maximized: bool, width: u32, height: u32| {
+        a.ui.window().set_maximized(maximized);
+        a.ui.window()
+            .set_size(slint::PhysicalSize::new(width, height));
+        settle();
+    };
+
+    click(&by_label(&a.ui, "Maximizar"));
+    by_the_system(true, 1920, 1080);
+    by_label(&a.ui, "Restaurar");
+    by_the_system(false, 1280, 720);
+    assert!(
+        !a.ui.get_is_maximized(),
+        "the system restored the window and Shard still takes it for maximized"
+    );
+    by_label(&a.ui, "Maximizar");
+
+    by_the_system(true, 1920, 1080);
+    assert!(
+        a.ui.get_is_maximized(),
+        "the system maximized the window and Shard did not notice"
+    );
+    by_label(&a.ui, "Restaurar");
+    drop(shell);
+}
+
+/// The system takes the mouse to resize from an edge, and the release never reaches the window
+/// (X11): the next click still acts.
+fn first_click_after_resizing_from_an_edge() {
+    let a = app("es");
+    let shell = Shell::new(&a.ui, CloseBehavior::Ask, None);
+    let position = slint::LogicalPosition::new(1278.0, 400.0);
+    a.ui.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    a.ui.window().dispatch_event(WindowEvent::PointerPressed {
+        position,
+        button: PointerEventButton::Left,
+    });
+    settle();
+    click(&by_label(&a.ui, "Servidores"));
+    assert_eq!(
+        a.ui.get_route(),
+        Route::Servers,
+        "the click after the resize was lost"
+    );
+    drop(shell);
 }
 
 #[test]
@@ -2041,6 +2923,7 @@ fn interacciones() {
     buscar_filtra_y_borrar_restaura();
     la_biblioteca_dice_cuantas_y_como_salir();
     biblioteca_vacia_y_con_error();
+    retrying_without_a_core_keeps_the_error();
     buscador_se_desplaza_hasta_el_cursor();
     cambiar_a_lista_y_jugar();
     botones_de_la_cabecera();
@@ -2049,6 +2932,8 @@ fn interacciones() {
     estados_de_carga_error_y_vacio();
     navegar_por_el_rail();
     cerrar_pregunta_y_recuerda();
+    maximize_button_follows_the_system();
+    first_click_after_resizing_from_an_edge();
     sin_bandeja_minimiza_en_vez_de_ocultar();
     inicio_y_cambiar_instancia();
     paisaje_del_hero_una_vez_por_rafaga();
@@ -2057,19 +2942,32 @@ fn interacciones() {
     jugar_con_progreso_hasta_en_juego();
     iniciando_pasa_a_en_juego_a_los_20_s();
     fallo_al_lanzar_y_cerrar_el_aviso();
+    a_failed_launch_in_the_library_says_why();
+    a_failed_join_says_why_in_servers();
     el_fallo_no_mueve_el_hero();
     el_aviso_de_descarga_no_mueve_el_hero();
     el_mismo_fallo_en_otra_instancia_llega_cerrado();
     el_sol_se_apaga_bajo_el_aviso();
     cierre_segun_la_edicion();
     aviso_de_cierre_inesperado();
+    a_stopped_game_may_have_frozen();
     cierre_por_senal();
     aviso_de_version_nueva();
+    the_deb_notice_says_how_to_update();
+    the_deb_notice_copies_its_command();
+    only_the_deb_notice_has_a_copy_button();
+    the_deb_notice_fits();
     los_avisos_ocupan_su_sitio();
+    an_old_toast_is_not_said();
     inicio_cabe_con_dos_avisos();
     la_franja_del_modpack();
     los_globos_no_tapan_su_aviso();
     entrar_a_un_servidor();
+    a_double_click_on_a_card_does_not_change_the_tab();
+    a_double_click_on_a_card_does_not_play();
+    a_double_click_in_the_picker_stays_on_home();
+    a_quick_click_on_a_recent_after_the_picker_opens_it();
+    a_failed_join_is_told_on_home();
     jugar_visible_en_ventanas_bajas();
     sin_cuenta_una_linea();
     jugar_bedrock_y_horizon_desde_inicio();
@@ -2086,4 +2984,8 @@ fn interacciones() {
     cabe_en_1366x768_con_escala_alta();
     la_escala_cambia_con_la_ventana_abierta();
     se_adapta_al_ancho_de_la_ventana();
+    a_quick_click_on_a_tab_after_opening_chooses_it();
+    a_long_list_with_images_opens_and_scrolls();
+    a_long_menu_with_images_opens();
+    last_played_is_up_to_date_when_a_page_opens();
 }

@@ -8,7 +8,8 @@
 //! that saved it is alive (its pid is in `state.json`), nobody else touches it:
 //! playing or another bisection give an error. If the snapshot is older than
 //! [`STALE_AFTER`], only the mods are re-enabled: the settings and `config/` may be
-//! the user's later changes.
+//! the user's later changes. Unless a restore was cut halfway: then the only whole `config/`
+//! is the one of the snapshot.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -275,6 +276,10 @@ struct Snapshot {
     /// during the tests is deleted on restore.
     #[serde(default)]
     absent: Vec<String>,
+    /// A restore has begun to change `config/`: until it ends, the one in the instance is not
+    /// whole nor the user's, however old the snapshot is.
+    #[serde(default)]
+    restoring: bool,
 }
 
 /// Marks an instance as "in bisection" in this process while it lives.
@@ -385,6 +390,17 @@ async fn remove_dir_if_exists(dir: &Path) -> Result<()> {
     }
 }
 
+/// Deletes the snapshot, beginning with its state: if it is cut halfway, what is left of its
+/// `config/` is not taken for a whole one.
+async fn remove_snapshot(dir: &Path) -> Result<()> {
+    let state = dir.join("state.json");
+    match tokio::fs::remove_file(&state).await {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(Error::io(&state, e)),
+        _ => {}
+    }
+    remove_dir_if_exists(dir).await
+}
+
 /// Enables exactly the mods in `enabled` among those in `universe` (renames).
 async fn set_enabled(
     mods_dir: &Path,
@@ -454,11 +470,11 @@ impl Core {
             )));
         }
         let age = crate::fsutil::now_secs().saturating_sub(snap.created_at);
-        if age > STALE_AFTER.as_secs() as i64 {
+        if age > STALE_AFTER.as_secs() as i64 && !snap.restoring {
             let mods_dir = self.instance_game_dir(instance_id)?.join("mods");
             let enabled: BTreeSet<String> = snap.enabled.iter().cloned().collect();
             set_enabled(&mods_dir, &snap.enabled, &enabled).await?;
-            remove_dir_if_exists(&dir).await?;
+            remove_snapshot(&dir).await?;
             return Ok(PendingBisect::ModsOnly);
         }
         self.restore_bisect_snapshot(instance_id, snap).await?;
@@ -474,7 +490,7 @@ impl Core {
         }
     }
 
-    async fn restore_bisect_snapshot(&self, instance_id: &str, snap: Snapshot) -> Result<bool> {
+    async fn restore_bisect_snapshot(&self, instance_id: &str, mut snap: Snapshot) -> Result<bool> {
         let dir = self.bisect_dir(instance_id)?;
         let game_dir = self.instance_game_dir(instance_id)?;
         let enabled: BTreeSet<String> = snap.enabled.iter().cloned().collect();
@@ -487,6 +503,8 @@ impl Core {
         }
         let saved_config = dir.join("config");
         if tokio::fs::try_exists(&saved_config).await.unwrap_or(false) {
+            snap.restoring = true;
+            write_json(&dir.join("state.json"), &snap).await?;
             remove_dir_if_exists(&game_dir.join("config")).await?;
             copy_dir(&saved_config, &game_dir.join("config")).await?;
         }
@@ -502,7 +520,7 @@ impl Core {
                 }
             }
         }
-        remove_dir_if_exists(&dir).await?;
+        remove_snapshot(&dir).await?;
         Ok(true)
     }
 
@@ -538,6 +556,7 @@ impl Core {
                 created_at: crate::fsutil::now_secs(),
                 pid: Some(std::process::id()),
                 absent,
+                restoring: false,
             },
         )
         .await

@@ -102,6 +102,10 @@ fn kinds() -> Vec<String> {
         include_str!("../../core/src/auth/mod.rs"),
         "pub fn kind(&self) -> &'static str",
     ));
+    all.extend(kinds_de(
+        include_str!("../../core/src/lan/join.rs"),
+        "pub(crate) fn kind(&self) -> &'static str",
+    ));
     all.sort();
     all.dedup();
     assert!(all.len() >= 25, "pocos kinds leídos: {all:?}");
@@ -109,8 +113,8 @@ fn kinds() -> Vec<String> {
 }
 
 /// All the causes `errors::cause` gives: the core's (network, HTTP and disk) and
-/// `shard_account`, which the UI adds.
-const CAUSAS: [&str; 18] = [
+/// `shard_account`, `bedrock_not_installed`, `bedrock_other_system` and `pack_file_gone`, which the UI adds.
+const CAUSAS: [&str; 22] = [
     "no_ca_certs",
     "tls_cert_time",
     "tls_cert_untrusted",
@@ -128,11 +132,15 @@ const CAUSAS: [&str; 18] = [
     "permission_denied",
     "read_only",
     "file_too_large",
+    "already_exists",
     "shard_account",
+    "bedrock_not_installed",
+    "bedrock_other_system",
+    "pack_file_gone",
 ];
 
 /// (kind, cause) → its own key; the rest of the pairs, the kind's.
-const PROPIAS: [(&str, &str, &str); 16] = [
+const PROPIAS: [(&str, &str, &str); 22] = [
     ("network", "no_ca_certs", "errNetCerts"),
     ("network", "tls_cert_time", "errNetTlsCert"),
     ("network", "tls_cert_untrusted", "errNetTlsCert"),
@@ -143,12 +151,26 @@ const PROPIAS: [(&str, &str, &str); 16] = [
     ("network", "interrupted", "errNetInterrupted"),
     ("http_status", "server_error", "errHttpServer"),
     ("http_status", "rate_limited", "errHttpServer"),
+    ("http_status", "not_found", "errHttpNotFound"),
+    ("http_status", "forbidden", "errHttpForbidden"),
     ("io", "disk_full", "errIoDiskFull"),
     ("io", "quota", "errIoDiskFull"),
     ("io", "permission_denied", "errIoPermission"),
     ("io", "read_only", "errIoReadOnly"),
     ("io", "not_found", "errIoNotFound"),
+    ("invalid_input", "already_exists", "errAlreadyExists"),
     ("auth_unexpected", "shard_account", "errAuthShardUnexpected"),
+    (
+        "invalid_input",
+        "bedrock_not_installed",
+        "errBedrockNotInstalled",
+    ),
+    (
+        "invalid_input",
+        "bedrock_other_system",
+        "errBedrockOtherSystem",
+    ),
+    ("invalid_input", "pack_file_gone", "errPackFileGone"),
 ];
 
 #[test]
@@ -168,7 +190,7 @@ fn todo_kind_del_nucleo_tiene_texto_en_los_dos_idiomas() {
 /// `auth_msa`/`auth_unexpected`, `network`/`http_status`, `io`/`invalid_path`,
 /// `invalid_input`/`json`/`ambiguous_instance` and
 /// `auth_session_expired`/`auth_refresh_token_missing`.
-const CLAVE_DE_KIND: [(&str, &str); 43] = [
+const CLAVE_DE_KIND: [(&str, &str); 49] = [
     ("auth_missing_client_id", "errAuthMissingClientId"),
     ("auth_app_not_approved", "errAuthAppNotApproved"),
     ("auth_not_entitled", "errAuthNotEntitled"),
@@ -187,6 +209,7 @@ const CLAVE_DE_KIND: [(&str, &str); 43] = [
     ("http_status", "errNetwork"),
     ("offline", "errOffline"),
     ("java_required", "errJavaRequired"),
+    ("java_download_failed", "errJavaDownload"),
     ("game_already_running", "errGameAlreadyRunning"),
     ("instance_running", "closeGameFirst"),
     ("import_running", "errImportRunning"),
@@ -207,6 +230,11 @@ const CLAVE_DE_KIND: [(&str, &str); 43] = [
     ("horizon_incompatible", "errHorizonIncompatible"),
     ("horizon_prepare_failed", "errHorizonPrepareFailed"),
     ("lan_unsupported", "errLanUnsupported"),
+    ("invite_damaged", "errInviteDamaged"),
+    ("invite_not_e4mc", "errInviteNotE4mc"),
+    ("invite_world_closed", "errInviteWorldClosed"),
+    ("invite_unreachable", "errInviteUnreachable"),
+    ("invite_unknown_version", "errInviteUnknownVersion"),
     ("server_not_found", "errServerNotFound"),
     ("consent_required", "errConsentRequired"),
     ("server_running", "errServerRunning"),
@@ -295,6 +323,19 @@ fn los_errores_de_cuenta_nombran_el_servicio_que_fallo() {
             let (msa, _) = errors::describe(lang, &inesperado(service));
             assert!(msa.contains("Microsoft"), "{lang}/{service}: «{msa}»");
         }
+    }
+}
+
+/// With a file of the pack deleted from CurseForge, the dialog and the notice only show the text.
+#[test]
+fn a_pack_that_needs_a_deleted_file_is_not_told_as_wrong_input() {
+    let gone = lcore::notice::pack_file_gone(777, 10).message;
+    for lang in i18n::LANGS {
+        let (text, detail) = errors::describe(lang, &Error::InvalidInput(gone.clone()));
+        assert!(text.contains("CurseForge"), "{lang}: «{text}»");
+        assert!(detail.starts_with("invalid_input/") && detail.contains("777"));
+        let (other, _) = errors::describe(lang, &Error::InvalidInput("x".into()));
+        assert_eq!(other, i18n::text(lang, "errInvalidInput"));
     }
 }
 
@@ -411,11 +452,12 @@ proptest! {
         prop_assert!(f.detail.contains(&sistema), "texto del sistema: {}", f.detail);
     }
 
-    /// An HTTP failure distinguishes a server that is down and the request limit from the rest.
+    /// An HTTP failure distinguishes a server that is down, the request limit, a file that is not
+    /// there and a refusal from the rest.
     #[test]
     fn un_error_http_dice_su_causa(
         // The codes with their own cause and their neighbors, or any.
-        status in prop_oneof![prop::sample::select(vec![401u16, 403, 404, 429, 499, 500, 503, 599, 600]), 0u16..1000],
+        status in prop_oneof![prop::sample::select(vec![401u16, 403, 404, 410, 429, 499, 500, 503, 599, 600]), 0u16..1000],
         url in weird_nonempty(),
         lang in lang(),
     ) {
@@ -424,8 +466,8 @@ proptest! {
         let (key, causa) = match status {
             500..=599 => ("errHttpServer", Some("server_error")),
             429 => ("errHttpServer", Some("rate_limited")),
-            401 | 403 => ("errNetwork", Some("forbidden")),
-            404 => ("errNetwork", Some("not_found")),
+            401 | 403 => ("errHttpForbidden", Some("forbidden")),
+            404 | 410 => ("errHttpNotFound", Some("not_found")),
             _ => ("errNetwork", None),
         };
         prop_assert_eq!(&f.message, &i18n::text(lang, key));
@@ -680,6 +722,7 @@ fn fix_action() -> impl Strategy<Value = FixAction> {
         Just(FixAction::ClearJvmArgs),
         weird().prop_map(|relative_path| FixAction::DeleteInstanceFile { relative_path }),
         Just(FixAction::ReinstallLoader),
+        weird().prop_map(|at_least| FixAction::UpdateLoader { at_least }),
         Just(FixAction::ClearWorldLocks),
         weird().prop_map(|mod_id| FixAction::InstallDependency { mod_id }),
         weird().prop_map(|file| FixAction::SelectResourcePack { file }),
@@ -700,6 +743,7 @@ fn nombre_y_valor(fix: &FixAction) -> (&'static str, Option<String>) {
         ClearJvmArgs => ("ClearJvmArgs", None),
         DeleteInstanceFile { relative_path } => ("DeleteInstanceFile", Some(relative_path.clone())),
         ReinstallLoader => ("ReinstallLoader", None),
+        UpdateLoader { at_least } => ("UpdateLoader", Some(at_least.clone())),
         ClearWorldLocks => ("ClearWorldLocks", None),
         InstallDependency { mod_id } => ("InstallDependency", Some(mod_id.clone())),
         SelectResourcePack { file } => ("SelectResourcePack", Some(file.clone())),
@@ -1061,7 +1105,7 @@ type Compuesta = (
     &'static [(&'static str, &'static str)],
 );
 
-const COMPUESTAS: [Compuesta; 15] = [
+const COMPUESTAS: [Compuesta; 18] = [
     ("java_version_mismatch_mod", "java_version_mismatch", &[]),
     (
         "java_version_mismatch_tool",
@@ -1073,6 +1117,21 @@ const COMPUESTAS: [Compuesta; 15] = [
         "java_version_mismatch_required",
         "java_version_mismatch",
         &[],
+    ),
+    (
+        "java_version_mismatch_required_by",
+        "java_version_mismatch",
+        &[],
+    ),
+    (
+        "loader_too_old_class",
+        "loader_too_old",
+        &[("class", "net.minecraftforge.fluids.Fluid")],
+    ),
+    (
+        "mod_code_crash_settings",
+        "mod_code_crash",
+        &[("settings", "config")],
     ),
     ("out_of_memory", "out_of_memory", &[("scope", "heap")]),
     (
@@ -1153,6 +1212,7 @@ fn diagnostico(variante: &str, params: &BTreeMap<String, String>) -> lcore::doct
         culprit,
         params,
         fix: None,
+        alternatives: Vec::new(),
         evidence: None,
     }
 }

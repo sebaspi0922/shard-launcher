@@ -1,0 +1,22 @@
+{
+  "name": "vanilla-1.21.4-damaged-lwjgl-native",
+  "family": "half_install",
+  "story": "The computer lost power while the game was being installed and the native library of LWJGL was left half written.",
+  "mc": "1.21.4",
+  "loader": "vanilla",
+  "mods": [],
+  "shared_files": [
+    {
+      "path": "libraries/org/lwjgl/lwjgl/**/*natives-linux*.jar",
+      "truncate": 0.4
+    }
+  ],
+  "truth": {
+    "causes": [
+      "damaged_install"
+    ],
+    "culprits": [],
+    "why": "The jar with `liblwjgl.so` is cut to 40 %. Without that library LWJGL cannot start and the game cannot open a window.",
+    "repair": "download the native libraries again"
+  }
+}

@@ -2,7 +2,14 @@
 
 import { LaunchState, LaunchPhase } from "components/buttons.slint";
 
+// A text after `Fmt.one-line`, with the cursor (in bytes) where it was in it.
+export struct OneLine { changed: bool, text: string, cursor: int }
+
 export global Fmt {
+    // Windows copies a line break as `\r\n`. A one-line TextInput turns the `\n` into a space and
+    // keeps the `\r`, that it draws as a second line. Rust takes it out.
+    pure callback one-line(string, int) -> OneLine;
+
     // Decimal separator of the language (Rust sets it when the language changes).
     in property <string> decimal: ",";
 
