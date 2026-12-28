@@ -365,8 +365,9 @@ pub(super) fn classify_path(path: &str) -> Option<(ContentKind, String, bool)> {
 pub(super) fn curseforge_file_id(url: &str) -> Option<u64> {
     let u = url::Url::parse(url).ok()?;
     let host = u.host_str()?;
-    let ours = |s: &&str| host == *s || host.ends_with(&format!(".{s}"));
-    CURSEFORGE_HOST_SUFFIXES.iter().find(ours)?;
+    CURSEFORGE_HOST_SUFFIXES
+        .iter()
+        .find(|s| host == **s || host.ends_with(&format!(".{s}")))?;
     let segs: Vec<&str> = u.path_segments()?.collect();
     let at = segs.iter().position(|s| *s == "files")?;
     let first: u64 = segs.get(at + 1)?.parse().ok()?;

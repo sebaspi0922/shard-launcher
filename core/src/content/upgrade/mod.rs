@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 
-use super::manage::{disk_path, follow_pack_choice};
+use super::manage::follow_pack_choice;
 use super::types::{ContentKind, Source, loader_names};
 use super::{Content, INDEX_LOCK, is_compatible, load_index};
 use crate::backup::BackupEntry;
@@ -347,11 +347,11 @@ impl Content {
         let id = &plan.instance_id;
         let dir = self.core.instance_dir(id)?;
         let result = async {
-            self.stage(plan, &dir).await?;
+            self.stage(plan, &dir).await.map_err(|e| (e, None))?;
             if dropped.load(SeqCst) {
                 return Err((cancelled(), None));
             }
-            let backup = self.backup_before(id, label).await?;
+            let backup = (self.backup_before(id, label).await).map_err(|e| (e, None))?;
             self.swap(plan, &dir, dropped)
                 .await
                 .map_err(|e| (e, Some(backup.clone())))?;
