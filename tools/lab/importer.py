@@ -144,6 +144,10 @@ def choose(app, folder):
         host.x("key", "ctrl+a")
         host.text(str(folder))
         time.sleep(1)
+        # What GTK completes on its own goes away.
+        host.x("key", "shift+End")
+        host.x("key", "Delete")
+        time.sleep(0.5)
         host.key("enter")
         time.sleep(1.5)
         if [w for w in host.describe() if w not in before]:
@@ -157,8 +161,11 @@ def choose(app, folder):
         time.sleep(2)
         host.key("enter")
     else:
+        # The first Enter goes into the folder, the second one chooses it.
         host.text(str(folder))
         time.sleep(1)
+        host.key("enter")
+        time.sleep(2)
         host.key("enter")
     time.sleep(2.5)
     host.front(app.pid)
@@ -276,7 +283,7 @@ def leaving(exe, lang):
     """Quits in the middle of a copy: it asks, and the wizard comes back."""
     big = root("PrismLauncher") / "instances" / ("Prism Fabric" if REAL else "Bosque") / "minecraft/config/lab-many"
     launchers()
-    for n in range(4000 if WIN else 40000):
+    for n in range(20000 if WIN else 40000):
         put(big / f"{n // 200}/{n}.json", b"x" * 2048)
     app = App(exe, f"q-{lang}", lang)
 
@@ -307,7 +314,9 @@ def leaving(exe, lang):
         app.press(app.t("firstRunImportAction"), last=True)
         finished(app, 240)
         app.picture(f"{app.name}-3-finished")
-        left = [p.name for p in (app.data / "instances").iterdir() if not (p / "instance.json").exists()]
+        # The hidden folder of the cut one is Shard's to clean after a day.
+        left = [p.name for p in (app.data / "instances").iterdir()
+                if not (p / "instance.json").exists() and not p.name.startswith(".importando-")]
         assert not left, f"half copied: {left}"
         return compare(app)
     if check(f"quitting while it copies {lang}: it asks", asks):
