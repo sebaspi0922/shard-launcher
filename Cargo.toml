@@ -9,11 +9,10 @@ publish = false
 # Shard es software libre: GPLv3 (LICENSE).
 license = "GPL-3.0-only"
 
-# What is distributed and measured.
+# What is distributed and measured. No `strip`: the crash log writes the names of the functions.
 [profile.release]
 lto = "thin"
 codegen-units = 1
-strip = true
 
 # The tests paint whole windows (parity, contrast): without optimizing, the software
 # renderer takes most of their time.
