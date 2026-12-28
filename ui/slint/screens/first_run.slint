@@ -1,43 +1,46 @@
-// Asistente de primer arranque (first_run/first_run_page.dart): bienvenida e
-// idioma → importar (Roxy y .minecraft, simulando antes) → cuenta → listo.
-// Rust (`first_run.rs`) rellena `FirstRunState`.
+// First run: welcome and language → import (Roxy and `.minecraft`, with a preview) → account →
+// done. It takes the whole window: the steps over a landscape on the left, the current one on
+// the page on the right. Rust (`first_run.rs`) fills `FirstRunState`.
 
 import { Palette, Theme, Type, Chrome } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Fmt } from "../fmt.slint";
 import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
-import { FilledButton, TextButton, Checkbox } from "../components/buttons.slint";
-import { EmptyState, ErrorNote } from "../components/feedback.slint";
-import { ColorBadge } from "../components/panels.slint";
+import { FilledButton, OutlinedButton, TextButton } from "../components/buttons.slint";
+import { ErrorNote } from "../components/feedback.slint";
+import { FocusRing } from "../components/focus.slint";
+import { GroupItem } from "../components/group.slint";
 import { Divider } from "../components/controls.slint";
 import { BrandMark, PlayerAvatar, AccountChip } from "../components/shell.slint";
-import { AccountsState } from "accounts.slint";
+import { AccountsState, LoginPhase } from "accounts.slint";
 import { LoadState, InstancesState } from "instances.slint";
 
-// Una instancia del plan de Roxy (PlannedInstanceView).
+// An instance of the Roxy plan.
 export struct RoxyRow {
     name: string,
-    initials: string,
-    icon-from: color,
-    icon-to: color,
     mc: string,
     loader: string,
-    // «1,4 GB».
+    // "1,4 GB".
     size: string,
     backups: int,
-    // Motivo para omitirla («» = se importa).
+    // Why it is left out ("" = it is imported).
     skipped: string,
 }
 
 export global FirstRunState {
-    // 0 bienvenida, 1 importar, 2 cuenta, 3 listo.
+    // 0 welcome, 1 import, 2 account, 3 done.
     in-out property <int> step;
-    // Idioma: 0 sistema, 1 español, 2 inglés.
+    // Landscape of the left column, painted by Rust at the size of `art-size`.
+    in property <image> art;
+    callback art-size(length, length);
+    // 0 the system's, 1 Spanish, 2 English.
     in property <int> language;
     callback language-changed(int);
     callback finish;
+    // Done with nothing to play: closes the wizard and opens "Nueva instancia".
+    callback create-instance;
 
-    // Importar. Orígenes encontrados («» = no está).
+    // Import. The sources found ("" = not there).
     in property <LoadState> sources-state: LoadState.loading;
     in property <string> sources-error;
     in property <string> sources-error-detail;
@@ -47,14 +50,14 @@ export global FirstRunState {
     in property <int> minecraft-launcher;
     in-out property <bool> roxy-selected: true;
     in-out property <bool> minecraft-selected;
-    // 0 eligiendo, 1 importando, 2 hecho.
+    // 0 choosing, 1 importing, 2 finished.
     in property <int> import-phase;
     // State of each source: 0 nothing, 1 importing, 2 in, 3 failed.
     in property <int> roxy-status;
     in property <int> minecraft-status;
     in property <LoadState> roxy-plan-state: LoadState.loading;
     in property <string> roxy-plan-error;
-    // Resumen: instancias a importar, su tamaño y lo compartido.
+    // Summary: instances to import, their size and what is shared.
     in property <int> roxy-count;
     // Something of it could not be read or brought: it can still come in, whatever the count says.
     in property <bool> roxy-unread;
@@ -62,6 +65,8 @@ export global FirstRunState {
     in property <string> roxy-shared;
     in property <[RoxyRow]> roxy-rows;
     in property <[string]> roxy-warnings;
+    // How many notices there are: of a long list only the first ones come.
+    in property <int> roxy-warnings-total;
     in property <LoadState> minecraft-plan-state: LoadState.loading;
     in property <string> minecraft-plan-error;
     in property <string> minecraft-name;
@@ -71,10 +76,11 @@ export global FirstRunState {
     // What it brings, in one line: "Mundos 1,2 GB · Mods 96 MB".
     in property <string> minecraft-tags;
     in property <[string]> minecraft-warnings;
-    // Progreso en archivos (total 0 = sin saber).
+    in property <int> minecraft-warnings-total;
+    // Progress in files (total 0 = not known).
     in property <int> import-done;
     in property <int> import-total;
-    // Resultado: instancias importadas o error.
+    // Result: instances imported, and the first error.
     in property <int> import-count;
     in property <string> import-error;
     in property <string> import-error-detail;
@@ -83,12 +89,15 @@ export global FirstRunState {
     // Also to try again after an error.
     callback run-import;
 
+    out property <bool> has-roxy: roxy-path != "";
+    out property <bool> has-minecraft: minecraft-path != "";
+    out property <bool> none: sources-state == LoadState.ready && !has-roxy && !has-minecraft;
     out property <bool> running: import-phase == 1;
     // A source can be ticked until it is in, except while something is being copied.
     out property <bool> roxy-open: !running && roxy-status != 2;
     out property <bool> minecraft-open: !running && minecraft-status != 2;
-    out property <bool> take-roxy: roxy-open && roxy-selected && roxy-path != "";
-    out property <bool> take-minecraft: minecraft-open && minecraft-selected && minecraft-path != "";
+    out property <bool> take-roxy: roxy-open && roxy-selected && has-roxy;
+    out property <bool> take-minecraft: minecraft-open && minecraft-selected && has-minecraft;
     // Something ticked is still to come (a Roxy with nothing new is not), and something ticked
     // failed.
     out property <bool> chosen: sources-state == LoadState.ready
@@ -96,157 +105,214 @@ export global FirstRunState {
     out property <bool> failed: (take-roxy && roxy-status == 3) || (take-minecraft && minecraft-status == 3);
 }
 
-// Paso de la columna izquierda (_StepItem).
-component StepItem inherits HorizontalLayout {
-    in property <int> index;
+// A step in the left column.
+component ArtStep inherits HorizontalLayout {
     in property <string> label;
-    // 0 hecho, 1 actual, 2 pendiente.
+    // 0 done, 1 current, 2 to come.
     in property <int> state;
-    spacing: 12px;
+    height: 32px;
+    spacing: 8px;
     accessible-role: AccessibleRole.text;
     accessible-label: label;
     Rectangle {
-        width: 28px;
-        height: 28px;
-        border-radius: 14px;
-        background: root.state == 0 ? Palette.accent : root.state == 1 ? Palette.accent-container : Palette.surface2;
-        border-width: root.state == 1 ? 2px : Theme.card-edge;
-        border-color: root.state == 1 ? Palette.accent : Palette.border;
-        animate background { duration: Theme.motion ? Theme.medium : 0ms; }
-        if root.state == 0: Text {
-            text: Icons.check;
-            font-family: "ShardIconsFill";
-            font-size: 16px;
-            color: Palette.on-accent;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-        if root.state != 0: Txt {
-            width: parent.width;
-            y: (parent.height - self.height) / 2;
-            text: root.index + 1;
-            style: Type.label-large;
-            horizontal-alignment: center;
-            color: root.state == 1 ? Palette.on-accent-container : Palette.text-muted;
+        width: 16px;
+        if root.state == 0: Icon { glyph: Icons.check; size: 16px; color: Palette.text-secondary; }
+        if root.state == 1: Rectangle {
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: Palette.accent;
         }
     }
     Txt {
         y: (parent.height - self.height) / 2;
         text: root.label;
-        style: { size: Type.label.size, weight: root.state == 1 ? 600 : 500, line-height: Type.label.line-height, letter-spacing: 0, nudge: Type.label.nudge };
-        color: root.state != 2 ? Palette.text : Palette.text-muted;
+        style: root.state == 1 ? Type.label : Type.body;
+        color: root.state == 1 ? Palette.text : Palette.text-secondary;
+        // The step already carries the name.
+        accessible-role: none;
     }
 }
 
-// Cabecera de cada paso (_StepHeader).
+// The landscape, with the mark and the steps in its sky: nothing is written on the terrain.
+component ArtColumn inherits Rectangle {
+    property <[string]> labels: [@tr("firstRunStepWelcome"), @tr("firstRunStepImport"), @tr("firstRunStepAccount"), @tr("firstRunStepDone")];
+    background: Palette.background-deep;
+    clip: true;
+    accessible-role: groupbox;
+    accessible-id: "steps";
+    changed width => { FirstRunState.art-size(self.width, self.height); }
+    changed height => { FirstRunState.art-size(self.width, self.height); }
+    init => { FirstRunState.art-size(self.width, self.height); }
+    Image {
+        width: 100%;
+        height: 100%;
+        source: FirstRunState.art;
+        image-fit: fill;
+        accessible-role: none;
+    }
+    Rectangle { background: @linear-gradient(90deg, Palette.background-deep.with-alpha(0.5) 0%, Palette.background-deep.with-alpha(0) 75%); }
+    HorizontalLayout {
+        x: 24px;
+        y: 72px;
+        width: parent.width - 48px;
+        height: 28px;
+        spacing: 10px;
+        BrandMark { size: 28px; }
+        Txt { text: "Shard"; style: Type.title-large; horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
+    }
+    VerticalLayout {
+        x: 24px;
+        y: 120px;
+        width: parent.width - 48px;
+        height: self.preferred-height;
+        for label[i] in root.labels: ArtStep {
+            label: label;
+            state: i < FirstRunState.step ? 0 : i == FirstRunState.step ? 1 : 2;
+            accessible-id: "step";
+        }
+    }
+}
+
+// Title and text of each step.
 component StepHeader inherits VerticalLayout {
     in property <string> title;
     in property <string> body;
-    Txt { text: root.title; style: Type.headline-medium; accessible-id: "txt-title"; }
+    // Room for its text, so that a shorter one does not move what is under it.
+    in property <length> body-height;
+    Txt { text: root.title; style: Type.headline; accessible-id: "txt-title"; }
     Rectangle { height: 8px; }
-    Wrapped { text: root.body; spaced: true; style: Type.body-medium; color: Palette.text-secondary; }
+    w := Wrapped { text: root.body; spaced: true; style: Type.body; }
+    Rectangle { height: max(0px, root.body-height - w.height); }
 }
 
-// Tarjeta de elección (_ChoiceCard): idioma o tipo de cuenta.
-component ChoiceCard inherits Rectangle {
-    in property <string> icon;
-    in property <string> title;
-    in property <string> body;
-    in property <bool> selected;
-    callback clicked;
-    min-width: 0;
-    preferred-width: 0;
-    horizontal-stretch: 1;
-    // Todas las de la fila igual de altas (IntrinsicHeight + stretch): la
-    // fila toma la más alta y no crece más.
-    preferred-height: lay.preferred-height;
-    vertical-stretch: 0;
-    border-radius: Theme.radius-card;
-    background: selected ? Palette.accent-fill(0.55) : ta.has-hover ? Palette.surface2 : Palette.surface1;
-    border-width: selected ? 2px : Theme.hairline;
-    border-color: selected ? Palette.accent : Palette.border-strong;
-    accessible-role: button;
-    accessible-label: title;
-    accessible-checkable: true;
-    accessible-checked: selected;
-    accessible-action-default => { clicked(); }
-    lay := VerticalLayout {
-        padding: 16px;
-        HorizontalLayout {
-            Icon { glyph: root.icon; size: 22px; color: root.selected ? Palette.accent : Palette.text-secondary; }
-            Rectangle { horizontal-stretch: 1; }
-            if root.selected: Icon { glyph: Icons.check-circle; filled: true; size: 18px; color: Palette.accent; y: 2px; }
-        }
-        Rectangle { height: 12px; }
-        Txt { text: root.title; style: Type.title-small; }
-        Rectangle { height: 2px; }
-        Wrapped { text: root.body; style: Type.body-small; color: Palette.text-secondary; max-lines: 2; }
-        Rectangle { vertical-stretch: 1; }
-    }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+// Help under a choice.
+component Help inherits Wrapped {
+    spaced: true;
+    style: Type.caption;
 }
 
-// Novedad de la bienvenida (_Feature).
-component Feature inherits HorizontalLayout {
-    in property <string> icon;
-    in property <string> title;
-    in property <string> body;
-    spacing: 12px;
-    min-width: 0;
-    preferred-width: 0;
-    horizontal-stretch: 1;
-    VerticalLayout {
-        alignment: start;
-        Icon { glyph: root.icon; size: 20px; color: Palette.text-secondary; }
-    }
-    VerticalLayout {
-        alignment: start;
-        horizontal-stretch: 1;
-        Txt { text: root.title; style: Type.label-large; }
-        Rectangle { height: 2px; }
-        Wrapped { text: root.body; spaced: true; style: Type.caption; color: Palette.text-secondary; }
-    }
-}
-
-// Barra de acciones de cada paso (_StepActions).
-component StepActions inherits HorizontalLayout {
+// The actions of the step, always at the same place. «Volver» sticks out on the left so that its
+// text lines up with the title, and so does a last action without a fill on the right.
+component StepActions inherits Rectangle {
     in property <bool> back;
     in property <string> secondary;
     in property <string> primary;
-    in property <string> primary-icon: Icons.arrow-forward;
     in property <bool> primary-enabled: true;
     callback back-clicked;
     callback secondary-clicked;
     callback primary-clicked;
-    spacing: 8px;
-    if root.back: TextButton {
-        height: 48px;
-        accessible-id: "text-btn";
-        text: @tr("back");
-        icon: Icons.arrow-back;
-        clicked => { root.back-clicked(); }
-    }
-    Rectangle { horizontal-stretch: 1; }
-    if root.secondary != "": TextButton {
-        height: 48px;
-        accessible-id: "text-btn";
-        text: root.secondary;
-        clicked => { root.secondary-clicked(); }
-    }
-    FilledButton {
-        text: root.primary;
-        icon: root.primary-icon;
-        icon-size: 18px;
-        enabled: root.primary-enabled;
-        accessible-id: "filled";
-        clicked => { root.primary-clicked(); }
+    height: 48px;
+    HorizontalLayout {
+        x: -12px;
+        width: parent.width + (root.primary == "" ? 24px : 12px);
+        spacing: 8px;
+        if root.back: TextButton {
+            height: 48px;
+            accessible-id: "text-btn";
+            text: @tr("back");
+            icon: Icons.arrow-back;
+            clicked => { root.back-clicked(); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if root.secondary != "": TextButton {
+            height: 48px;
+            accessible-id: "text-btn";
+            text: root.secondary;
+            clicked => { root.secondary-clicked(); }
+        }
+        if root.primary != "": FilledButton {
+            text: root.primary;
+            enabled: root.primary-enabled;
+            accessible-id: "filled";
+            clicked => { root.primary-clicked(); }
+        }
     }
 }
 
-// Origen de importación (_SourceCard): cabecera con casilla y, si está
-// elegido, el plan debajo.
-component SourceCard inherits Rectangle {
-    in property <string> icon;
+// A language. The arrows go from one to the next.
+component RadioRow inherits GroupItem {
+    in property <string> label;
+    height: 44px;
+    total: 3;
+    vertical: true;
+    inset: 5px;
+    border-radius: Theme.radius-control;
+    background: ta.has-hover ? Palette.hover : transparent;
+    accessible-role: radio-button;
+    accessible-label: label;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+        Icon {
+            glyph: root.selected ? Icons.radio-checked : Icons.radio-unchecked;
+            size: 20px;
+            color: root.selected ? Palette.accent : Palette.text-muted;
+            y: (parent.height - self.height) / 2;
+        }
+        Txt {
+            horizontal-stretch: 1;
+            text: root.label;
+            y: (parent.height - self.height) / 2;
+            accessible-role: none;
+        }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
+}
+
+component WelcomeStep inherits VerticalLayout {
+    // Language the arrows go to.
+    property <int> target: -1;
+    StepHeader {
+        title: @tr("firstRunWelcomeTitle", "Shard");
+        body: @tr("firstRunWelcomeBody");
+    }
+    Rectangle { height: 32px; }
+    Txt { text: @tr("settingsLanguage"); style: Type.label; }
+    Rectangle { height: 8px; }
+    Rectangle {
+        height: 3 * 44px;
+        // 12 px out: the radios line up with the title, and the row under the pointer has room.
+        VerticalLayout {
+            x: -12px;
+            width: min(420px, parent.width) + 12px;
+            RadioRow {
+                position: 0;
+                target <=> root.target;
+                label: @tr("firstRunLanguageSystem");
+                selected: FirstRunState.language == 0;
+                accessible-id: "choice";
+                clicked => { FirstRunState.language-changed(0); }
+            }
+            RadioRow {
+                position: 1;
+                target <=> root.target;
+                label: "Español";
+                selected: FirstRunState.language == 1;
+                accessible-id: "choice";
+                clicked => { FirstRunState.language-changed(1); }
+            }
+            RadioRow {
+                position: 2;
+                target <=> root.target;
+                label: "English";
+                selected: FirstRunState.language == 2;
+                accessible-id: "choice";
+                clicked => { FirstRunState.language-changed(2); }
+            }
+        }
+    }
+    Rectangle { height: 8px; }
+    Help { text: @tr("firstRunLanguageHint"); }
+    Rectangle { vertical-stretch: 1; }
+}
+
+// Where to import from: the whole head is its checkbox and, once ticked, the plan goes under it.
+component SourceRow inherits Rectangle {
     in property <string> title;
     in property <string> path;
     // 0 nothing, 1 importing, 2 in, 3 failed.
@@ -254,76 +320,76 @@ component SourceCard inherits Rectangle {
     in property <bool> enabled;
     in-out property <bool> selected;
     callback toggled(bool);
+    // Other than 0, the list has its head in view: it is being copied (1), or it is the one that
+    // failed (2).
+    in property <int> look;
+    // Height of the list. What goes under it when the import ends makes it shorter.
+    in property <length> view;
+    callback show-head;
+    changed look => { if self.look != 0 { root.show-head(); } }
+    changed view => { if self.look != 0 { root.show-head(); } }
     // Left out of an import that is running; the ones it brings keep their colours.
-    property <bool> off: !enabled && !selected;
-    border-radius: Theme.radius-card;
-    background: selected || !Theme.card-border ? Palette.surface2 : Palette.surface1;
-    border-width: selected ? Theme.hairline : Theme.card-edge;
-    border-color: selected ? Palette.accent.with-alpha(0.55) : Palette.border;
+    property <bool> off: !enabled && !selected && status != 2;
     height: lay.preferred-height;
     accessible-role: groupbox;
     accessible-label: title;
     lay := VerticalLayout {
-        padding: Theme.hairline;
         Rectangle {
-            height: head.preferred-height;
-            head := HorizontalLayout {
-                padding-left: 16px;
+            height: 56px;
+            border-radius: Theme.radius-control;
+            background: ta.has-hover && root.enabled ? Palette.hover : transparent;
+            accessible-role: checkbox;
+            accessible-label: root.title;
+            accessible-checkable: true;
+            accessible-checked: root.selected;
+            accessible-enabled: root.enabled;
+            accessible-action-default => { root.toggle(); }
+            HorizontalLayout {
+                padding-left: 12px;
                 padding-right: 12px;
-                padding-top: 12px;
-                padding-bottom: 12px;
                 spacing: 12px;
                 Rectangle {
-                    width: 36px;
-                    height: 36px;
+                    width: 18px;
+                    height: 18px;
                     y: (parent.height - self.height) / 2;
-                    border-radius: Theme.radius-control;
-                    background: Palette.accent-fill(0.6);
-                    Icon { glyph: root.icon; size: 20px; color: root.off ? Palette.text-disabled : Palette.accent; }
+                    border-radius: 4px;
+                    border-width: root.selected ? 0 : max(1.5px, Theme.hairline);
+                    border-color: root.enabled ? Palette.border-strong : Palette.border;
+                    background: !root.selected ? (root.enabled ? transparent : Palette.surface2) : root.enabled ? Palette.accent : Palette.text-disabled;
+                    if root.selected: Path {
+                        width: 12px;
+                        height: 12px;
+                        viewbox-width: 24;
+                        viewbox-height: 24;
+                        stroke: root.enabled ? Palette.on-accent : Palette.background;
+                        stroke-width: 2.5px;
+                        MoveTo { x: 4; y: 12.5; } LineTo { x: 9.5; y: 18; } LineTo { x: 20; y: 6.5; }
+                    }
                 }
                 VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 1;
-                    Txt { text: root.title; style: Type.title-small; color: root.off ? Palette.text-disabled : Palette.text; }
+                    Txt { text: root.title; style: Type.title; color: root.off ? Palette.text-disabled : Palette.text; }
                     Txt { text: root.path; style: Type.mono; family: Theme.family-mono; color: root.off ? Palette.text-disabled : Palette.text-muted; }
                 }
-                if root.status != 0: ColorBadge {
-                    text: root.status == 1 ? @tr("firstRunImporting") : root.status == 2 ? @tr("firstRunSourceDone") : @tr("firstRunSourceFailed");
-                    tint: root.status == 3 ? Palette.danger : Palette.accent;
+                if root.status != 0: Txt {
+                    horizontal-stretch: 0;
                     y: (parent.height - self.height) / 2;
-                }
-                Rectangle {
-                    width: 48px;
-                    height: 48px;
-                    accessible-role: checkbox;
-                    accessible-label: root.title;
-                    accessible-checkable: true;
-                    accessible-checked: root.selected;
-                    accessible-enabled: root.enabled;
-                    accessible-action-default => { root.toggle(); }
-                    Rectangle {
-                        width: 18px;
-                        height: 18px;
-                        border-radius: 4px;
-                        border-width: root.selected ? 0 : max(1.5px, Theme.hairline);
-                        border-color: root.enabled ? Palette.border-strong : Palette.border;
-                        background: !root.selected ? (root.enabled ? transparent : Palette.surface2) : root.enabled ? Palette.accent : Palette.text-disabled;
-                        if root.selected: Path {
-                            width: 12px;
-                            height: 12px;
-                            viewbox-width: 24;
-                            viewbox-height: 24;
-                            stroke: root.enabled ? Palette.on-accent : Palette.background;
-                            stroke-width: 2.5px;
-                            MoveTo { x: 4; y: 12.5; } LineTo { x: 9.5; y: 18; } LineTo { x: 20; y: 6.5; }
-                        }
-                    }
+                    text: root.status == 1 ? @tr("firstRunImporting") : root.status == 2 ? @tr("firstRunSourceDone") : @tr("firstRunSourceFailed");
+                    style: Type.caption;
+                    color: root.status == 1 ? Palette.text-secondary : root.status == 2 ? Palette.success : Palette.danger;
                 }
             }
-            TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.toggle(); } }
+            ring := FocusRing {
+                enabled: root.enabled;
+                ring-x: 4px;
+                ring-y: 4px;
+                ring-width: self.width - 8px;
+                ring-height: self.height - 8px;
+                activated => { root.toggle(); }
+            }
+            ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { ring.clicked(); root.toggle(); } }
         }
-        if root.selected: Divider { }
-        // El plan solo se ve con el origen elegido.
         Rectangle {
             height: root.selected ? plan.preferred-height : 0;
             visible: root.selected;
@@ -331,10 +397,12 @@ component SourceCard inherits Rectangle {
             plan := VerticalLayout {
                 y: 0;
                 height: self.preferred-height;
-                padding-left: 16px;
-                padding-right: 16px;
-                padding-top: 12px;
-                padding-bottom: 16px;
+                // Under the title.
+                padding-left: 42px;
+                padding-right: 12px;
+                padding-top: 4px;
+                // The focus ring of the last button.
+                padding-bottom: 4px;
                 @children
             }
         }
@@ -346,438 +414,421 @@ component SourceCard inherits Rectangle {
     }
 }
 
-// Icono de instancia pequeño (InstanceIcon de 26).
-component SmallIcon inherits Rectangle {
-    in property <RoxyRow> item;
-    width: 26px;
-    height: 26px;
-    border-radius: 26px * 0.26;
-    background: @linear-gradient(135deg, item.icon-from 0%, item.icon-to 100%);
-    border-width: Theme.hairline;
-    border-color: Palette.hairline-strong;
-    drop-shadow-color: Theme.shadow;
-    drop-shadow-blur: 26px * 0.3;
-    drop-shadow-offset-y: 26px * 0.08;
-    Text {
-        text: root.item.initials;
-        font-family: Theme.family;
-        font-size: max(12px, 26px * 0.36);
-        font-weight: 700;
-        letter-spacing: -0.5px;
-        color: Palette.on-tile;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-}
-
-component WelcomeStep inherits VerticalLayout {
-    StepHeader {
-        title: @tr("firstRunWelcomeTitle", "Shard");
-        body: @tr("firstRunWelcomeBody");
-    }
-    Rectangle { height: 32px; }
-    Txt { text: @tr("settingsLanguage"); style: Type.title-small; }
-    Rectangle { height: 12px; }
-    HorizontalLayout {
-        spacing: 12px;
-        ChoiceCard {
-            icon: Icons.computer;
-            title: @tr("languageSystem");
-            body: @tr("firstRunLanguageSystem");
-            selected: FirstRunState.language == 0;
-            accessible-id: "choice";
-            clicked => { FirstRunState.language-changed(0); }
-        }
-        ChoiceCard {
-            icon: Icons.translate;
-            title: "Español";
-            body: "España · Latinoamérica";
-            selected: FirstRunState.language == 1;
-            accessible-id: "choice";
-            clicked => { FirstRunState.language-changed(1); }
-        }
-        ChoiceCard {
-            icon: Icons.translate;
-            title: "English";
-            body: "United Kingdom · United States";
-            selected: FirstRunState.language == 2;
-            accessible-id: "choice";
-            clicked => { FirstRunState.language-changed(2); }
+// The notices of a source. With many, the first ones and a button: what is under them stays in reach.
+component NoticeList inherits VerticalLayout {
+    in property <[string]> notices;
+    // Also counts the ones that are not in `notices`, whose last line says so.
+    in property <int> total;
+    property <bool> open;
+    property <int> first: 2;
+    property <bool> many: total > first + 1;
+    padding-top: total > 0 ? 4px : 0px;
+    for w[i] in root.notices: VerticalLayout {
+        if root.open || !root.many || i < root.first: VerticalLayout {
+            padding-top: 4px;
+            Help { text: "· " + w; color: Palette.warning; }
         }
     }
-    Rectangle { height: 32px; }
-    Txt { text: @tr("firstRunHighlights"); style: Type.title-small; }
-    Rectangle { height: 12px; }
-    HorizontalLayout {
-        spacing: 20px;
-        Feature { icon: Icons.deployed-code; title: @tr("firstRunFeatureInstances"); body: @tr("firstRunFeatureInstancesBody"); accessible-role: groupbox; accessible-id: "feature"; }
-        Feature { icon: Icons.extension; title: @tr("firstRunFeatureContent"); body: @tr("firstRunFeatureContentBody"); accessible-role: groupbox; accessible-id: "feature"; }
-        Feature { icon: Icons.stethoscope; title: @tr("firstRunFeatureDoctor"); body: @tr("firstRunFeatureDoctorBody"); accessible-role: groupbox; accessible-id: "feature"; }
-    }
-    Rectangle { vertical-stretch: 1; }
-    StepActions {
-        primary: @tr("firstRunStart");
-        primary-clicked => { FirstRunState.step = 1; }
+    if root.many: Rectangle {
+        // Its focus ring, off the last notice.
+        height: 8px + 36px;
+        TextButton {
+            x: -12px;
+            y: 8px;
+            text: root.open ? @tr("firstRunShowFewer") : @tr("modpackMoreWarnings" | "modpackMoreWarnings" % root.total - root.first);
+            accessible-id: "show-notices";
+            clicked => { root.open = !root.open; }
+        }
     }
 }
 
 component ImportStep inherits VerticalLayout {
-    property <bool> has-roxy: FirstRunState.roxy-path != "";
-    property <bool> has-minecraft: FirstRunState.minecraft-path != "";
-    property <bool> none: FirstRunState.sources-state == LoadState.ready && !has-roxy && !has-minecraft;
-    property <bool> chosen: FirstRunState.chosen;
-    property <bool> failed: FirstRunState.failed;
-    property <bool> running: FirstRunState.running;
+    // A small window.
+    in property <bool> low;
+    property <bool> all-rows;
+    // With many instances, `.minecraft` stays in view under the first ones.
+    property <int> first: root.low ? 4 : 6;
+    property <bool> many: FirstRunState.roxy-rows.length > root.first + 1;
+    property <int> shown: root.many && !root.all-rows ? root.first : FirstRunState.roxy-rows.length;
     StepHeader {
-        title: @tr("firstRunImportTitle");
-        body: @tr("firstRunImportBody");
+        title: FirstRunState.none ? @tr("firstRunImportNoneTitle") : @tr("firstRunImportTitle");
+        body: FirstRunState.none ? @tr("firstRunImportNoneBody")
+            : FirstRunState.import-phase == 0 || (FirstRunState.chosen && !FirstRunState.failed) ? @tr("firstRunImportBody")
+            : @tr("firstRunImportCopies");
+        // Two lines.
+        body-height: 42px;
     }
     Rectangle { height: 24px; }
     Rectangle {
         vertical-stretch: 1;
-        if FirstRunState.sources-state == LoadState.loading: Spinner { }
+        if FirstRunState.sources-state == LoadState.loading: VerticalLayout {
+            alignment: start;
+            HorizontalLayout {
+                spacing: 8px;
+                Spinner { size: 16px; stroke: 2px; y: (parent.height - self.height) / 2; }
+                Txt { text: @tr("firstRunSearching"); color: Palette.text-secondary; horizontal-stretch: 1; }
+            }
+        }
         if FirstRunState.sources-state == LoadState.failed: VerticalLayout {
             alignment: start;
             ErrorNote { message: FirstRunState.sources-error; detail: FirstRunState.sources-error-detail; details-label: @tr("details"); }
         }
-        if root.none: EmptyState {
-            icon: Icons.travel-explore;
-            title: @tr("firstRunImportNoneTitle");
-            body: @tr("firstRunImportNoneBody");
-        }
-        if FirstRunState.sources-state == LoadState.ready && !root.none: Flickable {
-            content-height: list.preferred-height;
-            list := VerticalLayout {
-                alignment: start;
-                spacing: 12px;
-                if root.has-roxy: SourceCard {
-                    icon: Icons.rocket-launch;
-                    title: @tr("firstRunRoxy");
-                    path: FirstRunState.roxy-path;
-                    selected <=> FirstRunState.roxy-selected;
-                    enabled: FirstRunState.roxy-open;
-                    status: FirstRunState.roxy-status;
-                    accessible-id: "source";
-                    toggled(v) => { FirstRunState.roxy-toggled(v); }
-                    if FirstRunState.roxy-plan-state == LoadState.loading: Rectangle { height: 2px; background: Palette.progress-track; }
-                    if FirstRunState.roxy-plan-state == LoadState.failed: ErrorNote { message: FirstRunState.roxy-plan-error; }
-                    if FirstRunState.roxy-plan-state == LoadState.ready: VerticalLayout {
-                        // With nothing to count, the notices below say why.
-                        if FirstRunState.roxy-count > 0 || !FirstRunState.roxy-unread: VerticalLayout {
-                            padding-bottom: 12px;
-                            Wrapped {
-                                text: (FirstRunState.roxy-count == 0 ? @tr("firstRunRoxySummary.zero", FirstRunState.roxy-size, FirstRunState.roxy-shared)
-                                    : @tr("firstRunRoxySummary" | "firstRunRoxySummary" % FirstRunState.roxy-count, FirstRunState.roxy-size, FirstRunState.roxy-shared));
-                                style: Type.body-small;
-                                color: Palette.text-secondary;
+        if FirstRunState.sources-state == LoadState.ready && !FirstRunState.none: Rectangle {
+            // Its rows take no focus: from any control of the list, these keys go through it.
+            FocusScope {
+                focus-on-click: false;
+                focus-on-tab-navigation: false;
+                key-pressed(e) => {
+                    if e.modifiers.control || e.modifiers.alt || e.modifiers.meta { return reject; }
+                    if e.text == Key.DownArrow { flick.to(flick.content-y - 56px); }
+                    else if e.text == Key.UpArrow { flick.to(flick.content-y + 56px); }
+                    else if e.text == Key.PageDown { flick.to(flick.content-y - flick.height + 56px); }
+                    else if e.text == Key.PageUp { flick.to(flick.content-y + flick.height - 56px); }
+                    else if e.text == Key.Home { flick.to(0px); }
+                    else if e.text == Key.End { flick.to(-flick.content-height); }
+                    else { return reject; }
+                    accept
+                }
+                flick := Flickable {
+                    // 12 px out at each side: the checkboxes line up with the title, and the row under
+                    // the pointer has room.
+                    x: -12px;
+                    y: 0;
+                    width: parent.width + 24px;
+                    height: parent.height - Theme.hairline;
+                    content-height: list.preferred-height;
+                    function to(y: length) {
+                        self.content-y = max(min(y, 0px), min(0px, self.height - self.content-height));
+                    }
+                    // Goes to the head of the source at `y`, if it is not in view.
+                    function to-head(y: length) {
+                        self.to(max(min(self.content-y, self.height - y - 56px), -y));
+                    }
+                    list := VerticalLayout {
+                        alignment: start;
+                        if FirstRunState.has-roxy: SourceRow {
+                            title: @tr("firstRunRoxy");
+                            path: FirstRunState.roxy-path;
+                            selected <=> FirstRunState.roxy-selected;
+                            enabled: FirstRunState.roxy-open;
+                            status: FirstRunState.roxy-status;
+                            look: self.status == 1 ? 1 : self.status == 3 && FirstRunState.take-roxy ? 2 : 0;
+                            view: flick.height;
+                            show-head => { flick.to-head(self.y); }
+                            accessible-id: "source";
+                            toggled(v) => { FirstRunState.roxy-toggled(v); }
+                            if FirstRunState.roxy-plan-state == LoadState.loading: Help { text: @tr("firstRunPlanning"); }
+                            if FirstRunState.roxy-plan-state == LoadState.failed: ErrorNote { message: FirstRunState.roxy-plan-error; }
+                            if FirstRunState.roxy-plan-state == LoadState.ready: VerticalLayout {
+                                // With nothing to count, the notices below say why.
+                                if FirstRunState.roxy-count > 0 || !FirstRunState.roxy-unread: VerticalLayout {
+                                    padding-bottom: 8px;
+                                    Help {
+                                        text: FirstRunState.roxy-count == 0 ? @tr("firstRunRoxySummary.zero", FirstRunState.roxy-size, FirstRunState.roxy-shared)
+                                            : @tr("firstRunRoxySummary" | "firstRunRoxySummary" % FirstRunState.roxy-count, FirstRunState.roxy-size, FirstRunState.roxy-shared);
+                                    }
+                                }
+                                for r[i] in FirstRunState.roxy-rows: VerticalLayout {
+                                    if i < root.shown: HorizontalLayout {
+                                        height: 28px;
+                                        spacing: 16px;
+                                        name := Txt {
+                                            horizontal-stretch: 1;
+                                            y: (parent.height - self.height) / 2;
+                                            text: r.name;
+                                            color: r.skipped != "" ? Palette.text-muted : Palette.text;
+                                        }
+                                        // The name gives way first (the stretch is also what shrinks), but
+                                        // this one takes the room it leaves: 54 px are the margins of the plan.
+                                        Txt {
+                                            horizontal-stretch: 0;
+                                            max-width: max(280px, flick.width - 54px - name.preferred-width - 16px);
+                                            y: (parent.height - self.height) / 2;
+                                            text: r.skipped != "" ? @tr("firstRunSkipped", r.skipped)
+                                                : Fmt.dot(Fmt.version-line(r.mc, r.loader),
+                                                    Fmt.dot(r.size, r.backups > 0 ? @tr("firstRunBackups" | "firstRunBackups" % r.backups) : ""));
+                                            style: Type.caption;
+                                            family: Theme.family-tnum;
+                                            color: Palette.text-secondary;
+                                            horizontal-alignment: right;
+                                        }
+                                    }
+                                }
+                                if root.many: Rectangle {
+                                    // Its focus ring, off the last name.
+                                    height: 4px + 36px;
+                                    TextButton {
+                                        x: -12px;
+                                        y: 4px;
+                                        text: root.all-rows ? @tr("firstRunShowFewer") : @tr("firstRunShowAll", FirstRunState.roxy-rows.length);
+                                        accessible-id: "show-all";
+                                        clicked => { root.all-rows = !root.all-rows; }
+                                    }
+                                }
+                                NoticeList { notices: FirstRunState.roxy-warnings; total: FirstRunState.roxy-warnings-total; }
                             }
                         }
-                        for r in FirstRunState.roxy-rows: VerticalLayout {
-                            padding-bottom: 6px;
-                            HorizontalLayout {
-                                opacity: r.skipped != "" ? 0.75 : 1;
-                                SmallIcon { item: r; }
-                                Rectangle { width: 12px; }
-                                Txt { text: r.name; style: Type.body-medium; color: Palette.text; horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
-                                Txt { text: Fmt.version-line(r.mc, r.loader); style: Type.body-small; color: Palette.text-secondary; horizontal-stretch: 0; y: (parent.height - self.height) / 2; }
-                                Rectangle { width: 16px; }
-                                Txt {
-                                    width: 150px;
-                                    y: (parent.height - self.height) / 2;
-                                    text: r.skipped != "" ? @tr("firstRunSkipped", r.skipped)
-                                        : r.backups > 0 ? r.size + " · " + @tr("firstRunBackups" | "firstRunBackups" % r.backups) : r.size;
-                                    style: Type.body-small;
-                                    family: Theme.family-tnum;
-                                    color: Palette.text-secondary;
-                                    horizontal-alignment: right;
+                        if FirstRunState.has-roxy && FirstRunState.has-minecraft: VerticalLayout {
+                            padding: 12px;
+                            Divider { }
+                        }
+                        if FirstRunState.has-minecraft: SourceRow {
+                            title: FirstRunState.minecraft-launcher == 1 ? @tr("firstRunTlauncher")
+                                : FirstRunState.minecraft-launcher == 2 ? @tr("firstRunSklauncher")
+                                : @tr("firstRunMinecraft");
+                            path: FirstRunState.minecraft-path;
+                            selected <=> FirstRunState.minecraft-selected;
+                            enabled: FirstRunState.minecraft-open;
+                            status: FirstRunState.minecraft-status;
+                            // If both failed, the first one.
+                            look: self.status == 1 ? 1 : self.status == 3 && FirstRunState.take-minecraft && !(FirstRunState.take-roxy && FirstRunState.roxy-status == 3) ? 2 : 0;
+                            view: flick.height;
+                            show-head => { flick.to-head(self.y); }
+                            accessible-id: "source";
+                            toggled(v) => { FirstRunState.minecraft-toggled(v); }
+                            // Its plan unfolds under the edge and no key scrolls to it: the list goes
+                            // down until it is whole, or its head is at the top.
+                            changed height => {
+                                // While something is copied, the list is with that.
+                                if !FirstRunState.running {
+                                    flick.content-y = min(flick.content-y, max(-self.y, flick.height - self.y - self.height));
                                 }
                             }
-                        }
-                        for w in FirstRunState.roxy-warnings: Wrapped { text: "· " + w; style: Type.body-small; color: Palette.warning; }
-                    }
-                }
-                if root.has-minecraft: SourceCard {
-                    icon: Icons.deployed-code;
-                    title: FirstRunState.minecraft-launcher == 1 ? @tr("firstRunTlauncher")
-                        : FirstRunState.minecraft-launcher == 2 ? @tr("firstRunSklauncher")
-                        : @tr("firstRunMinecraft");
-                    path: FirstRunState.minecraft-path;
-                    selected <=> FirstRunState.minecraft-selected;
-                    enabled: FirstRunState.minecraft-open;
-                    status: FirstRunState.minecraft-status;
-                    accessible-id: "source";
-                    toggled(v) => { FirstRunState.minecraft-toggled(v); }
-                    if FirstRunState.minecraft-plan-state == LoadState.loading: Rectangle { height: 2px; background: Palette.progress-track; }
-                    if FirstRunState.minecraft-plan-state == LoadState.failed: ErrorNote { message: FirstRunState.minecraft-plan-error; }
-                    if FirstRunState.minecraft-plan-state == LoadState.ready: VerticalLayout {
-                        Wrapped {
-                            text: @tr("firstRunMinecraftSummary", FirstRunState.minecraft-name, Fmt.version-line(FirstRunState.minecraft-mc, FirstRunState.minecraft-loader), FirstRunState.minecraft-size);
-                            style: Type.body-small;
-                            color: Palette.text-secondary;
-                        }
-                        Rectangle { height: 12px; }
-                        Wrapped { text: FirstRunState.minecraft-tags; style: Type.caption; }
-                        for w in FirstRunState.minecraft-warnings: VerticalLayout {
-                            padding-top: 8px;
-                            Wrapped { text: "· " + w; style: Type.body-small; color: Palette.warning; }
+                            if FirstRunState.minecraft-plan-state == LoadState.loading: Help { text: @tr("firstRunPlanning"); }
+                            if FirstRunState.minecraft-plan-state == LoadState.failed: ErrorNote { message: FirstRunState.minecraft-plan-error; }
+                            if FirstRunState.minecraft-plan-state == LoadState.ready: VerticalLayout {
+                                Help { text: @tr("firstRunMinecraftSummary", FirstRunState.minecraft-name, Fmt.version-line(FirstRunState.minecraft-mc, FirstRunState.minecraft-loader), FirstRunState.minecraft-size); }
+                                if FirstRunState.minecraft-tags != "": VerticalLayout {
+                                    padding-top: 4px;
+                                    Help { text: @tr("firstRunIncludes", FirstRunState.minecraft-tags); }
+                                }
+                                NoticeList { notices: FirstRunState.minecraft-warnings; total: FirstRunState.minecraft-warnings-total; }
+                            }
                         }
                     }
                 }
             }
+            // There is more above, and below.
+            Divider { y: 0; visible: flick.content-y < -1px; }
+            Divider {
+                y: parent.height - self.height;
+                visible: flick.content-height + flick.content-y > flick.height + 1px;
+            }
         }
     }
-    if root.running: HorizontalLayout {
+    if FirstRunState.running: VerticalLayout {
         padding-top: 16px;
-        spacing: 12px;
-        Rectangle {
-            horizontal-stretch: 1;
-            height: 6px;
-            y: (parent.height - self.height) / 2;
-            border-radius: 4px;
-            clip: true;
-            background: Palette.progress-track;
+        HorizontalLayout {
+            spacing: 12px;
             Rectangle {
-                x: 0;
-                width: FirstRunState.import-total > 0 ? parent.width * min(1, FirstRunState.import-done / FirstRunState.import-total) : parent.width * 0.3;
-                background: Palette.accent;
+                horizontal-stretch: 1;
+                height: 6px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 4px;
+                clip: true;
+                background: Palette.progress-track;
+                Rectangle {
+                    x: 0;
+                    width: FirstRunState.import-total > 0 ? parent.width * min(1, FirstRunState.import-done / FirstRunState.import-total) : parent.width * 0.3;
+                    background: Palette.accent;
+                }
             }
+            Txt { text: FirstRunState.import-total == 0 ? @tr("firstRunImporting") : @tr("firstRunImportingFiles", FirstRunState.import-done, FirstRunState.import-total); style: Type.caption; color: Palette.text-secondary; horizontal-stretch: 0; }
         }
-        Txt { text: FirstRunState.import-total == 0 ? @tr("firstRunImporting") : @tr("firstRunImportingFiles", FirstRunState.import-done, FirstRunState.import-total); style: Type.body-small; color: Palette.text-secondary; horizontal-stretch: 0; }
     }
-    if FirstRunState.import-phase == 2 && FirstRunState.import-error == "": HorizontalLayout {
+    // Also after an error, if something did come in.
+    if FirstRunState.import-phase == 2 && (FirstRunState.import-error == "" || FirstRunState.import-count > 0): VerticalLayout {
         padding-top: 16px;
-        spacing: 8px;
-        Icon { glyph: Icons.check-circle; filled: true; size: 20px; color: Palette.success; }
-        Txt { text: FirstRunState.import-count == 0 ? @tr("firstRunImported.zero") : @tr("firstRunImported" | "firstRunImported" % FirstRunState.import-count); style: Type.title-small; y: (parent.height - self.height) / 2; }
+        HorizontalLayout {
+            spacing: 8px;
+            if FirstRunState.import-count > 0: Icon { glyph: Icons.check-circle; filled: true; size: 20px; color: Palette.success; }
+            Txt { text: FirstRunState.import-count == 0 ? @tr("firstRunImported.zero") : @tr("firstRunImported" | "firstRunImported" % FirstRunState.import-count); style: Type.label; horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
+        }
     }
     if FirstRunState.import-phase == 2 && FirstRunState.import-error != "": VerticalLayout {
         padding-top: 16px;
         ErrorNote { message: FirstRunState.import-error; detail: FirstRunState.import-error-detail; details-label: @tr("details"); }
     }
-    Rectangle { height: 20px; }
-    StepActions {
-        back: !root.running;
-        secondary: root.failed ? @tr("next") : (FirstRunState.import-phase == 0 && !root.none) || root.chosen ? @tr("firstRunNotNow") : "";
-        primary: root.failed ? @tr("retry") : root.chosen ? @tr("firstRunImportAction") : @tr("next");
-        primary-icon: root.failed ? Icons.refresh : root.chosen ? Icons.download : Icons.arrow-forward;
-        primary-enabled: !root.running;
-        back-clicked => { FirstRunState.step = 0; }
-        secondary-clicked => { FirstRunState.step = 2; }
-        primary-clicked => {
-            if root.chosen {
-                FirstRunState.run-import();
-            } else {
-                FirstRunState.step = 2;
-            }
-        }
-    }
 }
 
 component AccountStep inherits VerticalLayout {
+    property <bool> empty: AccountsState.items.length == 0;
+    // The dialog is closed and there is still no account: what can be done now.
+    property <bool> not-signed-in: root.empty && !AccountsState.login-open
+        && (AccountsState.login-phase == LoginPhase.failed || AccountsState.login-phase == LoginPhase.expired);
     StepHeader {
         title: @tr("firstRunAccountTitle");
         body: @tr("firstRunAccountBody");
     }
     Rectangle { height: 24px; }
-    // Solo Microsoft y offline (decisión de Sebas: sin cuentas Shard).
     HorizontalLayout {
-        spacing: 12px;
-        ChoiceCard {
-            icon: Icons.verified-user;
-            title: @tr("accountsAddMicrosoft");
-            body: @tr("firstRunMicrosoftDesc");
+        alignment: start;
+        if root.empty: FilledButton {
+            width: 320px;
+            min-visible: 44px;
+            text: @tr("msTitle");
             accessible-id: "choice";
             clicked => { AccountsState.add-microsoft(); }
         }
-        ChoiceCard {
-            icon: Icons.person;
-            title: @tr("accountsAddOffline");
-            body: @tr("firstRunOfflineDesc");
+        if !root.empty: OutlinedButton {
+            width: 320px;
+            text: @tr("msTitle");
+            accessible-id: "choice";
+            clicked => { AccountsState.add-microsoft(); }
+        }
+    }
+    Rectangle { height: 4px; }
+    Help {
+        text: root.not-signed-in ? @tr("firstRunSignInFailed") : @tr("firstRunMicrosoftDesc");
+        accessible-id: root.not-signed-in ? "sign-in-failed" : "";
+    }
+    Rectangle { height: 16px; }
+    HorizontalLayout {
+        alignment: start;
+        OutlinedButton {
+            width: 320px;
+            text: @tr("firstRunUseOffline");
             accessible-id: "choice";
             clicked => { AccountsState.add-offline(); }
         }
     }
-    Rectangle { height: 20px; }
-    if AccountsState.items.length > 0: Txt { text: @tr("firstRunAccountsAdded"); style: Type.title-small; }
-    if AccountsState.items.length > 0: Rectangle { height: 8px; }
-    if AccountsState.items.length > 0: Flickable {
+    Rectangle { height: 4px; }
+    Help { text: @tr("firstRunOfflineDesc"); }
+    Rectangle { height: 24px; }
+    // Under the buttons, which do not move when an account arrives.
+    if !root.empty: Flickable {
         vertical-stretch: 1;
-        content-height: accs.preferred-height;
-        accs := VerticalLayout {
+        content-height: AccountsState.items.length * 48px;
+        VerticalLayout {
             alignment: start;
-            for a in AccountsState.items: VerticalLayout {
-                padding-bottom: 8px;
-                Rectangle {
-                    height: 58px;
-                    border-radius: Theme.radius-card;
-                    background: Palette.card(Palette.surface2);
-                    border-width: Theme.card-edge;
-                    border-color: Palette.border;
-                    accessible-role: groupbox;
-                    accessible-label: a.name;
-                    accessible-id: "account";
-                    HorizontalLayout {
-                        padding: 13px;
-                        spacing: 12px;
-                        PlayerAvatar { account: a.chip; size: 32px; }
-                        Txt { text: a.name; style: Type.title-small; horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
-                        ColorBadge {
-                            y: (parent.height - self.height) / 2;
-                            text: a.microsoft ? @tr("accountMicrosoft") : @tr("accountOffline");
-                            tint: a.microsoft ? Palette.accent : Palette.text-secondary;
-                        }
-                    }
+            for a in AccountsState.items: HorizontalLayout {
+                height: 48px;
+                spacing: 12px;
+                accessible-role: groupbox;
+                accessible-label: a.name;
+                accessible-id: "account";
+                PlayerAvatar { account: a.chip; size: 32px; y: (parent.height - self.height) / 2; }
+                Txt { text: a.name; style: Type.label; horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
+                Txt {
+                    horizontal-stretch: 0;
+                    y: (parent.height - self.height) / 2;
+                    text: a.unavailable ? @tr("accountUnavailable") : a.microsoft ? @tr("accountMicrosoft") : @tr("accountOffline");
+                    style: Type.caption;
+                    color: Palette.text-secondary;
                 }
             }
         }
     }
-    if AccountsState.items.length == 0: Rectangle { vertical-stretch: 1; }
-    StepActions {
-        back: true;
-        secondary: AccountsState.items.length == 0 ? @tr("firstRunNotNow") : "";
-        primary: @tr("next");
-        back-clicked => { FirstRunState.step = 1; }
-        secondary-clicked => { FirstRunState.step = 3; }
-        primary-clicked => { FirstRunState.step = 3; }
-    }
-}
-
-// Fila del resumen final (_SummaryRow).
-component SummaryRow inherits HorizontalLayout {
-    in property <string> icon;
-    in property <string> label;
-    in property <string> value;
-    padding-top: 8px;
-    padding-bottom: 8px;
-    spacing: 12px;
-    accessible-role: groupbox;
-    accessible-label: label;
-    Icon { glyph: root.icon; size: 20px; color: Palette.text-secondary; y: (parent.height - self.height) / 2; }
-    Txt { text: root.label; style: Type.title-small; horizontal-stretch: 0; y: (parent.height - self.height) / 2; }
-    Rectangle { horizontal-stretch: 1; }
-    Txt { text: root.value; style: Type.body-medium; color: Palette.text-secondary; horizontal-stretch: 0; y: (parent.height - self.height) / 2; }
+    if root.empty: Rectangle { vertical-stretch: 1; }
 }
 
 component DoneStep inherits VerticalLayout {
     in property <AccountChip> account;
-    StepHeader {
-        title: @tr("firstRunDoneTitle");
-        body: @tr("firstRunDoneBody");
+    property <string> summary: Fmt.dot(InstancesState.total == 0 ? "" : Fmt.instances-count(InstancesState.total),
+        root.account.present ? root.account.name : "");
+    Txt { text: @tr("firstRunDoneTitle"); style: Type.headline; accessible-id: "txt-title"; }
+    Rectangle { height: 16px; }
+    if root.summary != "": VerticalLayout {
+        padding-bottom: 8px;
+        Txt { text: root.summary; style: Type.title; accessible-id: "txt-done-summary"; }
     }
-    Rectangle { height: 24px; }
-    Rectangle {
-        border-radius: Theme.radius-card;
-        background: Palette.card(Palette.surface2);
-        border-width: Theme.card-edge;
-        border-color: Palette.border;
-        height: sum.preferred-height;
-        sum := VerticalLayout {
-            padding: 21px;
-            SummaryRow { icon: Icons.deployed-code; label: @tr("navInstances"); value: InstancesState.total == 0 ? @tr("firstRunNoInstances") : Fmt.instances-count(InstancesState.total); accessible-id: "summary-row"; }
-            Divider { }
-            SummaryRow { icon: Icons.person; label: @tr("firstRunAccount"); value: root.account.present ? root.account.name : @tr("accountNone"); accessible-id: "summary-row"; }
-            Divider { }
-            SummaryRow { icon: Icons.palette; label: @tr("settingsAppearance"); value: @tr("firstRunAppearanceHint"); accessible-id: "summary-row"; }
-        }
+    Wrapped {
+        text: InstancesState.total == 0 ? @tr("firstRunDoneEmpty")
+            : root.account.present ? @tr("firstRunDonePlay") : @tr("firstRunDoneNeedsAccount");
+        spaced: true;
+    }
+    if InstancesState.total == 0 && !root.account.present: VerticalLayout {
+        padding-top: 8px;
+        Wrapped { text: @tr("firstRunDoneNoAccount"); spaced: true; }
     }
     Rectangle { vertical-stretch: 1; }
-    StepActions {
-        primary: @tr("firstRunFinish", "Shard");
-        primary-icon: Icons.rocket-launch;
-        primary-clicked => { FirstRunState.finish(); }
-    }
 }
 
-// Página completa del asistente (sin raíl; la barra de título la pone
-// MainWindow).
+// The whole wizard (without the rail; MainWindow puts the title bar under it).
 export component FirstRunPage inherits Rectangle {
-    // Cuenta activa (la del raíl).
+    // Active account (the one of the rail).
     in property <AccountChip> account;
-    property <[string]> labels: [@tr("firstRunStepWelcome"), @tr("firstRunStepImport"), @tr("firstRunStepAccount"), @tr("firstRunStepDone")];
-    wizard := Rectangle {
-        // Centrado en lo que queda bajo la barra (32 a los lados, 40 abajo).
-        width: min(980px, root.width - 64px);
-        height: min(620px, root.height - 44px - 40px);
-        x: (root.width - self.width) / 2;
-        y: 44px + (root.height - 44px - 40px - self.height) / 2;
-        border-radius: Theme.radius-panel + 4px;
-        background: Theme.blend(Palette.surface1, Palette.background-deep.with-alpha(0.82));
-        border-width: Theme.hairline;
-        border-color: Palette.border;
-        drop-shadow-color: Theme.shadow-popup;
-        drop-shadow-blur: 48px;
-        drop-shadow-offset-y: 18px;
-        accessible-role: groupbox;
-        accessible-id: "wizard";
-        Rectangle {
-            x: Theme.hairline;
-            y: Theme.hairline;
-            width: parent.width - 2 * Theme.hairline;
-            height: parent.height - 2 * Theme.hairline;
-            border-radius: parent.border-radius - Theme.hairline;
-            clip: true;
-            steps := Rectangle {
-                x: 0;
-                width: 240px;
-                background: Palette.inset-soft;
-                accessible-role: groupbox;
-                accessible-id: "steps";
-                Rectangle { x: parent.width - Theme.hairline; width: Theme.hairline; background: Palette.border; }
-                VerticalLayout {
-                    padding-left: 24px;
-                    padding-right: 24px;
-                    padding-top: 32px;
-                    padding-bottom: 24px;
-                    HorizontalLayout {
-                        spacing: 12px;
-                        BrandMark { size: 30px; }
-                        Txt { text: "Shard"; style: Type.title-large; y: (parent.height - self.height) / 2; }
-                    }
-                    Rectangle { height: 32px; }
-                    for label[i] in root.labels: VerticalLayout {
-                        StepItem {
-                            index: i;
-                            label: label;
-                            state: i < FirstRunState.step ? 0 : i == FirstRunState.step ? 1 : 2;
-                            accessible-id: "step";
-                        }
-                        if i < 3: HorizontalLayout {
-                            padding-left: 13px;
-                            alignment: start;
-                            Rectangle {
-                                width: 2px;
-                                height: 22px;
-                                background: i < FirstRunState.step ? Palette.accent.with-alpha(0.6) : Palette.border;
-                            }
-                        }
-                    }
-                    Rectangle { vertical-stretch: 1; }
-                    Wrapped { text: @tr("firstRunRailHint"); spaced: true; style: Type.body-small; color: Palette.text-muted; }
+    // Three widths and not a share of the window: dragging its side does not repaint the
+    // landscape at every pixel. Whole blocks of 18: a cut one looks like a glitch at the edge.
+    property <length> art-width: root.width < 1100px ? 324px : root.width < 1600px ? 396px : 558px;
+    property <int> step: FirstRunState.step;
+    property <bool> to-retry: root.step == 1 && FirstRunState.failed;
+    property <bool> to-import: root.step == 1 && FirstRunState.chosen && !root.to-retry;
+    property <bool> has-account: AccountsState.items.length > 0;
+    property <bool> has-instances: InstancesState.total > 0;
+    // The second click of a double click lands on the next step, on the button at the same place:
+    // for that long the actions do nothing.
+    property <bool> settled: true;
+    accessible-role: groupbox;
+    accessible-id: "wizard";
+    function go(by: int) {
+        root.settled = false;
+        FirstRunState.step += by;
+    }
+    Timer {
+        interval: 500ms;
+        running: !root.settled;
+        triggered => { root.settled = true; }
+    }
+    ArtColumn {
+        x: 0;
+        y: 0;
+        width: root.art-width;
+        height: root.height;
+    }
+    VerticalLayout {
+        x: root.art-width + max(56px, (root.width - root.art-width - self.width) / 2);
+        // Level with the mark. In a tall window the actions stay near what they act on.
+        y: 72px;
+        width: min(560px, root.width - root.art-width - 112px);
+        height: min(root.height - 104px, 720px);
+        if root.step == 0: WelcomeStep { }
+        if root.step == 1: ImportStep { low: root.height < 700px; }
+        if root.step == 2: AccountStep { }
+        if root.step == 3: DoneStep { account: root.account; }
+        Rectangle { height: 20px; }
+        // One for every step: the primary keeps the focus, and Enter goes on.
+        StepActions {
+            back: root.step == 1 ? !FirstRunState.running : root.step == 2 || root.step == 3;
+            secondary: root.to-import ? @tr("firstRunNotNow")
+                : root.to-retry ? @tr("next")
+                : root.step == 2 && !root.has-account ? @tr("firstRunNotNow")
+                : root.step == 3 && !root.has-instances ? @tr("firstRunGoHome") : "";
+            primary: root.step == 0 ? @tr("firstRunStart")
+                : root.to-import ? @tr("firstRunImportAction")
+                : root.to-retry ? @tr("retry")
+                : root.step == 1 || (root.step == 2 && root.has-account) ? @tr("next")
+                : root.step == 3 ? (root.has-instances ? @tr("firstRunGoHome") : @tr("firstRunCreateInstance")) : "";
+            primary-enabled: root.step != 1 || !FirstRunState.running;
+            back-clicked => { if root.settled { root.go(-1); } }
+            secondary-clicked => {
+                if !root.settled { return; }
+                if root.step == 3 {
+                    FirstRunState.finish();
+                } else {
+                    root.go(1);
                 }
             }
-            Rectangle {
-                x: 240px;
-                width: parent.width - 240px;
-                VerticalLayout {
-                    padding-left: 40px;
-                    padding-right: 40px;
-                    padding-top: 32px;
-                    padding-bottom: 24px;
-                    if FirstRunState.step == 0: WelcomeStep { }
-                    if FirstRunState.step == 1: ImportStep { }
-                    if FirstRunState.step == 2: AccountStep { }
-                    if FirstRunState.step == 3: DoneStep { account: root.account; }
+            primary-clicked => {
+                if !root.settled { return; }
+                if root.to-import || root.to-retry {
+                    FirstRunState.run-import();
+                } else if root.step != 3 {
+                    root.go(1);
+                } else if root.has-instances {
+                    FirstRunState.finish();
+                } else {
+                    FirstRunState.create-instance();
                 }
             }
         }
     }
     // Skip, always at hand at the top left (right of the macOS window buttons).
     TextButton {
-        x: 16px + Chrome.inset-left;
+        x: 12px + Chrome.inset-left;
         y: 6px;
         height: 48px;
         text: @tr("firstRunSkip");
-        icon: Icons.skip-next;
         accessible-id: "text-btn";
         clicked => { FirstRunState.finish(); }
     }

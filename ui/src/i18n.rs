@@ -344,7 +344,6 @@ mod tests {
         "kindAddons",
         "bedrockFilterPacks",
         "doctorTitle",
-        "firstRunFeatureDoctor",
         // Minecraft terms that are used as is in Spanish.
         "navSkins",
         "skinsTitle",
@@ -732,9 +731,7 @@ mod tests {
         "Marketplace",
         // Each language is named in its own tongue (first-run selector).
         "Español",
-        "España · Latinoamérica",
         "English",
-        "United Kingdom · United States",
         // Technical terms and examples of fields.
         "URL",
         "Java ",

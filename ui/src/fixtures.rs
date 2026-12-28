@@ -1191,8 +1191,8 @@ use crate::first_run::{FirstRunActions, MinecraftPlan, Planned, RoxyPlan, Sectio
 /// `sources` de fake_bridge.dart.
 pub fn sample_sources() -> Sources {
     Sources {
-        roxy: Some("/home/user/.local/share/.roxy".into()),
-        minecraft: Some("/home/user/.minecraft".into()),
+        roxy: Some("~/.local/share/.roxy".into()),
+        minecraft: Some("~/.minecraft".into()),
         ..Default::default()
     }
 }
