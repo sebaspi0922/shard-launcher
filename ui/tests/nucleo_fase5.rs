@@ -446,6 +446,7 @@ fn fase5_con_el_nucleo_real() {
             shard_ui::prefs::load(&data, || unreachable!()).first_run_done,
             Some(true)
         );
+        fr.set_import_open(false);
     }
     drop(first_run);
     asistente_tras_una_importacion_cortada(&ui, &ctl, &backend, &data);

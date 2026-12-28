@@ -1,6 +1,6 @@
 // First run: welcome and language → import (Roxy, `.minecraft` and other launchers, with a
-// preview) → account → done. It takes the whole window: the steps over a landscape on the left, the current one on
-// the page on the right. Rust (`first_run.rs`) fills `FirstRunState`.
+// preview) → account → done. It takes the whole window: the steps over a landscape on the left,
+// the current one on the page on the right. Rust (`first_run.rs`) fills `FirstRunState`.
 
 import { Palette, Theme, Type, Chrome } from "../theme.slint";
 import { Icons } from "../icons.slint";
@@ -105,6 +105,8 @@ export global FirstRunState {
     // Something ticked in them is still to come, and the first ticked one that failed (-1 = none).
     in property <bool> others-chosen;
     in property <int> failed-other: -1;
+    // The last one ticked or chosen by hand.
+    in property <int> last-other: -1;
     callback other-toggled(int, bool);
     // Asks for the folder of one that was not found.
     callback pick-folder;
@@ -695,10 +697,11 @@ export component ImportBody inherits VerticalLayout {
                                 show-head => { flick.to-head(cell.y + self.y); }
                                 accessible-id: "source";
                                 toggled(v) => { FirstRunState.other-toggled(i, v); }
-                                // Like the plan of `.minecraft`.
+                                // Like the plan of `.minecraft`, and only for the last one ticked: one chosen
+                                // by hand comes in first, with the list anywhere.
                                 changed height => {
-                                    if !FirstRunState.running {
-                                        flick.content-y = min(flick.content-y, max(-cell.y - self.y, flick.height - cell.y - self.y - self.height));
+                                    if !FirstRunState.running && i == FirstRunState.last-other {
+                                        flick.content-y = max(-cell.y - self.y, min(flick.content-y, flick.height - cell.y - self.y - self.height));
                                     }
                                 }
                                 if o.plan-state == LoadState.loading: Help { text: @tr("firstRunPlanning"); }

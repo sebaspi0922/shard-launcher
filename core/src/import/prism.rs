@@ -303,14 +303,7 @@ fn instance_dir_setting(text: &str) -> Option<String> {
         .lines()
         .filter_map(|l| l.trim().split_once('='))
         .find(|(k, _)| k.trim() == "InstanceDir")
-        .map(|(_, v)| {
-            let v = v.trim();
-            let v = v
-                .strip_prefix('"')
-                .and_then(|v| v.strip_suffix('"'))
-                .unwrap_or(v);
-            v.replace("\\\\", "\\")
-        })
+        .map(|(_, v)| ini_value(v))
         .filter(|v| !v.is_empty())
 }
 
@@ -416,14 +409,30 @@ fn parse_ini(text: &str) -> HashMap<String, String> {
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
-        let value = value.trim();
-        let value = value
-            .strip_prefix('"')
-            .and_then(|v| v.strip_suffix('"'))
-            .unwrap_or(value);
-        map.insert(key.trim().to_ascii_lowercase(), value.to_owned());
+        map.insert(key.trim().to_ascii_lowercase(), ini_value(value));
     }
     map
+}
+
+/// A value as Qt writes it: maybe between quotes, with `\"` and `\\` inside.
+fn ini_value(value: &str) -> String {
+    let value = value.trim();
+    let value = value
+        .strip_prefix('"')
+        .and_then(|v| v.strip_suffix('"'))
+        .unwrap_or(value);
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        match chars.peek() {
+            Some(&next @ ('"' | '\\')) if c == '\\' => {
+                out.push(next);
+                chars.next();
+            }
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 fn apply_cfg(info: &mut PrismInstanceInfo, cfg: &HashMap<String, String>) {
@@ -1148,6 +1157,17 @@ mod detectar {
     fn escribir(path: &Path, contenido: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, contenido).unwrap();
+    }
+
+    /// What Prism 12 writes for `-Da=1 -Db="c d" -De=C:\x`.
+    #[test]
+    fn jvm_args_that_qt_escaped() {
+        let cfg = parse_ini(
+            "[General]\nOverrideJavaArgs=true\nJvmArgs=\"-Da=1 -Db=\\\"c d\\\" -De=C:\\\\x\"\n",
+        );
+        let mut info = PrismInstanceInfo::new(Path::new("/p"), "a");
+        apply_cfg(&mut info, &cfg);
+        assert_eq!(info.jvm_args.unwrap(), ["-Da=1", "-Db=c d", "-De=C:\\x"]);
     }
 
     #[test]
