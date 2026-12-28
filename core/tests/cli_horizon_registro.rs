@@ -257,3 +257,129 @@ async fn en_texto_los_nombres_del_registro_no_llevan_escapes() {
         );
     }
 }
+
+/// An update that fails after the backup says how to go back with a command that can be
+/// copied, also when the instance was given by a name with spaces.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_command_to_roll_back_works_with_spaces_in_the_name() {
+    let server = MockServer::start().await;
+    let old = hmod("lights", "1.0.0");
+    let version = |v: &str, name: &str| {
+        json!({
+            "version": v, "published": "2026-11-09", "api": "0.2",
+            "capabilities": ["registries"], "game": "26.3",
+            "file": {"name": name, "url": format!("{}/files/{name}", server.uri()),
+                     "size": old.len(), "sha256": hex::encode(sha2::Sha256::digest(&old))},
+        })
+    };
+    let index = json!({
+        "schema": 1,
+        "projects": [{"id": "lights", "kind": "mod", "name": "Luces", "summary": "x",
+                      "versions": [version("2.0.0", "gone.hmod"), version("1.0.0", "lights.hmod")]}],
+        "revoked": [],
+    });
+    Mock::given(method("GET"))
+        .and(path("/index.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(index))
+        .mount(&server)
+        .await;
+    // `gone.hmod` is not served: the update fails with the backup already made.
+    Mock::given(method("GET"))
+        .and(path("/files/lights.hmod"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(old.clone()))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let id = preparar(d, format!("{}/index.json", server.uri())).await;
+    ok(&run(d, &["instance", "set", &id, "name", "Mi pack"]).await);
+    ok(&run(
+        d,
+        &["content", "install", &id, "lights", "--version", "1.0.0"],
+    )
+    .await);
+
+    let r = run(d, &["content", "updates", "Mi pack", "--apply"]).await;
+    assert_ne!(r.code, 0, "{}", r.json);
+    let backup = r.json["backup"]["id"].as_str().expect("a backup was made");
+    let warnings = r.json["warnings"].to_string();
+    assert!(
+        warnings.contains(&format!("`shard backup restore {id} {backup}`")),
+        "{warnings}"
+    );
+}
+
+/// One tool call to `shard mcp`: whether it failed and its JSON.
+fn mcp_tool(dir: &Path, name: &str, args: &Value) -> (bool, Value) {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_shard"))
+        .arg("--data-dir")
+        .arg(dir.join("datos"))
+        .arg("mcp")
+        .env_remove("SHARD_DATA_DIR")
+        .env("HOME", dir.join("home"))
+        .env("RUST_LOG", "off")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("shard mcp starts");
+    let mut stdin = child.stdin.take().unwrap();
+    for msg in [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+               "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                          "clientInfo": {"name": "test", "version": "0"}}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+               "params": {"name": name, "arguments": args}}),
+    ] {
+        writeln!(stdin, "{msg}").unwrap();
+    }
+    let answer = BufReader::new(child.stdout.take().unwrap())
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(&l.unwrap()).unwrap())
+        .find(|m| m["id"] == 2)
+        .expect("an answer");
+    drop(stdin);
+    child.wait().unwrap();
+    let r = &answer["result"];
+    let text = r["content"][0]["text"].as_str().expect("text");
+    (
+        r["isError"].as_bool().unwrap_or(false),
+        serde_json::from_str(text).unwrap(),
+    )
+}
+
+/// A data pack of the registry goes into the world given to the MCP's `install_content`, as
+/// with `content install --world`.
+#[tokio::test(flavor = "multi_thread")]
+async fn install_content_over_mcp_puts_a_datapack_in_its_world() {
+    let server = MockServer::start().await;
+    let data = b"datapack".to_vec();
+    let index = json!({"schema": 1, "revoked": [], "projects": [
+        {"id": "dp", "kind": "datapack", "name": "Data pack", "summary": "x", "versions": [
+            {"version": "1", "game": "26.3", "file": {
+                "name": "dp.zip", "url": format!("{}/files/dp.zip", server.uri()),
+                "size": data.len(), "sha256": hex::encode(sha2::Sha256::digest(&data))}}]}]});
+    Mock::given(path("/index.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(index))
+        .mount(&server)
+        .await;
+    Mock::given(path("/files/dp.zip"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(data))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let id = preparar(d, format!("{}/index.json", server.uri())).await;
+    let game = d.join("datos/instances").join(&id).join("game");
+    std::fs::create_dir_all(game.join("saves/My World")).unwrap();
+    let args = json!({"instance": id, "projects": ["dp"], "world": "My World", "confirm": true});
+    let data = d.to_path_buf();
+    let call = tokio::task::spawn_blocking(move || mcp_tool(&data, "install_content", &args));
+    let (err, out) = call.await.unwrap();
+    assert!(!err, "{out}");
+    assert!(game.join("saves/My World/datapacks/dp.zip").is_file());
+}

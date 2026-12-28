@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::loading;
 use super::rules::{class_owner, is_platform, mod_id_of, suspected_file};
 use super::{Category, Diagnosis, DoctorInput, FixAction, ModFile, Severity};
 
@@ -80,6 +81,10 @@ pub(crate) fn client_code_on_server(input: &DoctorInput, found: &mut Vec<Diagnos
         input.crash_text.as_deref().unwrap_or(""),
         input.log_tail.as_deref().unwrap_or("")
     );
+    // The report of the loader names the mod better than the trace.
+    if loading::failed_mod(&text).is_some() {
+        return;
+    }
     for c in CLIENT_CLASS.captures_iter(&text) {
         let after = &text[c.get(0).map_or(0, |m| m.end())..];
         if input.crash_text.is_none() && after.contains("]: Done (") {

@@ -34,6 +34,12 @@ pub const THUMB_WIDTH: u32 = 600;
 /// placeholder in the grid so the new ones fit (the viewer still opens them, with the full
 /// image).
 pub const THUMBS_MAX_BYTES: usize = 128 << 20;
+
+/// Different placeholder landscapes in the grid; the rows after them repeat them. Each one is
+/// painted on the UI thread: one per screenshot froze the window with a long list. These fit
+/// together in the cache of the controller, also on a screen at 200 %.
+const LANDSCAPES: usize = 32;
+
 /// Bytes (RGBA) of a thumbnail.
 fn thumb_cost(img: &Image) -> usize {
     let size = img.size();
@@ -114,6 +120,8 @@ pub struct Screenshots {
     running: Cell<bool>,
     /// Number of the last read requested: only its answer is applied.
     list_seq: Cell<u64>,
+    /// The last one answered.
+    list_seen: Cell<u64>,
 }
 
 impl Screenshots {
@@ -139,6 +147,7 @@ impl Screenshots {
             viewing: RefCell::default(),
             running: Cell::new(false),
             list_seq: Cell::new(0),
+            list_seen: Cell::new(0),
         });
         SHOTS.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<ScreenshotsState>();
@@ -206,6 +215,7 @@ impl Screenshots {
 
     fn reset(&self, id: Option<&str>) {
         *self.instance.borrow_mut() = id.map(str::to_owned);
+        self.list_seen.set(self.list_seq.get());
         self.list.borrow_mut().clear();
         self.items.set_vec(Vec::new());
         self.thumbs.borrow_mut().clear();
@@ -260,6 +270,7 @@ impl Screenshots {
         if seq != self.list_seq.get() || self.instance.borrow().as_deref() != Some(instance) {
             return;
         }
+        self.list_seen.set(seq);
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<ScreenshotsState>();
         st.set_loading(false);
@@ -348,11 +359,13 @@ impl Screenshots {
         let ctl = self.detail.controller();
         let list = self.list.borrow();
         let mut items = Vec::with_capacity(list.len());
-        for s in list.iter() {
+        for (i, s) in list.iter().enumerate() {
             let image = match self.thumbs.borrow().get(&s.path) {
                 Some(img) => img.clone(),
                 // BlockLandscape(seed: archivo, block: 12) mientras tanto.
-                None if w >= 1.0 && h >= 1.0 => ctl.landscape(&s.file, 12.0, w, h),
+                None if w >= 1.0 && h >= 1.0 => {
+                    ctl.landscape(&list[i % LANDSCAPES].file, 12.0, w, h)
+                }
                 None => Image::default(),
             };
             let caption = match s.modified {
@@ -513,6 +526,8 @@ impl Screenshots {
         }
         if let Err(f) = result {
             self.detail.controller().toast(&f.message, true);
+            // Its file may be gone (deleted in the file manager).
+            self.load();
             return;
         }
         let Some(ui) = self.ui.upgrade() else { return };
@@ -528,8 +543,14 @@ impl Screenshots {
         self.no_caben.borrow_mut().remove(&removed.path);
         let left = self.list.borrow().len();
         self.refresh();
+        if self.list_seen != self.list_seq {
+            // A read already under way may still have it: its answer does not count.
+            self.request_list(instance);
+        }
         if self.viewing.borrow().as_deref() == Some(removed.path.as_path()) {
             *self.viewing.borrow_mut() = None;
+            // Asked about the one that is gone, not about the next one.
+            st.set_confirm_delete(false);
             match after_delete(index, left) {
                 Some(next) => self.view(next as i32),
                 None => st.set_viewer_open(false),

@@ -41,6 +41,11 @@ fn main() {
     if comun::pruebas_pedidas(&args[1..], &[PRUEBA]).is_empty() {
         return;
     }
+    if std::env::var_os(REPLACED).is_some() {
+        std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).unwrap();
+        let exe = std::env::current_exe().unwrap();
+        assert!(!exe.exists(), "the file was not replaced: {exe:?}");
+    }
     for token in [
         "MC_TOKEN_1",
         "aab123aab12",
@@ -54,6 +59,33 @@ fn main() {
         rt.block_on(la_salida_del_juego_llega_al_log_sin_el_token(token));
         println!("test {PRUEBA} ({token}) ... ok ({:?})", ini.elapsed());
     }
+    #[cfg(target_os = "linux")]
+    if std::env::var_os(REPLACED).is_none() {
+        with_its_file_replaced();
+    }
+}
+
+/// Set in the copy that [`with_its_file_replaced`] runs.
+const REPLACED: &str = "SHARD_TEST_REPLACED";
+
+/// The same test in a program whose file was replaced after it started, as `apt` does when it
+/// updates the package with Shard open.
+#[cfg(target_os = "linux")]
+fn with_its_file_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let (exe, new) = (dir.path().join("shard"), dir.path().join("shard.dpkg-new"));
+    let own = std::env::current_exe().unwrap();
+    std::fs::copy(&own, &exe).unwrap();
+    std::fs::copy(&own, &new).unwrap();
+    let mut child = std::process::Command::new(&exe)
+        .env(REPLACED, "1")
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::fs::rename(&new, &exe).unwrap();
+    // It waits for this before starting.
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success(), "with its file replaced");
 }
 
 const PRUEBA: &str = "la_salida_del_juego_llega_al_log_sin_el_token";
@@ -174,7 +206,7 @@ async fn la_salida_del_juego_llega_al_log_sin_el_token(token: &str) {
         })
         .await
         .unwrap();
-    let java = std::env::current_exe().unwrap();
+    let java = std::path::PathBuf::from(std::env::args_os().next().unwrap());
     core.update_instance(&instancia.id, |i| {
         i.java.path = Some(java);
         i.java.jvm_args = Some(vec![JUEGO_FALSO.into()]);

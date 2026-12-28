@@ -8,20 +8,20 @@
     "url": "https://github.com/sebaspi0922/shard-launcher",
     "source": "github"
   },
-  "version": "0.1.4",
+  "version": "0.2.0",
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/sebaspi0922/shard-launcher/releases/download/v0.1.4/shard-mcp-0.1.4-linux-x86_64.mcpb",
-      "version": "0.1.4",
-      "fileSha256": "3094a36f69bdc3675ff6d658e98b5ccc9f3266163de11a242698f8dad89d10cb",
+      "identifier": "https://github.com/sebaspi0922/shard-launcher/releases/download/v0.2.0/shard-mcp-0.2.0-linux-x86_64.mcpb",
+      "version": "0.2.0",
+      "fileSha256": "f0d865cd3d8b8aa5b8641254597d8e3ec201c1ba574c7711ee959f5b9e0d2c34",
       "transport": { "type": "stdio" }
     },
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/sebaspi0922/shard-launcher/releases/download/v0.1.4/shard-mcp-0.1.4-windows-x86_64.mcpb",
-      "version": "0.1.4",
-      "fileSha256": "041760898d19fde5e4994c4948147f63139a2ac2fdf8e3754acb928ae744f0b9",
+      "identifier": "https://github.com/sebaspi0922/shard-launcher/releases/download/v0.2.0/shard-mcp-0.2.0-windows-x86_64.mcpb",
+      "version": "0.2.0",
+      "fileSha256": "8035e9d93b510ec747253d49b3f3fff69b03f39706d1ea023e384113734247c4",
       "transport": { "type": "stdio" }
     }
   ]

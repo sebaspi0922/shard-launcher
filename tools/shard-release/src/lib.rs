@@ -20,6 +20,7 @@ pub type Result<T> = std::result::Result<T, String>;
 const KINDS: &[(&str, &str)] = &[
     ("-linux-x86_64.AppImage", "linux-x86_64-appimage"),
     ("-linux-x86_64.tar.gz", "linux-x86_64-tar"),
+    ("-linux-x86_64.deb", "linux-x86_64-deb"),
     ("-windows-x86_64-setup.exe", "windows-x86_64-nsis"),
     ("-windows-x86_64.zip", "windows-x86_64-zip"),
     ("-macos-universal.dmg", "macos-universal-dmg"),

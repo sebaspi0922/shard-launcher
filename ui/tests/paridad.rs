@@ -15,6 +15,8 @@
 //!
 //!   PARIDAD_VIEWPORT=3440x1440@1.5 PARIDAD_OUT=dir cargo test -p shard-ui --test paridad
 //!
+//! `PARIDAD_MACOS=1` paints them as on macOS, where the window keeps the system frame.
+//!
 //! A single `#[test]`: Slint's test backend starts once per process.
 
 mod comun;
@@ -83,6 +85,8 @@ fn boxes(ui: &MainWindow, wanted: &[String]) -> BTreeMap<String, [f32; 4]> {
         "servers",
         "update-banner",
         "crash-banner",
+        "stopped-banner",
+        "stopped-froze",
         "modpack-banner",
         "modpack-background",
         // Fase 2.
@@ -91,6 +95,7 @@ fn boxes(ui: &MainWindow, wanted: &[String]) -> BTreeMap<String, [f32; 4]> {
         "dialog",
         "txt-dialog-title",
         "txt-doctor-status",
+        "txt-done-summary",
         "field",
         "field-2",
         "code",
@@ -161,9 +166,7 @@ fn boxes(ui: &MainWindow, wanted: &[String]) -> BTreeMap<String, [f32; 4]> {
         "plan-item",
         "step",
         "choice",
-        "feature",
         "source",
-        "summary-row",
         "text-btn",
     ] {
         for (i, e) in by_id(ui, kind).iter().enumerate() {
