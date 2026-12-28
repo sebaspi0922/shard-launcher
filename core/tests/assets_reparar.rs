@@ -96,7 +96,7 @@ async fn arranque_normal_rehace_virtual_y_respeta_resources() {
     write(&resources_copy, b"mi sonido de mod");
 
     let installed = core.install_version("viejo", Verify::Size).await.unwrap();
-    core.map_assets_to_resources(&installed.assets, &game)
+    core.map_assets_to_resources_with(&installed.assets, &game, Verify::Size)
         .await
         .unwrap();
 
@@ -105,7 +105,7 @@ async fn arranque_normal_rehace_virtual_y_respeta_resources() {
 
     // What is missing in `resources` is copied.
     std::fs::remove_file(&resources_copy).unwrap();
-    core.map_assets_to_resources(&installed.assets, &game)
+    core.map_assets_to_resources_with(&installed.assets, &game, Verify::Size)
         .await
         .unwrap();
     assert_eq!(std::fs::read(&resources_copy).unwrap(), SONIDO);

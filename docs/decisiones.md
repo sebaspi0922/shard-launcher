@@ -41,7 +41,7 @@ Consequences:
 
 **Chosen by the user: "Shard".**
 
-- `APP_ID` = `shard`: data directory `~/.local/share/shard` (Windows `%APPDATA%\shard`, macOS `~/Library/Application Support/shard`), keyring services `shard.msa`, `shard.mc` and `shard.curseforge`, and variables `SHARD_DATA_DIR` and `SHARD_MSA_CLIENT_ID`.
+- `APP_ID` = `shard`: data directory `~/.local/share/shard` (Windows `%APPDATA%\shard`, macOS `~/Library/Application Support/shard`), keyring services `shard.msa`, `shard.mc` and `shard.curseforge`, and the variable `SHARD_DATA_DIR`.
 - The CLI is called `shard`. The core crate keeps the internal name `lcore`, which is not visible.
 - The imported data that was in `~/.local/share/lcore` was moved with `mv` and the hard links to Roxy are kept.
 
