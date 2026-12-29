@@ -7,6 +7,7 @@ import { DEFAULT_TINT, biomeTint } from './palette.mjs';
 const SECTOR = 4096;
 const REGION_HEADER = 2 * SECTOR;
 const SECTION_BLOCKS = 4096;
+/** Biomes of a section, one for each 4x4x4 blocks. From 26.4 there is one for each block. */
 const SECTION_BIOMES = 64;
 /** From this version (20w17a) an index of a palette is never split between two longs. */
 const PADDED_INDICES = 2529;
@@ -45,12 +46,21 @@ function unpack(longs, bits, values, out, padded) {
 
 const bitsFor = (count) => 32 - Math.clz32(count - 1);
 
-/** Tint of every 4x4x4 blocks, or a single one for the whole section. */
+/**
+ * The tints of a section, for `tintAt`: a single one, or a list and which of them each place has.
+ * The size of the data says how many places there are.
+ */
 function readTints(biomes) {
   if (!biomes?.palette?.length) return DEFAULT_TINT;
   const tints = biomes.palette.map((biome) => biomeTint(String(biome)));
-  if (tints.length === 1 || !biomes.data) return tints[0];
-  return unpack(biomes.data, bitsFor(tints.length), tints, new Uint32Array(SECTION_BIOMES), true);
+  // Many biomes share a tint, and there are far fewer than 256.
+  const list = [...new Set(tints)];
+  if (list.length === 1 || !biomes.data) return tints[0];
+  const bits = bitsFor(tints.length);
+  const room = (biomes.data.length / 2) * Math.floor(64 / bits);
+  const places = new Uint8Array(room >= SECTION_BLOCKS ? SECTION_BLOCKS : SECTION_BIOMES);
+  unpack(biomes.data, bits, tints.map((tint) => list.indexOf(tint)), places, true);
+  return { list, places };
 }
 
 /** `blocks` is null when the whole section is `fill`. Null if there is nothing but air. */

@@ -12,10 +12,12 @@ const WATER = 0x2f5fc0;
 /** Alpha of the columns with water, which the terrain draws flat. */
 const WATER_ALPHA = 128;
 
-/** Tint of a block of a section. */
+/** Tint of a block of a section: they are by blocks, or by cubes of 4 blocks. */
 export function tintAt(tints, x, y, z) {
   if (typeof tints === 'number') return tints;
-  return tints[((y >> 2) << 4) | ((z >> 2) << 2) | (x >> 2)];
+  const { list, places } = tints;
+  if (places.length > 64) return list[places[(y << 8) | (z << 4) | x]];
+  return list[places[((y >> 2) << 4) | ((z >> 2) << 2) | (x >> 2)]];
 }
 
 /** Top block of a column, and the water over it. */
