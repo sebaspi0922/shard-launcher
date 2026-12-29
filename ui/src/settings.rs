@@ -553,7 +553,7 @@ impl Settings {
     /// What outside this screen follows the values: the language is seen right away and the
     /// window applies "on close".
     fn sync_outside(&self, next: &Values) {
-        let lang = i18n::resolve(next.language.as_deref(), i18n::system_locale().as_deref());
+        let lang = i18n::resolve(next.language.as_deref(), &i18n::system_locales());
         if lang != self.shell.lang() {
             self.shell.set_language(lang);
             self.refresh_prefs();

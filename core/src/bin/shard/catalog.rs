@@ -193,6 +193,7 @@ pub const TABLE: &[Entry] = &[
         "instance update-loader",
         r#"{"instance": "my-pack", "dry_run": true}"#,
     ),
+    tool("instance upgrade", "upgrade_instance"),
     destructive("instance delete", r#"{"instance": "my-pack"}"#),
     read("instance trash", "{}"),
     write("instance restore", r#"{"trash_id": "my-pack__1734500000"}"#),

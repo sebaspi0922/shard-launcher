@@ -131,6 +131,7 @@ fn initialize_tools_list_y_llamadas() {
             "set_content_enabled",
             "stop_instance",
             "update_content",
+            "upgrade_instance",
         ]
     );
     let get = |name: &str| {
@@ -155,6 +156,7 @@ fn initialize_tools_list_y_llamadas() {
     for name in [
         "install_content",
         "update_content",
+        "upgrade_instance",
         "set_content_enabled",
         "remove_content",
         "apply_fix",
@@ -2584,6 +2586,8 @@ const SKILL_WORDS: &[&str] = &[
     "reinstall_loader",
     "update_loader",
     "install_java",
+    "not_yet",
+    "upgrade_changed",
 ];
 
 /// The server announces the skills extension, lists one skill per folder of `skills/mcp`,

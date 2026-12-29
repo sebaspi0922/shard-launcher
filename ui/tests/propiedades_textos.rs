@@ -190,7 +190,7 @@ fn todo_kind_del_nucleo_tiene_texto_en_los_dos_idiomas() {
 /// `auth_msa`/`auth_unexpected`, `network`/`http_status`, `io`/`invalid_path`,
 /// `invalid_input`/`json`/`ambiguous_instance` and
 /// `auth_session_expired`/`auth_refresh_token_missing`.
-const CLAVE_DE_KIND: [(&str, &str); 47] = [
+const CLAVE_DE_KIND: [(&str, &str); 48] = [
     ("auth_not_entitled", "errAuthNotEntitled"),
     ("auth_no_profile", "errAuthNoProfile"),
     ("auth_xbox", "errAuthXbox"),
@@ -211,6 +211,7 @@ const CLAVE_DE_KIND: [(&str, &str); 47] = [
     ("game_already_running", "errGameAlreadyRunning"),
     ("instance_running", "closeGameFirst"),
     ("import_running", "errImportRunning"),
+    ("upgrade_changed", "errUpgradeChanged"),
     ("instance_not_found", "errInstanceNotFound"),
     ("instance_id_case_conflict", "errInstanceIdCase"),
     ("ambiguous_instance", "errInvalidInput"),

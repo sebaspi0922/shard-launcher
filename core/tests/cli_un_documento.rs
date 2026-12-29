@@ -127,6 +127,9 @@ fn las_ordenes_sin_red_dan_un_solo_documento() {
         (&["instance", "set", "uno", "memory-mb", "mucho"], 2),
         (&["instance", "update-loader", "uno"], 2),
         (&["instance", "update-loader", "nada"], 3),
+        // Vanilla has no mods to upgrade; and without a network there is no plan.
+        (&["instance", "upgrade", "uno", "--dry-run"], 2),
+        (&["instance", "upgrade", "nada"], 3),
         (&["instance", "trash"], 0),
         (&["logs", "uno"], 0),
         (&["logs", "nada"], 3),

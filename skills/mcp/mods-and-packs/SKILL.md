@@ -38,6 +38,16 @@ own (`instance update-loader`, through `run_command`). If it says that a mod doe
 the version of another one, or needs something that is no longer installed, the game may not open:
 tell the user, and offer `restore_backup`.
 
+## A new Minecraft version
+
+`upgrade_instance` moves a Java instance to a newer Minecraft with its modpack and its mods, all or
+nothing. Call it with `dry_run: true` and show the user the plan: `items` with `action: "turn_off"`
+have no version for it. If there are any, or if `pack.state` is `not_yet`, recommend waiting. If the
+user goes on anyway, set `turn_off_missing: true`: those mods stay, turned off, and the next upgrade
+turns them on. Then call it with `confirm: true` and `plan`, the `id` of the plan they saw.
+`upgrade_changed` means that something is different now: show the new plan. `restore_backup` undoes
+it. `update_content` stays on the same Minecraft.
+
 ## Turning something off or removing it
 
 - `set_content_enabled` with `file` and `enabled: false` turns an item off without deleting it.

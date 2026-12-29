@@ -21,9 +21,10 @@ use shard_ui::fixtures::versions::{sample_loader_versions, sample_versions};
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::trash::Trash;
+use shard_ui::upgrade::Upgrade;
 use shard_ui::{
     AccountsState, ChangeVersionState, CreateInstanceState, InstanceState, InstanceTab, MainWindow,
-    Route, SelectMenu, Tips, TrashState,
+    Route, SelectMenu, Tips, TrashState, UpgradePhase, UpgradeState,
 };
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, Model};
@@ -35,6 +36,7 @@ struct App {
     create: Rc<CreateInstance>,
     change: Rc<ChangeVersion>,
     trash: Rc<Trash>,
+    upgrade: Rc<Upgrade>,
     rec: Recorder,
 }
 
@@ -56,6 +58,7 @@ fn app(lang: &str) -> App {
     );
     shard_ui::create_instance::dialog_hooks(&ctl, &create, &trash);
     let change = ChangeVersion::new(&ui, detail.clone(), Box::new(rec.clone()));
+    let upgrade = Upgrade::new(&ui, detail.clone(), Box::new(rec.clone()));
     ui.set_route(Route::Instances);
     ui.show().unwrap();
     settle();
@@ -66,6 +69,7 @@ fn app(lang: &str) -> App {
         create,
         change,
         trash,
+        upgrade,
         rec,
     }
 }
@@ -377,6 +381,281 @@ fn cambiar_version_avisa_solo_si_aplica() {
     a.change.versions_loaded(true, Ok(sample_versions(true)));
     st.invoke_select_version("25w14a".into());
     assert!(avisos(&a.ui).is_empty(), "subir a una snapshot");
+}
+
+/// An app with the detail of an instance loaded.
+fn with_detail() -> App {
+    let a = app("es");
+    a.detail
+        .open("survival-amigos", Some(InstanceTab::Settings));
+    a.detail.loaded(
+        "survival-amigos",
+        Ok(fixtures::detail::sample_detail("survival-amigos").unwrap()),
+    );
+    settle();
+    a.rec.take();
+    a
+}
+
+fn labels(ui: &MainWindow, id: &str) -> Vec<String> {
+    by_id(ui, id)
+        .iter()
+        .map(|e| e.accessible_label().unwrap().to_string())
+        .collect()
+}
+
+/// The button leaves the rest of its row to the text: it takes its own, 16 px on each side and its
+/// `icon`.
+fn as_wide_as_its_text(ui: &MainWindow, label: &str, icon: f32) {
+    let mut widths: Vec<f32> = (all_by_label(ui, label).iter())
+        .map(|e| e.size().width)
+        .collect();
+    widths.sort_by(f32::total_cmp);
+    let [text, button] = widths[..] else {
+        panic!("a button and its text: {widths:?}");
+    };
+    assert!(button <= text + 32.0 + icon + 1.0, "{button} for {text}");
+}
+
+/// «Cambiar versión» still changes only the version, and says that there is a way with the mods.
+fn going_up_with_mods_offers_the_other_way() {
+    let a = with_detail();
+    let st = a.ui.global::<ChangeVersionState>();
+    click(&by_label(&a.ui, "Más opciones"));
+    click(&by_label(&a.ui, "Cambiar versión"));
+    a.change.versions_loaded(false, Ok(sample_versions(false)));
+    st.invoke_select_version("1.21.5".into());
+    settle();
+    assert!(by_id(&a.ui, "with-mods").is_empty(), "without mods");
+    a.change.mods_read(true);
+    settle();
+    assert_eq!(by_id(&a.ui, "with-mods").len(), 1);
+    as_wide_as_its_text(&a.ui, "Actualizar también los mods", 0.0);
+    assert!(st.get_can_apply(), "the other way is still there");
+    st.invoke_select_version("1.21.3".into());
+    settle();
+    assert!(by_id(&a.ui, "with-mods").is_empty(), "an older one");
+    st.invoke_select_version("1.21.5".into());
+    settle();
+    a.rec.take();
+    click(&by_id(&a.ui, "with-mods")[0]);
+    assert!(!st.get_open());
+    assert!(a.upgrade.is_open());
+    let req = a.rec.take();
+    assert_eq!(req.len(), 1, "{req:?}");
+    assert!(
+        req[0].starts_with("upgrade-plan survival-amigos 1.21.5 #"),
+        "{req:?}"
+    );
+}
+
+/// The button is there only if there is something to upgrade; with everything ready, one press does it.
+fn upgrade_with_everything_ready() {
+    let a = with_detail();
+    let st = a.ui.global::<UpgradeState>();
+    assert!(by_id(&a.ui, "upgrade").is_empty());
+    a.detail.upgrade_checked("another", "1.21.8");
+    settle();
+    assert!(by_id(&a.ui, "upgrade").is_empty(), "of another instance");
+    a.detail.upgrade_checked("survival-amigos", "1.21.8");
+    settle();
+    as_wide_as_its_text(&a.ui, "Actualizar a la nueva versión", 18.0 + 8.0);
+    click(&by_label(&a.ui, "Actualizar a la nueva versión"));
+    assert_eq!(st.get_phase(), UpgradePhase::Planning);
+    assert!(a.rec.take()[0].starts_with("upgrade-plan survival-amigos - #"));
+
+    a.upgrade.planned(Ok(fixtures::upgrade::ready()));
+    settle();
+    assert_eq!(labels(&a.ui, "upgrade-verdict"), ["Todo está listo."]);
+    assert!(by_id(&a.ui, "upgrade-missing").is_empty());
+    assert_eq!(
+        labels(&a.ui, "upgrade-summary"),
+        [
+            "30 se actualizan, 1 nuevo, 1 se quita",
+            "3 se actualizan, 1 se quita"
+        ]
+    );
+    // What is ready is only counted, until it is asked for.
+    assert!(by_id(&a.ui, "upgrade-row").is_empty());
+    click(&by_id(&a.ui, "upgrade-more")[1]);
+    assert_eq!(by_id(&a.ui, "upgrade-row").len(), 4);
+
+    click(&by_label(&a.ui, "Actualizar"));
+    assert_eq!(st.get_phase(), UpgradePhase::Working);
+    let req = a.rec.take();
+    assert!(
+        req[0].starts_with("upgrade survival-amigos|Antes de cambiar desde 1.21.4 · Fabric #"),
+        "{req:?}"
+    );
+    key(&a.ui, Key::Escape.into());
+    settle();
+    assert!(a.upgrade.is_open(), "Esc does not leave it alone halfway");
+    a.upgrade.progress("upgrade", 5, 10);
+    settle();
+    assert_eq!(st.get_status(), "Descargando: 5 de 10");
+    assert_eq!(st.get_progress(), 0.5);
+
+    a.upgrade.applied(Ok(()));
+    settle();
+    assert_eq!(st.get_phase(), UpgradePhase::Done);
+    assert_eq!(
+        labels(&a.ui, "upgrade-verdict"),
+        ["«Survival con amigos» ya está en 1.21.8 · Fabric."]
+    );
+    assert_eq!(a.rec.take(), ["load-instance survival-amigos"]);
+    assert_eq!(a.ui.global::<InstanceState>().get_upgrade_to(), "");
+    // The way back.
+    click(&by_label(&a.ui, "Ver copias"));
+    assert!(!a.upgrade.is_open());
+    assert_eq!(a.detail.tab(), InstanceTab::Backups);
+}
+
+fn upgrade_with_missing_mods_says_what_it_leaves_off() {
+    let a = with_detail();
+    a.detail.upgrade(None);
+    a.upgrade.planned(Ok(fixtures::upgrade::missing()));
+    settle();
+    a.rec.take();
+    assert_eq!(labels(&a.ui, "upgrade-verdict"), ["Faltan 2 mods."]);
+    assert_eq!(
+        labels(&a.ui, "upgrade-missing"),
+        ["Xaero's Minimap", "AppleSkin"]
+    );
+    click(&by_label(&a.ui, "Esperar"));
+    assert!(!a.upgrade.is_open());
+    assert!(a.rec.take().is_empty(), "nothing is done");
+
+    a.detail.upgrade(None);
+    a.upgrade.planned(Ok(fixtures::upgrade::missing()));
+    settle();
+    a.rec.take();
+    click(&by_label(&a.ui, "Seguir con 2 apagados"));
+    assert!(a.rec.take()[0].starts_with("upgrade survival-amigos|"));
+    a.upgrade.applied(Ok(()));
+    settle();
+    let advice = labels(&a.ui, "upgrade-advice");
+    assert!(
+        advice[0].starts_with("2 mods quedaron apagados."),
+        "{advice:?}"
+    );
+}
+
+fn upgrade_recommends_what_a_late_pack_does_have() {
+    let a = with_detail();
+    a.detail.upgrade(None);
+    a.upgrade.planned(Ok(fixtures::upgrade::pack_late()));
+    settle();
+    a.rec.take();
+    assert_eq!(
+        labels(&a.ui, "upgrade-verdict"),
+        ["Fabulously Optimized todavía no tiene versión para Minecraft 1.21.8."]
+    );
+    // The main button goes to the one that the pack does have; one can still wait or go on.
+    assert_eq!(labels(&a.ui, "filled"), ["Pasar a Minecraft 1.21.6"]);
+    assert_eq!(labels(&a.ui, "cancel"), ["Esperar"]);
+    assert_eq!(labels(&a.ui, "upgrade-go-on"), ["Seguir con 4 apagados"]);
+    click(&by_label(&a.ui, "Pasar a Minecraft 1.21.6"));
+    let req = a.rec.take();
+    assert!(
+        req[0].starts_with("upgrade-plan survival-amigos 1.21.6 #"),
+        "{req:?}"
+    );
+
+    // Without one in between, the main button waits.
+    let mut plan = fixtures::upgrade::pack_late();
+    plan.pack.as_mut().unwrap().newest_mc = None;
+    a.upgrade.planned(Ok(plan));
+    settle();
+    assert_eq!(labels(&a.ui, "filled"), ["Esperar"]);
+    click(&by_label(&a.ui, "Esperar"));
+    assert!(!a.upgrade.is_open());
+}
+
+fn upgrade_cancels_and_tells_what_happened() {
+    let a = with_detail();
+    let st = a.ui.global::<UpgradeState>();
+    let start = || {
+        a.detail.upgrade(None);
+        a.upgrade.planned(Ok(fixtures::upgrade::ready()));
+        settle();
+        click(&by_label(&a.ui, "Actualizar"));
+        a.rec.take();
+        click(&by_label(&a.ui, "Cancelar"));
+        assert!(a.rec.take()[0].starts_with("upgrade-stop survival-amigos #"));
+        assert!(st.get_cancelling() && a.upgrade.is_open());
+    };
+    start();
+    a.upgrade.stopped(false);
+    settle();
+    assert!(!a.upgrade.is_open());
+    assert_eq!(
+        toast(&a.ui),
+        "Actualización cancelada. La instancia sigue como estaba."
+    );
+    // Too late: it does not say that nothing changed.
+    start();
+    a.upgrade.stopped(true);
+    settle();
+    assert_eq!(st.get_phase(), UpgradePhase::Done);
+    click(&by_label(&a.ui, "Cerrar"));
+
+    // The plan of a dialog that was closed does not reach the next one.
+    a.detail.upgrade(None);
+    let closed = a.upgrade.attempt();
+    settle();
+    click(&by_label(&a.ui, "Cancelar"));
+    a.detail.upgrade(None);
+    a.upgrade
+        .answer(closed, |u| u.planned(Ok(fixtures::upgrade::ready())));
+    assert_eq!(st.get_phase(), UpgradePhase::Planning);
+    a.upgrade.planned(Err(failure()));
+    settle();
+    assert_eq!(st.get_error(), "Sin conexión");
+    a.rec.take();
+    click(&by_label(&a.ui, "Reintentar"));
+    assert!(a.rec.take()[0].starts_with("upgrade-plan survival-amigos - #"));
+}
+
+/// Nothing that was not shown is done: there is another plan, and it waits for the person.
+fn upgrade_shows_another_plan_if_the_instance_changed() {
+    let a = with_detail();
+    let st = a.ui.global::<UpgradeState>();
+    a.detail.upgrade(None);
+    a.upgrade.planned(Ok(fixtures::upgrade::ready()));
+    settle();
+    click(&by_label(&a.ui, "Actualizar"));
+    a.rec.take();
+    a.upgrade.applied(Err((failure(), true)));
+    assert_eq!(st.get_phase(), UpgradePhase::Planning);
+    assert!(a.rec.take()[0].starts_with("upgrade-plan survival-amigos - #"));
+    a.upgrade.planned(Ok(fixtures::upgrade::missing()));
+    settle();
+    assert_eq!(st.get_phase(), UpgradePhase::Plan);
+    assert_eq!(st.get_error(), "Sin conexión", "why it is another one");
+    assert_eq!(by_id(&a.ui, "upgrade-missing").len(), 2);
+}
+
+/// With both lists open, the buttons are still inside the window.
+fn upgrade_fits_in_the_smallest_window() {
+    let a = with_detail();
+    // The app shrinks its content in a small window: these pixels are 960 × 600 of its units.
+    let sf = a.ui.window().scale_factor();
+    a.ui.window()
+        .dispatch_event(slint::platform::WindowEvent::Resized {
+            size: slint::LogicalSize::new(768.0 / sf, 480.0 / sf),
+        });
+    settle();
+    let height = 480.0 / a.ui.window().scale_factor();
+    assert!((height - 600.0).abs() < 0.5, "logical height {height}");
+    a.detail.upgrade(None);
+    a.upgrade.planned(Ok(fixtures::upgrade::pack_late()));
+    settle();
+    click(&by_id(&a.ui, "upgrade-more")[0]);
+    for id in ["filled", "upgrade-go-on"] {
+        let button = &by_id(&a.ui, id)[0];
+        let bottom = button.absolute_position().y + button.size().height;
+        assert!(bottom <= height, "{id} ends at {bottom}");
+    }
 }
 
 fn cambiar_version_con_y_sin_copia() {
@@ -1243,6 +1522,13 @@ fn dialogos_de_instancias() {
     crear_descarta_respuestas_de_un_dialogo_cerrado();
     cambiar_version_avisa_solo_si_aplica();
     cambiar_version_con_y_sin_copia();
+    going_up_with_mods_offers_the_other_way();
+    upgrade_with_everything_ready();
+    upgrade_with_missing_mods_says_what_it_leaves_off();
+    upgrade_recommends_what_a_late_pack_does_have();
+    upgrade_cancels_and_tells_what_happened();
+    upgrade_shows_another_plan_if_the_instance_changed();
+    upgrade_fits_in_the_smallest_window();
     a_loader_without_versions_is_not_created_nor_changed_to();
     actualizar_loader_desde_el_menu();
     papelera_recuperar_borrar_y_vaciar();

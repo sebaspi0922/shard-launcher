@@ -905,6 +905,7 @@ impl Core {
                 crate::doctor::settled::APPLIED_FILE,
                 crate::doctor::bisect::SNAPSHOT_DIR,
                 TRASH_BACKUPS,
+                crate::content::upgrade::swap::STAGING,
                 IMPORT_STAGING_LOCK,
             ];
             let (mut tree, mut enlaces) = (Tree::default(), crate::notice::Warnings::default());

@@ -10,7 +10,7 @@ import { Icons } from "../icons.slint";
 import { Fmt } from "../fmt.slint";
 import { FocusRing } from "../components/focus.slint";
 import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
-import { PlayButton, TextButton, LaunchPhase } from "../components/buttons.slint";
+import { PlayButton, OutlinedButton, TextButton, LaunchPhase } from "../components/buttons.slint";
 import { StopState } from "../components/stop.slint";
 import { EmptyState, LaunchFailureNote, LaunchFailure, ConfirmDialog } from "../components/feedback.slint";
 import { MetaLine, TipArea } from "../components/common.slint";
@@ -42,6 +42,10 @@ export global InstanceState {
     // Newest stable loader version it can move to ("Actualizar
     // loader"); "" = none (or not known yet).
     in property <string> loader-update;
+    // Minecraft that it can be upgraded to with its mods ("" = nothing to upgrade, or not known
+    // yet); it is the one it has when only its mods are old.
+    in property <string> upgrade-to;
+    in property <bool> upgrade-same-mc;
     // Bedrock: worlds folder ("" = unknown, and then the line is not shown).
     in property <string> bedrock-worlds;
     // Bedrock: its engine opens the game on its own and Shard does not follow it.
@@ -70,6 +74,7 @@ export global InstanceState {
     callback open-folder;
     callback change-version;
     callback update-loader;
+    callback upgrade;
     callback diagnose;
     callback delete;
     callback dismiss-failure;
@@ -399,6 +404,29 @@ component XboxSignInNote inherits VerticalLayout {
     }
 }
 
+// There is a new Minecraft for its pack and its mods. Play stays the only filled button.
+component UpgradeOffer inherits HorizontalLayout {
+    padding-top: 4px;
+    spacing: 16px;
+    accessible-role: groupbox;
+    accessible-id: "upgrade-offer";
+    Txt {
+        horizontal-stretch: 1;
+        preferred-width: 0;
+        text: InstanceState.upgrade-same-mc ? @tr("upgradeOfferMods") : @tr("upgradeOffer", InstanceState.upgrade-to);
+        style: Type.body;
+        color: Palette.text-secondary;
+        y: (parent.height - self.height) / 2;
+    }
+    OutlinedButton {
+        horizontal-stretch: 0;
+        text: @tr("upgradeOpen");
+        icon: Icons.upgrade;
+        accessible-id: "upgrade";
+        clicked => { InstanceState.upgrade(); }
+    }
+}
+
 export component InstancePage inherits Rectangle {
     if !InstanceState.found && InstanceState.loading: Spinner { }
     if !InstanceState.found && !InstanceState.loading: EmptyState {
@@ -430,6 +458,7 @@ export component InstancePage inherits Rectangle {
         }
         if InstanceState.item.loader == "bedrock" && InstanceState.xbox-signed-out: XboxSignInNote { }
         if InstanceState.item.loader == "bedrock" && InstanceState.bedrock-worlds != "": BedrockWorlds { }
+        if InstanceState.upgrade-to != "": UpgradeOffer { }
         Rectangle { height: 8px; }
         TabBar { bedrock: InstanceState.item.loader == "bedrock"; friends: InstanceState.friends; }
         Rectangle { height: 16px; }

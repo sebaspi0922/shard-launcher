@@ -66,7 +66,7 @@ El Doctor funciona en tu computadora, con reglas fijas y sin IA.
 
 En **Explorar** buscas en Modrinth e instalas mods, modpacks, paquetes de recursos, shaders y datapacks. Shard elige la versión que va con tu instancia y añade los otros mods que hagan falta. Para los modpacks, entra en Explorar sin elegir una instancia: cada uno crea la suya.
 
-Cuando tus mods de Modrinth tienen actualizaciones, las ves en la instancia. Las instalas una por una o todas juntas, y Shard hace antes una copia de seguridad.
+Cuando tus mods de Modrinth tienen actualizaciones, las ves en la instancia. Las instalas una por una o todas juntas, y Shard hace antes una copia de seguridad. Cuando sale un Minecraft nuevo, **Actualizar a la nueva versión** pasa la instancia con su modpack y los mods que añadiste, y antes te dice cuáles todavía no están listos.
 
 <p align="center"><img src="docs/screenshots/es/explore.webp" alt="Explorar: mods de Modrinth, listos para instalar en la instancia elegida" width="860"></p>
 

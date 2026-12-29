@@ -665,6 +665,8 @@ impl Core {
         // died), restoring mods and `options.txt` under that live game is worse than refusing: it
         // is checked before touching anything.
         self.check_instance_free(instance_id).await?;
+        // An interrupted upgrade leaves files of two versions.
+        self.content().recover_upgrade(instance_id).await?;
         // An interrupted bisection leaves mods disabled: playing a world like that takes its blocks
         // away. It is undone first.
         crate::doctor::bisect::warn_restored(

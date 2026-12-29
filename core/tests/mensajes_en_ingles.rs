@@ -110,6 +110,7 @@ fn muestras() -> Vec<Error> {
             existing: "A".into(),
         },
         Error::ImportRunning,
+        Error::UpgradeChanged("a".into()),
         Error::AccountNotFound("a".into()),
         Error::CurseForgeKeyMissing,
         Error::UpdateRejected("r".into()),
@@ -202,6 +203,7 @@ fn sin_variantes_olvidadas(e: &Error, a: &AuthError) {
         | Error::UpdateRejected(_)
         | Error::InvalidInput(_)
         | Error::AlreadyExists(_)
+        | Error::UpgradeChanged(_)
         | Error::SignatureInvalid { .. }
         | Error::HorizonIncompatible(_)
         | Error::HorizonPrepareFailed(_)

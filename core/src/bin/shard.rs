@@ -10,8 +10,8 @@ use lcore::auth::{Account, AccountKind};
 use lcore::backup::{BackupEntry, BackupRequest, RestoreMode};
 use lcore::bedrock::curseforge::{BedrockClass, BedrockInstall, BedrockQuery};
 use lcore::content::{
-    ContentKind, ContentQuery, ContentVersion, InstallOutcome, InstalledContent, ProjectHit,
-    SortOrder, Source, UpdateAvailable,
+    ContentKind, ContentQuery, ContentVersion, InstallOutcome, InstalledContent, PackState,
+    ProjectHit, SortOrder, Source, UpdateAvailable, UpgradeAction, UpgradePlan, UpgradeReason,
 };
 use lcore::download::Verify;
 use lcore::events::Event;
@@ -35,28 +35,41 @@ use serde::Serialize;
 // The ones of `std` panic when the reader of the output is gone (`shard … | head`); these end
 // quietly. Restoring SIGPIPE instead would also kill the process on a connection that is reset.
 // A notice that nobody reads does not cut the command: its result is in stdout.
+//
+// What is printed goes through `para_terminal`, so a name shows only its text. Only what uses `\r`
+// on purpose writes with `progress!`.
 macro_rules! print {
     ($($arg:tt)*) => {{
         use std::io::Write as _;
-        crate::printed(write!(std::io::stdout(), $($arg)*))
+        crate::printed(write!(std::io::stdout(), "{}", para_terminal(&format!($($arg)*))))
     }};
 }
 macro_rules! println {
+    () => { println!("") };
     ($($arg:tt)*) => {{
         use std::io::Write as _;
-        crate::printed(writeln!(std::io::stdout(), $($arg)*))
+        crate::printed(writeln!(std::io::stdout(), "{}", para_terminal(&format!($($arg)*))))
     }};
 }
 macro_rules! eprint {
     ($($arg:tt)*) => {{
         use std::io::Write as _;
-        let _ = write!(std::io::stderr(), $($arg)*);
+        let _ = write!(std::io::stderr(), "{}", para_terminal(&format!($($arg)*)));
     }};
 }
 macro_rules! eprintln {
+    () => { eprintln!("") };
     ($($arg:tt)*) => {{
         use std::io::Write as _;
-        let _ = writeln!(std::io::stderr(), $($arg)*);
+        let _ = writeln!(std::io::stderr(), "{}", para_terminal(&format!($($arg)*)));
+    }};
+}
+
+/// What uses `\r` on purpose: the progress that is written over itself.
+macro_rules! progress {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = write!(std::io::stderr(), $($arg)*);
     }};
 }
 
@@ -67,6 +80,17 @@ fn printed(result: std::io::Result<()>) {
         Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => std::process::exit(141),
         Err(e) => panic!("failed printing: {e}"),
     }
+}
+
+/// A row of a list: it stays on one line.
+macro_rules! fila {
+    ($($arg:tt)*) => { println!("{}", format!($($arg)*).replace('\n', " ")) };
+}
+
+/// `texto_seguro` with its tabs: the lines of a log or of a crash report have them.
+fn para_terminal(text: &str) -> String {
+    let parts: Vec<_> = text.split('\t').map(texto_seguro).collect();
+    parts.join("\t")
 }
 
 #[path = "shard/catalog.rs"]
@@ -1083,6 +1107,25 @@ enum InstanceCmd {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Move the instance to a newer Minecraft with everything in it: its modpack, the mods you
+    /// added and the settings nobody changed (with a backup first). Mods without a version for it
+    /// stop the upgrade, unless you turn them off.
+    Upgrade {
+        instance: String,
+        /// Minecraft version to move to (defaults to the newest one its loader has).
+        #[arg(long)]
+        mc: Option<String>,
+        /// Show what would happen to each file, without changing the instance.
+        #[arg(long)]
+        dry_run: bool,
+        /// Go on without the mods that have no version: they stay, turned off, and the next
+        /// upgrade turns them on again when there is one.
+        #[arg(long)]
+        turn_off_missing: bool,
+        /// Only if the plan is still this one: the `id` that `--dry-run` gave.
+        #[arg(long)]
+        plan: Option<String>,
+    },
     /// Send the instance to the trash (30 days).
     Delete { instance: String },
     /// Instances in the trash.
@@ -1409,6 +1452,7 @@ fn exit_code(e: &Error) -> u8 {
         | Error::HorizonIncompatible(_)
         | Error::InstanceIdCaseConflict { .. }
         | Error::ImportRunning
+        | Error::UpgradeChanged(_)
         | Error::LanUnsupported { .. }
         | Error::ConsentRequired(_)
         | Error::ServerRunning(_)
@@ -1672,7 +1716,7 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
                     println!("No screenshots.");
                 }
                 for s in &list {
-                    println!(
+                    fila!(
                         "{}  {:>9}  {}",
                         s.modified
                             .map_or_else(|| "-".into(), |t| format!("{} UTC", fmt_utc(t))),
@@ -2218,7 +2262,7 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             let report = core.identify_content(&instance).await?;
             out.value(&report, || {
                 for i in &report.identified {
-                    println!(
+                    fila!(
                         "{:<40} {} {}",
                         texto_seguro(&i.file),
                         texto_seguro(&i.project_name),
@@ -2319,7 +2363,7 @@ fn print_hits(hits: &[&ProjectHit], total: u32, offset: u32) {
         println!("No results.");
     }
     for h in hits {
-        println!(
+        fila!(
             "{:<10} {:<28} {:>10} downloads  {} — {}",
             texto_seguro(&h.id),
             texto_seguro(&h.slug),
@@ -2460,7 +2504,7 @@ fn print_bedrock_content(
         .as_deref()
         .map(|v| format!(" {}", texto_seguro(v)))
         .unwrap_or_default();
-    println!(
+    fila!(
         "{kind:<14} {}  {}{version}{extra}",
         texto_seguro(&c.file),
         texto_seguro(&c.name)
@@ -2530,7 +2574,7 @@ fn print_outcome(o: &InstallOutcome) {
 
 fn print_installed(c: &InstalledContent) {
     let state = if c.enabled { "on " } else { "off" };
-    println!(
+    fila!(
         "{:<12} {state} {:<10} {}  {} {}",
         c.kind.as_str(),
         c.source,
@@ -2541,7 +2585,7 @@ fn print_installed(c: &InstalledContent) {
 }
 
 fn print_update(u: &UpdateAvailable) {
-    println!(
+    fila!(
         "{:<12} {}  {} -> {}",
         u.kind.as_str(),
         texto_seguro(&u.file),
@@ -2650,7 +2694,7 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
                     println!("No instances. Create one with `shard instance create`.");
                 }
                 for i in &list {
-                    println!(
+                    fila!(
                         "{:<28} {:<24} {} {} {}",
                         i.id,
                         i.name,
@@ -2881,6 +2925,24 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
                 }
             });
         }
+        InstanceCmd::Upgrade {
+            instance,
+            mc,
+            dry_run,
+            turn_off_missing,
+            plan: shown,
+        } => {
+            let plan = upgrade_plan(core, &instance, mc.as_deref(), shown.as_deref()).await?;
+            if dry_run || plan.is_empty() {
+                out.value(&plan, || print_upgrade(&plan));
+                return Ok(());
+            }
+            let r = core.apply_upgrade(&plan, turn_off_missing, None).await?;
+            out.value(&r, || {
+                print_upgrade(&r.plan);
+                println!("Done. Previous backup: {}", r.backup.id);
+            });
+        }
         InstanceCmd::Delete { instance } => {
             let i = core.find_instance(&instance).await?;
             let t = core.delete_instance(&i.id).await?;
@@ -2892,7 +2954,7 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
             let list = core.list_trash().await?;
             out.value(&list, || {
                 for t in &list {
-                    println!("{:<40} {}", t.trash_id, t.instance.name);
+                    fila!("{:<40} {}", t.trash_id, t.instance.name);
                 }
             });
         }
@@ -3130,7 +3192,7 @@ async fn bedrock(core: &Core, out: &Out, cmd: BedrockCmd) -> Result<()> {
                             InstallHint::Page { url } => format!("not installed: {url}"),
                         },
                     };
-                    println!("{:<18} {:<16} {estado}", e.id.as_str(), e.name);
+                    fila!("{:<18} {:<16} {estado}", e.id.as_str(), e.name);
                     for aviso in e
                         .warning
                         .iter()
@@ -3471,7 +3533,7 @@ async fn host(core: &Core, out: &Out, cmd: HostCmd) -> Result<()> {
                     println!("No servers: `shard host create <instance>` makes one.");
                 }
                 for v in &list {
-                    println!(
+                    fila!(
                         "{}  {} {}  port {}  {}{}",
                         v["id"].as_str().unwrap_or_default(),
                         v["kind"].as_str().unwrap_or_default(),
@@ -3639,7 +3701,7 @@ async fn engines(core: &Core, out: &Out, cmd: EnginesCmd) -> Result<()> {
                             InstallHint::Page { url } => format!("not installed: {url}"),
                         },
                     };
-                    println!(
+                    fila!(
                         "{:<8} {:<18} {:<16} {estado}",
                         e.edition.as_str(),
                         e.id,
@@ -3855,7 +3917,7 @@ fn linea_aviso(json: bool, event: &Event) -> Option<String> {
         return None;
     };
     if json {
-        return serde_json::to_string(event).ok();
+        return serde_json::to_string(event).ok().map(json_seguro);
     }
     Some(format!("warning: {}", texto_seguro(&kind.message(target))))
 }
@@ -3870,7 +3932,7 @@ fn spawn_progress(core: &Core, quiet: bool) -> tokio::task::JoinHandle<()> {
             } = ev
                 && !quiet
             {
-                eprint!("\r{stage}: {done}/{total}      ");
+                progress!("\r{}: {done}/{total}      ", texto_seguro(&stage));
             }
         }
     })
@@ -4140,7 +4202,7 @@ async fn java(core: &Core, out: &Out, cmd: JavaCmd) -> Result<()> {
                             let pct = done * 100 / total;
                             if pct != last {
                                 last = pct;
-                                eprint!("\rDownloading Java {major}... {pct}%");
+                                progress!("\rDownloading Java {major}... {pct}%");
                             }
                         }
                     }
@@ -4411,7 +4473,9 @@ fn announce_device_code(
     } else {
         let _ = writeln!(
             stdout,
-            "Open {verification_uri} and enter the code {user_code}"
+            "Open {} and enter the code {}",
+            texto_seguro(verification_uri),
+            texto_seguro(user_code)
         );
         let _ = writeln!(stdout, "Waiting (Ctrl+C to cancel)...");
     }
@@ -4427,7 +4491,7 @@ async fn account(core: &Core, out: &Out, cmd: AccountCmd) -> Result<()> {
                 }
                 for a in &file.accounts {
                     let mark = if file.active.as_deref() == Some(&a.id) { "*" } else { " " };
-                    println!("{mark} {:<16} {:<8} {}", a.name, kind(a), a.id);
+                    fila!("{mark} {:<16} {:<8} {}", a.name, kind(a), a.id);
                 }
             });
         }
@@ -4507,9 +4571,11 @@ async fn servers(core: &Core, out: &Out, cmd: ServersCmd, offline: bool) -> Resu
                 }
                 for (i, s) in list.iter().enumerate() {
                     let via = s.instance_id.as_deref().unwrap_or("-");
-                    println!(
+                    fila!(
                         "{i:>2}  {:.8}  {:<24} {:<32} {via}",
-                        s.id, s.name, s.address
+                        s.id,
+                        s.name,
+                        s.address
                     );
                 }
             });
@@ -4712,7 +4778,7 @@ fn print_prism(report: &PrismReport, dry_run: bool) {
     );
     for i in &report.instances {
         match &i.skipped_reason {
-            Some(reason) => println!("{:<22} {:<24} skipped: {reason}", i.new_id, i.name),
+            Some(reason) => fila!("{:<22} {:<24} skipped: {reason}", i.new_id, i.name),
             None => {
                 let (mc, loader) = i.game.as_ref().map_or((String::new(), String::new()), |g| {
                     (
@@ -4724,7 +4790,7 @@ fn print_prism(report: &PrismReport, dry_run: bool) {
                         ),
                     )
                 });
-                println!(
+                fila!(
                     "{:<22} {:<24} {:<8} {:<16} {:>8} {:>10.1}",
                     i.new_id,
                     i.name,
@@ -4798,9 +4864,9 @@ fn print_import(report: &ImportReport, dry_run: bool) {
     let (mut files, mut bytes, mut count) = (0, 0, 0);
     for i in &plan.instances {
         match &i.skipped_reason {
-            Some(reason) => println!("{:<22} {:<24} skipped: {reason}", i.new_id, i.name),
+            Some(reason) => fila!("{:<22} {:<24} skipped: {reason}", i.new_id, i.name),
             None => {
-                println!(
+                fila!(
                     "{:<22} {:<24} {:<8} {:<16} {:>8} {:>10.1} {:>8}",
                     i.new_id,
                     i.name,
@@ -4855,6 +4921,102 @@ fn warn_import(report: &ImportReport, out: &Out) {
     }
     if !report.imported.is_empty() {
         out.warn(format!("imported: {}", report.imported.join(", ")));
+    }
+}
+
+/// The upgrade of the instance. `shown`: the id of the plan that the person has seen, which has to
+/// be this one.
+async fn upgrade_plan(
+    core: &Core,
+    instance: &str,
+    mc: Option<&str>,
+    shown: Option<&str>,
+) -> Result<UpgradePlan> {
+    let plan = core.plan_upgrade(instance, mc).await?;
+    if shown.is_some_and(|id| id != plan.id) {
+        return Err(Error::UpgradeChanged(plan.instance_id));
+    }
+    Ok(plan)
+}
+
+fn print_upgrade(plan: &UpgradePlan) {
+    let id = &plan.instance_id;
+    if plan.is_empty() {
+        println!("{id} is already up to date (Minecraft {}).", plan.to.mc);
+        return;
+    }
+    let loader = |g: &GameVersion| {
+        let version = g.loader_version.as_deref().unwrap_or("latest");
+        format!("Minecraft {} ({} {version})", g.mc, g.loader.as_str())
+    };
+    println!("{id}: {} -> {}", loader(&plan.from), loader(&plan.to));
+    println!("Plan {}", plan.id);
+    if let Some(pack) = &plan.pack {
+        let name = texto_seguro(&pack.name);
+        let version = |v: &Option<String>| texto_seguro(v.as_deref().unwrap_or("?")).into_owned();
+        match pack.state {
+            PackState::Ready => println!(
+                "Modpack {name}: {} -> {}",
+                version(&pack.from_version),
+                version(&pack.to_version)
+            ),
+            PackState::Current => println!("Modpack {name}: already on its newest version"),
+            PackState::NotYet | PackState::Unknown => {
+                println!(
+                    "Modpack {name}: no version for Minecraft {}; its mods go one by one",
+                    plan.to.mc
+                );
+                if let Some(mc) = &pack.newest_mc {
+                    println!("  It has one for Minecraft {mc} (--mc {mc})");
+                }
+            }
+        }
+    }
+    for item in &plan.items {
+        let name = texto_seguro(&item.name);
+        let from = texto_seguro(item.from_version.as_deref().unwrap_or("?"));
+        let to = texto_seguro(item.to_version.as_deref().unwrap_or("?"));
+        let whose = if item.from_pack { "pack" } else { "yours" };
+        let why = item.reason.as_ref().map(why_upgrade).unwrap_or_default();
+        match item.action {
+            UpgradeAction::TurnOff => println!("  missing  [{whose}] {name}{why}"),
+            UpgradeAction::Update => println!("  update   [{whose}] {name} ({from} -> {to})"),
+            UpgradeAction::Add => println!("  add      [{whose}] {name} {to}{why}"),
+            UpgradeAction::Remove => println!("  remove   [{whose}] {name}{why}"),
+            UpgradeAction::Keep => println!("  keep     [{whose}] {name}"),
+        }
+    }
+    let s = &plan.settings;
+    if (s.updated, s.added, s.removed) != (0, 0, 0) || !s.kept.is_empty() {
+        println!(
+            "Settings of the pack: {} updated, {} added, {} removed, {} of yours kept",
+            s.updated,
+            s.added,
+            s.removed,
+            s.kept.len()
+        );
+    }
+    for w in &plan.warnings {
+        eprintln!("warning: {}", texto_seguro(&w.message));
+    }
+}
+
+fn why_upgrade(reason: &UpgradeReason) -> String {
+    let named = |text: &str, name: &str| format!(": {text} {}", texto_seguro(name));
+    match reason {
+        UpgradeReason::NoVersion => ": no version yet".into(),
+        UpgradeReason::OnlyBeta => ": only a beta or alpha yet".into(),
+        UpgradeReason::OtherMinecraft { asks } => named("it asks for Minecraft", asks),
+        UpgradeReason::UndeclaredMinecraft => {
+            ": no site knows it and it does not say its Minecraft".into()
+        }
+        UpgradeReason::OtherLoader => ": it is for another loader".into(),
+        UpgradeReason::LoaderTooOld => ": it asks for a newer loader".into(),
+        UpgradeReason::Needs { name } => named("it needs", name),
+        UpgradeReason::Clash { name } => named("it does not work with", name),
+        UpgradeReason::InPack { name } => named("the pack brings", name),
+        UpgradeReason::NotInPack => ": the pack no longer has it".into(),
+        UpgradeReason::DependencyOf { name } => named("needed by", name),
     }
 }
 
@@ -4926,7 +5088,10 @@ impl Out {
                     Ok(e) => {
                         if let Some(linea) = linea_aviso(json, &e) {
                             // `\r`: covers the half-written progress on the current line.
-                            eprintln!("{}{linea}", if json { "" } else { "\r" });
+                            if !json {
+                                progress!("\r");
+                            }
+                            eprintln!("{linea}");
                         }
                     }
                     Err(RecvError::Lagged(_)) => {}
@@ -4999,7 +5164,8 @@ impl Out {
                         .unwrap_or_else(|e| e.into_inner())
                         .extend(rest);
                 } else if !rest.is_empty() {
-                    eprintln!("{}", serde_json::json!({ "warnings": rest }));
+                    let line = serde_json::json!({ "warnings": rest }).to_string();
+                    eprintln!("{}", json_seguro(line));
                 }
                 serde_json::to_string_pretty(&v)
             })
@@ -5007,7 +5173,7 @@ impl Out {
         match text {
             Ok(s) => match &self.captured {
                 Some(c) => *c.lock().unwrap_or_else(|e| e.into_inner()) = Some(s),
-                None => println!("{s}"),
+                None => println!("{}", json_seguro(s)),
             },
             Err(source) => {
                 *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(Error::Json {
@@ -5017,6 +5183,24 @@ impl Out {
             }
         }
     }
+}
+
+/// JSON in plain characters: serde leaves DEL and the C1 controls as they are. Escaped, whoever
+/// reads the document gets the same text.
+fn json_seguro(json: String) -> String {
+    let raw = |c: char| c.is_control() && c != '\n';
+    if !json.contains(raw) {
+        return json;
+    }
+    let mut out = String::with_capacity(json.len() + 16);
+    for c in json.chars() {
+        if raw(c) {
+            out.push_str(&format!("\\u{:04x}", u32::from(c)));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Puts the warnings in `warnings` if the result is an object (next to any it already
@@ -5387,7 +5571,7 @@ fn print_backup(b: &BackupEntry) {
     if b.automatic {
         flags.push("auto");
     }
-    println!(
+    fila!(
         "{:<22} {} UTC  {:>9}  {:<11} {}",
         b.id,
         fmt_utc(b.created_at),
@@ -5501,7 +5685,7 @@ fn print_world(w: &WorldInfo) {
         Some(false) => "no",
         None => "?",
     };
-    println!(
+    fila!(
         "{:<24} {:<24} {:<10} {:<9} hardcore:{:<2} cheats:{:<2} {:>9}  {}",
         w.folder,
         w.name,
@@ -5530,7 +5714,7 @@ async fn datapack(core: &Core, out: &Out, cmd: DatapackCmd) -> Result<()> {
                     println!("The world has no datapacks.");
                 }
                 for p in &list {
-                    println!(
+                    fila!(
                         "{:<9} {:<8} {:>9}  {}",
                         if p.enabled { "enabled" } else { "disabled" },
                         if p.is_dir { "folder" } else { "zip" },
@@ -5718,6 +5902,7 @@ mod tests {
                 candidates: vec!["a".into()],
             },
             Error::ImportRunning,
+            Error::UpgradeChanged("x".into()),
             Error::AccountNotFound("a".into()),
             Error::CurseForgeKeyMissing,
             Error::UpdateRejected("r".into()),
@@ -6184,6 +6369,7 @@ mod codigos_de_salida {
                 candidates: vec!["a".into(), "b".into()],
             },
             Error::ImportRunning,
+            Error::UpgradeChanged("x".into()),
             Error::AccountNotFound("x".into()),
             Error::CurseForgeKeyMissing,
             Error::UpdateRejected("x".into()),
@@ -6216,7 +6402,7 @@ mod codigos_de_salida {
     /// Number of `Error` variants. No wildcard: a new variant does not compile until it is
     /// added here, and then `VARIANTES` must be raised and the variant put in `errores()` (or
     /// in the `auth` test). Those of `Error::Invite` count one by one.
-    const VARIANTES: usize = 38;
+    const VARIANTES: usize = 39;
 
     fn numero(e: &Error) -> usize {
         match e {
@@ -6258,6 +6444,7 @@ mod codigos_de_salida {
             Error::JavaDownloadFailed { .. } => 35,
             Error::AlreadyExists(_) => 36,
             Error::ProgramNetwork(_) => 37,
+            Error::UpgradeChanged(_) => 38,
         }
     }
 
