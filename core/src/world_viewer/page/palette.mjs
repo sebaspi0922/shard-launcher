@@ -1,5 +1,6 @@
-// Colors and drawings of the blocks. All of them were chosen for Shard: nothing here comes from
-// the game's files.
+// Flat colors of the blocks, and which drawing each one gets. The colors were chosen to look like
+// the blocks of the game: some are the average color that a block has there. The drawings are made
+// in `textures.mjs`. There is no file or texture of the game here.
 
 /** Layers of the texture array that `textures.mjs` draws. */
 export const TEXTURE = {
