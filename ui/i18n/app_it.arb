@@ -622,7 +622,7 @@
   "upgradeReady": "È tutto pronto.",
   "upgradeNothing": "È già tutto aggiornato.",
   "upgradeMissing": "{n, plural, =1{Manca 1 mod.} other{Mancano {n} mod.}}",
-  "upgradeMissingAdvice": "Puoi aspettare o continuare senza ciò che manca: resta disattivato, non viene eliminato.",
+  "upgradeMissingAdvice": "Puoi aspettare o continuare senza ciò che manca: viene disattivato, non eliminato.",
   "upgradePackLate": "{pack} non ha ancora una versione per Minecraft {mc}.",
   "upgradePackLateAdvice": "È meglio aspettare. Se continui ora, le sue mod vengono aggiornate una per una, e questo stesso pulsante ti farà passare al modpack quando uscirà.",
   "upgradePackLateOther": "Ne ha una per Minecraft {mc}. È meglio passare ora a quella, e alla nuova quando esce.",
