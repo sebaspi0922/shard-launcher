@@ -25,8 +25,9 @@ class Tile {
     this.mesh = null;
     /** How much of its blocks was drawn in the last frame, 0 to 1. */
     this.shown = 0;
-    this.retries = 0;
-    this.retryAt = Infinity;
+    /** When each one came damaged: how many times it was read again, and when it is next. */
+    this.retries = { map: 0, mesh: 0 };
+    this.retryAt = { map: Infinity, mesh: Infinity };
   }
 }
 
@@ -138,14 +139,15 @@ export class Tiles {
       region.wantedAt = now;
       for (const tile of region.open()) {
         const distance = Math.hypot(tile.tx - cx, tile.tz - cz);
-        const retry = tile.retryAt <= now;
         const { map, mesh } = tile.states;
-        if (withBlocks && distance < reach && (mesh === STATE.NONE || retry)) {
-          jobs.push({ priority: distance, tile, task: 'mesh', fresh: retry });
+        const again = { map: tile.retryAt.map <= now, mesh: tile.retryAt.mesh <= now };
+        if (withBlocks && distance < reach && (mesh === STATE.NONE || again.mesh)) {
+          jobs.push({ priority: distance, tile, task: 'mesh', fresh: again.mesh });
         }
-        if ((map === STATE.NONE || retry) && (distance < reach || this.isInView(tile, camera))) {
+        const inView = distance < reach || this.isInView(tile, camera);
+        if ((map === STATE.NONE || again.map) && inView) {
           const priority = distance + (withBlocks ? 1.2 : 0);
-          jobs.push({ priority, tile, task: 'map', fresh: retry });
+          jobs.push({ priority, tile, task: 'map', fresh: again.map });
         }
       }
     }
@@ -169,7 +171,7 @@ export class Tiles {
 
   asked({ tile, task }) {
     tile.states[task] = STATE.ASKED;
-    tile.retryAt = Infinity;
+    tile.retryAt[task] = Infinity;
   }
 
   /** What a worker made of a tile. */
@@ -178,9 +180,9 @@ export class Tiles {
     // It was let go in the meantime.
     if (!tile || tile.states[task] === STATE.NONE) return;
     tile.states[task] = STATE.READY;
-    if (damaged && tile.retries < MAX_RETRIES) {
-      tile.retries++;
-      tile.retryAt = now + RETRY_AFTER;
+    if (damaged && tile.retries[task] < MAX_RETRIES) {
+      tile.retries[task]++;
+      tile.retryAt[task] = now + RETRY_AFTER;
     }
     if (!result) return;
     this.foundSomething = true;

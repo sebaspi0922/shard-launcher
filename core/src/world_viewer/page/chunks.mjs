@@ -15,12 +15,12 @@ const MAX_REGION_BYTES = 32 * 1024 * 1024;
 
 const FIELDS = new Set([
   'DataVersion', 'sections', 'Sections', 'Level', 'Status', 'status', 'Y', 'block_states',
-  'biomes', 'palette', 'data', 'Palette', 'BlockStates', 'Name', 'Properties',
+  'biomes', 'xPos', 'zPos', 'palette', 'data', 'Palette', 'BlockStates', 'Name', 'Properties',
 ]);
 const wanted = (key, depth) => depth > 3 || FIELDS.has(key);
 
 const MISSING_BYTES = new Uint8Array(0);
-/** A chunk whose bytes make no sense: the game may be halfway through writing it. */
+/** A chunk that can't be right: the game may be halfway through writing it. */
 export const DAMAGED = { sections: [], damaged: true };
 
 /**
@@ -69,10 +69,16 @@ function readSection(section, padded) {
   return { y: (section.Y << 24) >> 24, blocks, fill: ids[0], tints: readTints(section.biomes) };
 }
 
-/** Sections of a decompressed chunk, from the bottom up. Null if the game has not finished it. */
-export function readChunk(bytes) {
+/**
+ * Sections of the decompressed chunk of a place, from the bottom up. Null if the game has not
+ * finished it.
+ */
+function readChunk(bytes, cx, cz) {
   const root = readNbt(bytes, wanted);
   const chunk = root.Level ?? root;
+  // The game saves a chunk in the space that another one left. If that happens while the file is
+  // on its way, the index still points there: the bytes are fine, but of another place.
+  if (chunk.xPos !== cx || chunk.zPos !== cz) throw new Error('a chunk of another place');
   const status = chunk.Status ?? chunk.status;
   if (status && !/full|postprocessed|mobs_spawned/.test(status)) return null;
   const padded = root.DataVersion >= PADDED_INDICES;
@@ -174,7 +180,7 @@ export class ChunkStore {
     if (region.length < REGION_HEADER) return region.length ? DAMAGED : null;
     try {
       const found = chunkBytes(region, cx, cz);
-      return found && readChunk(await inflate(found.bytes, found.kind));
+      return found && readChunk(await inflate(found.bytes, found.kind), cx, cz);
     } catch {
       return DAMAGED;
     }

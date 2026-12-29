@@ -7,6 +7,7 @@ import { deflateSync, gzipSync } from 'node:zlib';
 import { ChunkStore, DAMAGED } from '../page/chunks.mjs';
 import { NO_HEIGHT, TILE, buildMap } from '../page/map.mjs';
 import { buildMesh } from '../page/mesh.mjs';
+import { Tiles } from '../page/tiles.mjs';
 
 // ---------- Writing worlds ----------
 
@@ -74,10 +75,14 @@ function indices() {
 
 const named = (name) => nbt.compound({ Name: nbt.string(name) });
 
+/** A chunk says where it goes. */
+const HERE = { xPos: nbt.int(0), zPos: nbt.int(0) };
+
 const FORMATS = {
   '1.13': (status) => nbt.compound({
     DataVersion: nbt.int(1519),
     Level: nbt.compound({
+      ...HERE,
       Status: nbt.string(status ?? 'postprocessed'),
       Sections: nbt.list([nbt.compound({
         Y: nbt.byte(4),
@@ -93,6 +98,7 @@ const FORMATS = {
 function modern(version, status, palette) {
   return nbt.compound({
     DataVersion: nbt.int(version),
+    ...HERE,
     Status: nbt.string(status ?? 'minecraft:full'),
     sections: nbt.list([nbt.compound({
       Y: nbt.byte(4),
@@ -180,9 +186,37 @@ const tests = {
     assert.equal((await store.chunk(0, 0)).sections.length, 1);
   },
 
+  async 'a chunk from somewhere else is damaged'() {
+    // The game reuses the place of a chunk that it moved, maybe while the file is being read.
+    const region = regionWith(FORMATS['1.21']());
+    region.copyWithin(4, 0, 4);
+    const store = storeOf(region);
+    assert.equal((await store.chunk(0, 0)).sections.length, 1);
+    assert.equal(await store.chunk(1, 0), DAMAGED);
+    assert.equal(await storeOf(region).chunk(32, 0), DAMAGED);
+  },
+
+  async 'a damaged tile is read again for the map and for the blocks'() {
+    const camera = { x: 0, z: 0, relief: 1, distance: 100, fogDistance: 1000, sees: () => true };
+    const tiles = new Tiles([[0, 0, '1']], {}, 1);
+    const missing = (now) => tiles.missing(camera, 224, now);
+    const answer = (job, now) => tiles.receive(
+      { task: job.task, tx: 0, tz: 0, result: null, damaged: true }, now,
+    );
+    const first = missing(0);
+    assert.equal(first.length, 2);
+    first.forEach((job) => tiles.asked(job));
+    first.forEach((job) => answer(job, 0));
+    assert.equal(missing(0).length, 0);
+    // There is only room for one of them: the other one stays for later.
+    const [one, other] = missing(Tiles.RETRY_AFTER);
+    tiles.asked(one);
+    assert.deepEqual(missing(Tiles.RETRY_AFTER).map(({ task }) => task), [other.task]);
+  },
+
   async 'lengths that lie do not take the memory'() {
     const huge = tag(12, i32(0x7fffffff));
-    const chunk = nbt.compound({ sections: huge });
+    const chunk = nbt.compound({ ...HERE, sections: huge });
     assert.equal(await read(regionWith(chunk)), DAMAGED);
   },
 };
