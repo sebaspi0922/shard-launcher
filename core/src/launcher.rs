@@ -81,6 +81,8 @@ pub(crate) struct Inner {
     pub turnos_modrinth: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>,
     /// Last `index.json` of the Horizon registry that was read (in memory only).
     pub horizon_index: std::sync::Mutex<Option<crate::content::horizon::IndexCache>>,
+    /// The worlds that are being looked at in the browser, and what serves them.
+    pub world_viewer: Arc<crate::world_viewer::Server>,
 }
 
 #[derive(Default)]
@@ -150,6 +152,7 @@ impl Core {
                 hashes,
                 turnos_modrinth: std::sync::Mutex::new(HashMap::new()),
                 horizon_index: std::sync::Mutex::new(None),
+                world_viewer: Default::default(),
             }),
         };
         core.purge_stale_imports(crate::fsutil::now_secs()).await;

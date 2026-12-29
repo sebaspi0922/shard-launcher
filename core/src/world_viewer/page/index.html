@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Shard</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="main.mjs"></script>
+</head>
+<body>
+  <canvas id="world" tabindex="0" role="img" data-label="worldViewerCanvas"></canvas>
+  <div id="sign" hidden><span id="sign-text"></span></div>
+  <header>
+    <h1 id="name"></h1>
+    <p id="version"></p>
+    <p id="elsewhere" hidden></p>
+  </header>
+  <div id="loading">
+    <span data-text="worldViewerLoading"></span>
+    <div><i id="progress"></i></div>
+  </div>
+  <div id="controls">
+    <div class="pair" role="group" data-label="worldViewerView">
+      <button id="map" aria-pressed="false" data-text="worldViewerMap"></button>
+      <button id="relief" aria-pressed="true">3D</button>
+    </div>
+    <button id="home" data-text="worldViewerPlayer"></button>
+    <button id="spin" aria-pressed="false" data-text="worldViewerSpin"></button>
+    <label>
+      <span data-text="worldViewerNight"></span>
+      <input id="night" type="range" min="0" max="100" value="0">
+    </label>
+    <button id="north" data-label="worldViewerNorth">
+      <svg id="needle" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
+        <path class="up" d="M11 1l5 10H6z"/>
+        <path class="down" d="M11 21l5-10H6z"/>
+      </svg>
+    </button>
+  </div>
+  <div id="message" role="alert" hidden></div>
+</body>
+</html>

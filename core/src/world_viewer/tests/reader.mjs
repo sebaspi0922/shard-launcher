@@ -1,0 +1,193 @@
+// Checks how the page reads worlds, with chunks made here in the three formats that it knows.
+// `cargo test -p lcore world_viewer` runs it; by hand: node core/src/world_viewer/tests/reader.mjs
+
+import assert from 'node:assert/strict';
+import { deflateSync, gzipSync } from 'node:zlib';
+
+import { ChunkStore, DAMAGED } from '../page/chunks.mjs';
+import { NO_HEIGHT, TILE, buildMap } from '../page/map.mjs';
+import { buildMesh } from '../page/mesh.mjs';
+
+// ---------- Writing worlds ----------
+
+/** A tag of NBT: its number and its bytes. */
+const tag = (id, ...parts) => ({ id, bytes: Buffer.concat(parts) });
+const number = (size, method, value) => {
+  const bytes = Buffer.alloc(size);
+  bytes[method](value);
+  return bytes;
+};
+const u16 = (value) => number(2, 'writeUInt16BE', value);
+const i32 = (value) => number(4, 'writeInt32BE', value);
+const text = (value) => Buffer.concat([u16(Buffer.byteLength(value)), Buffer.from(value)]);
+
+const nbt = {
+  byte: (value) => tag(1, number(1, 'writeInt8', value)),
+  int: (value) => tag(3, i32(value)),
+  string: (value) => tag(8, text(value)),
+  list: (items) => tag(
+    9, Buffer.from([items[0]?.id ?? 0]), i32(items.length), ...items.map((item) => item.bytes),
+  ),
+  compound: (fields) => tag(10, ...Object.entries(fields).flatMap(
+    ([key, value]) => [Buffer.from([value.id]), text(key), value.bytes],
+  ), Buffer.from([0])),
+  longs: (values) => tag(
+    12, i32(values.length), ...values.map((value) => number(8, 'writeBigUInt64BE', value)),
+  ),
+  file: (root) => Buffer.concat([Buffer.from([10, 0, 0]), root.bytes]),
+};
+
+/** Packs indices in longs. Until 1.16 an index could be split between two. */
+function pack(indices, bits, padded) {
+  const perLong = Math.floor(64 / bits);
+  const length = padded ? Math.ceil(indices.length / perLong) : (indices.length * bits) / 64;
+  const longs = Array(length).fill(0n);
+  indices.forEach((index, i) => {
+    const at = padded ? Math.floor(i / perLong) * 64 + (i % perLong) * bits : i * bits;
+    const [long, shift] = [Math.floor(at / 64), at % 64];
+    longs[long] |= (BigInt(index) << BigInt(shift)) & 0xffffffffffffffffn;
+    if (shift + bits > 64) longs[long + 1] |= BigInt(index) >> BigInt(64 - shift);
+  });
+  return longs;
+}
+
+/** Enough blocks for indices of 5 bits, that don't fit evenly in a long. */
+const PALETTE = ['air', 'stone', 'red_wool', ...Array.from({ length: 17 }, (_, i) => `filler_${i}`)]
+  .map((name) => `minecraft:${name}`);
+const [AIR, STONE, WOOL] = [0, 1, 2];
+const FLOOR = 7;
+const HOUSE = { x: 3, y: 8, z: 5 };
+
+/** Stone up to y 71 and a block of red wool on top. */
+function indices() {
+  const out = [];
+  for (let y = 0; y < 16; y++) {
+    for (let z = 0; z < 16; z++) {
+      for (let x = 0; x < 16; x++) {
+        const isHouse = x === HOUSE.x && y === HOUSE.y && z === HOUSE.z;
+        out.push(isHouse ? WOOL : y <= FLOOR ? STONE : AIR);
+      }
+    }
+  }
+  return out;
+}
+
+const named = (name) => nbt.compound({ Name: nbt.string(name) });
+
+const FORMATS = {
+  '1.13': (status) => nbt.compound({
+    DataVersion: nbt.int(1519),
+    Level: nbt.compound({
+      Status: nbt.string(status ?? 'postprocessed'),
+      Sections: nbt.list([nbt.compound({
+        Y: nbt.byte(4),
+        Palette: nbt.list(PALETTE.map(named)),
+        BlockStates: nbt.longs(pack(indices(), 5, false)),
+      })]),
+    }),
+  }),
+  '1.21': (status) => modern(4189, status, PALETTE.map(named)),
+  '26.4': (status) => modern(5000, status, PALETTE.map((name) => nbt.string(name))),
+};
+
+function modern(version, status, palette) {
+  return nbt.compound({
+    DataVersion: nbt.int(version),
+    Status: nbt.string(status ?? 'minecraft:full'),
+    sections: nbt.list([nbt.compound({
+      Y: nbt.byte(4),
+      block_states: nbt.compound({
+        palette: nbt.list(palette), data: nbt.longs(pack(indices(), 5, true)),
+      }),
+      biomes: nbt.compound({ palette: nbt.list([nbt.string('minecraft:plains')]) }),
+    })]),
+  });
+}
+
+/** A region file with a single chunk, the first one. */
+function regionWith(chunk, kind = 2) {
+  const compress = { 1: gzipSync, 2: deflateSync, 3: (bytes) => bytes }[kind];
+  const content = compress(nbt.file(chunk));
+  const sectors = Math.ceil((content.length + 5) / 4096);
+  const region = Buffer.alloc((2 + sectors) * 4096);
+  region.writeUInt32BE((2 << 8) | sectors, 0);
+  region.writeUInt32BE(content.length + 1, 2 * 4096);
+  region[2 * 4096 + 4] = kind;
+  content.copy(region, 2 * 4096 + 5);
+  return new Uint8Array(region);
+}
+
+// ---------- Reading them ----------
+
+const storeOf = (region) => new ChunkStore(async () => region, 16);
+const read = (region) => storeOf(region).chunk(0, 0);
+/** `count` places with a single chunk. */
+const only = (chunk, count, at) => Object.assign(Array(count).fill(null), { [at]: chunk });
+
+const tests = {
+  async 'the three formats give the same world'() {
+    const maps = [];
+    for (const [version, chunk] of Object.entries(FORMATS)) {
+      const map = buildMap(only(await read(regionWith(chunk())), 16, 0));
+      const height = (x, z) => map.heights[z * TILE + x];
+      assert.equal(height(HOUSE.x, HOUSE.z), 64 + HOUSE.y, `${version}: the house`);
+      assert.equal(height(0, 0), 64 + FLOOR, `${version}: the floor`);
+      assert.equal(height(16, 0), NO_HEIGHT, `${version}: a chunk that is not there`);
+      const [red, green, blue] = map.colors.subarray(4 * (HOUSE.z * TILE + HOUSE.x));
+      assert.ok(red > 2 * green && red > 2 * blue, `${version}: the wool is red`);
+      maps.push(map);
+    }
+    assert.deepEqual(maps[1], maps[0]);
+    assert.deepEqual(maps[2], maps[0]);
+  },
+
+  async 'a chunk becomes blocks'() {
+    const mesh = buildMesh(only(await read(regionWith(FORMATS['1.21']())), 36, 7));
+    assert.ok(mesh.solid.length > 0);
+    assert.equal(mesh.water.length, 0);
+  },
+
+  async 'the three compressions'() {
+    for (const kind of [1, 2, 3]) {
+      assert.equal((await read(regionWith(FORMATS['1.21'](), kind))).sections.length, 1);
+    }
+  },
+
+  async 'what the game has not finished is not shown'() {
+    assert.equal(await read(regionWith(FORMATS['1.21']('minecraft:noise'))), null);
+  },
+
+  async 'a region that is missing or empty has no chunks'() {
+    assert.equal(await read(null), null);
+    assert.equal(await read(new Uint8Array(0)), null);
+    assert.equal(await read(new Uint8Array(8192)), null);
+  },
+
+  async 'a region half written is damaged, and is read again when asked'() {
+    const whole = regionWith(FORMATS['1.21']());
+    const garbage = whole.slice();
+    garbage.fill(0xa5, 2 * 4096 + 5);
+    const lying = whole.slice();
+    new DataView(lying.buffer).setInt32(2 * 4096, 0x7fffffff);
+    for (const bad of [whole.slice(0, 100), whole.slice(0, 2 * 4096 + 50), garbage, lying]) {
+      assert.equal(await read(bad), DAMAGED);
+    }
+    let now = garbage;
+    const store = new ChunkStore(async () => now, 16);
+    assert.equal(await store.chunk(0, 0), DAMAGED);
+    now = whole;
+    store.forget(0, 0);
+    assert.equal((await store.chunk(0, 0)).sections.length, 1);
+  },
+
+  async 'lengths that lie do not take the memory'() {
+    const huge = tag(12, i32(0x7fffffff));
+    const chunk = nbt.compound({ sections: huge });
+    assert.equal(await read(regionWith(chunk)), DAMAGED);
+  },
+};
+
+for (const [name, test] of Object.entries(tests)) {
+  await test();
+  console.log(`ok  ${name}`);
+}

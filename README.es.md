@@ -94,6 +94,7 @@ Shard trae cinco estilos. También puedes poner tu propia imagen de fondo y eleg
 ## Copias de seguridad y amigos
 
 - **Copias de seguridad.** Guarda una instancia de Java completa y luego recupera todo o solo sus mundos. También puedes activar copias automáticas, que se hacen mientras Shard está abierto.
+- **Ver tu mundo en 3D.** En **Mundos**, **Ver en 3D** abre un mundo de Java en tu navegador, como mapa o en 3D, con el sitio donde quedaste. Se dibuja en tu computador: no se sube nada y el mundo no se toca. Funciona sin internet y con el juego abierto, con mundos de Minecraft 1.13 en adelante.
 - **Jugar con amigos.** La pestaña **Amigos** de una instancia de Java prepara [e4mc](https://modrinth.com/mod/e4mc), un mod gratuito. Abres tu mundo en LAN, les mandas a tus amigos el link que te da e4mc y entran, sin abrir puertos. Ellos no necesitan e4mc: solo la misma versión de Minecraft y, si tu instancia tiene otros mods que añaden cosas al juego, también esos mods. La conexión suele pasar por los servidores de e4mc. Si tú y tu amigo tienen una versión reciente del mod, puede ser directa, y cada uno podría ver la IP del otro. Quien tenga el link puede entrar mientras el mundo esté abierto.
 
 ## Horizon

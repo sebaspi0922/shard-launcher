@@ -13,6 +13,7 @@ use std::rc::Rc;
 
 use lcore::meta::is_version;
 use lcore::world::{DatapackInfo, Difficulty, GameMode, WorldInfo, WorldPatch};
+use lcore::world_viewer::{ViewerTexts, WorldViewError};
 use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
 
 use crate::backend::Backend;
@@ -37,6 +38,46 @@ pub const DIFFICULTIES: [Difficulty; 4] = [
     Difficulty::Normal,
     Difficulty::Hard,
 ];
+
+/// Texts of the page that shows a world in 3D (`core/src/world_viewer/page`).
+pub const VIEWER_TEXTS: [&str; 19] = [
+    "worldViewerMap",
+    "worldViewerView",
+    "worldViewerPlayer",
+    "worldViewerSpawn",
+    "worldViewerSpin",
+    "worldViewerNight",
+    "worldViewerNorth",
+    "worldViewerHere",
+    "worldViewerHereBelow",
+    "worldViewerCanvas",
+    "worldViewerLoading",
+    "worldViewerInNether",
+    "worldViewerInEnd",
+    "worldViewerInOther",
+    "worldViewerNothing",
+    "worldViewerNoWebgl",
+    "worldViewerLost",
+    "worldViewerContextLost",
+    "worldViewerFailed",
+];
+
+/// Why a world could not be shown in 3D.
+pub enum ViewerFailure {
+    World(WorldViewError),
+    Browser,
+}
+
+impl ViewerFailure {
+    pub fn message(&self, lang: &str) -> String {
+        match self {
+            Self::World(WorldViewError::NoChunks) => i18n::text(lang, "worldViewerNoChunks"),
+            Self::World(WorldViewError::TooOld) => i18n::text(lang, "worldViewerTooOld"),
+            Self::World(WorldViewError::Other(e)) => Failure::new(lang, e).message,
+            Self::Browser => i18n::text(lang, "worldViewerNoBrowser"),
+        }
+    }
+}
 
 /// Index of the segment of a mode (-1 = unknown: none chosen).
 pub fn mode_index(m: Option<GameMode>) -> i32 {
@@ -92,6 +133,8 @@ pub trait WorldActions {
     /// [`Worlds::datapack_done`] (nothing if canceled).
     fn add_datapacks(&self, instance: &str, world: &str);
     fn open_folder(&self, path: &Path);
+    /// Opens the world in the browser → [`Worlds::viewer_opened`].
+    fn view_3d(&self, instance: &str, folder: &str, texts: ViewerTexts);
 }
 
 thread_local! {
@@ -184,6 +227,7 @@ impl Worlds {
             .with_world(|i, f| w.actions.add_datapacks(i, f)));
         on!(me, st, on_delete, |w| w.delete());
         on!(me, st, on_open_folder, |w| w.open_folder());
+        on!(me, st, on_view_3d, |w| w.view_3d());
         let weak = Rc::downgrade(&me);
         detail.on(move |e| {
             if let Some(w) = weak.upgrade() {
@@ -488,6 +532,33 @@ impl Worlds {
         }
     }
 
+    fn view_3d(&self) {
+        let language = self.lang();
+        let texts = VIEWER_TEXTS
+            .map(|key| (key.to_owned(), i18n::text(&language, key)))
+            .into();
+        self.with_world(|id, folder| {
+            self.set_opening_3d(true);
+            let texts = ViewerTexts { language, texts };
+            self.actions.view_3d(id, folder, texts);
+        });
+    }
+
+    fn set_opening_3d(&self, opening: bool) {
+        if let Some(ui) = self.ui.upgrade() {
+            ui.global::<WorldsState>().set_opening_3d(opening);
+        }
+    }
+
+    /// Result of [`WorldActions::view_3d`].
+    pub fn viewer_opened(&self, result: Result<(), ViewerFailure>) {
+        self.set_opening_3d(false);
+        if let Err(f) = result {
+            let message = f.message(&self.lang());
+            self.detail.controller().toast(&message, true);
+        }
+    }
+
     /// Result of renaming or changing a world: the new world or the error (notice and the
     /// controls go back to their value).
     pub fn changed(&self, instance: &str, result: Result<WorldInfo, Failure>) {
@@ -715,6 +786,25 @@ impl WorldActions for CoreWorlds {
     fn open_folder(&self, path: &Path) {
         crate::instance::open_path(path);
     }
+
+    fn view_3d(&self, instance: &str, folder: &str, texts: ViewerTexts) {
+        let (core, id, folder) = (self.0.core.clone(), instance.to_owned(), folder.to_owned());
+        self.0.rt.spawn(async move {
+            let result = match core.open_world_viewer(&id, &folder, texts).await {
+                Ok(address) => {
+                    let opened =
+                        tokio::task::spawn_blocking(move || webbrowser::open(address.as_str()));
+                    // Its error could name the address, that has the key.
+                    match opened.await {
+                        Ok(Ok(())) => Ok(()),
+                        _ => Err(ViewerFailure::Browser),
+                    }
+                }
+                Err(e) => Err(ViewerFailure::World(e)),
+            };
+            post(move |w| w.viewer_opened(result));
+        });
+    }
 }
 
 /// Copies each `.zip` to the world; continues with the rest if one fails and returns the
@@ -761,6 +851,13 @@ impl WorldActions for crate::fixtures::Recorder {
     }
     fn open_folder(&self, path: &Path) {
         self.push(format!("open-folder {}", path.display()));
+    }
+    fn view_3d(&self, instance: &str, folder: &str, texts: ViewerTexts) {
+        let map = &texts.texts["worldViewerMap"];
+        self.push(format!(
+            "view-3d {instance} {folder} {} {map}",
+            texts.language
+        ));
     }
 }
 

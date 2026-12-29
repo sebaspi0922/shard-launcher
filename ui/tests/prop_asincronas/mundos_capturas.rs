@@ -40,6 +40,7 @@ impl WorldActions for Rec {
     fn remove_datapack(&self, _: &str, _: &str, _: &str) {}
     fn add_datapacks(&self, _: &str, _: &str) {}
     fn open_folder(&self, _: &Path) {}
+    fn view_3d(&self, _: &str, _: &str, _: lcore::world_viewer::ViewerTexts) {}
 }
 
 impl ScreenshotActions for Rec {

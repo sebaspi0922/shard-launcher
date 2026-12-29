@@ -658,7 +658,7 @@ fn data_mut<'a>(root: &'a mut Value, path: &Path) -> Result<&'a mut HashMap<Stri
     }
 }
 
-fn data_ref(root: &Value) -> Option<&HashMap<String, Value>> {
+pub(crate) fn data_ref(root: &Value) -> Option<&HashMap<String, Value>> {
     match root {
         Value::Compound(top) => match top.get("Data") {
             Some(Value::Compound(data)) => Some(data),
@@ -668,14 +668,14 @@ fn data_ref(root: &Value) -> Option<&HashMap<String, Value>> {
     }
 }
 
-fn compound<'a>(map: &'a HashMap<String, Value>, key: &str) -> Option<&'a HashMap<String, Value>> {
+pub(crate) fn compound<'a>(map: &'a HashMap<String, Value>, key: &str) -> Option<&'a HashMap<String, Value>> {
     match map.get(key) {
         Some(Value::Compound(c)) => Some(c),
         _ => None,
     }
 }
 
-fn int_of(v: &Value) -> Option<i64> {
+pub(crate) fn int_of(v: &Value) -> Option<i64> {
     match v {
         Value::Byte(_) | Value::Short(_) | Value::Int(_) | Value::Long(_) => v.as_i64(),
         _ => None,
@@ -811,7 +811,7 @@ fn scan_worlds(saves: &Path, with_size: bool) -> Result<Vec<WorldInfo>> {
 
 /// `level.dat`, or the previous one if the game was cut between setting it aside and putting the
 /// new one: it still opens that world.
-fn level_to_read(dir: &Path) -> PathBuf {
+pub(crate) fn level_to_read(dir: &Path) -> PathBuf {
     let path = dir.join(LEVEL_DAT);
     let old = dir.join("level.dat_old");
     if !path.exists() && old.is_file() {

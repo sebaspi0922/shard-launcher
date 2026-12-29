@@ -46,6 +46,7 @@ pub mod settings;
 mod testutil;
 pub mod update;
 pub mod world;
+pub mod world_viewer;
 
 pub use error::{Error, Result};
 pub use launcher::{Core, Options};
