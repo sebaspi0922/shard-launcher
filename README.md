@@ -87,6 +87,8 @@ The Windows installer and the Linux AppImage take less than 50 MB each. The macO
 
 ## Make it yours
 
+The app is in English, Spanish, German, French, Italian, Polish, Brazilian Portuguese and Russian.
+
 Shard comes with five styles. You can also use your own picture as the background and choose how much to blur or darken it.
 
 <p align="center"><img src="docs/screenshots/styles.webp" alt="Settings: the five styles (Shard, Graphite, Sebaspi, Landscape and Aurora) and the option to use your own picture as the background" width="640"></p>

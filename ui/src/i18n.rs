@@ -5,8 +5,22 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// Languages with a translation. The first is the fallback (like `app.dart`).
-pub const LANGS: [&str; 2] = ["es", "en"];
+use crate::SelectOption;
+use crate::languages::{self, LANGUAGES, Language};
+
+/// Codes of the languages with a translation.
+pub const LANGS: [&str; LANGUAGES.len()] = {
+    let mut codes = [""; LANGUAGES.len()];
+    let mut i = 0;
+    while i < codes.len() {
+        codes[i] = LANGUAGES[i].code;
+        i += 1;
+    }
+    codes
+};
+
+/// The language when neither the setting nor the system give one of ours (like `app.dart`).
+const FALLBACK: &str = "es";
 
 /// The window's language, shared with the tasks that write an error when it happens: a change in
 /// Settings reaches them all.
@@ -29,21 +43,14 @@ impl From<&str> for Lang {
     }
 }
 
-/// `es` or `en` from the core's setting or, without one, the first of the system's languages that
-/// has a translation.
+/// A code of [`LANGS`] from the core's setting or, without one, the first of the system's languages
+/// that has a translation.
 pub fn resolve(setting: Option<&str>, system: &[String]) -> &'static str {
-    let pick = |s: &str| {
-        let code = s
-            .split(['_', '.', '-', '@'])
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        LANGS.iter().copied().find(|l| *l == code)
-    };
+    let pick = |s: &str| languages::find(s).map(|l| l.code);
     setting
         .and_then(pick)
         .or_else(|| system.iter().find_map(|s| pick(s)))
-        .unwrap_or(LANGS[0])
+        .unwrap_or(FALLBACK)
 }
 
 /// Languages of the system, the preferred one first. The POSIX variables go before what Windows and
@@ -112,41 +119,60 @@ pub fn select(lang: &str) {
     }
 }
 
-fn table(lang: &str) -> &'static HashMap<String, String> {
-    static ES: OnceLock<HashMap<String, String>> = OnceLock::new();
-    static EN: OnceLock<HashMap<String, String>> = OnceLock::new();
-    let (cell, src) = match lang {
-        "en" => (&EN, include_str!("../i18n/app_en.arb")),
-        _ => (&ES, include_str!("../i18n/app_es.arb")),
+/// Options of the language selectors: the system's, with the text `system`, and each one with its
+/// own name.
+pub fn options(lang: &str, system: &str) -> Vec<SelectOption> {
+    let option = |value: &str, label: &str| SelectOption {
+        value: value.into(),
+        label: label.into(),
+        ..Default::default()
     };
-    cell.get_or_init(|| {
-        crate::arb::parse_arb(src)
-            .unwrap_or_default()
-            .into_iter()
-            .collect()
-    })
+    let own = LANGUAGES.iter().map(|l| option(l.code, l.name));
+    std::iter::once(option("", &text(lang, system)))
+        .chain(own)
+        .collect()
+}
+
+/// What a selector shows chosen for a setting: a language Shard does not have is the system's.
+pub fn option_of(setting: Option<&str>) -> &'static str {
+    setting.and_then(languages::find).map_or("", |l| l.code)
+}
+
+/// How `lang` writes plurals, numbers and dates.
+pub fn language(lang: &str) -> &'static Language {
+    languages::find(lang).unwrap_or_else(|| language(FALLBACK))
+}
+
+// `KEYS` and `TEXTS`: every text, in the order of `LANGUAGES` (build.rs).
+include!(concat!(env!("OUT_DIR"), "/texts.rs"));
+
+fn table(lang: &str) -> &'static HashMap<&'static str, &'static str> {
+    static TABLES: [OnceLock<HashMap<&str, &str>>; LANGUAGES.len()] =
+        [const { OnceLock::new() }; LANGUAGES.len()];
+    let code = language(lang).code;
+    let i = LANGS.iter().position(|l| *l == code).unwrap_or_default();
+    TABLES[i].get_or_init(|| KEYS.split('\u{1f}').zip(TEXTS[i].split('\u{1f}')).collect())
 }
 
 /// Simple text (no arguments or plurals) of an ARB key.
 pub fn text(lang: &str, key: &str) -> String {
-    table(lang)
-        .get(key)
-        .cloned()
-        .unwrap_or_else(|| key.to_owned())
+    table(lang).get(key).copied().unwrap_or(key).to_owned()
 }
 
 /// Decimal separator of the language (intl's `NumberFormat`).
 pub fn decimal(lang: &str) -> &'static str {
-    if lang == "es" { "," } else { "." }
+    language(lang).decimal
 }
 
-/// Meses abreviados de `DateFormat.yMMMd` (es y en).
-pub const MONTHS_ES: [&str; 12] = [
-    "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic",
-];
-pub const MONTHS_EN: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
+/// Abbreviated date (`DateFormat.yMMMd`): «7 oct 2026», «Oct 7, 2026», «7. Okt. 2026».
+/// `month` goes from 1 to 12.
+pub fn date(lang: &str, year: i64, month: u32, day: u32) -> String {
+    let l = language(lang);
+    l.date
+        .replace("{d}", &day.to_string())
+        .replace("{m}", l.months[month as usize - 1])
+        .replace("{y}", &year.to_string())
+}
 
 /// (year, month 1-12, day) of day `days` counted from 1970-01-01 (H. Hinnant's
 /// `civil_from_days` algorithm).
@@ -175,20 +201,30 @@ pub fn format_bytes(lang: &str, bytes: u64) -> String {
         };
         s.replace('.', decimal(lang))
     };
+    let [byte, kb, mb, gb] = language(lang).bytes;
     if b < 1024.0 {
-        format!("{bytes} B")
+        format!("{bytes} {byte}")
     } else if b < 1024.0 * 1024.0 {
-        format!("{} KB", (b / 1024.0).round() as u64)
+        format!("{} {kb}", (b / 1024.0).round() as u64)
     } else if b < 1024.0 * 1024.0 * 1024.0 {
-        format!("{} MB", one(b / (1024.0 * 1024.0)))
+        format!("{} {mb}", one(b / (1024.0 * 1024.0)))
     } else {
-        format!("{} GB", one(b / (1024.0 * 1024.0 * 1024.0)))
+        format!("{} {gb}", one(b / (1024.0 * 1024.0 * 1024.0)))
     }
+}
+
+/// The messages of an ARB as they are in the repository, without the English that fills them in.
+#[cfg(test)]
+pub(crate) fn arb(lang: &str) -> Vec<(String, String)> {
+    let file = format!("{}/i18n/app_{lang}.arb", env!("CARGO_MANIFEST_DIR"));
+    let src = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{file}: {e}"));
+    crate::arb::parse_arb(&src).unwrap_or_else(|e| panic!("app_{lang}.arb: {e}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::languages::Plural;
 
     #[test]
     fn tamanos_como_format_bytes() {
@@ -221,6 +257,50 @@ mod tests {
         assert_eq!(format_bytes("en", 1023 * MB + MB / 10 * 9), "1023.9 MB");
     }
 
+    /// Numbers, sizes and dates as each language writes them (CLDR).
+    #[test]
+    fn numeros_y_fechas_de_cada_idioma() {
+        let n = |lang| {
+            let short = crate::home::compact;
+            [
+                date(lang, 2026, 10, 7),
+                format_bytes(lang, 1240 * 1024 * 1024),
+                short(lang, 31_800),
+                short(lang, 98_400_021),
+                short(lang, 1_090_000_000),
+            ]
+            .join(" | ")
+            .replace('\u{a0}', "_")
+        };
+        for (lang, written) in [
+            (
+                "de",
+                "7. Okt. 2026 | 1,2 GB | 31,8_Tsd. | 98,4_Mio. | 1,09_Mrd.",
+            ),
+            ("en", "Oct 7, 2026 | 1.2 GB | 31.8K | 98.4M | 1.09B"),
+            ("es", "7 oct 2026 | 1,2 GB | 31,8_mil | 98,4_M | 1,09_mil_M"),
+            ("fr", "7 oct. 2026 | 1,2 Go | 31,8_k | 98,4_M | 1,09_Md"),
+            (
+                "it",
+                "7 ott 2026 | 1,2 GB | 31,8_mila | 98,4_Mln | 1,09_Mrd",
+            ),
+            (
+                "pl",
+                "7 paź 2026 | 1,2 GB | 31,8_tys. | 98,4_mln | 1,09_mld",
+            ),
+            (
+                "pt",
+                "7 de out. de 2026 | 1,2 GB | 31,8_mil | 98,4_mi | 1,09_bi",
+            ),
+            (
+                "ru",
+                "7 окт. 2026 г. | 1,2 ГБ | 31,8_тыс. | 98,4_млн | 1,09_млрд",
+            ),
+        ] {
+            assert_eq!(n(lang), written, "{lang}");
+        }
+    }
+
     #[test]
     fn dias_a_fecha_civil() {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
@@ -237,15 +317,21 @@ mod tests {
         };
         assert_eq!(resolve(Some("en"), &["es_ES.UTF-8"]), "en");
         assert_eq!(resolve(Some("es"), &["en-US"]), "es");
+        assert_eq!(resolve(Some("de"), &[]), "de");
         assert_eq!(resolve(None, &["en_US.UTF-8"]), "en");
         assert_eq!(resolve(None, &["en-US"]), "en");
         assert_eq!(resolve(None, &["EN_us"]), "en");
         assert_eq!(resolve(None, &["es-419", "en-US"]), "es");
-        assert_eq!(resolve(None, &["fr-FR", "en-US", "es-ES"]), "en");
-        assert_eq!(resolve(None, &["fr_FR.UTF-8"]), "es");
-        assert_eq!(resolve(None, &["", "de"]), "es");
-        assert_eq!(resolve(Some("de"), &[]), "es");
+        assert_eq!(resolve(None, &["fr-FR", "en-US", "es-ES"]), "fr");
+        assert_eq!(resolve(None, &["fr_FR.UTF-8"]), "fr");
+        assert_eq!(resolve(None, &["pt_PT.UTF-8"]), "pt");
+        assert_eq!(resolve(None, &["ja-JP", "en-US", "es-ES"]), "en");
+        assert_eq!(resolve(None, &["ja_JP.UTF-8"]), "es");
+        assert_eq!(resolve(None, &["", "ja"]), "es");
         assert_eq!(resolve(None, &[]), "es");
+        // A language of a newer Shard: the setting is not one of ours, and the system decides.
+        assert_eq!(resolve(Some("ja"), &["en_US.UTF-8"]), "en");
+        assert_eq!(option_of(Some("ja")), "");
     }
 
     /// Windows and macOS always have an interface language, also without the POSIX variables.
@@ -284,11 +370,15 @@ mod tests {
         out
     }
 
+    /// The languages every text is written in from the start. The rest may lag behind: the
+    /// English one shows meanwhile, and `tools/translations.py` lists what is missing.
+    const OBLIGATORIOS: [&str; 2] = ["es", "en"];
+
     /// Why `key`, used at `at`, is not valid in `lang` (if it is not valid).
-    /// `<key>.zero` is the `=0` case of a plural.
-    fn falta(lang: &str, at: &str, key: &str) -> Option<String> {
+    /// `<key>.zero` is the `=0` case of a plural, and `<key>.one` exactly 1.
+    fn falta(tabla: &HashMap<String, String>, lang: &str, at: &str, key: &str) -> Option<String> {
         let base = key.strip_suffix(".zero").unwrap_or(key);
-        match table(lang).get(base) {
+        match tabla.get(base.strip_suffix(".one").unwrap_or(base)) {
             None => Some(format!("{at}: «{key}» no está en app_{lang}.arb")),
             Some(m) if key.ends_with(".zero") && !m.contains("=0{") => {
                 Some(format!("{at}: «{base}» no tiene caso =0 en app_{lang}.arb"))
@@ -306,9 +396,9 @@ mod tests {
             keys.len()
         );
         let mut errs = Vec::new();
-        for lang in LANGS {
+        for (lang, tabla) in obligatorios() {
             for (at, key) in &keys {
-                errs.extend(falta(lang, at, key));
+                errs.extend(falta(&tabla, lang, at, key));
             }
         }
         sin_errores("claves de @tr que faltan", errs);
@@ -321,24 +411,23 @@ mod tests {
     }
 
     // --- Consistency of the ARBs and of what uses them ---------------------------
-    // If a key is missing, the app does not fall back to Spanish: it shows the key. That is
-    // why the failures below give file:line and key.
+    // If a key is missing in English, the app shows the key. That is why the failures below give
+    // file:line and key.
 
-    fn arb_src(lang: &str) -> &'static str {
-        match lang {
-            "en" => include_str!("../i18n/app_en.arb"),
-            _ => include_str!("../i18n/app_es.arb"),
-        }
+    fn tabla(lang: &str) -> HashMap<String, String> {
+        arb(lang).into_iter().collect()
     }
 
-    fn arb(lang: &str) -> Vec<(String, String)> {
-        crate::arb::parse_arb(arb_src(lang)).unwrap_or_else(|e| panic!("app_{lang}.arb: {e}"))
+    fn obligatorios() -> Vec<(&'static str, HashMap<String, String>)> {
+        OBLIGATORIOS.map(|l| (l, tabla(l))).into()
     }
 
     /// `ui/i18n/app_<lang>.arb:<line>` of a key.
     fn donde(lang: &str, key: &str) -> String {
         let pat = format!("\"{key}\":");
-        let line = arb_src(lang)
+        let file = format!("{}/i18n/app_{lang}.arb", env!("CARGO_MANIFEST_DIR"));
+        let src = std::fs::read_to_string(file).unwrap();
+        let line = src
             .lines()
             .position(|l| l.trim_start().starts_with(&pat))
             .map_or(0, |i| i + 1);
@@ -358,13 +447,12 @@ mod tests {
     #[test]
     fn los_dos_arb_tienen_las_mismas_claves_y_ninguna_vacia() {
         let mut errs = Vec::new();
-        for (lang, other) in [("es", "en"), ("en", "es")] {
-            let theirs = arb(other)
-                .into_iter()
-                .map(|(k, _)| k)
-                .collect::<std::collections::HashSet<_>>();
+        // The other languages may lack a key, but not have one that English does not.
+        let pairs = LANGS.map(|l| (l, if l == "en" { "es" } else { "en" }));
+        for (lang, other) in pairs {
+            let theirs = tabla(other);
             for (key, msg) in arb(lang) {
-                if !theirs.contains(&key) {
+                if !theirs.contains_key(&key) {
                     errs.push(format!(
                         "{}: «{key}» no está en app_{other}.arb",
                         donde(lang, &key)
@@ -378,24 +466,147 @@ mod tests {
         sin_errores("claves de los ARB", errs);
     }
 
+    /// Every language takes the arguments of the English text and has all the forms its plurals
+    /// need.
     #[test]
-    fn argumentos_y_plurales_iguales_en_los_dos_arb() {
-        let en: HashMap<_, _> = arb("en").into_iter().collect();
+    fn argumentos_y_plurales_de_cada_idioma() {
+        let en = tabla("en");
         let mut errs = Vec::new();
-        for (key, es) in arb("es") {
-            let Some(en) = en.get(&key) else { continue }; // the key test counts it
-            match (crate::arb::firma(&es), crate::arb::firma(en)) {
-                (Ok(a), Ok(b)) if a == b => {}
-                (Ok(a), Ok(b)) => errs.push(format!(
-                    "{}: «{key}» no coincide con es ({})\n    es: {a:?}\n    en: {b:?}",
-                    donde("en", &key),
-                    donde("es", &key)
-                )),
-                (Err(e), _) => errs.push(format!("{}: «{key}»: {e}", donde("es", &key))),
-                (_, Err(e)) => errs.push(format!("{}: «{key}»: {e}", donde("en", &key))),
+        for lang in LANGS {
+            for (key, msg) in arb(lang) {
+                let Some(en) = en.get(&key) else { continue }; // the key test counts it
+                errs.extend(
+                    problemas(lang, &msg, en)
+                        .into_iter()
+                        .map(|e| format!("{}: «{key}»: {e}\n    {msg}", donde(lang, &key))),
+                );
             }
         }
-        sin_errores("argumentos o plurales distintos", errs);
+        sin_errores("argumentos o plurales mal", errs);
+    }
+
+    /// What is wrong in `msg` of `lang` for the English text `en`.
+    fn problemas(lang: &str, msg: &str, en: &str) -> Vec<String> {
+        let (f, en) = match (crate::arb::firma(msg), crate::arb::firma(en)) {
+            (Ok(f), Ok(en)) => (f, en),
+            (Err(e), _) | (_, Err(e)) => return vec![e],
+        };
+        let mut out = Vec::new();
+        if f.args != en.args {
+            out.push(format!("argumentos {:?}, no {:?}", f.args, en.args));
+        }
+        let vars =
+            |f: &crate::arb::Firma| f.plurales.iter().map(|p| p.0.clone()).collect::<Vec<_>>();
+        if vars(&f) != vars(&en) {
+            out.push(format!("plurales de {:?}, no de {:?}", vars(&f), vars(&en)));
+            return out;
+        }
+        let rule = language(lang).plural;
+        for ((var, casos), (_, en)) in f.plurales.iter().zip(&en.plurales) {
+            let mut faltan: Vec<&str> = rule.forms().to_vec();
+            faltan.push("other");
+            // Exactly 1 is all there is of `one` in English, Spanish, German and Italian.
+            if rule == Plural::One && casos.contains_key("=1") {
+                faltan.retain(|c| *c != "one");
+            }
+            if en.contains_key("=0") {
+                faltan.push("=0");
+            }
+            faltan.retain(|c| !casos.contains_key(*c));
+            if !faltan.is_empty() {
+                out.push(format!("faltan los casos {faltan:?}"));
+            }
+            for caso in casos.keys() {
+                let conocido = ["=0", "=1", "other"].contains(&caso.as_str())
+                    || rule.forms().contains(&caso.as_str());
+                if !conocido {
+                    out.push(format!("el caso {caso} no existe en {lang}"));
+                }
+            }
+            let sabe = &en["other"];
+            for (caso, args) in casos {
+                if !args.is_subset(sabe) {
+                    out.push(format!("argumentos {args:?} en {caso}, no {sabe:?}"));
+                }
+            }
+            // Where `one` is also 0, 21 or 101, a written «1» would be a lie.
+            if matches!(rule, Plural::ZeroOne | Plural::Russian)
+                && !caso_con_numero(msg, "one", var, sabe)
+            {
+                out.push("«one» no dice el número".into());
+            }
+        }
+        out
+    }
+
+    /// Does the case say its number (or the argument that has it shortened)?
+    fn caso_con_numero(
+        msg: &str,
+        caso: &str,
+        var: &str,
+        args: &std::collections::BTreeSet<String>,
+    ) -> bool {
+        let Some(i) = msg.find(&format!("{caso}{{")) else {
+            return true; // counted as missing
+        };
+        let open = i + caso.len();
+        let close = crate::arb::matching(msg, open).unwrap();
+        let texto = &msg[open..close];
+        texto.contains(&format!("{{{var}}}")) || args.contains("short") && texto.contains("{short}")
+    }
+
+    #[test]
+    fn problemas_encuentra_cada_fallo() {
+        let en = "{n, plural, =0{None} =1{1 file} other{{n} files}} in {name}";
+        let bien = "{n, plural, =0{Нет} one{{n} файл} few{{n} файла} many{{n} файлов} other{{n} файла}} в {name}";
+        assert_eq!(problemas("ru", bien, en), Vec::<String>::new());
+        for (lang, mal, dice) in [
+            (
+                "ru",
+                "{n, plural, =0{Нет} one{{n} файл} many{{n} файлов} other{{n}}} в {name}",
+                "few",
+            ),
+            (
+                "ru",
+                "{n, plural, =0{Нет} one{1 файл} few{{n}} many{{n}} other{{n}}} в {name}",
+                "número",
+            ),
+            (
+                "fr",
+                "{n, plural, one{{n} fichier} other{{n} fichiers}} dans {name}",
+                "=0",
+            ),
+            (
+                "fr",
+                "{n, plural, =0{Rien} =1{1 fichier} other{{n} fichiers}} dans {name}",
+                "one",
+            ),
+            (
+                "de",
+                "{n, plural, =0{Keine} =1{1 Datei} other{{n} Dateien}}",
+                "argumentos",
+            ),
+            (
+                "de",
+                "{n, plural, =0{Keine} =1{1 Datei} few{{n}} other{{n}}} in {name}",
+                "few",
+            ),
+            ("de", "{n} Dateien in {name}", "plurales"),
+        ] {
+            let e = problemas(lang, mal, en).join(" ");
+            assert!(e.contains(dice), "{mal}: {e}");
+        }
+    }
+
+    #[test]
+    fn ninguna_raya_larga() {
+        let errs = LANGS
+            .iter()
+            .flat_map(|l| arb(l).into_iter().map(move |(k, v)| (l, k, v)))
+            .filter(|(_, _, v)| v.contains('—'))
+            .map(|(l, k, v)| format!("{}: «{k}» = «{v}»", donde(l, &k)))
+            .collect();
+        sin_errores("rayas largas", errs);
     }
 
     /// Keys with the same text in es and en on purpose.
@@ -467,6 +678,64 @@ mod tests {
             .map(|(k, v)| format!("{}: «{k}» = «{v}», igual que en es (tradúcelo o añádelo a IGUALES_EN_ES con su motivo)", donde("en", &k)))
             .collect();
         sin_errores("textos de en copiados de es", errs);
+    }
+
+    /// Keys whose text is the English one on purpose, per language (besides [`IGUALES_EN_ES`]).
+    /// They are words of that language spelled the same, or the English ones its players use.
+    #[rustfmt::skip]
+    const IGUALES_EN: &[(&str, &[&str])] = &[
+        ("de", &[
+            // German: Name, System, Version, Details, Diagnose, Alpha, Import.
+            "createName", "isName", "serverName", "languageSystem", "filterVersion",
+            "createBedrockVersion", "details", "doctorDiagnose", "releaseAlpha",
+            "firstRunStepImport",
+            // Used as they are.
+            "tabScreenshots", "sectionScreenshots", "tabBackups", "backupsTitle", "tabLogs",
+            "logLevelDebug", "settingsDownloads", "sortDownloads", "settingsUpdates",
+            "createBedrockEngine",
+        ]),
+        ("fr", &[
+            // French: instance, version, texture, image, style, graphite, note, option, cape,
+            // signal, stable, alpha.
+            "navInstances", "instancesTitle", "filterVersion", "createBedrockVersion",
+            "kindTextures", "kindTexture", "appearanceImages", "appearanceStyle", "styleGraphite",
+            "doctorSeverityNote", "sectionOptions", "skinsCapes", "skinsCape",
+            "crashBannerSignal", "updateChannelStable", "releaseAlpha",
+            // Used as it is.
+            "tabLogs",
+        ]),
+        ("it", &[
+            // Used as they are.
+            "navHome", "kindTexture", "logLevelDebug", "modpackFromFile", "serverAccount",
+            "firstRunStepAccount",
+        ]),
+        // Polish: folder, import, model.
+        ("pl", &["worldFolder", "firstRunStepImport", "skinsModel"]),
+        ("pt", &[
+            // Used as they are; Slim is the name of the skin model.
+            "tabBackups", "backupsTitle", "tabLogs", "settingsDownloads", "sortDownloads",
+            "skinsSlim",
+        ]),
+    ];
+
+    #[test]
+    fn los_demas_idiomas_no_copian_el_ingles() {
+        let en = tabla("en");
+        let mut errs = Vec::new();
+        for lang in LANGS.into_iter().filter(|l| !OBLIGATORIOS.contains(l)) {
+            let ok = IGUALES_EN.iter().find(|(l, _)| *l == lang);
+            let ok = ok.map_or(&[][..], |(_, keys)| keys);
+            for (k, v) in arb(lang) {
+                let a_proposito = ok.contains(&k.as_str()) || IGUALES_EN_ES.contains(&k.as_str());
+                if en.get(&k) == Some(&v) && !a_proposito {
+                    errs.push(format!(
+                        "{}: «{k}» = «{v}», igual que en inglés (tradúcelo, quítalo o añádelo a IGUALES_EN con su motivo)",
+                        donde(lang, &k)
+                    ));
+                }
+            }
+        }
+        sin_errores("textos copiados del inglés", errs);
     }
 
     /// `.rs` files in `ui/src` without the sample data.
@@ -560,6 +829,7 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut files = Vec::new();
         rust_sources(&root.join("src"), &mut files);
+        let tablas = obligatorios();
         let (mut errs, mut seen) = (Vec::new(), 0);
         for file in files {
             let src = std::fs::read_to_string(&file).unwrap();
@@ -573,8 +843,8 @@ mod tests {
                     continue;
                 }
                 seen += 1;
-                for lang in LANGS {
-                    errs.extend(falta(lang, &format!("{shown}:{line}"), &key));
+                for (lang, tabla) in &tablas {
+                    errs.extend(falta(tabla, lang, &format!("{shown}:{line}"), &key));
                 }
             }
         }
@@ -743,10 +1013,7 @@ mod tests {
     }
 
     fn tablas() -> Vec<(&'static str, HashMap<String, String>)> {
-        LANGS
-            .iter()
-            .map(|l| (*l, arb(l).into_iter().collect()))
-            .collect()
+        LANGS.iter().map(|l| (*l, tabla(l))).collect()
     }
 
     #[test]
@@ -756,7 +1023,7 @@ mod tests {
         let bien = "x.toast(&fill(i18n::text(l, \"createDone\"), &[(\"name\", &n)]));\n";
         let (usos, errs) = argumentos_de_mas(mal, "mal.rs", &tablas());
         assert_eq!(usos, 1);
-        assert_eq!(errs.len(), 2, "uno por idioma: {errs:?}");
+        assert_eq!(errs.len(), LANGS.len(), "uno por idioma: {errs:?}");
         assert!(
             errs[0].starts_with("mal.rs:1: «createDone» recibe «nombre»"),
             "{}",
@@ -803,9 +1070,6 @@ mod tests {
         "Modrinth",
         "CurseForge",
         "Marketplace",
-        // Each language is named in its own tongue (first-run selector).
-        "Español",
-        "English",
         // Technical terms and examples of fields.
         "URL",
         "Java ",

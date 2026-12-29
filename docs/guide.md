@@ -26,7 +26,7 @@ To uninstall it, run `sudo apt remove shard-launcher`. Your instances, worlds an
 
 ## Create your first instance
 
-1. In the setup assistant, pick the language and press **Get started**. If it finds another launcher and you'd rather start from scratch, press **Not now**.
+1. In the setup assistant, pick the language (German, English, Spanish, French, Italian, Polish, Brazilian Portuguese or Russian; you can change it later in **Settings › General**) and press **Get started**. If it finds another launcher and you'd rather start from scratch, press **Not now**.
 2. Add an account. For single player, an offline account is enough. For servers that verify accounts, use Microsoft. Press **Next** and then **Go to Home**.
 3. Open **Instances → New instance** and choose **Java**. Type a name, for example `Forest`, and pick the Minecraft version.
 4. To start without mods, choose **Vanilla** under **Loader** and press **Create**. On the instance card, press **Play**.

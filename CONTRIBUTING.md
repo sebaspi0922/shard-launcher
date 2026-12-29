@@ -139,7 +139,7 @@ If nothing needs an update, say so in the pull request. If the website needs one
 
 The repository is in English. There are two exceptions:
 
-- **The app's UI**, which is translated into English and Spanish. Every text the UI shows goes through `ui/i18n/app_en.arb` and `ui/i18n/app_es.arb`, with the same key in both files. Don't hard-code visible text in `.slint` files or in `ui/src`.
+- **The app's UI**, which comes in eight languages. Every text the UI shows goes through `ui/i18n/app_en.arb` and `ui/i18n/app_es.arb`, with the same key in both files. Don't hard-code visible text in `.slint` files or in `ui/src`. German, French, Italian, Polish, Brazilian Portuguese and Russian can wait: [how the other languages are completed](docs/development.md#translations).
 - **`README.es.md`**, the Spanish copy of `README.md`. Change both in the same pull request.
 
 Everything else is written in English: code comments, commit messages, pull requests, issues and docs. That includes what the CLI, its `--json` output and the MCP server print; `core/tests/mensajes_en_ingles.rs` fails if Spanish shows up there.

@@ -160,7 +160,7 @@ fn fase5_con_el_nucleo_real() {
     });
     click(&by_label(&ui, "Salir"));
     click(&by_id(&ui, "switch")[0]);
-    click(&by_label(&ui, "English"));
+    pick_language(&ui, "English");
     let c = core.clone();
     let h = rt.handle().clone();
     wait("settings.json", move || {
@@ -242,7 +242,7 @@ fn fase5_con_el_nucleo_real() {
     // Go back to Spanish for the texts below.
     settings.scroll_to(0.0);
     pause(100);
-    click(&by_label(&ui, "Español"));
+    pick_language(&ui, "Español");
     let c = core.clone();
     let h = rt.handle().clone();
     wait("es", move || {
@@ -541,9 +541,12 @@ fn a_first_run_that_cannot_be_saved_is_said(
     std::fs::rename(&settings, data.join("settings.bak")).unwrap();
     std::fs::create_dir(&settings).unwrap();
     std::fs::create_dir(data.join(".ui.json.tmp")).unwrap();
-    for (what, button) in [("language", "English"), ("end", "Skip setup")] {
+    for what in ["language", "end"] {
         ui.set_toast_message("".into());
-        click(&by_label(ui, button));
+        match what {
+            "language" => pick_language(ui, "English"),
+            _ => click(&by_label(ui, "Skip setup")),
+        }
         let w = ui.as_weak();
         wait(&format!("the notice: {what} not saved"), move || {
             let ui = w.unwrap();

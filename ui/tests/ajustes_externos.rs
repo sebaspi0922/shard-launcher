@@ -163,11 +163,7 @@ impl App {
     fn visto(&self) -> Values {
         let st = self.st();
         Values {
-            language: match st.get_language() {
-                1 => Some("es".into()),
-                2 => Some("en".into()),
-                _ => None,
-            },
+            language: Some(st.get_language().to_string()).filter(|l| !l.is_empty()),
             close: match st.get_close_behavior() {
                 1 => CloseBehavior::Tray,
                 2 => CloseBehavior::Quit,
@@ -244,7 +240,7 @@ impl App {
         let v = Values::from_core(&destino);
         let st = self.st();
         match campo {
-            Campo::Idioma => st.invoke_language_changed(n as i32 % 3),
+            Campo::Idioma => st.invoke_language_changed(["", "es", "en"][n as usize % 3].into()),
             Campo::Cierre => st.invoke_close_changed(n as i32 % 3),
             Campo::Varias => st.invoke_multiple_changed(v.multiple),
             Campo::Memoria => st.invoke_memory_changed(v.memory_mb as i32),
@@ -657,7 +653,7 @@ fn abrir_con_guardado_en_curso_no_pisa() {
     a.edita(Campo::Idioma, 2);
     a.entregar();
     assert_eq!(a.st().get_close_behavior(), 1);
-    assert_eq!(a.st().get_language(), 2);
+    assert_eq!(a.st().get_language(), "en");
     assert_eq!(
         avisos.borrow().last(),
         Some(&CloseBehavior::Tray),
@@ -879,10 +875,24 @@ fn the_selectors_follow_their_setting_after_a_click() {
                 .find(|e| e.accessible_checkable() == Some(true))
                 .unwrap_or_else(|| panic!("no segment {label}"))
         };
-        click(&segment(own_label));
+        // The language is a dropdown.
+        let choose = |label: &str| match field {
+            Campo::Idioma => comun::pick_language(&a.ui, label),
+            _ => click(&segment(label)),
+        };
+        let marks = |label: &str| match field {
+            Campo::Idioma => {
+                comun::by_id(&a.ui, "select")[0]
+                    .accessible_value()
+                    .as_deref()
+                    == Some(label)
+            }
+            _ => segment(label).accessible_checked() == Some(true),
+        };
+        choose(own_label);
         a.entregar();
         assert!(a.ya_se_ve(field, own), "{field:?}: the click is not saved");
-        assert_eq!(segment(own_label).accessible_checked(), Some(true));
+        assert!(marks(own_label));
 
         // Another place changes it with Settings open; the page reads it with its next save.
         a.externo(field, other);
@@ -891,12 +901,11 @@ fn the_selectors_follow_their_setting_after_a_click() {
         a._ctl.set_language("es");
         settle();
         assert!(a.ya_se_ve(field, other), "{field:?}: the state is old");
-        assert_eq!(
-            segment(other_label).accessible_checked(),
-            Some(true),
+        assert!(
+            marks(other_label),
             "{field:?}: the selector still marks «{own_label}»"
         );
-        click(&segment(own_label));
+        choose(own_label);
         a.entregar();
         assert!(a.ya_se_ve(field, own), "{field:?}: the click does nothing");
     }

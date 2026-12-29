@@ -29,7 +29,7 @@ use lcore::servers::{NewServer, Server, ServerStatus};
 use lcore::settings::{CloseBehavior, Settings};
 use lcore::update::UpdateChannel;
 use lcore::world::{Difficulty, GameMode, WorldInfo, WorldPatch};
-use lcore::{Core, Error, Options, Result};
+use lcore::{Core, Error, Options, Result, languages};
 use serde::Serialize;
 
 // The ones of `std` panic when the reader of the output is gone (`shard … | head`); these end
@@ -1198,8 +1198,8 @@ enum SettingsCmd {
     Set {
         /// Setting to change.
         key: SettingKey,
-        /// New value. language: es, en or none (the one of the system). close-behavior: ask,
-        /// tray or quit. allow-multiple-games, check-updates: true or false.
+        /// New value. language: de, en, es, fr, it, pl, pt, ru or none (the one of the system).
+        /// close-behavior: ask, tray or quit. allow-multiple-games, check-updates: true or false.
         /// default-memory-mb: at least 512. max-concurrent-downloads: 1 to 64. update-channel:
         /// stable or beta (beta also offers pre-releases).
         value: String,
@@ -5286,15 +5286,15 @@ fn parse_setting(key: SettingKey, value: &str) -> Result<Apply> {
             Box::new(move |s| s.msa_client_id = id)
         }
         SettingKey::Language => {
-            // The languages of the interface, read as the app does: `en-US` or `EN` is `en`. It
-            // ignores any other.
-            let lang = opt(&v).map(|l| {
-                let code = l.split(['_', '.', '-', '@']).next().unwrap_or("");
-                code.to_ascii_lowercase()
-            });
-            if !matches!(lang.as_deref(), None | Some("es" | "en")) {
-                return Err(bad("language (es|en|none)"));
-            }
+            // Read as the app does: `en-US` or `EN` is `en`. It ignores a language it does not have.
+            let lang = match opt(&v) {
+                None => None,
+                Some(l) => Some(languages::find(&l).ok_or_else(|| {
+                    let all: Vec<_> = languages::LANGUAGES.iter().map(|l| l.code).collect();
+                    bad(&format!("language ({}|none)", all.join("|")))
+                })?),
+            };
+            let lang = lang.map(|l| l.code.to_owned());
             Box::new(move |s| s.language = lang)
         }
         SettingKey::CloseBehavior => {

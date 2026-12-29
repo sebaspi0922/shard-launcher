@@ -17,6 +17,8 @@ macro_rules! on {
     }};
 }
 
+pub use lcore::languages;
+
 pub mod accent;
 pub mod accounts;
 pub mod accounts_backend;

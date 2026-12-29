@@ -132,11 +132,7 @@ pub fn format_date_time(lang: &str, unix: i64, utc_offset: i32) -> String {
     let (y, m, d) = i18n::civil_from_days(local.div_euclid(86_400));
     let secs = local.rem_euclid(86_400);
     let (hh, mm) = (secs / 3600, secs % 3600 / 60);
-    let i = (m - 1) as usize;
-    match lang {
-        "en" => format!("{} {d}, {y} {hh:02}:{mm:02}", i18n::MONTHS_EN[i]),
-        _ => format!("{d} {} {y} {hh:02}:{mm:02}", i18n::MONTHS_ES[i]),
-    }
+    format!("{} {hh:02}:{mm:02}", i18n::date(lang, y, m, d))
 }
 
 /// Offset of local time from UTC at the instant `unix` (seconds).

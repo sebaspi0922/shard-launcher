@@ -25,6 +25,7 @@ pub mod java;
 #[cfg(any(test, fuzzing))]
 mod json_red;
 pub mod lan;
+pub mod languages;
 pub mod launch;
 pub mod launcher;
 pub mod loader;

@@ -9,7 +9,7 @@ import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton } from "../components/buttons.slint";
 import { EmptyState, ErrorNote } from "../components/feedback.slint";
 import { FocusRing } from "../components/focus.slint";
-import { GroupItem } from "../components/group.slint";
+import { SelectButton, SelectMenu, SelectOption } from "../components/select.slint";
 import { Divider } from "../components/controls.slint";
 import { BrandMark, PlayerAvatar, AccountChip } from "../components/shell.slint";
 import { AccountsState, LoginPhase } from "accounts.slint";
@@ -50,9 +50,10 @@ export global FirstRunState {
     // Landscape of the left column, painted by Rust at the size of `art-size`.
     in property <image> art;
     callback art-size(length, length);
-    // 0 the system's, 1 Spanish, 2 English.
-    in property <int> language;
-    callback language-changed(int);
+    // Code of the language ("" = the system's) and what there is to choose.
+    in-out property <string> language;
+    in property <[SelectOption]> languages;
+    callback language-changed(string);
     callback finish;
     // Done with nothing to play: closes the wizard and opens "Nueva instancia".
     callback create-instance;
@@ -260,43 +261,7 @@ component StepActions inherits Rectangle {
     }
 }
 
-// A language. The arrows go from one to the next.
-component RadioRow inherits GroupItem {
-    in property <string> label;
-    height: 44px;
-    total: 3;
-    vertical: true;
-    inset: 5px;
-    border-radius: Theme.radius-control;
-    background: ta.has-hover ? Palette.hover : transparent;
-    accessible-role: radio-button;
-    accessible-label: label;
-    accessible-checkable: true;
-    accessible-checked: root.selected;
-    accessible-action-default => { root.clicked(); }
-    HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        spacing: 12px;
-        Icon {
-            glyph: root.selected ? Icons.radio-checked : Icons.radio-unchecked;
-            size: 20px;
-            color: root.selected ? Palette.accent : Palette.text-muted;
-            y: (parent.height - self.height) / 2;
-        }
-        Txt {
-            horizontal-stretch: 1;
-            text: root.label;
-            y: (parent.height - self.height) / 2;
-            accessible-role: none;
-        }
-    }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
-}
-
 component WelcomeStep inherits VerticalLayout {
-    // Language the arrows go to.
-    property <int> target: -1;
     StepHeader {
         title: @tr("firstRunWelcomeTitle", "Shard");
         body: @tr("firstRunWelcomeBody");
@@ -304,36 +269,16 @@ component WelcomeStep inherits VerticalLayout {
     Rectangle { height: 32px; }
     Txt { text: @tr("settingsLanguage"); style: Type.label; }
     Rectangle { height: 8px; }
-    Rectangle {
-        height: 3 * 44px;
-        // 12 px out: the radios line up with the title, and the row under the pointer has room.
-        VerticalLayout {
-            x: -12px;
-            width: min(420px, parent.width) + 12px;
-            RadioRow {
-                position: 0;
-                target <=> root.target;
-                label: @tr("firstRunLanguageSystem");
-                selected: FirstRunState.language == 0;
-                accessible-id: "choice";
-                clicked => { FirstRunState.language-changed(0); }
-            }
-            RadioRow {
-                position: 1;
-                target <=> root.target;
-                label: "Español";
-                selected: FirstRunState.language == 1;
-                accessible-id: "choice";
-                clicked => { FirstRunState.language-changed(1); }
-            }
-            RadioRow {
-                position: 2;
-                target <=> root.target;
-                label: "English";
-                selected: FirstRunState.language == 2;
-                accessible-id: "choice";
-                clicked => { FirstRunState.language-changed(2); }
-            }
+    HorizontalLayout {
+        alignment: start;
+        SelectButton {
+            width: 280px;
+            options: FirstRunState.languages;
+            value <=> FirstRunState.language;
+            value-name: SelectMenu.label-of(self.options, self.value);
+            accessible-label: @tr("settingsLanguage");
+            accessible-id: "choice";
+            changed(code) => { FirstRunState.language-changed(code); }
         }
     }
     Rectangle { height: 8px; }
