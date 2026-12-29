@@ -266,10 +266,7 @@ fn a_world_is_seen_in_3d() {
 
 /// The page of the world in 3D gets the texts that it uses, and no others.
 fn the_page_in_3d_has_its_texts() {
-    let page = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../core/src/world_viewer/page"
-    );
+    let page = concat!(env!("CARGO_MANIFEST_DIR"), "/../core/src/world_viewer/page");
     let mut used = std::collections::BTreeSet::new();
     for file in std::fs::read_dir(page).unwrap() {
         let text = std::fs::read_to_string(file.unwrap().path()).unwrap();

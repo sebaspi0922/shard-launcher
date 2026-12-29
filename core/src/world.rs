@@ -668,7 +668,10 @@ pub(crate) fn data_ref(root: &Value) -> Option<&HashMap<String, Value>> {
     }
 }
 
-pub(crate) fn compound<'a>(map: &'a HashMap<String, Value>, key: &str) -> Option<&'a HashMap<String, Value>> {
+pub(crate) fn compound<'a>(
+    map: &'a HashMap<String, Value>,
+    key: &str,
+) -> Option<&'a HashMap<String, Value>> {
     match map.get(key) {
         Some(Value::Compound(c)) => Some(c),
         _ => None,
