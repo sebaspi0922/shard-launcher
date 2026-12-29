@@ -184,6 +184,33 @@ fn prism_cortado_no_deja_carpetas_sin_instancia() {
     );
 }
 
+/// Modrinth App with one instance with an icon.
+fn construir_modrinth_app(root: &Path) {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/modrinth_app");
+    let read = |name: &str| fs::read(fixtures.join(name)).unwrap();
+    write(root.join("app.db"), read("instances.db"));
+    write(root.join("app.db-wal"), read("instances.db-wal"));
+    write(root.join("caches/icons/0a1b.png"), b"\x89PNG\r\n\x1a\n");
+    let game = root.join("profiles/Fabulous");
+    write(game.join("saves/Mundo/level.dat"), b"lvl");
+    write(game.join("mods/a.jar"), b"mod-a");
+}
+
+#[test]
+fn a_cut_modrinth_app_import_leaves_no_folder_without_an_instance() {
+    cortar_cada_vez(
+        construir_modrinth_app,
+        &["fabulous"],
+        |core, source| async move {
+            let opts = PrismImport {
+                source,
+                ..PrismImport::default()
+            };
+            core.import_modrinth_app(&opts).await.unwrap();
+        },
+    );
+}
+
 /// Roxy with one instance with backups (they go to `backups/<id>`) and its
 /// `.modrinth_sources.json`.
 fn construir_roxy(root: &Path) {

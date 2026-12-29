@@ -192,8 +192,8 @@ An instance's id is the name of its folder in `instances/`. Creating or
 importing one whose id differs only in letter case from a folder that already
 exists (`survival` and `Survival`) fails with `instance_id_case_conflict` (7):
 on Windows and macOS they would be the same folder. When importing
-`.minecraft` (also with `--dry-run`) nothing is imported; from Roxy, Prism or
-ATLauncher, only that one is left out. If two like that are already on disk (copied by hand),
+`.minecraft` (also with `--dry-run`) nothing is imported; from Roxy, Prism,
+ATLauncher, CurseForge or Modrinth App, only that one is left out. If two like that are already on disk (copied by hand),
 `instance list` lists them and warns in `warnings`.
 
 An instance whose `instance.json` cannot be read (cut by a full disk, edited by
@@ -219,7 +219,7 @@ it. The tools of `shard mcp` say it in a block of their own,
 `{"warnings": [...]}`; if the file is damaged while the server is open, it keeps
 the settings it had.
 
-`import roxy|prism|atlauncher` brings what it can and then fails with the first error if
+`import roxy|prism|atlauncher|curseforge|modrinth-app` brings what it can and then fails with the first error if
 something did not come in. With `--json`, the `warnings` of the error say what
 was left out and why, and which instances did come in (`imported: …`).
 `backup run-scheduler` does the same when a backup fails: the `warnings` say how
@@ -228,13 +228,32 @@ folder of the instances cannot be read, the command fails.
 Only one import at a time works in a data folder: the second one fails with
 `import_running` (7).
 
-`import prism` and `import atlauncher` do not follow a link in the folder of the
+`import prism`, `import atlauncher` and `import curseforge` do not follow a link in the folder of the
 instances, and do not take a folder there whose name is not valid text or looks
 like one of the launcher's own (`.tmp`, `_LAUNCHER_TEMP`). When an instance is
 behind one of those, or the link is broken, that instance is not imported and
 `warnings` says so, also with `--dry-run`.
 
-The warnings of importing (`import roxy|dot-minecraft|prism|atlauncher`) and of
+`import curseforge` and `import modrinth-app` answer with the same document as
+`import prism`: `instances` (`source_dir`, `folder`, `name`, `new_id`, `game`, `files`,
+`bytes`, `skipped_reason`, `skipped_notice`), `imported`, `copied_files` and `warnings`.
+Without a path they look for the app on this machine, also in the folder the person moved
+the instances to. These are the kinds only they use:
+
+| Kind | Where | Meaning |
+|---|---|---|
+| `instance_not_finished` | `skipped_notice` | The app had not finished installing it. |
+| `instance_quarantined` | `skipped_notice` | Modrinth App blocked it for being unsafe. |
+| `instance_folder_missing` | `skipped_notice` | Modrinth App lists it, but its folder is gone. |
+| `curseforge_no_instance_json` | `warnings` | A folder with no `minecraftinstance.json`. |
+| `modrinth_app_unlisted` | `warnings` | A folder with worlds or mods that Modrinth App does not list. |
+| `launch_commands_left_out` | `warnings` | It has environment variables or launch commands, which are not brought. |
+
+A damaged `app.db`, or one from a version Shard does not know, fails with `io` (6) and
+nothing is imported. The accounts in that database are not read. `import curseforge` does
+not need the CurseForge key.
+
+The warnings of importing (`import roxy|dot-minecraft|prism|atlauncher|curseforge|modrinth-app`) and of
 installing a modpack (`modpack install`, also with `--dry-run`) also carry a
 stable kind, so an interface can show them in its own language. Next to
 `warnings` (which stays the list of strings, in English) comes
@@ -1337,7 +1356,8 @@ diagnoses, like `diagnose`), `content updates --apply` (like `update_content`), 
 code with `-javaagent`). Also, with `confirm_required` and `confirm_reason` (except
 `--dry-run`):
 
-- `import prism`, `import atlauncher` and `import roxy`: they bring in, from a folder
+- `import prism`, `import atlauncher`, `import curseforge`, `import modrinth-app` and
+  `import roxy`: they bring in, from a folder
   outside Shard, the instances' JVM arguments, and Roxy also its Javas (without
   `--no-link`), which `launch_instance` then runs.
 - `lan join`: it opens the game and connects it to the address in the code.

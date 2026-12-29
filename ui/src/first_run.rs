@@ -58,7 +58,7 @@ pub struct Sources {
     /// That `.minecraft` is already in the library (the wizard was closed before the end): again
     /// would be a second instance.
     pub minecraft_in: bool,
-    /// Prism, PolyMC, MultiMC and ATLauncher.
+    /// CurseForge, Modrinth App, Prism, PolyMC, MultiMC and ATLauncher.
     pub others: Vec<OtherSource>,
 }
 

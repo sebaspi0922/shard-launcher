@@ -1,4 +1,4 @@
-//! Importers for `.minecraft` and Prism/MultiMC against fake trees.
+//! Importers for `.minecraft` and other launchers against fake trees.
 //! A real launcher is never touched.
 
 mod comun;
@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 
 use comun::write;
 use lcore::import::atlauncher::inspect_atlauncher;
+use lcore::import::curseforge::inspect_curseforge;
 use lcore::import::minecraft::infer_game;
+use lcore::import::modrinth::inspect_modrinth_app;
 use lcore::import::{
     DotMinecraftImport, PrismImport, Section, inspect_dot_minecraft, inspect_prism,
 };
@@ -1173,7 +1175,6 @@ async fn importa_atlauncher() {
 }
 
 /// Every file and folder of `root` with its content and date, to see that nothing changed.
-#[cfg(unix)]
 fn snapshot(root: &Path) -> Vec<(PathBuf, std::time::SystemTime, Vec<u8>)> {
     let mut out = Vec::new();
     let mut dirs = vec![root.to_path_buf()];
@@ -1441,4 +1442,394 @@ async fn what_is_left_out_of_prism_and_atlauncher_is_said() {
     let wrong = opts("not-a-launcher", false);
     assert!(e.core.import_prism(&wrong).await.is_err());
     assert!(e.core.import_atlauncher(&wrong).await.is_err());
+}
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
+
+/// A `minecraftinstance.json` as the CurseForge app writes it, with the fields that are read and
+/// some that are not, and `more` on top.
+fn curseforge_json(name: &str, mc: &str, loader: Option<&str>, more: Value) -> String {
+    let mut json = json!({
+        "baseModLoader": loader.map(|l| json!({
+            "forgeVersion": "0", "name": l, "type": 1, "minecraftVersion": mc,
+            "versionJson": "{\"id\":\"x\"}", "librariesInstallLocation": "{0}/libraries",
+        })),
+        "isUnlocked": true, "javaArgsOverride": null, "lastPlayed": "0001-01-01T00:00:00",
+        "playedCount": 0, "timePlayed": 0, "manifest": null, "installedModpack": null,
+        "projectID": 0, "fileID": 0, "customAuthor": SENTINEL, "isMemoryOverride": false,
+        "allocatedMemory": 4096, "memoryAllocatedType": 0, "profileImagePath": null,
+        "isVanilla": loader.is_none(), "guid": "638c8525-f3e8-4511-8588-fb3aecb26764",
+        "gameTypeID": 432, "installPath": "C:\\Users\\Player\\curseforge\\x\\",
+        "name": name, "isValid": true, "isEnabled": true, "gameVersion": mc,
+        "installDate": "2026-08-29T23:33:01.8387354Z",
+        "installedAddons": [{"addonID": 1, "fileNameOnDisk": "a.jar"}],
+    });
+    let more = more.as_object().unwrap().clone();
+    json.as_object_mut().unwrap().extend(more);
+    json.to_string()
+}
+
+fn skipped(report: &lcore::import::PrismReport, folder: &str) -> &'static str {
+    let i = report.instances.iter().find(|i| i.folder == folder);
+    let why = i.unwrap_or_else(|| panic!("{folder} is not in {report:?}"));
+    why.skipped_notice.as_ref().map_or("", |n| n.kind)
+}
+
+#[tokio::test]
+async fn imports_from_curseforge() {
+    let e = env(|root| {
+        let list = root.join("Instances");
+        let icon = root.parent().unwrap().join("app/icon.png");
+        write(&icon, PNG);
+        let create = list.join("Create");
+        let more = json!({
+            "isMemoryOverride": true, "allocatedMemory": 8000, "memoryAllocatedType": 1,
+            "javaArgsOverride": "-Xmx2G -XX:+UseG1GC", "timePlayed": 11_465_215,
+            "lastPlayed": "2026-12-13T01:49:05.866Z", "profileImagePath": icon,
+        });
+        // With the mark some editors leave.
+        let json = curseforge_json("Create ñ", "1.20.1", Some("forge-47.4.28"), more);
+        write(
+            create.join("minecraftinstance.json"),
+            format!("\u{feff}{json}"),
+        );
+        write(create.join("mods/create.jar"), b"create");
+        write(create.join("saves/World/level.dat"), b"lvl");
+        write(create.join("config/create.toml"), b"a=1");
+        write(create.join("options.txt"), b"fov:70");
+        write(create.join(".curseclient"), b"x");
+
+        let one = |folder: &str, json: String| {
+            write(list.join(folder).join("minecraftinstance.json"), json);
+        };
+        one(
+            "Vanilla",
+            curseforge_json("Vanilla", "1.21.1", None, json!({})),
+        );
+        // Curse, 2016.
+        one(
+            "Curse",
+            json!({"name": "Curse", "gameVersion": "1.7.10", "isMemoryOverride": false,
+                   "allocatedMemory": 6144, "lastPlayed": "2016-04-30T10:12:28.8768055Z",
+                   "baseModLoader": {"Name": "forge-10.13.4.1614", "MinecraftVersion": "1.7.10"},
+                   "profileImagePath": "\\\\server\\share\\icon.png"})
+            .to_string(),
+        );
+        // A modpack whose mods were never downloaded.
+        let half = json!({"manifest": {"files": [{"projectID": 1}]}, "installedAddons": []});
+        one(
+            "Half",
+            curseforge_json("Half", "1.18.2", Some("fabric-0.13.3-1.18.2"), half),
+        );
+        one(
+            "Lite",
+            curseforge_json("Lite", "1.12.2", Some("liteloader-1.12.2"), json!({})),
+        );
+        one("Cut", r#"{"name":"Cut","gameVer"#.into());
+        one("Other", r#"{"gameVersion": {"id": 7}}"#.into());
+        one("Huge", " ".repeat(17 * 1024 * 1024));
+        write(list.join("loose/saves/World/level.dat"), b"x");
+    })
+    .await;
+    let before = snapshot(&e.src);
+
+    let info = inspect_curseforge(&e.src).await.unwrap();
+    assert!(info.is_root);
+    let kinds: Vec<_> = info.warnings.iter().map(|w| w.kind).collect();
+    assert_eq!(kinds, ["curseforge_no_instance_json"]);
+    let opts = |dry_run| PrismImport {
+        source: e.src.clone(),
+        dry_run,
+        ..PrismImport::default()
+    };
+    let plan = e.core.import_curseforge(&opts(true)).await.unwrap();
+    assert!(plan.imported.is_empty() && e.core.list_instances().await.unwrap().is_empty());
+    let report = e.core.import_curseforge(&opts(false)).await.unwrap();
+    for r in [&plan, &report] {
+        assert!(!serde_json::to_string(r).unwrap().contains(SENTINEL));
+        for (folder, why) in [
+            ("Create", ""),
+            ("Vanilla", ""),
+            ("Curse", ""),
+            ("Half", "instance_not_finished"),
+            ("Lite", "unknown_loader"),
+            ("Cut", "instance_file_invalid"),
+            ("Other", "instance_file_invalid"),
+            ("Huge", "instance_file_unreadable"),
+        ] {
+            assert_eq!(skipped(r, folder), why, "{folder}");
+        }
+        // The icon in another computer is not even looked for.
+        assert!(r.warnings.iter().any(|w| w.kind == "icon_copy_failed"));
+    }
+    assert_eq!(report.imported.len(), 3);
+    let id = &report
+        .instances
+        .iter()
+        .find(|i| i.folder == "Create")
+        .unwrap()
+        .new_id;
+    let inst = e.core.get_instance(id).await.unwrap();
+    assert_eq!(inst.name, "Create ñ");
+    assert_eq!(
+        (inst.game.loader, inst.game.loader_version.as_deref()),
+        (LoaderKind::Forge, Some("47.4.28"))
+    );
+    assert_eq!(inst.java.memory_mb, Some(8000));
+    assert_eq!(inst.java.jvm_args, Some(vec!["-XX:+UseG1GC".to_owned()]));
+    assert_eq!(
+        (inst.playtime_seconds, inst.last_played),
+        (11_465, Some(1_797_126_545))
+    );
+    assert_eq!(inst.imported_from.unwrap().kind, "curseforge");
+    let dir = e.core.instance_game_dir(id).unwrap();
+    let copied = [
+        "config/create.toml",
+        "mods/create.jar",
+        "options.txt",
+        "saves/World/level.dat",
+    ];
+    assert_eq!(tree(&dir), copied.map(String::from).into());
+    assert_eq!(
+        fs::read(dir.parent().unwrap().join("icon.png")).unwrap(),
+        PNG
+    );
+    let curse = &report
+        .instances
+        .iter()
+        .find(|i| i.folder == "Curse")
+        .unwrap()
+        .new_id;
+    let curse = e.core.get_instance(curse).await.unwrap();
+    assert_eq!(curse.game.loader_version.as_deref(), Some("10.13.4.1614"));
+    assert_eq!(curse.java.memory_mb, None, "that is the app's");
+
+    // Again, one by its folder, and the folder above.
+    let again = e.core.import_curseforge(&opts(false)).await.unwrap();
+    assert!(again.imported.is_empty());
+    assert_eq!(skipped(&again, "Create"), "already_imported");
+    let one = inspect_curseforge(&e.src.join("Instances/Vanilla"))
+        .await
+        .unwrap();
+    assert_eq!((one.is_root, one.instances.len()), (false, 1));
+    assert_eq!(snapshot(&e.src), before, "the origin is only read");
+}
+
+fn modrinth_fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/modrinth_app")
+        .join(name)
+}
+
+/// Data folder of Modrinth App as it is while the app is open (`make.py` says what is in it).
+fn build_modrinth_app(root: &Path) {
+    fs::create_dir_all(root).unwrap();
+    fs::copy(modrinth_fixture("instances.db"), root.join("app.db")).unwrap();
+    fs::copy(
+        modrinth_fixture("instances.db-wal"),
+        root.join("app.db-wal"),
+    )
+    .unwrap();
+    write(root.join("caches/icons/0a1b.png"), PNG);
+    let game = |folder: &str| {
+        let dir = root.join("profiles").join(folder);
+        write(dir.join("mods/a.jar"), b"a");
+        write(dir.join("saves/World/level.dat"), b"lvl");
+    };
+    for folder in ["Fabulous", "Vanilla", "Half", "Unsafe", "Neo", "Forgotten"] {
+        game(folder);
+    }
+    game("../outside");
+}
+
+#[tokio::test]
+async fn imports_from_modrinth_app() {
+    let e = env(build_modrinth_app).await;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        // The options the app shares among its instances, and a link to something else.
+        let synced = e.src.join("synced-options");
+        write(synced.join("servers/generated/a.dat"), b"servers");
+        write(e._tmp.path().join("private.txt"), SENTINEL);
+        let game = e.src.join("profiles/Fabulous");
+        symlink(
+            synced.join("servers/generated/a.dat"),
+            game.join("servers.dat"),
+        )
+        .unwrap();
+        symlink(e._tmp.path().join("private.txt"), game.join("notes.txt")).unwrap();
+        symlink(&synced, game.join("synced")).unwrap();
+    }
+    let before = snapshot(&e.src);
+
+    let info = inspect_modrinth_app(&e.src).await.unwrap();
+    assert_eq!((info.is_root, info.instances.len()), (true, 7));
+    let opts = |dry_run| PrismImport {
+        source: e.src.clone(),
+        dry_run,
+        ..PrismImport::default()
+    };
+    let plan = e.core.import_modrinth_app(&opts(true)).await.unwrap();
+    assert!(plan.imported.is_empty() && e.core.list_instances().await.unwrap().is_empty());
+    let report = e.core.import_modrinth_app(&opts(false)).await.unwrap();
+    for r in [&plan, &report] {
+        for (folder, why) in [
+            ("Fabulous", ""),
+            ("Vanilla", ""),
+            ("Neo", ""),
+            ("Half", "instance_not_finished"),
+            ("Unsafe", "instance_quarantined"),
+            ("../outside", "invalid_name_skipped"),
+            ("Gone", "instance_folder_missing"),
+        ] {
+            assert_eq!(skipped(r, folder), why, "{folder}");
+        }
+        let mut kinds: Vec<_> = r.warnings.iter().map(|w| w.kind).collect();
+        kinds.retain(|k| *k != "symlink_skipped");
+        assert_eq!(kinds, ["modrinth_app_unlisted", "launch_commands_left_out"]);
+    }
+    assert_eq!(report.imported.len(), 3);
+    let id = &report
+        .instances
+        .iter()
+        .find(|i| i.folder == "Fabulous")
+        .unwrap()
+        .new_id;
+    let inst = e.core.get_instance(id).await.unwrap();
+    // The name and the time are only in the -wal.
+    assert_eq!(inst.name, "Fabulous ñ");
+    assert_eq!(
+        (inst.playtime_seconds, inst.last_played),
+        (3720, Some(1_796_000_000))
+    );
+    assert_eq!(inst.game.mc, "1.21.1");
+    assert_eq!(
+        (inst.game.loader, inst.game.loader_version.as_deref()),
+        (LoaderKind::Fabric, Some("0.16.9"))
+    );
+    assert_eq!(inst.java.memory_mb, Some(6144));
+    let args = inst.java.jvm_args.unwrap();
+    assert_eq!(args[..2], ["-XX:+UseZGC", r#"-Dname="a \ ñ""#]);
+    assert_eq!((args.len(), args[2].len()), (3, 9013));
+    assert_eq!(
+        (
+            inst.window.width,
+            inst.window.height,
+            inst.window.fullscreen
+        ),
+        (Some(1280), Some(720), true)
+    );
+    assert_eq!(inst.imported_from.unwrap().kind, "modrinth-app");
+    let dir = e.core.instance_game_dir(id).unwrap();
+    let mut copied = BTreeSet::from(["mods/a.jar", "saves/World/level.dat"].map(String::from));
+    if cfg!(unix) {
+        copied.insert("servers.dat".into());
+        // The file, not the link.
+        let servers = dir.join("servers.dat");
+        assert!(!fs::symlink_metadata(&servers).unwrap().is_symlink());
+        assert_eq!(fs::read(servers).unwrap(), b"servers");
+    }
+    assert_eq!(tree(&dir), copied);
+    assert_eq!(
+        fs::read(dir.parent().unwrap().join("icon.png")).unwrap(),
+        PNG
+    );
+    let neo = &report
+        .instances
+        .iter()
+        .find(|i| i.folder == "Neo")
+        .unwrap()
+        .new_id;
+    let neo = e.core.get_instance(neo).await.unwrap();
+    assert_eq!(
+        (
+            neo.game.loader,
+            neo.game.loader_version,
+            neo.playtime_seconds
+        ),
+        (LoaderKind::NeoForge, None, 7)
+    );
+
+    assert_no_sentinel(&e.data);
+    assert!(!serde_json::to_string(&report).unwrap().contains(SENTINEL));
+    let again = e.core.import_modrinth_app(&opts(false)).await.unwrap();
+    assert!(again.imported.is_empty());
+    assert_eq!(skipped(&again, "Fabulous"), "already_imported");
+    // `profiles`, and one of its folders.
+    let list = inspect_modrinth_app(&e.src.join("profiles")).await.unwrap();
+    assert_eq!(list.instances.len(), 7);
+    let one = inspect_modrinth_app(&e.src.join("profiles/Neo"))
+        .await
+        .unwrap();
+    assert_eq!((one.is_root, &*one.instances[0].name), (false, "Neo"));
+    // Not even a -shm next to it.
+    assert_eq!(snapshot(&e.src), before, "the origin is only read");
+}
+
+/// The tables until June 2026, and the instances in the folder the person moved them to.
+#[tokio::test]
+async fn modrinth_app_of_before_with_the_instances_moved() {
+    let e = env(|root| {
+        let moved = root.parent().unwrap().join("other disk");
+        write(moved.join("profiles/Old Pack/options.txt"), b"fov:70");
+        let mut db = fs::read(modrinth_fixture("profiles.db")).unwrap();
+        // The path takes the place of the 400 `@`; what is left over are more slashes.
+        let at = db.windows(400).position(|w| w == [b'@'; 400]).unwrap();
+        let path = format!("{:/<400}", moved.to_str().unwrap());
+        db[at..at + 400].copy_from_slice(path.as_bytes());
+        fs::create_dir_all(root).unwrap();
+        fs::write(root.join("app.db"), db).unwrap();
+    })
+    .await;
+    let opts = PrismImport {
+        source: e.src.clone(),
+        ..PrismImport::default()
+    };
+    let report = e.core.import_modrinth_app(&opts).await.unwrap();
+    assert_eq!((report.imported.len(), report.warnings.len()), (1, 0));
+    let id = &report.imported[0];
+    let inst = e.core.get_instance(id).await.unwrap();
+    assert_eq!(inst.name, "Old Pack");
+    assert_eq!(
+        (inst.game.loader, inst.game.loader_version.as_deref()),
+        (LoaderKind::Quilt, Some("0.26.0"))
+    );
+    assert_eq!(inst.java.memory_mb, Some(4096));
+    assert_eq!(inst.java.jvm_args, Some(vec!["-Da=1".to_owned()]));
+    assert_eq!(
+        (inst.window.width, inst.window.height),
+        (Some(1920), Some(1080))
+    );
+    assert_eq!(
+        (inst.playtime_seconds, inst.last_played),
+        (60, Some(1_700_000_000))
+    );
+    assert!(
+        e.core
+            .instance_game_dir(id)
+            .unwrap()
+            .join("options.txt")
+            .is_file()
+    );
+    assert_no_sentinel(&e.data);
+}
+
+#[tokio::test]
+async fn a_damaged_or_unknown_modrinth_app_database_says_so() {
+    let e = env(|root| {
+        write(root.join("text/app.db"), "hello");
+        fs::create_dir_all(root.join("unknown")).unwrap();
+        fs::copy(modrinth_fixture("tree.db"), root.join("unknown/app.db")).unwrap();
+        fs::create_dir_all(root.join("none")).unwrap();
+    })
+    .await;
+    for (folder, kind) in [("text", "io"), ("unknown", "io"), ("none", "invalid_input")] {
+        let opts = PrismImport {
+            source: e.src.join(folder),
+            ..PrismImport::default()
+        };
+        let error = e.core.import_modrinth_app(&opts).await.unwrap_err();
+        assert_eq!(error.kind(), kind, "{folder}: {error}");
+    }
 }
