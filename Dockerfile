@@ -6,9 +6,9 @@
 #   docker run -i --rm -v shard-data:/data shard-mcp
 
 FROM debian:bookworm-slim AS download
-ARG SHARD_VERSION=0.2.0
+ARG SHARD_VERSION=0.2.1
 # SHA256 del tar.gz de Linux, el mismo que publica SHA256SUMS.txt de la release.
-ARG SHARD_SHA256=78e49ad7af025765dcf95fab79efeb35e166a105f174e8e4f8bd9a267c2bd7f1
+ARG SHARD_SHA256=480c31f87ee461a69014b7b8b3511d3e8b74c6ba998df9f7a1fa7b99349e6d9b
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl \
  && rm -rf /var/lib/apt/lists/*
