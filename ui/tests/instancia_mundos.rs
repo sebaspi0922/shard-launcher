@@ -21,7 +21,7 @@ use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Phase;
 use shard_ui::screenshots::Screenshots;
 use shard_ui::worlds::{VIEWER_TEXTS, ViewerFailure, Worlds};
-use shard_ui::{InstanceTab, MainWindow, ScreenshotsState, WorldsState};
+use shard_ui::{InstanceTab, MainWindow, ScreenshotsState, WorldsState, i18n};
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, Model};
 
@@ -254,6 +254,19 @@ fn a_world_is_seen_in_3d() {
         assert!(a.ui.get_toast_error());
     }
 
+    // The page speaks the language that the window shows, also after changing it in Settings.
+    for lang in i18n::LANGS {
+        a.ctl.set_language(lang);
+        settle();
+        let map = i18n::text(lang, "worldViewerMap");
+        assert_eq!(
+            view(),
+            [format!("view-3d {ID} Mundo de verano {lang} {map}")]
+        );
+        a.worlds.viewer_opened(Ok(()));
+    }
+    a.ctl.set_language("es");
+
     // There is nothing to show of a world that can't be read.
     let mut worlds = fixtures::worlds::sample_worlds();
     worlds[0].error = Some("cut".into());
@@ -284,9 +297,9 @@ fn the_page_in_3d_has_its_texts() {
     let given: std::collections::BTreeSet<String> =
         VIEWER_TEXTS.iter().map(|key| key.to_string()).collect();
     assert_eq!(used, given);
-    for lang in ["en", "es"] {
+    for lang in i18n::LANGS {
         for key in VIEWER_TEXTS {
-            assert_ne!(shard_ui::i18n::text(lang, key), key, "{lang}");
+            assert_ne!(i18n::text(lang, key), key, "{lang}");
         }
     }
 }
@@ -937,7 +950,7 @@ fn a_damaged_level_dat_is_not_a_disk_error() {
         a.worlds.listed(ID, Ok(vec![w]));
         settle();
         let shown = |key| {
-            let text = shard_ui::i18n::text(lang, key);
+            let text = i18n::text(lang, key);
             ElementHandle::find_by_accessible_label(&a.ui, &text).count()
         };
         assert_eq!(shown("errIo"), 0, "{lang}: it blames the disk");
