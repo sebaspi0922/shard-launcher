@@ -10,6 +10,9 @@ mod languages;
 
 use std::path::{Path, PathBuf};
 
+/// Between the texts of `texts.rs`, as in `i18n::table`. Not NUL: `\0` before a digit reads as octal.
+const SEPARATOR: &str = "\u{1f}";
+
 fn main() {
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let l10n = manifest.join("i18n");
@@ -33,13 +36,13 @@ fn main() {
         write(&dir.join("shard-ui.po"), &po);
         let (k, t): (Vec<_>, Vec<_>) = msgs.into_iter().unzip();
         keys = k;
-        texts.push(t.join("\0"));
+        texts.push(t.join(SEPARATOR));
     }
     // For the texts that Rust writes (`i18n::text`): each language in one string, in the order of
     // the keys. The ARBs themselves would repeat the keys in every one.
     let table = format!(
         "static KEYS: &str = {:?};\nstatic TEXTS: [&str; {}] = {texts:?};\n",
-        keys.join("\0"),
+        keys.join(SEPARATOR),
         texts.len()
     );
     write(&out.join("texts.rs"), &table);

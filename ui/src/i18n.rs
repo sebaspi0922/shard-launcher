@@ -151,7 +151,7 @@ fn table(lang: &str) -> &'static HashMap<&'static str, &'static str> {
         [const { OnceLock::new() }; LANGUAGES.len()];
     let code = language(lang).code;
     let i = LANGS.iter().position(|l| *l == code).unwrap_or_default();
-    TABLES[i].get_or_init(|| KEYS.split('\0').zip(TEXTS[i].split('\0')).collect())
+    TABLES[i].get_or_init(|| KEYS.split('\u{1f}').zip(TEXTS[i].split('\u{1f}')).collect())
 }
 
 /// Simple text (no arguments or plurals) of an ARB key.
