@@ -92,6 +92,11 @@ harness = false
 name = "detach_frees_the_output"
 harness = false
 
+# The test binary is also the fake game.
+[[test]]
+name = "quit_with_a_game_open"
+harness = false
+
 # `start_hosted_server` relaunches the current executable as a supervisor: the test acts
 # as the supervisor and as the fake server in its own `main`.
 [[test]]
