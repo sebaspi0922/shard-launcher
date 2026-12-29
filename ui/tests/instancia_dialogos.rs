@@ -404,6 +404,19 @@ fn labels(ui: &MainWindow, id: &str) -> Vec<String> {
         .collect()
 }
 
+/// The button leaves the rest of its row to the text: it takes its own, 16 px on each side and its
+/// `icon`.
+fn as_wide_as_its_text(ui: &MainWindow, label: &str, icon: f32) {
+    let mut widths: Vec<f32> = (all_by_label(ui, label).iter())
+        .map(|e| e.size().width)
+        .collect();
+    widths.sort_by(f32::total_cmp);
+    let [text, button] = widths[..] else {
+        panic!("a button and its text: {widths:?}");
+    };
+    assert!(button <= text + 32.0 + icon + 1.0, "{button} for {text}");
+}
+
 /// «Cambiar versión» still changes only the version, and says that there is a way with the mods.
 fn going_up_with_mods_offers_the_other_way() {
     let a = with_detail();
@@ -417,6 +430,7 @@ fn going_up_with_mods_offers_the_other_way() {
     a.change.mods_read(true);
     settle();
     assert_eq!(by_id(&a.ui, "with-mods").len(), 1);
+    as_wide_as_its_text(&a.ui, "Actualizar también los mods", 0.0);
     assert!(st.get_can_apply(), "the other way is still there");
     st.invoke_select_version("1.21.3".into());
     settle();
@@ -445,6 +459,7 @@ fn upgrade_with_everything_ready() {
     assert!(by_id(&a.ui, "upgrade").is_empty(), "of another instance");
     a.detail.upgrade_checked("survival-amigos", "1.21.8");
     settle();
+    as_wide_as_its_text(&a.ui, "Actualizar a la nueva versión", 18.0 + 8.0);
     click(&by_label(&a.ui, "Actualizar a la nueva versión"));
     assert_eq!(st.get_phase(), UpgradePhase::Planning);
     assert!(a.rec.take()[0].starts_with("upgrade-plan survival-amigos - #"));
