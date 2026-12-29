@@ -320,7 +320,7 @@ impl Content {
         self.ensure_same(plan).await?;
         let files: Vec<_> = (plan.work.puts.iter())
             .filter_map(|p| match &p.from {
-                PutFrom::Store(f) => Some(f.clone()),
+                PutFrom::Store(f) => Some((**f).clone()),
                 PutFrom::Disk(_) => None,
             })
             .collect();

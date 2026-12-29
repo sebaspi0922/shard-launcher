@@ -59,7 +59,7 @@ pub(super) struct Put {
 
 #[derive(Debug, Clone)]
 pub(super) enum PutFrom {
-    Store(NewFile),
+    Store(Box<NewFile>),
     /// Another path of the instance: a mod that is turned on or off.
     Disk(String),
 }
@@ -1437,7 +1437,7 @@ impl Planner<'_> {
         };
         work.puts.extend(settings.puts.into_iter().map(|f| Put {
             path: f.file.clone(),
-            from: PutFrom::Store(f),
+            from: PutFrom::Store(f.into()),
         }));
         let mut record = UpgradeRecord {
             extra: old.extra.clone(),
@@ -1509,7 +1509,7 @@ impl Planner<'_> {
                     }
                     work.puts.push(Put {
                         path,
-                        from: PutFrom::Store(new.clone()),
+                        from: PutFrom::Store(new.clone().into()),
                     });
                 }
             }
