@@ -451,7 +451,7 @@
   "contentUpToDate": "Atualizado",
   "contentChangeTo": "Mudar para {version}",
   "contentDownloads": "{count, plural, one{Downloads: {short}} other{Downloads: {short}}}",
-  "contentFollows": "{count, plural, one{seguidores: {short}} other{seguidores: {short}}}",
+  "contentFollows": "{count, plural, one{Seguidores: {short}} other{Seguidores: {short}}}",
   "contentNoInstance": "Sem instância",
   "contentTargetWorld": "mundo “{world}”",
   "contentBackTo": "Voltar para {instance}",
