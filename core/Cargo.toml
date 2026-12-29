@@ -46,7 +46,7 @@ ring = "0.17.14"
 rmcp = { version = "3.12.1", default-features = false, features = ["base64", "macros", "server", "transport-io"], optional = true }
 reqwest = { version = "0.13.5", features = ["json", "gzip", "multipart"] }
 # Only to recognize its errors (certificates); it already comes with reqwest.
-rustls = { version = "0.23.45", default-features = false, features = ["std"] }
+rustls = { version = "0.23.46", default-features = false, features = ["std"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha1 = "0.11.0"
@@ -69,7 +69,8 @@ libc = "0.2.190"
 [target.'cfg(windows)'.dependencies]
 # `ShellExecuteW`: abrir Minecraft Bedrock de la Store (`minecraft:`).
 # `Win32_System_Console`: whether this process has a console (`launch::hide_console`).
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# `Win32_System_Registry`: where CurseForge keeps its instances (`import::curseforge`).
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 # Pure CPU benches (`cargo bench -p lcore`); no graphics and no rayon.

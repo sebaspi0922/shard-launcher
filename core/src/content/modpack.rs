@@ -206,7 +206,7 @@ fn default_true() -> bool {
 
 /// Loader version without the Minecraft one in front: Forge and NeoForge 1.20.1 are published as
 /// `<mc>-<loader>`, and some packs copy the whole name (`1.20.1-47.1.106` -> `47.1.106`).
-fn loader_part(mc: &str, version: &str) -> String {
+pub(crate) fn loader_part(mc: &str, version: &str) -> String {
     let part = version.strip_prefix(mc).and_then(|v| v.strip_prefix('-'));
     part.unwrap_or(version).to_owned()
 }
@@ -252,7 +252,7 @@ fn mrpack_game(deps: &HashMap<String, String>) -> Result<GameVersion> {
 }
 
 /// `forge-47.2.0` -> (Forge, `47.2.0`).
-fn parse_cf_loader(id: &str) -> Option<(LoaderKind, String)> {
+pub(crate) fn parse_cf_loader(id: &str) -> Option<(LoaderKind, String)> {
     let (name, version) = id.split_once('-')?;
     let kind = match name.to_ascii_lowercase().as_str() {
         "forge" => LoaderKind::Forge,

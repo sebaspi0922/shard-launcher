@@ -2209,6 +2209,55 @@ fn importar_prism_sin_ruta_usa_la_carpeta_encontrada() {
     assert_ne!(code, Some(0));
 }
 
+/// `import curseforge` and `import modrinth-app` find their app, and with `--dry-run` say what
+/// would come in without copying it.
+#[cfg(target_os = "linux")]
+#[test]
+fn curseforge_and_modrinth_app_are_found_without_a_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let (data, home) = (dir.path().join("datos"), dir.path().join("home"));
+    let instance = home.join("Documents/curseforge/minecraft/Instances/Pack");
+    std::fs::create_dir_all(&instance).unwrap();
+    std::fs::write(
+        instance.join("minecraftinstance.json"),
+        r#"{"name":"Pack","gameVersion":"1.20.1","baseModLoader":{"name":"forge-47.2.0"}}"#,
+    )
+    .unwrap();
+    let modrinth = home.join(".local/share/ModrinthApp");
+    std::fs::create_dir_all(modrinth.join("profiles/Fabulous")).unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/modrinth_app");
+    for (from, to) in [
+        ("instances.db", "app.db"),
+        ("instances.db-wal", "app.db-wal"),
+    ] {
+        std::fs::copy(fixtures.join(from), modrinth.join(to)).unwrap();
+    }
+    for (source, name) in [("curseforge", "Pack"), ("modrinth-app", "Fabulous")] {
+        let out = Command::new(env!("CARGO_BIN_EXE_shard"))
+            .arg("--data-dir")
+            .arg(&data)
+            .args(["--offline", "--json", "import", source, "--dry-run"])
+            .env_remove("SHARD_DATA_DIR")
+            .env_remove("FLATPAK_ID")
+            .env("HOME", &home)
+            .env("XDG_DATA_HOME", home.join(".local/share"))
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("RUST_LOG", "off")
+            .output()
+            .expect("arranca shard");
+        let json: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        assert_eq!(out.status.code(), Some(0), "{source}: {json}");
+        let found = json["instances"].as_array().unwrap();
+        let folder = |i: &&Value| i["folder"] == name;
+        let ours = found.iter().find(folder).expect("its instance");
+        assert_eq!(ours["skipped_reason"], Value::Null, "{json}");
+        assert!(ours["new_id"].is_string(), "{json}");
+        assert_eq!(json["imported"], serde_json::json!([]), "{json}");
+    }
+    let instances = std::fs::read_dir(data.join("instances"));
+    assert_eq!(instances.map_or(0, |entries| entries.count()), 0);
+}
+
 /// The loader is what makes an instance Bedrock and where its engine is saved: a Java one would
 /// break it, and `loader bedrock` cannot bring the engine back.
 #[test]

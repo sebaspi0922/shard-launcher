@@ -7,6 +7,7 @@
 //! the folder of the instances, when the user moved it.
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -51,6 +52,9 @@ pub struct PrismInstanceInfo {
     pub jvm_args: Option<Vec<String>>,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    pub fullscreen: bool,
+    /// Image of the instance, already checked.
+    pub icon: Option<PathBuf>,
     pub last_played: Option<i64>,
     pub playtime_seconds: u64,
     /// `Some` = it cannot be imported, with the reason.
@@ -60,6 +64,13 @@ pub struct PrismInstanceInfo {
     /// It cannot be imported because something of it could not be read: once fixed, it can.
     #[serde(skip)]
     pub unread: Option<io::ErrorKind>,
+    /// What of it cannot be brought, said if it is imported.
+    #[serde(skip)]
+    pub(super) notes: Vec<Notice>,
+    /// Folder where the launcher keeps the files its instances share. The links to them in the
+    /// game folder are copied as the file.
+    #[serde(skip)]
+    pub(super) shared_files: Option<PathBuf>,
 }
 
 impl PrismInstanceInfo {
@@ -76,11 +87,15 @@ impl PrismInstanceInfo {
             jvm_args: None,
             width: None,
             height: None,
+            fullscreen: false,
+            icon: None,
             last_played: None,
             playtime_seconds: 0,
             unusable_reason: None,
             unusable_notice: None,
             unread: None,
+            notes: Vec::new(),
+            shared_files: None,
         }
     }
 
@@ -555,8 +570,8 @@ pub struct PrismReport {
     pub failed: Option<Error>,
 }
 
-/// A launcher whose instances this importer brings in: Prism and its forks, or ATLauncher
-/// (`super::atlauncher`), which reads its own files into the same shape.
+/// A launcher whose instances this importer brings in: Prism and its forks, or one that reads its
+/// own files into the same shape (`super::atlauncher`, `curseforge` and `modrinth`).
 #[derive(Clone, Copy)]
 pub(crate) struct Source {
     /// `imported_from.kind` of its instances.
@@ -590,7 +605,7 @@ impl Core {
         self.import_instances(PRISM, opts).await
     }
 
-    /// Imports the instances of `from` (`PRISM` or ATLauncher's).
+    /// Imports the instances of `from`.
     pub(crate) async fn import_instances(
         &self,
         from: Source,
@@ -630,8 +645,9 @@ impl Core {
                 .iter_mut()
                 .find(|p| p.skipped_reason.is_none() && p.source_dir == iw.info.dir);
             match result {
-                Ok((id, copied)) => {
+                Ok((id, copied, note)) => {
                     report.copied_files += copied;
+                    report.warnings.extend(note);
                     // The id may differ from the planned one if another took it in the meantime.
                     if let Some(p) = planned {
                         p.new_id.clone_from(&id);
@@ -652,13 +668,14 @@ impl Core {
     }
 
     /// Copies the instance to a hidden folder and places it with the planned id (or the next
-    /// free one); returns its id and the files copied. If it is cut or fails halfway, no folder
-    /// that takes up the id remains. On failure it deletes the hidden one, which is only its own.
+    /// free one); returns its id, the files copied and what was left out. If it is cut or fails
+    /// halfway, no folder that takes up the id remains. On failure it deletes the hidden one, which
+    /// is only its own.
     async fn import_prism_instance(
         &self,
         iw: &InstWork,
         progress: &Arc<Progress>,
-    ) -> Result<(String, u64)> {
+    ) -> Result<(String, u64, Option<Notice>)> {
         let staged = self.import_staging_dir().await?;
         let result = self
             .import_prism_instance_inner(iw, progress, &staged)
@@ -674,7 +691,7 @@ impl Core {
         iw: &InstWork,
         progress: &Arc<Progress>,
         staged: &Staging,
-    ) -> Result<(String, u64)> {
+    ) -> Result<(String, u64, Option<Notice>)> {
         let game_dst = staged.join("game");
         let copied = match &iw.info.game_dir {
             Some(src) => {
@@ -695,6 +712,10 @@ impl Core {
         };
 
         let info = &iw.info;
+        let no_icon = match &info.icon {
+            Some(icon) => tokio::fs::copy(icon, staged.join("icon.png")).await.err(),
+            None => None,
+        };
         let instance = Instance {
             schema: INSTANCE_SCHEMA,
             id: String::new(),
@@ -714,7 +735,7 @@ impl Core {
             window: WindowSettings {
                 width: info.width,
                 height: info.height,
-                fullscreen: false,
+                fullscreen: info.fullscreen,
                 extra: Default::default(),
             },
             backups: BackupSettings::default(),
@@ -730,7 +751,8 @@ impl Core {
         let instance = self
             .place_imported(staged, &iw.new_id, &iw.base, instance)
             .await?;
-        Ok((instance.id, copied))
+        let note = no_icon.map(|e| notice::icon_copy_failed(&instance.id, e));
+        Ok((instance.id, copied, note))
     }
 }
 
@@ -744,7 +766,12 @@ fn plan(
     guard_overlap(&source, paths.root())?;
     let info = (from.inspect)(&source)?;
     // `InstanceDir` can put the instances anywhere, Shard's data folder included.
-    for i in &info.instances {
+    // One that is not going to be copied may not even have a folder.
+    for i in info
+        .instances
+        .iter()
+        .filter(|i| i.unusable_notice.is_none())
+    {
         guard_overlap(&i.dir, paths.root())?;
     }
 
@@ -824,8 +851,11 @@ fn plan(
         let mut tree = Tree::default();
         let mut read = || {
             match &inst.game_dir {
-                Some(dir) => add_game_dir(&mut tree, dir, from.skip, &mut report.warnings)
-                    .map_err(|e| Error::io(unreadable_dir(dir).unwrap_or(dir.clone()), e))?,
+                Some(dir) => {
+                    let shared = inst.shared_files.as_deref();
+                    add_game_dir(&mut tree, dir, from.skip, shared, &mut report.warnings)
+                        .map_err(|e| Error::io(unreadable_dir(dir).unwrap_or(dir.clone()), e))?;
+                }
                 None => report
                     .warnings
                     .push(notice::prism_no_game_dir(&inst.folder)),
@@ -842,6 +872,7 @@ fn plan(
                 continue;
             }
         };
+        report.warnings.extend(inst.notes.iter().cloned());
         planned.files = tree.files;
         planned.bytes = tree.bytes;
         work.push(InstWork {
@@ -868,26 +899,48 @@ fn unreadable_dir(dir: &Path) -> Option<PathBuf> {
         .find_map(|e| unreadable_dir(&e.path()))
 }
 
-/// The game folder whole, without the top entries in `skip`.
+/// The game folder whole, without the top entries in `skip`. Of the links in it, only the ones to
+/// a file in `shared` are followed.
 fn add_game_dir(
     tree: &mut Tree,
     dir: &Path,
     skip: &[&str],
+    shared: Option<&Path>,
     warnings: &mut Warnings,
 ) -> io::Result<()> {
-    if skip.is_empty() {
+    let shared = shared.and_then(|s| fs::canonicalize(s).ok());
+    if skip.is_empty() && shared.is_none() {
         return tree.add_dir(dir, Path::new(""), warnings);
     }
-    let mut names: Vec<_> = fs::read_dir(dir)?
+    let mut names: Vec<OsString> = fs::read_dir(dir)?
         .map(|e| e.map(|e| e.file_name()))
         .collect::<io::Result<_>>()?;
     names.sort();
     for name in names {
-        if !skip.iter().any(|s| name.to_str() == Some(s)) {
-            tree.add_path(dir, Path::new(&name), warnings)?;
+        if skip.iter().any(|s| name.to_str() == Some(s)) {
+            continue;
+        }
+        match shared
+            .as_deref()
+            .and_then(|s| shared_file(&dir.join(&name), s))
+        {
+            Some(size) => tree.push_file(name.into(), size),
+            None => {
+                tree.add_path(dir, Path::new(&name), warnings)?;
+            }
         }
     }
     Ok(())
+}
+
+/// Size of the file the link `path` leads to, if it is in the folder `shared`.
+fn shared_file(path: &Path, shared: &Path) -> Option<u64> {
+    if !fs::symlink_metadata(path).ok()?.is_symlink() {
+        return None;
+    }
+    let target = fs::canonicalize(path).ok()?;
+    let meta = fs::metadata(&target).ok()?;
+    (target.starts_with(shared) && meta.is_file()).then_some(meta.len())
 }
 
 /// `fuzz_json_red`: a Prism/MultiMC `mmc-pack.json` and `instance.cfg` (the same text read
@@ -1065,7 +1118,7 @@ mod no_pisa {
         let mut fallo = false;
         for iw in &work {
             match core.import_prism_instance(iw, &progress).await {
-                Ok((id, _)) => importadas.push(id),
+                Ok((id, ..)) => importadas.push(id),
                 Err(_) => {
                     fallo = true;
                     break;

@@ -603,6 +603,38 @@ enum ImportCmd {
         #[arg(long)]
         force: bool,
     },
+    /// Import instances from the CurseForge app (an instance folder or the app's folder). It needs no
+    /// CurseForge key.
+    Curseforge {
+        /// Folder of the app with `Instances`, or one instance folder inside it (defaults to the
+        /// one found on this machine, the one chosen in the app's settings included).
+        path: Option<PathBuf>,
+        /// Only this instance (name or folder); can be repeated.
+        #[arg(long, value_name = "NAME")]
+        instance: Vec<String>,
+        /// Show what would be imported without writing anything.
+        #[arg(long)]
+        dry_run: bool,
+        /// Re-import instances that were already imported (with a new id).
+        #[arg(long)]
+        force: bool,
+    },
+    /// Import instances from Modrinth App (its data folder or an instance folder). Its accounts are
+    /// never read or copied.
+    ModrinthApp {
+        /// Data folder of the app (the one with `app.db`), the one its instances were moved to, or
+        /// one instance folder (defaults to the one found on this machine, Flatpak included).
+        path: Option<PathBuf>,
+        /// Only this instance (name or folder); can be repeated.
+        #[arg(long, value_name = "NAME")]
+        instance: Vec<String>,
+        /// Show what would be imported without writing anything.
+        #[arg(long)]
+        dry_run: bool,
+        /// Re-import instances that were already imported (with a new id).
+        #[arg(long)]
+        force: bool,
+    },
     /// Import instances and content from Roxy Launcher (read-only on the source).
     Roxy {
         /// Roxy data root (defaults to ~/.local/share/.roxy).
@@ -1809,13 +1841,7 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
                 dry_run,
                 force,
             };
-            let progress = (!out.json && !dry_run).then(|| spawn_progress(core, false));
-            let report = core.import_prism(&opts).await;
-            if let Some(task) = progress {
-                task.abort();
-                eprintln!();
-            }
-            finish_prism(report?, out, dry_run)?;
+            finish_import(core, out, dry_run, core.import_prism(&opts)).await?;
         }
         Command::Import(ImportCmd::Atlauncher {
             path,
@@ -1833,13 +1859,43 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
                 dry_run,
                 force,
             };
-            let progress = (!out.json && !dry_run).then(|| spawn_progress(core, false));
-            let report = core.import_atlauncher(&opts).await;
-            if let Some(task) = progress {
-                task.abort();
-                eprintln!();
-            }
-            finish_prism(report?, out, dry_run)?;
+            finish_import(core, out, dry_run, core.import_atlauncher(&opts)).await?;
+        }
+        Command::Import(ImportCmd::Curseforge {
+            path,
+            instance,
+            dry_run,
+            force,
+        }) => {
+            let source = match path {
+                Some(path) => path,
+                None => only_root(lcore::import::curseforge::detect_roots(), "CurseForge")?,
+            };
+            let opts = PrismImport {
+                source,
+                instances: instance,
+                dry_run,
+                force,
+            };
+            finish_import(core, out, dry_run, core.import_curseforge(&opts)).await?;
+        }
+        Command::Import(ImportCmd::ModrinthApp {
+            path,
+            instance,
+            dry_run,
+            force,
+        }) => {
+            let source = match path {
+                Some(path) => path,
+                None => only_root(lcore::import::modrinth::detect_roots(), "Modrinth App")?,
+            };
+            let opts = PrismImport {
+                source,
+                instances: instance,
+                dry_run,
+                force,
+            };
+            finish_import(core, out, dry_run, core.import_modrinth_app(&opts)).await?;
         }
         Command::Import(ImportCmd::Roxy {
             source,
@@ -4761,9 +4817,22 @@ fn print_prism(report: &PrismReport, dry_run: bool) {
     }
 }
 
-/// Prints what an import from Prism or ATLauncher did. If something did not come in, that error is
-/// the result; what did come in, and why the rest did not, is said before, as with Roxy.
-fn finish_prism(mut report: PrismReport, out: &Out, dry_run: bool) -> Result<()> {
+/// Waits for an import from another launcher (`import`) and prints what it did. If something did not
+/// come in, that error is the result; what did come in, and why the rest did not, is said before, as
+/// with Roxy.
+async fn finish_import(
+    core: &Core,
+    out: &Out,
+    dry_run: bool,
+    import: impl Future<Output = Result<PrismReport>>,
+) -> Result<()> {
+    let progress = (!out.json && !dry_run).then(|| spawn_progress(core, false));
+    let report = import.await;
+    if let Some(task) = progress {
+        task.abort();
+        eprintln!();
+    }
+    let mut report = report?;
     let Some(e) = report.failed.take() else {
         out.value(&report, || print_prism(&report, dry_run));
         return Ok(());
