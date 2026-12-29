@@ -6,6 +6,8 @@
 //! (descriptions, parameters, instructions, resources, backup labels and the errors this
 //! file builds) is in English; `core/tests/mcp.rs` checks it.
 
+use lcore::accounts::{AccountsFile, by_name};
+use lcore::auth::{Account, AccountKind, AuthError};
 use lcore::backup::{BackupEntry, BackupRequest, RestoreMode};
 use lcore::bedrock::curseforge::{BedrockClass, BedrockQuery};
 use lcore::content::{ContentKind, ContentQuery, SortOrder, Source};
@@ -138,6 +140,8 @@ fn ok<T: Serialize>(value: &T) -> ToolResult {
 struct Failed {
     error: Error,
     backup: Option<BackupEntry>,
+    /// What the AI reads instead of the error's own text, which is written for the CLI.
+    message: Option<String>,
 }
 
 impl From<Error> for Failed {
@@ -145,6 +149,7 @@ impl From<Error> for Failed {
         Failed {
             error,
             backup: None,
+            message: None,
         }
     }
 }
@@ -155,6 +160,7 @@ impl Failed {
         move |error| Failed {
             error,
             backup: Some(backup.clone()),
+            message: None,
         }
     }
 }
@@ -164,6 +170,10 @@ impl Failed {
 fn fail(f: Failed) -> ToolResult {
     let e = f.error;
     let mut body = super::error_body(&e);
+    if let Some(message) = f.message {
+        body["message"] = serde_json::json!(message);
+        body["detail"] = serde_json::json!(message);
+    }
     if let Some(backup) = f.backup {
         body["backup"] = serde_json::json!(backup);
     }
@@ -326,6 +336,25 @@ pub struct ListArgs {
     pub edition: Option<String>,
 }
 
+// `AccountKind` with the names that people use. Not a doc comment: it would go in the schema.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum AccountType {
+    Microsoft,
+    Offline,
+    Shard,
+}
+
+impl From<AccountKind> for AccountType {
+    fn from(kind: AccountKind) -> Self {
+        match kind {
+            AccountKind::Msa => AccountType::Microsoft,
+            AccountKind::Offline => AccountType::Offline,
+            AccountKind::Shard => AccountType::Shard,
+        }
+    }
+}
+
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct LaunchArgs {
     /// Instance to open (id from list_instances). Required unless `edition` is given.
@@ -336,6 +365,90 @@ pub struct LaunchArgs {
     #[serde(default)]
     #[schemars(extend("enum" = ["java", "bedrock", "horizon", null]))]
     pub edition: Option<String>,
+    /// Name of a saved account to play with this time. Omit it unless the user named one. Not
+    /// for Bedrock.
+    #[serde(default)]
+    pub account: Option<String>,
+    /// Type of that account ("premium" is `microsoft`), alone or with `account`. Omit it unless
+    /// the user described one. Not for Bedrock.
+    #[serde(default)]
+    pub account_type: Option<AccountType>,
+}
+
+/// The saved account that `account` and `account_type` ask for. It is never looked up by id, and
+/// the errors only show names and types.
+fn asked_account<'a>(file: &'a AccountsFile, a: &LaunchArgs) -> Result<&'a Account, Box<Failed>> {
+    let of_type = file
+        .accounts
+        .iter()
+        .filter(|x| a.account_type.is_none_or(|t| t == x.kind.into()));
+    let found = match a.account.as_deref() {
+        Some(name) if name.trim().is_empty() => {
+            let empty = Error::InvalidInput("`account` cannot be empty".into());
+            return Err(Box::new(empty.into()));
+        }
+        Some(name) => by_name(of_type, name),
+        None => of_type.collect(),
+    };
+    let saved = || {
+        let all: Vec<_> = file
+            .accounts
+            .iter()
+            .map(|x| format!("{:?} ({})", x.name, crate::kind(x)))
+            .collect();
+        all.join(", ")
+    };
+    match found.as_slice() {
+        [one] => Ok(one),
+        [] => Err(Box::new(Failed {
+            message: Some(if file.accounts.is_empty() {
+                "there are no saved accounts: only the user adds them, in the Shard app".into()
+            } else {
+                format!(
+                    "no saved account matches; there are: {}. Ask the user which one",
+                    saved()
+                )
+            }),
+            ..Error::AccountNotFound(String::new()).into()
+        })),
+        _ => Err(Box::new(
+            Error::InvalidInput(format!(
+                "several saved accounts match; there are: {}. Ask the user which one and give both \
+                 `account`, written as here, and `account_type`. If two look the same here, the \
+                 user has to select one in Shard; then omit both",
+                saved()
+            ))
+            .into(),
+        )),
+    }
+}
+
+/// Why a launch with an account of this kind failed, for an AI that cannot sign in and must not
+/// see ids.
+fn launch_failed(error: Error, kind: Option<AccountKind>) -> Failed {
+    let message = match &error {
+        Error::AccountNotFound(id) if !id.is_empty() => {
+            Some("that account was removed while the game was being prepared".into())
+        }
+        Error::Auth(
+            AuthError::SessionExpired
+            | AuthError::LegacyMsaSession
+            | AuthError::RefreshTokenMissing,
+        ) => {
+            let place = match kind {
+                Some(AccountKind::Shard) => "a terminal, with `shard account add-shard`",
+                _ => "the Shard app",
+            };
+            Some(format!(
+                "{error}. Only the user can do it, in {place}: ask them"
+            ))
+        }
+        _ => None,
+    };
+    Failed {
+        message,
+        ..error.into()
+    }
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -1226,13 +1339,16 @@ impl Shard {
                        user asks to play or to open an instance; to find out why one fails, \
                        use diagnose. Returns at once with {game_id, instance_id, pid, \
                        started_at}, without waiting for the game to close: ask the user \
-                       when it has. To close it, use stop_instance. Java and Horizon play \
-                       with the account selected in Shard (account_not_found if there is \
-                       none) and may first download missing files; Bedrock needs its engine \
-                       installed (see engines_status). Fails with instance_running if that \
-                       instance is already open. A mod bisection left half-done on that \
-                       instance is undone first, re-enabling the mods and restoring the \
-                       settings it changed.",
+                       when it has. To close it, use stop_instance. Java and Horizon may \
+                       first download missing files, and play with the account selected in \
+                       Shard (account_not_found if there is none) or, only if the user named \
+                       or described another saved one in their request, with that one: \
+                       `account`, `account_type`. It is for this game only and the selected \
+                       one does not change; if it fails, do not try another account on your \
+                       own. Bedrock needs its engine installed (see engines_status). Fails \
+                       with instance_running if that instance is already open. A mod \
+                       bisection left half-done on that instance is undone first, \
+                       re-enabling the mods and restoring the settings it changed.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -1254,7 +1370,8 @@ impl Shard {
                             i.id,
                             i.game.loader.edition().as_str(),
                             e.as_str()
-                        )));
+                        ))
+                        .into());
                     }
                     i
                 }
@@ -1263,24 +1380,40 @@ impl Shard {
                     self.core.latest_instance_of(e).await?
                 }
                 (None, None) => {
-                    return Err(Error::InvalidInput("give `instance` or `edition`".into()));
+                    return Err(Error::InvalidInput("give `instance` or `edition`".into()).into());
                 }
             };
+            let asked = if a.account.is_some() || a.account_type.is_some() {
+                let option = a.account.as_ref().map_or("`account_type`", |_| "`account`");
+                crate::not_on_bedrock(&instance, option)?;
+                let file = self.core.accounts().await?;
+                Some(asked_account(&file, &a).map_err(|f| *f)?.clone())
+            } else {
+                None
+            };
             // Like `shard launch --detach`: it does not wait for it to close.
-            self.core
-                .launch(
-                    &instance.id,
-                    LaunchOptions {
-                        account: None,
-                        server: None,
-                        verify_files: false,
-                        detached: true,
-                    },
-                )
-                .await
+            let opts = LaunchOptions {
+                account: asked.as_ref().map(|x| x.id.clone()),
+                server: None,
+                verify_files: false,
+                detached: true,
+            };
+            match self.core.launch(&instance.id, opts).await {
+                Ok(game) => Ok(game),
+                Err(e) => {
+                    let used = match asked {
+                        Some(account) => Some(account),
+                        None => {
+                            let file = self.core.accounts().await.ok();
+                            file.and_then(|f| f.active_account().cloned())
+                        }
+                    };
+                    Err(launch_failed(e, used.map(|x| x.kind)))
+                }
+            }
         }
         .await;
-        done(r)
+        done_after(r)
     }
 
     #[tool(
@@ -1428,7 +1561,10 @@ impl Shard {
             .content()
             .apply_updates(&a.instance, a.dry_run, &mut backup)
             .await
-            .map_err(|error| Failed { error, backup });
+            .map_err(|error| Failed {
+                backup,
+                ..error.into()
+            });
         done_after(r)
     }
 
@@ -1742,7 +1878,10 @@ impl Shard {
                     backup,
                     result: serde_json::json!({ "applied": a.diagnosis_id, "fix": fix, "message": message }),
                 }),
-                Err(error) => Err(Failed { error, backup }),
+                Err(error) => Err(Failed {
+                    backup,
+                    ..error.into()
+                }),
             }
         }
         .await;
@@ -2236,6 +2375,10 @@ impl ServerHandler for Shard {
     }
 }
 
+#[cfg(all(test, unix))]
+#[path = "mcp_launch_account.rs"]
+mod launch_account;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2412,7 +2555,7 @@ mod tests {
             backup in prop::option::of(entry()),
         ) {
             let esperado = super::super::error_body(&e);
-            let r = fail(Failed { error: e, backup: backup.clone() }).unwrap();
+            let r = fail(Failed { error: e, backup: backup.clone(), message: None }).unwrap();
             let v = serde_json::to_value(&r).unwrap();
             prop_assert_eq!(&v["isError"], &serde_json::json!(true));
             let body: serde_json::Value =

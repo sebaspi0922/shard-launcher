@@ -34,6 +34,10 @@ Shard does not sign in to Microsoft for Bedrock and keeps no Xbox login: the eng
 
 - `launch_instance` with `instance`, or with `edition` alone to open the most recently played
   instance of that edition.
+- Java and Horizon play with the account selected in Shard. Only when the user names or describes
+  another saved one ("with my premium account"), add `account` (its name), `account_type`
+  (`microsoft`, which is premium, `offline` or `shard`) or both. It is for that game only. If it
+  fails, tell the user: do not try another account on your own.
 - It returns at once with `{game_id, instance_id, pid, started_at}`, without waiting for
   the game to close: ask the user when it has. `stop_instance` closes it, with `confirm: true`,
   only when they ask. It cannot close a Bedrock game that this server did not open, nor one of
@@ -44,9 +48,11 @@ Shard does not sign in to Microsoft for Bedrock and keeps no Xbox login: the eng
 
 | `error` | What to do |
 |---|---|
-| `invalid_input` | A field of another edition (such as `mc` with Bedrock), or a Bedrock engine that is not installed or does not run on this system. Read `message`. |
+| `invalid_input` | A field of another edition (such as `mc` or `account` with Bedrock), several saved accounts that match, or a Bedrock engine that is not installed or does not run on this system. Read `message`. |
 | `version_not_found` | That Minecraft or loader version does not exist. Check the version with the user. |
-| `account_not_found` | Java needs an account selected in Shard. Only the user adds accounts, in the app. |
+| `account_not_found` | Java and Horizon need an account selected in Shard, or no saved one matches `account` and `account_type`. Only the user adds accounts, in the app. |
+| `auth_session_expired`, `auth_refresh_token_missing` | The user has to sign in to that account again. `message` says where; you cannot do it. |
+| `microsoft_required` | Horizon only takes Microsoft accounts. |
 | `instance_running` | That instance is already open. |
 | `game_already_running` | Another game is open. The user closes it or allows several games at once in Shard's settings. |
 | `java_required` | Shard is offline and the Java this version needs is missing. |

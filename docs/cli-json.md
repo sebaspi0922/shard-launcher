@@ -1298,7 +1298,7 @@ extension get the same guidance from the tools and `shard://skill/SKILL.md`.
 | `search_content` | searches Modrinth by version and loader (or those of an instance); `source: "horizon"` searches the Horizon mod registry, the default source with a Horizon instance; with `edition: "bedrock"` or a Bedrock instance, add-ons, textures or worlds on CurseForge | read-only, network |
 | `check_updates` | available updates | read-only, network |
 | `create_instance` | creates an empty instance (validates the version). `edition` (`java`, `bedrock`, `horizon`), `engine` (Bedrock) and `build` (Bedrock, Horizon); `bedrock` still works as an alias of `edition: "bedrock"` with that engine, but no longer appears in the schema. With `horizon` it downloads the build if missing and adds `build` to the result | writes, not destructive |
-| `launch_instance` | opens the game (`instance` or `edition`: the most recently played one); it does not wait for it to close and returns the record of `launch --detach`; if a bisection was left half-done, it undoes it first | destructive |
+| `launch_instance` | opens the game (`instance` or `edition`: the most recently played one); it does not wait for it to close and returns the record of `launch --detach`; if a bisection was left half-done, it undoes it first. With `account` (a name) or `account_type` (`microsoft`, `offline`, `shard`), it plays this time with [another saved account](#launch_instance-with-another-account) | destructive |
 | `engines_status` | Bedrock engines and Horizon builds, with their `edition`; with `edition`, only those of that edition; with `engine` (a Bedrock engine), the versions it lets you choose (what `bedrock_engines` used to give) | read-only, network with `engine` |
 | `install_engine` | downloads and verifies an engine (`engine`, `build`, `dry_run`) | writes, not destructive, network |
 | `install_modpack` | installs a modpack into a **new** instance (`dry_run`) | writes, not destructive |
@@ -1328,6 +1328,25 @@ just the same (a test compares each tool with its catalog command).
 instance in a reversible way (`set_content_enabled`, `diagnose`,
 `launch_instance`), which do not ask for `confirm`. What has no tool of its own
 goes through `find_command` + `run_command`.
+
+### `launch_instance` with another account
+
+`account` and `account_type`, one or both, choose a saved account for that game only: the
+selected one (`active`) does not change, whether the game opens or not. They are for when the
+user names or describes the account in their request; without them it plays with the selected
+one.
+
+- `account` is a name, never an id or the start of one. Upper and lower case only count when
+  several accounts have that name. An empty one is `invalid_input`.
+- It fails before opening or downloading anything if no account matches (`account_not_found`) or
+  several do (`invalid_input`). The message lists the saved accounts, only with their name and
+  type.
+- With a Bedrock instance they are `invalid_input`, like `launch --account`. Horizon only takes
+  Microsoft accounts (`microsoft_required`).
+
+If the session of the account, selected or asked for, is missing or no longer works
+(`auth_refresh_token_missing`, `auth_session_expired`), `message` says where the user signs in
+again: the agent cannot do it.
 
 ### `find_command` and `run_command`
 
@@ -1397,7 +1416,7 @@ Left out on purpose, with the reason:
 
 | Command | Reason |
 |---|---|
-| `account *` | accounts, login and tokens stay with the user |
+| `account *` | accounts, login and tokens stay with the user; `launch_instance` can play once with a saved one |
 | `bedrock login` | it opens BedrockOnLinux's Microsoft sign-in window: accounts stay with the user |
 | `settings set-curseforge-key`, `settings clear-curseforge-key` | they save or delete the CurseForge key: agents neither read nor write secrets |
 | `skin *`, `cape *` | they change the skin or the cape on Mojang's servers |
@@ -1420,7 +1439,7 @@ Modrinth files by hash and URL in `modrinth.index.json` and the rest in
 The descriptions of the tools and their parameters, the `instructions` and the
 resources are in English, with `title` and the four annotations
 (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) on each
-tool; the closed sets (`edition`, `loader`, `kind`, `engine`) come out as
+tool; the closed sets (`edition`, `loader`, `kind`, `engine`, `account_type`) come out as
 `enum` in the schema, while still accepting what was accepted before. The
 labels of the backups that the MCP makes (`before removing <file>`…), the
 `warnings` of `create_instance` and the skill (`skills/shard/SKILL.md`, which

@@ -3689,6 +3689,17 @@ fn horizon_tag(i: &Instance) -> Result<String> {
     }
 }
 
+/// `option` does not reach a Bedrock game: it is an error and not something ignored.
+fn not_on_bedrock(instance: &Instance, option: &str) -> Result<()> {
+    if instance.game.loader == LoaderKind::Bedrock {
+        return Err(Error::InvalidInput(format!(
+            "{} is a Bedrock instance: {option} does not work with it",
+            instance.id
+        )));
+    }
+    Ok(())
+}
+
 async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
     let edition = args.edition.as_deref().map(parse_edition).transpose()?;
     let instance = match (&args.instance, edition) {
@@ -3713,14 +3724,9 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
         // clap requires one of the two.
         (None, None) => return Err(Error::InvalidInput("the instance is missing".into())),
     };
-    if instance.game.loader == LoaderKind::Bedrock {
-        for (option, given) in [("--server", &args.server), ("--account", &args.account)] {
-            if given.is_some() {
-                return Err(Error::InvalidInput(format!(
-                    "{} is a Bedrock instance: {option} does not work with it",
-                    instance.id
-                )));
-            }
+    for (option, given) in [("--server", &args.server), ("--account", &args.account)] {
+        if given.is_some() {
+            not_on_bedrock(&instance, option)?;
         }
     }
     let opts = LaunchOptions {

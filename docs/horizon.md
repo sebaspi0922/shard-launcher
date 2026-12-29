@@ -63,8 +63,9 @@ shard launch --edition horizon
 still exists) and gives the same output. `launch --edition horizon` opens the
 most recently played Horizon instance. In the MCP, `create_instance` with
 `edition: "horizon"` (and `build`) downloads the build if it is missing and creates the instance;
-`launch_instance` opens it. `engines status` and `engines install horizon` repeat
-`horizon builds` and `install` next to the Bedrock engines (MCP: `engines_status`,
+`launch_instance` opens it, with the selected account or, for that game only, with the saved
+Microsoft one that `account` and `account_type` name. `engines status` and `engines install
+horizon` repeat `horizon builds` and `install` next to the Bedrock engines (MCP: `engines_status`,
 `install_engine`). The rest of the commands are in [cli-json.md](cli-json.md#horizon).
 
 ## Mods

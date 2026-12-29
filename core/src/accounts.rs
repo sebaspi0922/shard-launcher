@@ -53,6 +53,22 @@ impl AccountsFile {
     }
 }
 
+/// The accounts with this name, in any case. `Steve` and `steve` are two offline accounts: how it
+/// is written tells them apart.
+pub fn by_name<'a>(
+    accounts: impl IntoIterator<Item = &'a Account>,
+    name: &str,
+) -> Vec<&'a Account> {
+    let mut named: Vec<_> = accounts
+        .into_iter()
+        .filter(|a| a.name.eq_ignore_ascii_case(name))
+        .collect();
+    if named.iter().filter(|a| a.name == name).count() == 1 {
+        named.retain(|a| a.name == name);
+    }
+    named
+}
+
 fn msa_service() -> String {
     format!("{APP_ID}.msa")
 }
@@ -123,18 +139,10 @@ impl Core {
             return Ok(a.clone());
         }
         let q = query.replace('-', "").to_lowercase();
-        let by_name: Vec<_> = file
-            .accounts
-            .iter()
-            .filter(|a| a.name.eq_ignore_ascii_case(query))
-            .collect();
-        // `Steve` and `steve` are two offline accounts: how it is written tells them apart.
-        let exact: Vec<_> = by_name.iter().filter(|a| a.name == query).collect();
-        match (exact.as_slice(), by_name.as_slice()) {
-            ([one], _) => return Ok((**one).clone()),
-            (_, [one]) => return Ok((*one).clone()),
-            (_, []) => {}
-            (_, several) => {
+        match by_name(&file.accounts, query).as_slice() {
+            [one] => return Ok((*one).clone()),
+            [] => {}
+            several => {
                 let ids: Vec<_> = several.iter().map(|a| a.id.as_str()).collect();
                 return Err(Error::InvalidInput(format!(
                     "there are several accounts named {query}; use the id of one: {}",
