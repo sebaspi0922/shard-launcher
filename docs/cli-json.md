@@ -240,16 +240,16 @@ behind one of those, or the link is broken, that instance is not imported and
 Without a path they look for the app on this machine, also in the folder the person moved
 the instances to. These are the kinds only they use:
 
-| Kind | Where | Meaning |
+| Kind | Meaning | Where |
 |---|---|---|
-| `instance_not_finished` | `skipped_notice` | The app had not finished installing it. |
-| `instance_quarantined` | `skipped_notice` | Modrinth App blocked it for being unsafe. |
-| `instance_folder_missing` | `skipped_notice` | Modrinth App lists it, but its folder is gone. |
-| `curseforge_no_instance_json` | `warnings` | A folder with no `minecraftinstance.json`. |
-| `modrinth_app_unlisted` | `warnings` | A folder with worlds or mods that Modrinth App does not list. |
-| `launch_commands_left_out` | `warnings` | It has environment variables or launch commands, which are not brought. |
+| `instance_not_finished` | The app had not finished installing it. | `skipped_notice` |
+| `instance_quarantined` | Modrinth App blocked it for being unsafe. | `skipped_notice` |
+| `instance_folder_missing` | Modrinth App lists it, but its folder is gone. | `skipped_notice` |
+| `curseforge_no_instance_json` | A folder with no `minecraftinstance.json`. | `warnings` |
+| `modrinth_app_unlisted` | A folder with worlds or mods that Modrinth App does not list. | `warnings` |
+| `launch_commands_left_out` | It has environment variables or launch commands, which are not brought. | `warnings` |
 
-A damaged `app.db`, or one from a version Shard does not know, fails with `io` (6) and
+A damaged `app.db`, or one from a version Shard does not know, fails with `io` (1) and
 nothing is imported. The accounts in that database are not read. `import curseforge` does
 not need the CurseForge key.
 

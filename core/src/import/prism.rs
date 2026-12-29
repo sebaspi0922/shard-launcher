@@ -766,7 +766,12 @@ fn plan(
     guard_overlap(&source, paths.root())?;
     let info = (from.inspect)(&source)?;
     // `InstanceDir` can put the instances anywhere, Shard's data folder included.
-    for i in &info.instances {
+    // One that is not going to be copied may not even have a folder.
+    for i in info
+        .instances
+        .iter()
+        .filter(|i| i.unusable_notice.is_none())
+    {
         guard_overlap(&i.dir, paths.root())?;
     }
 

@@ -1185,6 +1185,9 @@ fn snapshot(root: &Path) -> Vec<(PathBuf, std::time::SystemTime, Vec<u8>)> {
             let bytes = if meta.is_dir() {
                 dirs.push(path.clone());
                 Vec::new()
+            } else if meta.is_symlink() {
+                let target = fs::read_link(&path).unwrap();
+                target.to_string_lossy().into_owned().into_bytes()
             } else {
                 fs::read(&path).unwrap()
             };
@@ -1527,7 +1530,10 @@ async fn imports_from_curseforge() {
         );
         one("Cut", r#"{"name":"Cut","gameVer"#.into());
         one("Other", r#"{"gameVersion": {"id": 7}}"#.into());
-        one("Huge", " ".repeat(17 * 1024 * 1024));
+        one("Huge", String::new());
+        let huge = list.join("Huge/minecraftinstance.json");
+        let huge = fs::File::options().write(true).open(huge).unwrap();
+        huge.set_len(64 * 1024 * 1024 + 1).unwrap();
         write(list.join("loose/saves/World/level.dat"), b"x");
     })
     .await;
