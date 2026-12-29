@@ -2465,7 +2465,10 @@ fn settings_set_language_rejects_a_language_shard_does_not_have() {
         let r = shard(data, &["settings", "set", "language", value]);
         assert_eq!(r.json["error"], "invalid_input", "{value}: {}", r.json);
         let message = r.json["message"].as_str().unwrap();
-        assert!(message.contains("de|en|es|fr|it|pl|pt|ru|none"), "{message}");
+        assert!(
+            message.contains("de|en|es|fr|it|pl|pt|ru|none"),
+            "{message}"
+        );
     }
 }
 

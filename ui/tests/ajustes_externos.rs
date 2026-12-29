@@ -882,7 +882,10 @@ fn the_selectors_follow_their_setting_after_a_click() {
         };
         let marks = |label: &str| match field {
             Campo::Idioma => {
-                comun::by_id(&a.ui, "select")[0].accessible_value().as_deref() == Some(label)
+                comun::by_id(&a.ui, "select")[0]
+                    .accessible_value()
+                    .as_deref()
+                    == Some(label)
             }
             _ => segment(label).accessible_checked() == Some(true),
         };

@@ -27,6 +27,9 @@ fn slint_and_rust_agree() {
             same("instancesCount", n, fmt.invoke_instances_count(n));
             if n > 0 {
                 same("playedHours", n, fmt.invoke_played(n * 3600));
+            }
+            // Up to 60 years: more seconds do not fit in an `int` of Slint.
+            if (1..=60).contains(&n) {
                 same("relYears", n, fmt.invoke_relative(n * 365 * 86_400));
             }
             if (1..60).contains(&n) {

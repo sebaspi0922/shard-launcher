@@ -264,6 +264,13 @@ const EXCLUIDOS: &[&str] = &[
 /// Literals with Spanish that are data and not messages: (file, exact text).
 const PERMITIDOS: &[(&str, &str, &str)] = &[
     (
+        "languages.rs",
+        "Español",
+        "name of the language in its own tongue, for the selector",
+    ),
+    ("languages.rs", "févr.", "a month in French"),
+    ("languages.rs", "déc.", "a month in French"),
+    (
         "bedrock/bol.rs",
         "versión",
         "clave de `flatpak info` cuando el sistema está en español",

@@ -626,6 +626,7 @@ component SettingsBody inherits Rectangle {
                     title: @tr("settingsLanguage");
                     description: @tr("settingsLanguageDesc");
                     SelectButton {
+                        height: 40px;
                         options: SettingsState.languages;
                         value <=> SettingsState.language;
                         value-name: SelectMenu.label-of(self.options, self.value);

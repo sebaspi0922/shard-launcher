@@ -224,7 +224,10 @@ mod tests {
             forms(Plural::Polish, &slavic),
             "many one few many many many many many few many many many many"
         );
-        assert_eq!(forms(Plural::ZeroOne, &[0, 1, 2, 21]), "one one other other");
+        assert_eq!(
+            forms(Plural::ZeroOne, &[0, 1, 2, 21]),
+            "one one other other"
+        );
         assert_eq!(forms(Plural::One, &[0, 1, 2, 21]), "other one other other");
     }
 }

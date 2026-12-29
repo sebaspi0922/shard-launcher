@@ -2569,9 +2569,7 @@ impl Content {
         st.set_uses_loader(f.edition == Edition::Java && kind_uses_loader(&f.kind));
         let plain = self.unfiltered();
         st.set_has_filters(f.mc != plain.mc || f.query_loader() != plain.query_loader());
-        st.set_search_hint(
-            t(search_hint_key(&f.kind)).into(),
-        );
+        st.set_search_hint(t(search_hint_key(&f.kind)).into());
         // Version: «Cualquiera» ("Any"), the filter's if it is not in the list, and the releases.
         let releases = self.releases.borrow().clone().unwrap_or_default();
         let mut mc_opts = vec![plain_option("", &t("filterAny"))];

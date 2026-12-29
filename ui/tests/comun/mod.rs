@@ -111,7 +111,11 @@ pub fn pick_language(ui: &MainWindow, name: &str) {
     let button = by_id(ui, "select")
         .into_iter()
         .chain(by_id(ui, "choice"))
-        .find(|e| labels.iter().any(|l| e.accessible_label().as_deref() == Some(l)))
+        .find(|e| {
+            labels
+                .iter()
+                .any(|l| e.accessible_label().as_deref() == Some(l))
+        })
         .expect("the language selector");
     button.mock_single_click(PointerEventButton::Left);
     let option = by_id(ui, "select-option")
@@ -120,6 +124,7 @@ pub fn pick_language(ui: &MainWindow, name: &str) {
         .unwrap_or_else(|| panic!("no language «{name}»"));
     // As a screen reader does: the menu may have it under its scroll.
     option.invoke_accessible_default_action();
+    settle();
 }
 
 /// The button with that text in the open dialog.

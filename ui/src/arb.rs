@@ -150,7 +150,11 @@ fn render(msg: &str, order: &[String], plural_var: Option<&str>) -> Result<Strin
 
 /// Converts a message. Returns `(key suffix, message)`: `""` for the key, `".zero"` for the `=0`
 /// case and `".one"` for exactly 1.
-pub fn convert(msg: &str, order: &[String], rule: Plural) -> Result<Vec<(&'static str, Msg)>, String> {
+pub fn convert(
+    msg: &str,
+    order: &[String],
+    rule: Plural,
+) -> Result<Vec<(&'static str, Msg)>, String> {
     let ps = parts(msg)?;
     let Some(pi) = ps.iter().position(|p| matches!(p, Part::Plural(..))) else {
         return Ok(vec![("", Msg::Simple(render(msg, order, None)?))]);
@@ -434,9 +438,15 @@ mod tests {
         let ru = complete(r#"{"a": "Играть"}"#, en).unwrap();
         assert_eq!(ru[0], ("a".into(), "Играть".into()));
         let po = to_po(&ru, &parse_arb(en).unwrap(), Plural::Russian).unwrap();
-        assert!(po.contains("msgstr[0] \"{n} files\"\nmsgstr[1] \"{n} files\""), "{po}");
+        assert!(
+            po.contains("msgstr[0] \"{n} files\"\nmsgstr[1] \"{n} files\""),
+            "{po}"
+        );
         assert!(po.contains("msgid \"b.one\"\nmsgstr \"1 file\""), "{po}");
-        assert_eq!(format(&ru[1].1, Plural::Russian, &[("n", "21")]), "21 files");
+        assert_eq!(
+            format(&ru[1].1, Plural::Russian, &[("n", "21")]),
+            "21 files"
+        );
         assert_eq!(format(&ru[1].1, Plural::Russian, &[("n", "1")]), "1 file");
     }
 

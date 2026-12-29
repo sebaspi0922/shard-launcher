@@ -221,14 +221,29 @@ mod tests {
             .replace('\u{a0}', "_")
         };
         for (lang, written) in [
-            ("de", "7. Okt. 2026 | 1,2 GB | 31,8_Tsd. | 98,4_Mio. | 1,09_Mrd."),
+            (
+                "de",
+                "7. Okt. 2026 | 1,2 GB | 31,8_Tsd. | 98,4_Mio. | 1,09_Mrd.",
+            ),
             ("en", "Oct 7, 2026 | 1.2 GB | 31.8K | 98.4M | 1.09B"),
             ("es", "7 oct 2026 | 1,2 GB | 31,8_mil | 98,4_M | 1,09_mil_M"),
             ("fr", "7 oct. 2026 | 1,2 Go | 31,8_k | 98,4_M | 1,09_Md"),
-            ("it", "7 ott 2026 | 1,2 GB | 31,8_mila | 98,4_Mln | 1,09_Mrd"),
-            ("pl", "7 paź 2026 | 1,2 GB | 31,8_tys. | 98,4_mln | 1,09_mld"),
-            ("pt", "7 de out. de 2026 | 1,2 GB | 31,8_mil | 98,4_mi | 1,09_bi"),
-            ("ru", "7 окт. 2026 г. | 1,2 ГБ | 31,8_тыс. | 98,4_млн | 1,09_млрд"),
+            (
+                "it",
+                "7 ott 2026 | 1,2 GB | 31,8_mila | 98,4_Mln | 1,09_Mrd",
+            ),
+            (
+                "pl",
+                "7 paź 2026 | 1,2 GB | 31,8_tys. | 98,4_mln | 1,09_mld",
+            ),
+            (
+                "pt",
+                "7 de out. de 2026 | 1,2 GB | 31,8_mil | 98,4_mi | 1,09_bi",
+            ),
+            (
+                "ru",
+                "7 окт. 2026 г. | 1,2 ГБ | 31,8_тыс. | 98,4_млн | 1,09_млрд",
+            ),
         ] {
             assert_eq!(n(lang), written, "{lang}");
         }
@@ -405,7 +420,8 @@ mod tests {
         if f.args != en.args {
             out.push(format!("argumentos {:?}, no {:?}", f.args, en.args));
         }
-        let vars = |f: &crate::arb::Firma| f.plurales.iter().map(|p| p.0.clone()).collect::<Vec<_>>();
+        let vars =
+            |f: &crate::arb::Firma| f.plurales.iter().map(|p| p.0.clone()).collect::<Vec<_>>();
         if vars(&f) != vars(&en) {
             out.push(format!("plurales de {:?}, no de {:?}", vars(&f), vars(&en)));
             return out;
@@ -461,8 +477,7 @@ mod tests {
         let open = i + caso.len();
         let close = crate::arb::matching(msg, open).unwrap();
         let texto = &msg[open..close];
-        texto.contains(&format!("{{{var}}}"))
-            || args.contains("short") && texto.contains("{short}")
+        texto.contains(&format!("{{{var}}}")) || args.contains("short") && texto.contains("{short}")
     }
 
     #[test]
@@ -471,12 +486,36 @@ mod tests {
         let bien = "{n, plural, =0{Нет} one{{n} файл} few{{n} файла} many{{n} файлов} other{{n} файла}} в {name}";
         assert_eq!(problemas("ru", bien, en), Vec::<String>::new());
         for (lang, mal, dice) in [
-            ("ru", "{n, plural, =0{Нет} one{{n} файл} many{{n} файлов} other{{n}}} в {name}", "few"),
-            ("ru", "{n, plural, =0{Нет} one{1 файл} few{{n}} many{{n}} other{{n}}} в {name}", "número"),
-            ("fr", "{n, plural, one{{n} fichier} other{{n} fichiers}} dans {name}", "=0"),
-            ("fr", "{n, plural, =0{Rien} =1{1 fichier} other{{n} fichiers}} dans {name}", "one"),
-            ("de", "{n, plural, =0{Keine} =1{1 Datei} other{{n} Dateien}}", "argumentos"),
-            ("de", "{n, plural, =0{Keine} =1{1 Datei} few{{n}} other{{n}}} in {name}", "few"),
+            (
+                "ru",
+                "{n, plural, =0{Нет} one{{n} файл} many{{n} файлов} other{{n}}} в {name}",
+                "few",
+            ),
+            (
+                "ru",
+                "{n, plural, =0{Нет} one{1 файл} few{{n}} many{{n}} other{{n}}} в {name}",
+                "número",
+            ),
+            (
+                "fr",
+                "{n, plural, one{{n} fichier} other{{n} fichiers}} dans {name}",
+                "=0",
+            ),
+            (
+                "fr",
+                "{n, plural, =0{Rien} =1{1 fichier} other{{n} fichiers}} dans {name}",
+                "one",
+            ),
+            (
+                "de",
+                "{n, plural, =0{Keine} =1{1 Datei} other{{n} Dateien}}",
+                "argumentos",
+            ),
+            (
+                "de",
+                "{n, plural, =0{Keine} =1{1 Datei} few{{n}} other{{n}}} in {name}",
+                "few",
+            ),
             ("de", "{n} Dateien in {name}", "plurales"),
         ] {
             let e = problemas(lang, mal, en).join(" ");
@@ -567,7 +606,42 @@ mod tests {
     }
 
     /// Keys whose text is the English one on purpose, per language (besides [`IGUALES_EN_ES`]).
-    const IGUALES_EN: &[(&str, &[&str])] = &[];
+    /// They are words of that language spelled the same, or the English ones its players use.
+    #[rustfmt::skip]
+    const IGUALES_EN: &[(&str, &[&str])] = &[
+        ("de", &[
+            // German: Name, System, Version, Details, Diagnose, Alpha, Import.
+            "createName", "isName", "serverName", "languageSystem", "filterVersion",
+            "createBedrockVersion", "details", "doctorDiagnose", "releaseAlpha",
+            "firstRunStepImport",
+            // Used as they are.
+            "tabScreenshots", "sectionScreenshots", "tabBackups", "backupsTitle", "tabLogs",
+            "logLevelDebug", "settingsDownloads", "sortDownloads", "settingsUpdates",
+            "createBedrockEngine",
+        ]),
+        ("fr", &[
+            // French: instance, version, texture, image, style, graphite, note, option, cape,
+            // signal, stable, alpha.
+            "navInstances", "instancesTitle", "filterVersion", "createBedrockVersion",
+            "kindTextures", "kindTexture", "appearanceImages", "appearanceStyle", "styleGraphite",
+            "doctorSeverityNote", "sectionOptions", "skinsCapes", "skinsCape",
+            "crashBannerSignal", "updateChannelStable", "releaseAlpha",
+            // Used as it is.
+            "tabLogs",
+        ]),
+        ("it", &[
+            // Used as they are.
+            "navHome", "kindTexture", "logLevelDebug", "modpackFromFile", "serverAccount",
+            "firstRunStepAccount",
+        ]),
+        // Polish: folder, import, model.
+        ("pl", &["worldFolder", "firstRunStepImport", "skinsModel"]),
+        ("pt", &[
+            // Used as they are; Slim is the name of the skin model.
+            "tabBackups", "backupsTitle", "tabLogs", "settingsDownloads", "sortDownloads",
+            "skinsSlim",
+        ]),
+    ];
 
     #[test]
     fn los_demas_idiomas_no_copian_el_ingles() {
