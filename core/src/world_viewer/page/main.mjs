@@ -118,7 +118,8 @@ async function start() {
   const viewer = new Viewer(canvas, gl, world, {
     frame: showState,
     trouble: stayInTouch,
-    failure: () => stopWith('worldViewerFailed'),
+    // A worker that does not open may only mean that Shard was closed.
+    failure: () => stayInTouch().then(() => stopWith('worldViewerFailed')),
   });
   connect(viewer);
   viewer.arrive();
