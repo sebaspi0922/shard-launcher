@@ -1158,7 +1158,7 @@ pub(crate) fn spawn_reader<R>(
 ) where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
 {
-    tokio::spawn(async move {
+    let read = async move {
         let mut reader = BufReader::new(reader);
         // Tail of a UTF-8 character cut by the limit, for the next line.
         let mut line = Vec::new();
@@ -1193,7 +1193,19 @@ pub(crate) fn spawn_reader<R>(
             }
             line = tail;
         }
-    });
+    };
+    #[cfg(not(windows))]
+    tokio::spawn(read);
+    // On Windows, tokio reads a pipe with a blocking call that only returns when the game writes or
+    // closes, and dropping a runtime waits for it. On a thread of its own, closing Shard with a
+    // quiet game open does not wait, and what the runtime is writing still ends.
+    #[cfg(windows)]
+    std::thread::spawn(
+        move || match tokio::runtime::Builder::new_current_thread().build() {
+            Ok(rt) => rt.block_on(read),
+            Err(e) => tracing::warn!(error = %e, "could not read the output of the game"),
+        },
+    );
 }
 
 /// What `read_line_capped` left in the buffer.

@@ -46,7 +46,7 @@ ring = "0.17.14"
 rmcp = { version = "3.12.1", default-features = false, features = ["base64", "macros", "server", "transport-io"], optional = true }
 reqwest = { version = "0.13.5", features = ["json", "gzip", "multipart"] }
 # Only to recognize its errors (certificates); it already comes with reqwest.
-rustls = { version = "0.23.45", default-features = false, features = ["std"] }
+rustls = { version = "0.23.46", default-features = false, features = ["std"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha1 = "0.11.0"
@@ -90,6 +90,11 @@ harness = false
 # The test binary is also the fake game.
 [[test]]
 name = "detach_frees_the_output"
+harness = false
+
+# The test binary is also the fake game.
+[[test]]
+name = "quit_with_a_game_open"
 harness = false
 
 # `start_hosted_server` relaunches the current executable as a supervisor: the test acts
