@@ -625,14 +625,20 @@ component SettingsBody inherits Rectangle {
                 SettingRow {
                     title: @tr("settingsLanguage");
                     description: @tr("settingsLanguageDesc");
-                    SelectButton {
+                    // As high as the other controls: the button has 4 px of touch area above and
+                    // below.
+                    Rectangle {
+                        width: lang.preferred-width;
                         height: 40px;
-                        options: SettingsState.languages;
-                        value <=> SettingsState.language;
-                        value-name: SelectMenu.label-of(self.options, self.value);
-                        accessible-label: @tr("settingsLanguage");
-                        accessible-id: "select";
-                        changed(code) => { SettingsState.language-changed(code); }
+                        lang := SelectButton {
+                            y: -4px;
+                            options: SettingsState.languages;
+                            value <=> SettingsState.language;
+                            value-name: SelectMenu.label-of(self.options, self.value);
+                            accessible-label: @tr("settingsLanguage");
+                            accessible-id: "select";
+                            changed(code) => { SettingsState.language-changed(code); }
+                        }
                     }
                 }
                 Divider { }

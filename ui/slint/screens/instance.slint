@@ -109,7 +109,7 @@ component Header inherits Rectangle {
     // Under a minute played says nothing: it is left out. The last session goes in lower case,
     // after other data.
     property <string> data: Fmt.dot(root.version, Fmt.dot(
-        root.item.playtime >= 60 ? Fmt.playtime(root.item.playtime) : "", Fmt.last-session(root.item.last-ago).to-lowercase()));
+        root.item.playtime >= 60 ? Fmt.playtime(root.item.playtime) : "", Fmt.last-session-after(root.item.last-ago)));
     height: 128px;
     border-radius: Theme.radius-panel;
     accessible-id: "header";

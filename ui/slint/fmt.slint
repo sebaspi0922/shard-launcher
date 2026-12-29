@@ -103,6 +103,12 @@ export global Fmt {
         return ago < 0 ? @tr("homeNeverPlayed") : relative(ago);
     }
 
+    // The same after another piece of the line. Only «Sin jugar todavía» and «Ahora mismo» start
+    // with a capital; the rest already comes as it goes («vor 2 Stunden», with its noun).
+    public pure function last-session-after(ago: int) -> string {
+        return ago < 60 ? last-session(ago).to-lowercase() : last-session(ago);
+    }
+
     // loaderName.
     public pure function loader(id: string) -> string {
         if id == "vanilla" { return @tr("loaderVanilla"); }

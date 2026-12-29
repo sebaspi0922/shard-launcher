@@ -125,7 +125,7 @@ component InstanceCard inherits ListCell {
     callback play;
     // The time played is in the list and in the header of the instance. The last session goes in
     // lower case, after other data.
-    property <string> data: Fmt.dot(root.item.meta, Fmt.last-session(root.item.last-ago).to-lowercase());
+    property <string> data: Fmt.dot(root.item.meta, Fmt.last-session-after(root.item.last-ago));
     card: true;
     hovered: ta.has-hover || play-btn.has-hover;
     border-radius: Theme.radius-card + 2px;

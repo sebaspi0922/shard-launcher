@@ -625,7 +625,7 @@
   "trashPurgeBodyBedrock": "Não dá para desfazer. Os mundos e pacotes do Bedrock não são alterados: eles ficam na pasta do jogo.",
   "trashPurgeBodyMixed": "Os mundos, mods e backups também são excluídos. Não dá para desfazer. Os mundos e pacotes do Bedrock não são alterados: eles ficam na pasta do jogo.",
   "trashEmptyAll": "Esvaziar lixeira",
-  "trashDaysLeft": "{days, plural, =0{será excluída quando você reabrir o Shard} one{será excluída em {days} dia} other{será excluída em {days} dias}}",
+  "trashDaysLeft": "{days, plural, =0{será excluída ao reabrir o Shard} one{será excluída em {days} dia} other{será excluída em {days} dias}}",
   "doctorDiagnose": "Diagnosticar",
   "doctorTitle": "Doctor · {name}",
   "doctorAnalyzing": "Verificando como o jogo fechou, os logs e os mods…",
