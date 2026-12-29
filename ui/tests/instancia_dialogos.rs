@@ -623,8 +623,15 @@ fn upgrade_shows_another_plan_if_the_instance_changed() {
 /// With both lists open, the buttons are still inside the window.
 fn upgrade_fits_in_the_smallest_window() {
     let a = with_detail();
-    let min = slint::LogicalSize::new(960.0, 600.0);
-    a.ui.window().set_size(min);
+    // The app shrinks its content in a small window: these pixels are 960 × 600 of its units.
+    let sf = a.ui.window().scale_factor();
+    a.ui.window()
+        .dispatch_event(slint::platform::WindowEvent::Resized {
+            size: slint::LogicalSize::new(768.0 / sf, 480.0 / sf),
+        });
+    settle();
+    let height = 480.0 / a.ui.window().scale_factor();
+    assert!((height - 600.0).abs() < 0.5, "logical height {height}");
     a.detail.upgrade(None);
     a.upgrade.planned(Ok(fixtures::upgrade::pack_late()));
     settle();
@@ -632,7 +639,7 @@ fn upgrade_fits_in_the_smallest_window() {
     for id in ["filled", "upgrade-go-on"] {
         let button = &by_id(&a.ui, id)[0];
         let bottom = button.absolute_position().y + button.size().height;
-        assert!(bottom <= min.height, "{id} ends at {bottom}");
+        assert!(bottom <= height, "{id} ends at {bottom}");
     }
 }
 
