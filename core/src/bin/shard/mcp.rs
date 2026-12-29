@@ -2157,8 +2157,8 @@ impl Shard {
         description = "Searches the catalog of Shard CLI commands that run_command can run: \
                        settings, instance settings (memory, Java, JVM args, window), \
                        duplicate, delete and trash, worlds, datapacks, backups, servers, \
-                       imports from Prism, MultiMC, ATLauncher and .minecraft, Java, versions, Horizon \
-                       and Bedrock engines and more. Use it before run_command, for anything \
+                       imports from Prism, MultiMC, ATLauncher, CurseForge, Modrinth App and \
+                       .minecraft, Java, versions, Horizon and Bedrock engines and more. Use it before run_command, for anything \
                        the other tools do not cover. Without `query` or `group` it returns \
                        {groups: [{group, description, commands}]}; with them, {commands, \
                        total}, each command with {command, description, status \
@@ -2191,7 +2191,7 @@ impl Shard {
                        Horizon build from disk. Commands with `confirm_required` (delete an \
                        instance, world, backup or datapack, purge the trash, restore a backup, \
                        stop the game, install, import or remove content, import from Prism, \
-                       ATLauncher or Roxy) and arguments in \
+                       ATLauncher, CurseForge, Modrinth App or Roxy) and arguments in \
                        `confirm_when` (doctor fixes, applying updates, JVM args) need \
                        `confirm: true`, except with `dry_run: true`. Annotations are the worst \
                        case: commands may write, delete or use the network; read the \

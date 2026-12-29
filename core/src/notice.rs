@@ -186,6 +186,13 @@ notices! {
     prism_no_game_dir(folder) => "{folder}: has no .minecraft folder; created empty";
     atlauncher_no_instance_json(folder) => "{folder}: no instance.json; skipped";
 
+    // --- Import from CurseForge and Modrinth App --------------------------
+    curseforge_no_instance_json(folder) => "{folder}: no minecraftinstance.json; skipped";
+    modrinth_app_unlisted(folder) =>
+        "{folder}: Modrinth App does not have it among its instances; skipped";
+    launch_commands_left_out(name) =>
+        "{name}: its environment variables and launch commands are not imported";
+
     // --- Import from Roxy -------------------------------------------------
     roxy_no_instance_json(folder) => "{folder}: has no instance.json; skipped";
     modrinth_sources_invalid(id, error) =>
@@ -207,6 +214,10 @@ notices! {
     instance_file_unreadable(file, error) => "unreadable {file}: {error}";
     instance_file_invalid(file, error) => "invalid {file}: {error}";
     instance_file_missing(file) => "{file} is missing";
+    instance_folder_missing(path) => "its folder {path} does not exist";
+    instance_not_finished(launcher) =>
+        "not fully installed: finish it in {launcher} and import it again";
+    instance_quarantined(launcher) => "{launcher} blocked it for being unsafe";
     instance_no_minecraft(file) => "{file} has no Minecraft version";
 
     // --- Instalar un modpack -------------------------------------------------

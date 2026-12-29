@@ -2005,9 +2005,9 @@
   "importTitle": "Importar de otro launcher",
   "importRestartLater": "Se están importando instancias. Reinicia cuando termine.",
   "importPickFolder": "Elegir carpeta",
-  "importPickHint": "¿Falta alguno? Elige la carpeta de Prism, PolyMC, MultiMC o ATLauncher.",
-  "importNoneBody": "Si usas Prism, PolyMC, MultiMC o ATLauncher, elige su carpeta. También puedes hacerlo más tarde, desde Instancias.",
-  "importNotALauncher": "Ahí no hay instancias de Prism, PolyMC, MultiMC ni ATLauncher. Elige la carpeta del launcher o la de sus instancias.",
+  "importPickHint": "¿Falta alguno? Elige la carpeta de CurseForge, Modrinth App, Prism, PolyMC, MultiMC o ATLauncher.",
+  "importNoneBody": "Si usas CurseForge, Modrinth App, Prism, PolyMC, MultiMC o ATLauncher, elige su carpeta. También puedes hacerlo más tarde, desde Instancias.",
+  "importNotALauncher": "Ahí no hay instancias de CurseForge, Modrinth App, Prism, PolyMC, MultiMC ni ATLauncher. Elige la carpeta del launcher o la de sus instancias.",
   "importOtherSummary": "{count, plural, =0{Nada nuevo que importar} =1{1 instancia · {size}} other{{count} instancias · {size}}}",
   "@importOtherSummary": {
     "placeholders": {
@@ -2311,6 +2311,24 @@
       "folder": {}
     }
   },
+  "noticeCurseforgeNoInstanceJson": "{folder}: no tiene minecraftinstance.json; se omite",
+  "@noticeCurseforgeNoInstanceJson": {
+    "placeholders": {
+      "folder": {}
+    }
+  },
+  "noticeModrinthAppUnlisted": "{folder}: Modrinth App no la tiene entre sus instancias; se omite",
+  "@noticeModrinthAppUnlisted": {
+    "placeholders": {
+      "folder": {}
+    }
+  },
+  "noticeLaunchCommandsLeftOut": "{name}: no se importan sus variables de entorno ni sus comandos de inicio",
+  "@noticeLaunchCommandsLeftOut": {
+    "placeholders": {
+      "name": {}
+    }
+  },
   "noticeRoxyNoInstanceJson": "{folder}: no tiene instance.json; se omite",
   "@noticeRoxyNoInstanceJson": {
     "placeholders": {
@@ -2398,6 +2416,24 @@
   "@noticeInstanceFileMissing": {
     "placeholders": {
       "file": {}
+    }
+  },
+  "noticeInstanceFolderMissing": "Su carpeta {path} no existe",
+  "@noticeInstanceFolderMissing": {
+    "placeholders": {
+      "path": {}
+    }
+  },
+  "noticeInstanceNotFinished": "A medio instalar: termínala en {launcher} y vuelve a importarla",
+  "@noticeInstanceNotFinished": {
+    "placeholders": {
+      "launcher": {}
+    }
+  },
+  "noticeInstanceQuarantined": "{launcher} la bloqueó por no ser segura",
+  "@noticeInstanceQuarantined": {
+    "placeholders": {
+      "launcher": {}
     }
   },
   "noticeInstanceNoMinecraft": "{file} no dice la versión de Minecraft",

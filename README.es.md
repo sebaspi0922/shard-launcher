@@ -77,7 +77,7 @@ Cuando tus mods de Modrinth tienen actualizaciones, las ves en la instancia. Las
 
 La primera vez que lo abres, Shard busca el launcher oficial, TLauncher, SKlauncher y Roxy Launcher, y te ofrece traer tus mundos, mods y ajustes. Los copia: tu launcher de antes se queda como estaba.
 
-Las instancias de **Prism Launcher, PolyMC, MultiMC y ATLauncher** todavía no se importan desde la ventana: las traes [con un comando en la terminal](docs/guide.md#import-from-prism-polymc-multimc-or-atlauncher) (en inglés).
+También trae tus instancias de **CurseForge, Modrinth App, Prism Launcher, PolyMC, MultiMC y ATLauncher**, ahí mismo o más tarde en **Instancias › Importar**. También puedes hacerlo [desde la terminal](docs/guide.md#import-from-curseforge-modrinth-app-prism-polymc-multimc-or-atlauncher) (en inglés).
 
 ## Rápido y ligero
 
