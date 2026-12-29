@@ -25,7 +25,8 @@ Juega Java y Bedrock desde la misma lista, en Windows, Linux y macOS. Instala mo
 | Tu sistema | Baja este archivo de la [última versión](https://github.com/sebaspi0922/shard-launcher/releases/latest) |
 | --- | --- |
 | **Windows** | El instalador, `…-windows-x86_64-setup.exe` |
-| **Linux** (x86_64) | El AppImage, `…-linux-x86_64.AppImage` |
+| **Debian 12, Ubuntu 22.04** o posteriores | El paquete, `…-linux-x86_64.deb` |
+| **Otro Linux** (x86_64) | El AppImage, `…-linux-x86_64.AppImage` |
 | **macOS** (Intel y Apple Silicon) | La imagen de disco, `…-macos-universal.dmg` |
 
 También hay un ZIP portable para Windows y un `.tar.gz` para Linux.

@@ -25,7 +25,8 @@ Play Java and Bedrock from the same list, on Windows, Linux and macOS. Install m
 | Your system | Get this file from the [latest release](https://github.com/sebaspi0922/shard-launcher/releases/latest) |
 | --- | --- |
 | **Windows** | The installer, `…-windows-x86_64-setup.exe` |
-| **Linux** (x86_64) | The AppImage, `…-linux-x86_64.AppImage` |
+| **Debian 12, Ubuntu 22.04** or later | The package, `…-linux-x86_64.deb` |
+| **Other Linux** (x86_64) | The AppImage, `…-linux-x86_64.AppImage` |
 | **macOS** (Intel and Apple Silicon) | The disk image, `…-macos-universal.dmg` |
 
 There is also a portable ZIP for Windows and a `.tar.gz` for Linux.
