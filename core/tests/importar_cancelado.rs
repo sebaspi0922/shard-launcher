@@ -200,7 +200,7 @@ fn construir_modrinth_app(root: &Path) {
 fn a_cut_modrinth_app_import_leaves_no_folder_without_an_instance() {
     cortar_cada_vez(
         construir_modrinth_app,
-        &["fabulous"],
+        &["fabulous-n"],
         |core, source| async move {
             let opts = PrismImport {
                 source,

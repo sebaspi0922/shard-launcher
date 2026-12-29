@@ -419,7 +419,7 @@ fn instance(row: Row, bases: &[PathBuf]) -> PrismInstanceInfo {
         (parts.next(), parts.next()),
         (Some(Component::Normal(name)), None) if name == OsStr::new(&row.path)
     );
-    let folders = bases
+    let mut folders = bases
         .iter()
         .map(|base| (base, base.join("profiles").join(&row.path)));
     let found = folders.clone().find_map(|(base, dir)| {
@@ -428,7 +428,7 @@ fn instance(row: Row, bases: &[PathBuf]) -> PrismInstanceInfo {
     });
     let dir = match &found {
         Some((_, dir, _)) => dir.clone(),
-        None if inside => folders.last().map(|(_, dir)| dir).unwrap_or_default(),
+        None if inside => folders.next_back().map(|(_, dir)| dir).unwrap_or_default(),
         None => bases.first().cloned().unwrap_or_default(),
     };
     let mut info = PrismInstanceInfo::new(&dir, &row.path);
@@ -547,7 +547,7 @@ mod tests {
         assert!(detected().is_empty(), "a folder without the database");
         let native = data.join("ModrinthApp");
         fs::write(native.join(DB), b"").unwrap();
-        assert_eq!(detected(), [native.clone()]);
+        assert_eq!(detected(), std::slice::from_ref(&native));
         let flatpak = home.join(".var/app/com.modrinth.ModrinthApp/data/ModrinthApp");
         fs::create_dir_all(&flatpak).unwrap();
         fs::write(flatpak.join(DB), b"").unwrap();
