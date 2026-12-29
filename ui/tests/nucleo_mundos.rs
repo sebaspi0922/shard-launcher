@@ -101,6 +101,25 @@ fn deleting_a_world_that_is_gone_takes_it_off_the_list(
     });
 }
 
+/// Viewing in 3D a world that has nothing to show says why. It does not get to the browser.
+fn a_world_that_can_not_be_seen_in_3d_says_why(ui: &MainWindow, game: &Path, worlds: &Worlds) {
+    let world = game.join("saves/Viejo");
+    std::fs::create_dir_all(&world).unwrap();
+    std::fs::write(world.join("level.dat"), level_dat("Viejo")).unwrap();
+    worlds.load();
+    let w = ui.as_weak();
+    wait("the world", move || {
+        w.unwrap().global::<WorldsState>().get_items().row_count() == 1
+    });
+    ui.global::<WorldsState>().invoke_view_3d();
+    let w = ui.as_weak();
+    wait("the reason", move || {
+        let ui = w.unwrap();
+        ui.get_toast_message().contains("1.13") && !ui.global::<WorldsState>().get_opening_3d()
+    });
+    std::fs::remove_dir_all(&world).unwrap();
+}
+
 /// The same with a screenshot.
 fn deleting_a_screenshot_that_is_gone_takes_it_off_the_list(
     ui: &MainWindow,
@@ -412,6 +431,7 @@ fn mundos_y_capturas_con_el_nucleo_real() {
 
     deleting_a_screenshot_that_is_gone_takes_it_off_the_list(&ui, &game, &shots);
     detail.select_tab(InstanceTab::Worlds);
+    a_world_that_can_not_be_seen_in_3d_says_why(&ui, &game, &worlds);
     deleting_a_world_that_is_gone_takes_it_off_the_list(&ui, &game, &worlds);
     a_world_of_an_instance_already_deleted_is_not_an_error(&ui, &core, &game, &worlds);
 }

@@ -758,6 +758,34 @@
       "version": {}
     }
   },
+  "worldViewerOpen": "Ver en 3D",
+  "worldViewerNoChunks": "Todavía no hay nada que ver: este mundo no tiene terreno guardado. Entra una vez y vuelve a intentarlo.",
+  "worldViewerTooOld": "Este mundo es de antes de Minecraft 1.13 y no se puede ver en 3D.",
+  "worldViewerNoBrowser": "No se pudo abrir el navegador.",
+  "worldViewerMap": "Mapa",
+  "worldViewerView": "Vista",
+  "worldViewerPlayer": "Donde quedé",
+  "worldViewerSpawn": "Punto de inicio",
+  "worldViewerSpin": "Girar",
+  "worldViewerNight": "Noche",
+  "worldViewerNorth": "Volver al norte",
+  "worldViewerHere": "Aquí quedaste",
+  "worldViewerHereBelow": "Aquí quedaste, {blocks} bloques abajo",
+  "@worldViewerHereBelow": {
+    "placeholders": {
+      "blocks": {}
+    }
+  },
+  "worldViewerCanvas": "Tu mundo en 3D. Arrastra para moverte y acércate para pasar del mapa a 3D.",
+  "worldViewerLoading": "Cargando el mundo",
+  "worldViewerInNether": "Quedaste en el Nether. Aquí ves el mundo normal, desde su punto de inicio.",
+  "worldViewerInEnd": "Quedaste en el End. Aquí ves el mundo normal, desde su punto de inicio.",
+  "worldViewerInOther": "Quedaste en otra dimensión. Aquí ves el mundo normal, desde su punto de inicio.",
+  "worldViewerNothing": "Todavía no hay nada que ver en esta parte del mundo.",
+  "worldViewerNoWebgl": "Este navegador no puede dibujar en 3D (no tiene WebGL 2). Actualízalo o prueba con otro.",
+  "worldViewerLost": "Shard ya no está mostrando este mundo. Vuelve a Shard y toca «Ver en 3D» otra vez.",
+  "worldViewerContextLost": "El navegador cerró el dibujo en 3D. Recarga la página.",
+  "worldViewerFailed": "No se pudo dibujar el mundo. Recarga la página o prueba con otro navegador.",
   "worldDelete": "Borrar el mundo",
   "worldDeleteDesc": "Se borra para siempre, sin pasar por la papelera.",
   "worldDeleting": "Borrándolo… Si se está haciendo una copia, espera a que termine.",

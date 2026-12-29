@@ -133,7 +133,9 @@ fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("SHARD_LOG")
-                .unwrap_or_else(|_| "warn".into()),
+                .unwrap_or_else(|_| "warn".into())
+                // Its debug lines have the address, and that of a world in 3D has its key.
+                .add_directive("webbrowser=warn".parse().expect("valid directive")),
         )
         .init();
     stamp!("tracing");
@@ -684,6 +686,7 @@ impl shard_ui::worlds::WorldActions for NoCore {
     fn remove_datapack(&self, _: &str, _: &str, _: &str) {}
     fn add_datapacks(&self, _: &str, _: &str) {}
     fn open_folder(&self, _: &std::path::Path) {}
+    fn view_3d(&self, _: &str, _: &str, _: lcore::world_viewer::ViewerTexts) {}
 }
 
 impl shard_ui::friends::FriendsActions for NoCore {

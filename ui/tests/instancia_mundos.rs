@@ -13,14 +13,15 @@ use comun::*;
 use std::rc::Rc;
 
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use lcore::world_viewer::WorldViewError;
 use shard_ui::controller::Controller;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Phase;
 use shard_ui::screenshots::Screenshots;
-use shard_ui::worlds::Worlds;
-use shard_ui::{InstanceTab, MainWindow, ScreenshotsState, WorldsState};
+use shard_ui::worlds::{VIEWER_TEXTS, ViewerFailure, Worlds};
+use shard_ui::{InstanceTab, MainWindow, ScreenshotsState, WorldsState, i18n};
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, Model};
 
@@ -208,6 +209,98 @@ fn mundos_lo_que_dice_cada_uno() {
     {
         click(&by_id(&a.ui, "world")[i]);
         assert_eq!(labels("txt-world-line"), line);
+    }
+}
+
+/// The world in 3D opens in the browser with the texts of the window, one at a time and also with
+/// the game open. What fails is said, and it can be asked for again.
+fn a_world_is_seen_in_3d() {
+    let a = app();
+    worlds_loaded(&a);
+    let st = a.ui.global::<WorldsState>();
+    st.set_running(true);
+    settle();
+    let view = || {
+        click(&by_id(&a.ui, "world-3d")[0]);
+        settle();
+        a.rec.take()
+    };
+    let asked = [format!("view-3d {ID} Mundo de verano es Mapa")];
+    assert_eq!(view(), asked);
+    assert!(st.get_opening_3d());
+    let enabled = || by_id(&a.ui, "world-3d")[0].accessible_enabled();
+    assert_eq!(enabled(), Some(false));
+    assert!(view().is_empty(), "it was asked for twice");
+    a.worlds.viewer_opened(Ok(()));
+    settle();
+    assert_eq!(toast(&a.ui), "");
+    assert_eq!(enabled(), Some(true));
+
+    for (failure, said) in [
+        (
+            ViewerFailure::World(WorldViewError::NoChunks),
+            "Todavía no hay nada que ver",
+        ),
+        (
+            ViewerFailure::World(WorldViewError::TooOld),
+            "antes de Minecraft 1.13",
+        ),
+        (ViewerFailure::Browser, "No se pudo abrir el navegador"),
+    ] {
+        assert_eq!(view(), asked);
+        a.worlds.viewer_opened(Err(failure));
+        settle();
+        assert!(toast(&a.ui).contains(said), "{}", toast(&a.ui));
+        assert!(a.ui.get_toast_error());
+    }
+
+    // The page speaks the language that the window shows, also after changing it in Settings.
+    for lang in i18n::LANGS {
+        a.ctl.set_language(lang);
+        settle();
+        let map = i18n::text(lang, "worldViewerMap");
+        assert_eq!(
+            view(),
+            [format!("view-3d {ID} Mundo de verano {lang} {map}")]
+        );
+        a.worlds.viewer_opened(Ok(()));
+    }
+    a.ctl.set_language("es");
+
+    // There is nothing to show of a world that can't be read.
+    let mut worlds = fixtures::worlds::sample_worlds();
+    worlds[0].error = Some("cut".into());
+    a.worlds.listed(ID, Ok(worlds));
+    a.rec.take();
+    settle();
+    assert_eq!(enabled(), Some(false));
+    assert!(view().is_empty());
+}
+
+/// The page of the world in 3D gets the texts that it uses, and no others.
+fn the_page_in_3d_has_its_texts() {
+    let page = concat!(env!("CARGO_MANIFEST_DIR"), "/../core/src/world_viewer/page");
+    let mut used = std::collections::BTreeSet::new();
+    for file in std::fs::read_dir(page).unwrap() {
+        let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+        for (at, _) in text.match_indices("worldViewer") {
+            let key: String = text[at..]
+                .chars()
+                .take_while(char::is_ascii_alphanumeric)
+                .collect();
+            // Without more, it is the object that the tests of the drawing use.
+            if key != "worldViewer" {
+                used.insert(key);
+            }
+        }
+    }
+    let given: std::collections::BTreeSet<String> =
+        VIEWER_TEXTS.iter().map(|key| key.to_string()).collect();
+    assert_eq!(used, given);
+    for lang in i18n::LANGS {
+        for key in VIEWER_TEXTS {
+            assert_ne!(i18n::text(lang, key), key, "{lang}");
+        }
     }
 }
 
@@ -857,7 +950,7 @@ fn a_damaged_level_dat_is_not_a_disk_error() {
         a.worlds.listed(ID, Ok(vec![w]));
         settle();
         let shown = |key| {
-            let text = shard_ui::i18n::text(lang, key);
+            let text = i18n::text(lang, key);
             ElementHandle::find_by_accessible_label(&a.ui, &text).count()
         };
         assert_eq!(shown("errIo"), 0, "{lang}: it blames the disk");
@@ -880,6 +973,8 @@ fn mundos_y_capturas() {
     .unwrap();
     mundos_lista_y_seleccion();
     mundos_lo_que_dice_cada_uno();
+    a_world_is_seen_in_3d();
+    the_page_in_3d_has_its_texts();
     mundos_modo_dificultad_hardcore_y_trucos();
     mundos_renombrar_y_borrar();
     a_world_being_deleted_says_so_and_is_deleted_once();

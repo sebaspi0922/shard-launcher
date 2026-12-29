@@ -79,6 +79,9 @@ export global WorldsState {
     callback add-datapacks;
     callback delete;
     callback open-folder;
+    // Its page is on its way to the browser: one at a time.
+    in property <bool> opening-3d;
+    callback view-3d;
 
     public pure function mode-label(m: int) -> string {
         if m == 0 { return @tr("modeSurvival"); }
@@ -428,6 +431,15 @@ component WorldDetail inherits Rectangle {
                         }
                     }
                     if root.line != "": MetaLine { text: root.line; line-id: "txt-world-line"; }
+                }
+                TextButton {
+                    height: 48px;
+                    y: (parent.height - self.height) / 2;
+                    icon: Icons.public;
+                    text: @tr("worldViewerOpen");
+                    enabled: root.world.error == "" && !WorldsState.opening-3d;
+                    accessible-id: "world-3d";
+                    clicked => { WorldsState.view-3d(); }
                 }
                 VerticalLayout {
                     alignment: center;

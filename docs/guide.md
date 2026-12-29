@@ -60,6 +60,15 @@ If a Java game freezes after you entered a world and you close it with **Stop**,
 
 ![Doctor report: a missing dependency, the line from the log and the fix](screenshots/doctor.webp)
 
+## See your world in 3D
+
+Open a Java instance, go to **Worlds**, choose a world and press **View in 3D**. It opens in your browser and starts where you left off. Drag to move, use the wheel to go from the map to 3D, and drag with the right button to turn. **Night** makes it dark, so you can see where light is missing.
+
+- It only shows the overworld, with flat colors chosen to look like the blocks and drawings made for Shard, not the game's textures. Blocks from mods come out gray.
+- With the game open you see what it has saved so far. To see the latest, press **View in 3D** again.
+- The address only works on your computer and while the page is open. A few minutes after you close it, or if you close Shard, it stops working: press **View in 3D** again.
+- Worlds from before Minecraft 1.13 can't be viewed.
+
 ## Play in a friend's world
 
 For Java worlds. Everyone needs a Microsoft account that owns Minecraft.

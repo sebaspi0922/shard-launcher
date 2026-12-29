@@ -97,6 +97,7 @@ Shard comes with five styles. You can also use your own picture as the backgroun
 ## Backups and friends
 
 - **Backups.** Save a whole Java instance and later restore all of it or only its worlds. You can also turn on automatic backups, which run while Shard is open.
+- **See your world in 3D.** In **Worlds**, **View in 3D** opens a Java world in your browser, as a map or in 3D, with the place where you left off. It is drawn on your computer: nothing is uploaded and the world isn't touched. It works without internet and with the game open, for worlds from Minecraft 1.13 on.
 - **Play with friends.** The **Friends** tab of a Java instance sets up [e4mc](https://modrinth.com/mod/e4mc), a free mod. You open your world to LAN, send your friends the link e4mc gives you and they join, without port forwarding. They don't need e4mc, only the same Minecraft version and, if your instance has other mods that add things to the game, those mods too. The connection usually goes through e4mc's servers. If you and your friend both have a recent version of the mod, it can be direct, and each of you could see the other's IP address. Anyone with the link can join while the world is open.
 
 ## Horizon
