@@ -104,6 +104,14 @@ It lists what each language lacks as lines with the English text, to copy into i
 - **Whole sentences.** Don't build one from pieces or put a noun in an argument: other languages decline it. Use one key per case.
 - **Names and numbers in an argument** can't be declined either. In Polish and Russian put a noun or a colon before them.
 
+Many texts go in narrow boxes. This lays out every screen in each language, also in the smallest window, and says which texts are cut or step on another one there and not in Spanish or English. The top of `ui/tests/recortes.rs` says how to pick languages and screens and how to save the images:
+
+```sh
+cargo test -p shard-ui --test recortes -- --ignored --nocapture
+```
+
+A line of data that ends in «…» because a name in it is long can stay. For the rest, look for a shorter text before touching the design.
+
 To add a language, add it to `core/src/languages.rs` (its name, plural rule, numbers and dates) and create its `.arb`. The settings, the first start and `shard settings set language` read that list. The two fonts in `ui/fonts` have to cover its letters.
 
 ## Why the CI fails

@@ -625,7 +625,7 @@
   "trashPurgeBodyBedrock": "Das lässt sich nicht rückgängig machen. Welten und Pakete von Bedrock bleiben unberührt: Sie liegen im Ordner des Spiels.",
   "trashPurgeBodyMixed": "Alle Welten, Mods und Backups darin werden gelöscht. Das lässt sich nicht rückgängig machen. Welten und Pakete von Bedrock bleiben unberührt: Sie liegen im Ordner des Spiels.",
   "trashEmptyAll": "Papierkorb leeren",
-  "trashDaysLeft": "{days, plural, =0{wird beim nächsten Start gelöscht} =1{wird in 1 Tag gelöscht} other{wird in {days} Tagen gelöscht}}",
+  "trashDaysLeft": "{days, plural, =0{Löschung beim nächsten Start} =1{Löschung in 1 Tag} other{Löschung in {days} Tagen}}",
   "doctorDiagnose": "Diagnose",
   "doctorTitle": "Doctor · {name}",
   "doctorAnalyzing": "Letzter Absturz, Logs und Mods werden geprüft…",
