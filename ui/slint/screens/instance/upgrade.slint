@@ -144,41 +144,44 @@ component UpgradeDialog inherits FormDialog {
     property <UpgradePhase> phase: UpgradeState.phase;
     changed phase => { root.take-focus(); }
 
-    if UpgradeState.phase == UpgradePhase.planning || root.working: Progress { }
-    if UpgradeState.phase == UpgradePhase.plan: HorizontalLayout {
-        alignment: start;
-        spacing: 8px;
-        Txt { text: UpgradeState.from; style: Type.body; color: Palette.text-secondary; }
-        if UpgradeState.from != UpgradeState.to: Icon { glyph: Icons.arrow-forward; size: 16px; color: Palette.text-muted; y: (parent.height - self.height) / 2; }
-        if UpgradeState.from != UpgradeState.to: Txt { text: UpgradeState.to; style: Type.body; accessible-id: "upgrade-to"; }
-    }
-    if UpgradeState.phase == UpgradePhase.plan || UpgradeState.phase == UpgradePhase.done: VerticalLayout {
-        padding-top: UpgradeState.phase == UpgradePhase.plan ? 12px : 0px;
-        spacing: 4px;
-        Wrapped { text: UpgradeState.verdict; style: Type.title-medium; color: Palette.text; spaced: true; accessible-id: "upgrade-verdict"; }
-        if UpgradeState.advice != "": Wrapped { text: UpgradeState.advice; spaced: true; accessible-id: "upgrade-advice"; }
-    }
-    if UpgradeState.phase == UpgradePhase.plan: Flickable {
-        // What the window leaves with the header, the notes and the buttons.
-        height: min(list.preferred-height, max(96px, root.height - 440px));
-        list := VerticalLayout {
-            padding-top: 16px;
-            // The focus ring sticks out, and the Flickable clips.
-            padding-right: 4px;
-            padding-bottom: 4px;
-            spacing: 12px;
-            for g in UpgradeState.groups: Group { group: g; }
+    Flickable {
+        // What the window leaves with the title, of up to three lines, and the buttons.
+        height: min(content.preferred-height, root.height - 250px);
+        content := VerticalLayout {
+            if UpgradeState.phase == UpgradePhase.planning || root.working: Progress { }
+            // First: with a long plan, below it nobody would see it.
+            if UpgradeState.error != "" && !root.working: VerticalLayout {
+                padding-bottom: UpgradeState.phase == UpgradePhase.plan ? 16px : 0px;
+                ErrorNote { message: UpgradeState.error; detail: UpgradeState.error-detail; details-label: @tr("details"); accessible-id: "error"; }
+            }
+            if UpgradeState.phase == UpgradePhase.plan: HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                Txt { text: UpgradeState.from; style: Type.body; color: Palette.text-secondary; }
+                if UpgradeState.from != UpgradeState.to: Icon { glyph: Icons.arrow-forward; size: 16px; color: Palette.text-muted; y: (parent.height - self.height) / 2; }
+                if UpgradeState.from != UpgradeState.to: Txt { text: UpgradeState.to; style: Type.body; accessible-id: "upgrade-to"; }
+            }
+            if UpgradeState.phase == UpgradePhase.plan || UpgradeState.phase == UpgradePhase.done: VerticalLayout {
+                padding-top: UpgradeState.phase == UpgradePhase.plan ? 12px : 0px;
+                spacing: 4px;
+                Wrapped { text: UpgradeState.verdict; style: Type.title-medium; color: Palette.text; spaced: true; accessible-id: "upgrade-verdict"; }
+                if UpgradeState.advice != "": Wrapped { text: UpgradeState.advice; spaced: true; accessible-id: "upgrade-advice"; }
+            }
+            if UpgradeState.phase == UpgradePhase.plan: VerticalLayout {
+                padding-top: 16px;
+                // The focus ring sticks out, and the Flickable clips.
+                padding-right: 4px;
+                padding-bottom: 4px;
+                spacing: 12px;
+                for g in UpgradeState.groups: Group { group: g; }
+            }
+            if UpgradeState.phase == UpgradePhase.plan || UpgradeState.phase == UpgradePhase.done: VerticalLayout {
+                for n in UpgradeState.notes: VerticalLayout {
+                    padding-top: 8px;
+                    Wrapped { text: n; style: Type.body-small; spaced: true; accessible-id: "upgrade-note"; }
+                }
+            }
         }
-    }
-    if UpgradeState.phase == UpgradePhase.plan || UpgradeState.phase == UpgradePhase.done: VerticalLayout {
-        for n in UpgradeState.notes: VerticalLayout {
-            padding-top: 8px;
-            Wrapped { text: n; style: Type.body-small; spaced: true; accessible-id: "upgrade-note"; }
-        }
-    }
-    if UpgradeState.error != "" && !root.working: VerticalLayout {
-        padding-top: UpgradeState.phase == UpgradePhase.plan ? 16px : 0px;
-        ErrorNote { message: UpgradeState.error; detail: UpgradeState.error-detail; details-label: @tr("details"); accessible-id: "error"; }
     }
 
     if UpgradeState.phase == UpgradePhase.planning: DialogActions {
