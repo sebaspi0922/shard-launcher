@@ -6,17 +6,24 @@
 //! - `{nombre}` becomes `{0}`, `{1}`... in the order in which it first appears in the
 //!   template (`app_es.arb`, same as `l10n.yaml`). In Slint the arguments go in that
 //!   order: `@tr("createDone", name)`.
-//! - `{n, plural, =1{…} one{…} other{…}}` becomes a plural entry; the plural variable
-//!   is `{n}`: `@tr("instancesCount" | "instancesCount" % total)`.
-//! - `=0{…}` does not exist in gettext: it comes out as another key, `<key>.zero`.
+//! - `{n, plural, one{…} few{…} many{…} other{…}}` becomes a plural entry; the plural variable
+//!   is `{n}`: `@tr("instancesCount" | "instancesCount" % total)`. The forms are those of the
+//!   language ([`Plural::forms`]): in Russian `one` is also 21 and 101.
+//! - `=1{…}` is exactly 1. gettext has no such form: where `one` is only 1 it does as `one`, and
+//!   elsewhere it comes out as another key, `<key>.one`. The same with `=0{…}`: `<key>.zero`.
+
+use std::collections::HashMap;
 
 use serde_json::Value;
+
+use crate::languages::Plural;
 
 /// A message already converted to the `@tr` syntax.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Msg {
     Simple(String),
-    Plural { one: String, other: String },
+    /// The forms of the language, in its order.
+    Plural(Vec<String>),
 }
 
 /// `(key, ICU message)` in file order, without metadata (`@…`).
@@ -141,9 +148,9 @@ fn render(msg: &str, order: &[String], plural_var: Option<&str>) -> Result<Strin
     Ok(out)
 }
 
-/// Converts a message. Returns `(key suffix, message)`: `""` for the key and
-/// `".zero"` for the `=0` case.
-pub fn convert(msg: &str, order: &[String]) -> Result<Vec<(&'static str, Msg)>, String> {
+/// Converts a message. Returns `(key suffix, message)`: `""` for the key, `".zero"` for the `=0`
+/// case and `".one"` for exactly 1.
+pub fn convert(msg: &str, order: &[String], rule: Plural) -> Result<Vec<(&'static str, Msg)>, String> {
     let ps = parts(msg)?;
     let Some(pi) = ps.iter().position(|p| matches!(p, Part::Plural(..))) else {
         return Ok(vec![("", Msg::Simple(render(msg, order, None)?))]);
@@ -163,20 +170,68 @@ pub fn convert(msg: &str, order: &[String]) -> Result<Vec<(&'static str, Msg)>, 
             .collect()
     };
     let (pre, post) = (piece(0..pi), piece(pi + 1..ps.len()));
-    let form = |sel: &[&str]| -> Result<Option<String>, String> {
-        cases
-            .iter()
-            .find(|(s, _)| sel.contains(s))
-            .map(|(_, text)| render(&format!("{pre}{text}{post}"), order, Some(var)))
-            .transpose()
+    let render_case = |text: &str| render(&format!("{pre}{text}{post}"), order, Some(var));
+    let mut forms = Vec::new();
+    for name in rule.forms() {
+        // The Slint side cannot tell 1 from 21: `=1` is only for the languages where `one` is 1.
+        let exact = *name == "one" && matches!(rule, Plural::One | Plural::Polish);
+        let text = case(cases, name)
+            .or_else(|| case(cases, "=1").filter(|_| exact))
+            .or_else(|| case(cases, "other"))
+            .ok_or_else(|| format!("plural sin «other» en «{msg}»"))?;
+        forms.push(render_case(text)?);
+    }
+    let one = match case(cases, "=1") {
+        Some(text) => render_case(text)?,
+        None => forms[rule.form(1)].clone(),
     };
-    let other = form(&["other"])?.ok_or_else(|| format!("plural sin «other» en «{msg}»"))?;
-    let one = form(&["one", "=1"])?.unwrap_or_else(|| other.clone());
-    let mut out = vec![("", Msg::Plural { one, other })];
-    if let Some(zero) = form(&["=0"])? {
-        out.push((".zero", Msg::Simple(zero)));
+    let mut out = vec![("", Msg::Plural(forms)), (".one", Msg::Simple(one))];
+    if let Some(zero) = case(cases, "=0") {
+        out.push((".zero", Msg::Simple(render_case(zero)?)));
     }
     Ok(out)
+}
+
+fn case<'a>(cases: &[(&str, &'a str)], selector: &str) -> Option<&'a str> {
+    let found = cases.iter().find(|(s, _)| *s == selector);
+    found.map(|(_, text)| *text)
+}
+
+/// The text of a message with its arguments and, if it has a plural, the case of its number:
+/// `=n`, the form of the language or `other`. What the window writes from Rust; an argument that
+/// is missing leaves nothing.
+pub fn format(msg: &str, rule: Plural, args: &[(&str, &str)]) -> String {
+    let value = |name: &str| {
+        let found = args.iter().find(|(k, _)| *k == name);
+        found.map_or("", |(_, v)| *v)
+    };
+    let Ok(parts) = parts(msg) else {
+        return msg.to_owned();
+    };
+    let mut out = String::new();
+    for part in parts {
+        match part {
+            Part::Text(t) => out.push_str(t),
+            Part::Arg(a) => out.push_str(value(a)),
+            Part::Plural(var, cases) => {
+                let n = value(var).parse().unwrap_or(0);
+                let text = case(&cases, &format!("={n}"))
+                    .or_else(|| case(&cases, rule.forms()[rule.form(n)]))
+                    .or_else(|| case(&cases, "other"))
+                    .unwrap_or("");
+                out.push_str(&format(text, rule, args));
+            }
+        }
+    }
+    out
+}
+
+/// The variable of the plural of a message.
+pub fn plural_var(msg: &str) -> Option<&str> {
+    parts(msg).ok()?.into_iter().find_map(|p| match p {
+        Part::Plural(var, _) => Some(var),
+        _ => None,
+    })
 }
 
 /// Shape of a message, to compare languages in the tests: top-level arguments and, for
@@ -231,28 +286,45 @@ fn quote(s: &str) -> String {
     out
 }
 
+/// A language's messages, with the English one where it has none yet: a new text never shows as a
+/// key.
+pub fn complete(lang_arb: &str, english_arb: &str) -> Result<Vec<(String, String)>, String> {
+    let own: HashMap<_, _> = parse_arb(lang_arb)?.into_iter().collect();
+    let english = parse_arb(english_arb)?.into_iter();
+    Ok(english
+        .map(|(key, en)| {
+            let msg = own.get(&key).cloned().unwrap_or(en);
+            (key, msg)
+        })
+        .collect())
+}
+
 /// `.po` catalog of a language. `template` fixes the argument order.
-pub fn to_po(lang_arb: &str, template_arb: &str) -> Result<String, String> {
-    let template = parse_arb(template_arb)?;
-    let msgs = parse_arb(lang_arb)?;
-    let mut po = String::from(
+pub fn to_po(
+    msgs: &[(String, String)],
+    template: &[(String, String)],
+    rule: Plural,
+) -> Result<String, String> {
+    let mut po = format!(
         "msgid \"\"\nmsgstr \"\"\n\"Content-Type: text/plain; charset=UTF-8\\n\"\n\
-         \"Plural-Forms: nplurals=2; plural=(n != 1);\\n\"\n",
+         \"Plural-Forms: {}\\n\"\n",
+        rule.gettext()
     );
-    for (key, msg) in &msgs {
+    for (key, msg) in msgs {
         let order = match template.iter().find(|(k, _)| k == key) {
             Some((_, t)) => arg_order(t)?,
             None => arg_order(msg)?,
         };
-        for (suffix, m) in convert(msg, &order).map_err(|e| format!("{key}: {e}"))? {
+        for (suffix, m) in convert(msg, &order, rule).map_err(|e| format!("{key}: {e}"))? {
             let id = quote(&format!("{key}{suffix}"));
             match m {
                 Msg::Simple(s) => po.push_str(&format!("\nmsgid {id}\nmsgstr {}\n", quote(&s))),
-                Msg::Plural { one, other } => po.push_str(&format!(
-                    "\nmsgid {id}\nmsgid_plural {id}\nmsgstr[0] {}\nmsgstr[1] {}\n",
-                    quote(&one),
-                    quote(&other)
-                )),
+                Msg::Plural(forms) => {
+                    po.push_str(&format!("\nmsgid {id}\nmsgid_plural {id}\n"));
+                    for (i, form) in forms.iter().enumerate() {
+                        po.push_str(&format!("msgstr[{i}] {}\n", quote(form)));
+                    }
+                }
             }
         }
     }
@@ -264,7 +336,7 @@ mod tests {
     use super::*;
 
     fn conv(msg: &str) -> Vec<(&'static str, Msg)> {
-        convert(msg, &arg_order(msg).unwrap()).unwrap()
+        convert(msg, &arg_order(msg).unwrap(), Plural::One).unwrap()
     }
 
     #[test]
@@ -303,11 +375,12 @@ mod tests {
             [
                 (
                     "",
-                    Msg::Plural {
-                        one: "1 instancia · {0} · usa {1}".into(),
-                        other: "{n} instancias · {0} · usa {1}".into()
-                    }
+                    Msg::Plural(vec![
+                        "1 instancia · {0} · usa {1}".into(),
+                        "{n} instancias · {0} · usa {1}".into()
+                    ])
                 ),
+                (".one", Msg::Simple("1 instancia · {0} · usa {1}".into())),
                 (".zero", Msg::Simple("Nada · usa {1}".into())),
             ]
         );
@@ -318,7 +391,8 @@ mod tests {
         // In English the order changes, but the indices come from the template.
         let es = r#"{"k": "{count, plural, other{{count} omitidas}} al instalar {name}"}"#;
         let en = r#"{"k": "{name} installed, but {count, plural, =1{1 was} other{{count} were}} skipped"}"#;
-        let po = to_po(en, es).unwrap();
+        let [en, es] = [en, es].map(|a| parse_arb(a).unwrap());
+        let po = to_po(&en, &es, Plural::One).unwrap();
         assert!(
             po.contains("msgstr[0] \"{0} installed, but 1 was skipped\""),
             "{po}"
@@ -329,12 +403,56 @@ mod tests {
         );
     }
 
+    /// The number written in Russian: `one` is also 21, and exactly 1 has its own text.
+    #[test]
+    fn russian_forms_and_exactly_one() {
+        let m = "{n, plural, =1{вчера} one{{n} день} few{{n} дня} many{{n} дней} other{{n} дня}}";
+        assert_eq!(
+            convert(m, &[], Plural::Russian).unwrap(),
+            [
+                (
+                    "",
+                    Msg::Plural(vec!["{n} день".into(), "{n} дня".into(), "{n} дней".into()])
+                ),
+                (".one", Msg::Simple("вчера".into())),
+            ]
+        );
+        for (n, text) in [
+            ("1", "вчера"),
+            ("21", "21 день"),
+            ("22", "22 дня"),
+            ("111", "111 дней"),
+        ] {
+            assert_eq!(format(m, Plural::Russian, &[("n", n)]), text);
+        }
+    }
+
+    /// A text that is not translated yet comes out in English, also where `one` is not only 1.
+    #[test]
+    fn a_missing_text_is_the_english_one() {
+        let en = r#"{"a": "Play", "b": "{n, plural, =1{1 file} other{{n} files}}"}"#;
+        let ru = complete(r#"{"a": "Играть"}"#, en).unwrap();
+        assert_eq!(ru[0], ("a".into(), "Играть".into()));
+        let po = to_po(&ru, &parse_arb(en).unwrap(), Plural::Russian).unwrap();
+        assert!(po.contains("msgstr[0] \"{n} files\"\nmsgstr[1] \"{n} files\""), "{po}");
+        assert!(po.contains("msgid \"b.one\"\nmsgstr \"1 file\""), "{po}");
+        assert_eq!(format(&ru[1].1, Plural::Russian, &[("n", "21")]), "21 files");
+        assert_eq!(format(&ru[1].1, Plural::Russian, &[("n", "1")]), "1 file");
+    }
+
+    /// A value with braces is written as it is.
+    #[test]
+    fn format_does_not_read_the_values_again() {
+        let args = [("name", "{count}"), ("count", "2")];
+        let m = "{name}: {count, plural, =1{1 mod} other{{count} mods de {name}}}";
+        assert_eq!(format(m, Plural::One, &args), "{count}: 2 mods de {count}");
+    }
+
     #[test]
     fn los_arb_reales_se_convierten_enteros() {
-        let es = include_str!("../i18n/app_es.arb");
-        let en = include_str!("../i18n/app_en.arb");
-        for lang in [es, en] {
-            let po = to_po(lang, es).unwrap();
+        let es = parse_arb(include_str!("../i18n/app_es.arb")).unwrap();
+        for lang in &crate::languages::LANGUAGES {
+            let po = to_po(&crate::i18n::arb(lang.code), &es, lang.plural).unwrap();
             assert!(po.contains("msgid \"instancesTitle\""));
         }
         // Whether keys, arguments and plurals match is checked by the `i18n` tests, with file

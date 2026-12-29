@@ -155,7 +155,7 @@
     }
   },
   "homeLastPlayedNow": "última partida ahora mismo",
-  "playedHours": "{n, plural, one{1 h jugada} other{{n} h jugadas}}",
+  "playedHours": "{n, plural, =1{1 h jugada} other{{n} h jugadas}}",
   "@playedHours": {
     "placeholders": {
       "n": {
@@ -163,7 +163,7 @@
       }
     }
   },
-  "playedMinutes": "{n, plural, one{1 min jugado} other{{n} min jugados}}",
+  "playedMinutes": "{n, plural, =1{1 min jugado} other{{n} min jugados}}",
   "@playedMinutes": {
     "placeholders": {
       "n": {
@@ -317,7 +317,7 @@
   "playtimeNone": "0 min",
   "lastPlayedNever": "Nunca",
   "relJustNow": "Ahora mismo",
-  "relMinutes": "{n, plural, one{hace 1 minuto} other{hace {n} minutos}}",
+  "relMinutes": "{n, plural, =1{hace 1 minuto} other{hace {n} minutos}}",
   "@relMinutes": {
     "placeholders": {
       "n": {
@@ -325,7 +325,7 @@
       }
     }
   },
-  "relHours": "{n, plural, one{hace 1 hora} other{hace {n} horas}}",
+  "relHours": "{n, plural, =1{hace 1 hora} other{hace {n} horas}}",
   "@relHours": {
     "placeholders": {
       "n": {
@@ -333,7 +333,7 @@
       }
     }
   },
-  "relDays": "{n, plural, one{ayer} other{hace {n} días}}",
+  "relDays": "{n, plural, =1{ayer} other{hace {n} días}}",
   "@relDays": {
     "placeholders": {
       "n": {
@@ -341,7 +341,7 @@
       }
     }
   },
-  "relMonths": "{n, plural, one{hace 1 mes} other{hace {n} meses}}",
+  "relMonths": "{n, plural, =1{hace 1 mes} other{hace {n} meses}}",
   "@relMonths": {
     "placeholders": {
       "n": {
@@ -349,7 +349,7 @@
       }
     }
   },
-  "relYears": "{n, plural, one{hace 1 año} other{hace {n} años}}",
+  "relYears": "{n, plural, =1{hace 1 año} other{hace {n} años}}",
   "@relYears": {
     "placeholders": {
       "n": {
@@ -358,7 +358,7 @@
     }
   },
   "instancesTitle": "Instancias",
-  "instancesCount": "{n, plural, =0{Ninguna instancia} one{1 instancia} other{{n} instancias}}",
+  "instancesCount": "{n, plural, =0{Ninguna instancia} =1{1 instancia} other{{n} instancias}}",
   "@instancesCount": {
     "placeholders": {
       "n": {
@@ -534,7 +534,7 @@
   "consoleHandoffTitle": "Aquí no hay registros",
   "consoleHandoffBody": "Minecraft se abre en su propia aplicación y Shard no puede ver lo que escribe.",
   "consoleLinesSkipped": "Shard: puede que aquí falten líneas del juego. Llegaron más rápido de lo que la consola podía mostrarlas.",
-  "consoleCopied": "{n, plural, one{1 línea copiada} other{{n} líneas copiadas}}",
+  "consoleCopied": "{n, plural, =1{1 línea copiada} other{{n} líneas copiadas}}",
   "@consoleCopied": {
     "placeholders": {
       "n": {
@@ -542,7 +542,7 @@
       }
     }
   },
-  "consoleLines": "{n, plural, one{1 línea} other{{n} líneas}}",
+  "consoleLines": "{n, plural, =1{1 línea} other{{n} líneas}}",
   "@consoleLines": {
     "placeholders": {
       "n": {
@@ -909,12 +909,14 @@
     }
   },
   "contentTitle": "Explorar",
-  "contentSearchHint": "Buscar {kind}…",
-  "@contentSearchHint": {
-    "placeholders": {
-      "kind": {}
-    }
-  },
+  "searchMods": "Buscar mods…",
+  "searchResourcepacks": "Buscar paquetes de recursos…",
+  "searchShaders": "Buscar shaders…",
+  "searchDatapacks": "Buscar datapacks…",
+  "searchModpacks": "Buscar modpacks…",
+  "searchAddons": "Buscar add-ons…",
+  "searchTextures": "Buscar texturas…",
+  "searchWorlds": "Buscar mundos…",
   "contentResults": "{count, plural, =1{1 resultado} other{{count} resultados}}",
   "@contentResults": {
     "placeholders": {

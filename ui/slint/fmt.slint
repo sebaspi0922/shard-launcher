@@ -59,6 +59,10 @@ export global Fmt {
         if days < 1 {
             return @tr("relHours" | "relHours" % hours);
         }
+        // «ayer», and not the form of 21 in Russian.
+        if days == 1 {
+            return @tr("relDays.one");
+        }
         if days < 30 {
             return @tr("relDays" | "relDays" % days);
         }

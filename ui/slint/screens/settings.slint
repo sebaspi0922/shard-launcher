@@ -17,6 +17,7 @@ import { UpdateProgress, Notices, UpdatePhase } from "../components/banners.slin
 import { CurseforgeKey } from "../components/curseforge_key.slint";
 import { FocusRing } from "../components/focus.slint";
 import { GroupItem } from "../components/group.slint";
+import { SelectButton, SelectMenu, SelectOption } from "../components/select.slint";
 import { LoadState } from "instances.slint";
 
 // Thumbnail of a style (StylePreview): its still background painted by Rust at
@@ -60,12 +61,14 @@ export global SettingsState {
 
     // General. Language: 0 system, 1 Spanish, 2 English. Close: 0 ask,
     // 1 background, 2 quit.
-    in-out property <int> language;
+    // Code of the language ("" = the system's) and what there is to choose.
+    in-out property <string> language;
+    in property <[SelectOption]> languages;
     in-out property <int> close-behavior;
     in-out property <bool> multiple-games;
     in property <bool> autostart-supported: true;
     in-out property <bool> autostart;
-    callback language-changed(int);
+    callback language-changed(string);
     callback close-changed(int);
     callback multiple-changed(bool);
     callback autostart-changed(bool);
@@ -622,12 +625,13 @@ component SettingsBody inherits Rectangle {
                 SettingRow {
                     title: @tr("settingsLanguage");
                     description: @tr("settingsLanguageDesc");
-                    SegmentedButton {
-                        options: [@tr("languageSystem"), "Español", "English"];
-                        selected <=> SettingsState.language;
-                        label: @tr("settingsLanguage");
-                        accessible-id: "seg";
-                        changed(i) => { SettingsState.language-changed(i); }
+                    SelectButton {
+                        options: SettingsState.languages;
+                        value <=> SettingsState.language;
+                        value-name: SelectMenu.label-of(self.options, self.value);
+                        accessible-label: @tr("settingsLanguage");
+                        accessible-id: "select";
+                        changed(code) => { SettingsState.language-changed(code); }
                     }
                 }
                 Divider { }

@@ -83,15 +83,15 @@ impl From<lcore::servers::ServerStatus> for Status {
     }
 }
 
-/// intl's `NumberFormat.compact` for es and en (only used from 10 000): three significant
-/// digits, «mil»/«M» in Spanish and «K»/«M»/«B» in English.
+/// intl's `NumberFormat.compact` (only used from 10 000): three significant digits and what each
+/// language puts after them, «mil»/«M» in Spanish and «K»/«M»/«B» in English.
 pub fn compact(lang: &str, n: u64) -> String {
-    let es = lang == "es";
+    let [thousand, million, billion] = crate::i18n::language(lang).short;
     let (div, suffix) = match n {
         0..1_000 => return n.to_string(),
-        1_000..1_000_000 => (1e3, if es { "\u{a0}mil" } else { "K" }),
-        1_000_000..1_000_000_000 => (1e6, if es { "\u{a0}M" } else { "M" }),
-        _ => (1e9, if es { "\u{a0}mil\u{a0}M" } else { "B" }),
+        1_000..1_000_000 => (1e3, thousand),
+        1_000_000..1_000_000_000 => (1e6, million),
+        _ => (1e9, billion),
     };
     let v = n as f64 / div;
     let decimals = if v >= 100.0 {
@@ -105,9 +105,7 @@ pub fn compact(lang: &str, n: u64) -> String {
     if s.contains('.') {
         s = s.trim_end_matches('0').trim_end_matches('.').to_owned();
     }
-    if es {
-        s = s.replace('.', ",");
-    }
+    s = s.replace('.', crate::i18n::decimal(lang));
     format!("{s}{suffix}")
 }
 

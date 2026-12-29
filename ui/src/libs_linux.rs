@@ -349,7 +349,8 @@ pub fn bucle_x11() -> slint::winit_030::EventLoopBuilder {
 /// Explains `SinSesion` or `Faltan` on stderr (and with a dialog if there is a session)
 /// and exits with [`SALIDA`].
 pub fn avisar_y_salir(d: &Diagnostico) -> ! {
-    let en = crate::i18n::resolve(None, crate::i18n::system_locale().as_deref()) == "en";
+    // This notice is only in Spanish and English.
+    let en = crate::i18n::resolve(None, crate::i18n::system_locale().as_deref()) != "es";
     let cli = cli(
         own_appimage(Package::detect()).as_deref(),
         shard_junto().as_deref(),

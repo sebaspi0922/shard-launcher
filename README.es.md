@@ -87,6 +87,8 @@ El instalador de Windows y el AppImage de Linux pesan menos de 50 MB cada uno. L
 
 ## Hazlo tuyo
 
+La app está en español, inglés, alemán, francés, italiano, polaco, portugués de Brasil y ruso.
+
 Shard trae cinco estilos. También puedes poner tu propia imagen de fondo y elegir cuánto desenfocarla u oscurecerla.
 
 <p align="center"><img src="docs/screenshots/es/styles.webp" alt="Ajustes: los cinco estilos (Shard, Grafito, Sebaspi, Paisaje y Aurora) y la opción de poner una imagen de fondo" width="640"></p>

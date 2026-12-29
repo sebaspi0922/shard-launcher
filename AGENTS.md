@@ -19,7 +19,7 @@ Some documents still describe the old Flutter app in `app/`. If a document and t
 - **The EULA.** Never accept it for the person or write `eula=true` in advance.
 - **Downloads.** Use the official source and check the hash or signature it publishes. Don't add other people's binaries to the repository.
 - **The core has no interface.** `core/` must not depend on `ui/` or Slint.
-- **Texts.** What the app shows goes in both `ui/i18n/app_en.arb` and `app_es.arb`. The rest of the repository is in English, except `README.es.md`.
+- **Texts.** What the app shows goes in both `ui/i18n/app_en.arb` and `app_es.arb`. The other languages can wait until the release; if you change what a text says, delete its key in them ([translations](docs/development.md#translations)). The rest of the repository is in English, except `README.es.md`.
 - **Colors and sizes.** Use the tokens in `ui/slint/theme.slint`. Don't write a color in a screen.
 - **Tests.** Don't loosen a test, raise a limit or replace a reference to make it pass. Update a reference only when that change is the goal.
 - **Scope.** One change per pull request. No extra features, options, dependencies or cleanups along the way.

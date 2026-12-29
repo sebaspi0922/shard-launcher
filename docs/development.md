@@ -90,6 +90,22 @@ macOS, the packages and the whole UI suite on Windows run on `main` every few ho
 
 `--locked` fails if `Cargo.lock` is out of date. After changing a `Cargo.toml`, run `cargo check` and commit `Cargo.lock` too.
 
+## Translations
+
+The app's texts are in `ui/i18n/app_<language>.arb`, one file per language. A pull request always brings a new text in English and Spanish. In the other six languages the app shows the English text until somebody translates it, so they don't hold a pull request up. A release does need them all: the workflow stops on a version tag if one is missing.
+
+```sh
+tools/translations.py
+```
+
+It lists what each language lacks as lines with the English text, to copy into its file and translate, and the keys that no longer exist. **If you change what a text says, delete its key in the languages you don't write**: that is how it shows up in the list.
+
+- **Plurals.** `=1{…}` is exactly 1. `one`, `few`, `many` and `other` are the forms of each language: in French and Portuguese `one` is also 0, and in Russian also 21 and 101, so write `{n}` in it and never «1». English, Spanish, German and Italian use `=1` and `other`; French and Portuguese, `one` and `other`; Polish and Russian, `one`, `few`, `many` and `other`.
+- **Whole sentences.** Don't build one from pieces or put a noun in an argument: other languages decline it. Use one key per case.
+- **Names and numbers in an argument** can't be declined either. In Polish and Russian put a noun or a colon before them.
+
+To add a language, add it to `core/src/languages.rs` (its name, plural rule, numbers and dates) and create its `.arb`. The settings, the first start and `shard settings set language` read that list. The two fonts in `ui/fonts` have to cover its letters.
+
 ## Why the CI fails
 
 `Linux (build, tests, paridad)` and `windows-latest (build y tests)` only add up the others. Open the job that failed, such as **Linux · UI**, and search its log for `FAIL` or `error`. The log names the test, so you can run just that one:
@@ -105,7 +121,7 @@ The first six come from runs that failed in this repository. The other four are 
 |---|---|---|
 | `error[E0050]`, `E0063`, `E0407`… in a file of `tests/` | You changed a trait or a struct and the tests still use the old one. `cargo build` doesn't compile them. | `cargo check --workspace --all-targets`, and fix each place. |
 | `kind nuevo del núcleo sin clave en CLAVE_DE_KIND` | A new error in the core has no text in the app. | Add its text to both `.arb` files, its key in `ui/src/errors.rs`, and the pair to `CLAVE_DE_KIND` in `ui/tests/propiedades_textos.rs`. |
-| `«key» no está en app_es.arb` | The key is missing in one language. | Add it to both files, with the same `{arguments}`. |
+| `«key» no está en app_es.arb` | The key is missing in English or Spanish. | Add it to both files, with the same `{arguments}`. [The other languages can wait](#translations). |
 | `<screen>: SSIM … boxes 7/9 … FAIL` | The screen no longer looks like its reference. | [Compare it](#screens-and-reference-images). |
 | `recorridos_con_tab` … `orden de Tab` | You added, removed or moved something that takes the keyboard focus. | If the new order makes sense, update the list in `ui/tests/teclado.rs`. |
 | It fails only on Windows | Usually paths with `\`, names that only differ in upper case, files that are still open, or CRLF line endings. | Build paths with `Path::join`, close files before moving them, and don't compare a path as text. |

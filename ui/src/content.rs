@@ -472,7 +472,7 @@ impl Search {
 pub fn format_date(lang: &str, iso: &str) -> Option<String> {
     let d = iso.get(..10)?;
     let mut it = d.split('-');
-    let (y, m, day): (u32, usize, u32) = (
+    let (y, m, day): (i64, u32, u32) = (
         it.next()?.parse().ok()?,
         it.next()?.parse().ok()?,
         it.next()?.parse().ok()?,
@@ -480,11 +480,7 @@ pub fn format_date(lang: &str, iso: &str) -> Option<String> {
     if !(1..=12).contains(&m) || !(1..=31).contains(&day) {
         return None;
     }
-    Some(if lang == "es" {
-        format!("{day} {} {y}", i18n::MONTHS_ES[m - 1])
-    } else {
-        format!("{} {day}, {y}", i18n::MONTHS_EN[m - 1])
-    })
+    Some(i18n::date(lang, y, m, day))
 }
 
 /// `loaderName` (format.dart).
@@ -577,8 +573,10 @@ fn project_counts(lang: &str, p: &Project) -> Vec<String> {
     .into_iter()
     .filter(|(_, n)| *n > 0)
     .map(|(key, n)| {
+        // Shortened («98,4 M»), the plural goes with what is read, not with its last digits.
+        let counted = if n < 1_000 { n } else { n / 1_000 * 1_000 };
         let args = [
-            ("count", &*n.to_string()),
+            ("count", &*counted.to_string()),
             ("short", &*crate::home::compact(lang, n)),
         ];
         message(lang, key, &args)
@@ -607,65 +605,10 @@ fn card_meta(lang: &str, p: &Project) -> String {
     parts.join(" · ")
 }
 
-/// ICU message from the ARB with arguments and, if there is one, a plural (`=0`, `=1`,
-/// `one`, `other`). For the few texts that Rust builds.
+/// Message from the ARB with arguments and, if there is one, a plural. For the few texts that Rust
+/// builds.
 pub fn message(lang: &str, key: &str, args: &[(&str, &str)]) -> String {
-    let src = i18n::text(lang, key);
-    let mut out = String::new();
-    let mut rest = src.as_str();
-    while let Some(open) = rest.find('{') {
-        out.push_str(&rest[..open]);
-        let Ok(close) = crate::arb::matching(rest, open) else {
-            break;
-        };
-        let inner = &rest[open + 1..close];
-        let name = inner.split(',').next().unwrap_or("").trim();
-        let value = args
-            .iter()
-            .find(|(k, _)| *k == name)
-            .map(|(_, v)| *v)
-            .unwrap_or("");
-        if let Some(cases) = inner.split_once("plural,").map(|(_, c)| c) {
-            let n: i64 = value.parse().unwrap_or(0);
-            let pick = plural_case(cases, n);
-            let filled = message_inline(pick, args, name, value);
-            out.push_str(&filled);
-        } else {
-            out.push_str(value);
-        }
-        rest = &rest[close + 1..];
-    }
-    out.push_str(rest);
-    out
-}
-
-/// Text of the applicable case in `=1{…} other{…}`.
-fn plural_case(cases: &str, n: i64) -> &str {
-    let mut found: HashMap<&str, &str> = HashMap::new();
-    let mut rest = cases;
-    while let Some(open) = rest.find('{') {
-        let sel = rest[..open].trim();
-        let Ok(close) = crate::arb::matching(rest, open) else {
-            break;
-        };
-        found.insert(sel, &rest[open + 1..close]);
-        rest = &rest[close + 1..];
-    }
-    let exact = format!("={n}");
-    found
-        .get(exact.as_str())
-        .or_else(|| if n == 1 { found.get("one") } else { None })
-        .or_else(|| found.get("other"))
-        .copied()
-        .unwrap_or("")
-}
-
-fn message_inline(text: &str, args: &[(&str, &str)], var: &str, value: &str) -> String {
-    let mut s = text.replace(&format!("{{{var}}}"), value);
-    for (k, v) in args {
-        s = s.replace(&format!("{{{k}}}"), v);
-    }
-    s
+    crate::arb::format(&i18n::text(lang, key), i18n::language(lang).plural, args)
 }
 
 /// Text of the notice after installing (`installAndReport`).
@@ -1070,16 +1013,17 @@ fn sort_key(s: &str) -> &'static str {
     }
 }
 
-fn kind_plural_key(k: &str) -> &'static str {
+/// Hint of the search field: «Buscar mods…».
+fn search_hint_key(k: &str) -> &'static str {
     match k {
-        "addon" => "kindAddons",
-        "texture" => "kindTextures",
-        "world" => "kindWorlds",
-        "resourcepack" => "kindResourcepacks",
-        "shader" => "kindShaders",
-        "datapack" => "kindDatapacks",
-        "modpack" => "kindModpacks",
-        _ => "kindMods",
+        "addon" => "searchAddons",
+        "texture" => "searchTextures",
+        "world" => "searchWorlds",
+        "resourcepack" => "searchResourcepacks",
+        "shader" => "searchShaders",
+        "datapack" => "searchDatapacks",
+        "modpack" => "searchModpacks",
+        _ => "searchMods",
     }
 }
 
@@ -2626,12 +2570,7 @@ impl Content {
         let plain = self.unfiltered();
         st.set_has_filters(f.mc != plain.mc || f.query_loader() != plain.query_loader());
         st.set_search_hint(
-            message(
-                &lang,
-                "contentSearchHint",
-                &[("kind", &t(kind_plural_key(&f.kind)).to_lowercase())],
-            )
-            .into(),
+            t(search_hint_key(&f.kind)).into(),
         );
         // Version: «Cualquiera» ("Any"), the filter's if it is not in the list, and the releases.
         let releases = self.releases.borrow().clone().unwrap_or_default();
