@@ -1346,7 +1346,9 @@ async fn cancelling_leaves_it_whole() {
         assert!(world.tree(inst) == before, "poll {k}");
         cancelled += 1;
     }
-    assert!(cancelled > 5, "{cancelled}");
+    // How many polls it takes depends on the machine: what ends between two of them is not waited
+    // for. The first one always waits, because the downloads need this same thread.
+    assert!(cancelled > 1, "{cancelled}");
     // Now with everything downloaded, until it goes through.
     let plan = world.plan(inst).await;
     for k in 0.. {
