@@ -231,25 +231,11 @@ pub fn short_version<'a>(current: Option<&str>, latest: &'a str) -> &'a str {
     }
 }
 
-/// Text of an ARB key with a plural (`{n, plural, =1{…} other{…}}`) for `n`, with the
-/// variable substituted. Spanish and English: "one" only for 1.
+/// Text of an ARB key with a plural (`{n, plural, =1{…} other{…}}`) for `n`.
 pub fn plural(lang: &str, key: &str, n: usize) -> String {
     let msg = i18n::text(lang, key);
-    let form = match crate::arb::convert(&msg, &[])
-        .ok()
-        .and_then(|v| v.into_iter().next())
-    {
-        Some((_, crate::arb::Msg::Plural { one, other })) => {
-            if n == 1 {
-                one
-            } else {
-                other
-            }
-        }
-        Some((_, crate::arb::Msg::Simple(s))) => s,
-        None => msg,
-    };
-    form.replace("{n}", &n.to_string())
+    let var = crate::arb::plural_var(&msg).unwrap_or("n");
+    crate::content::message(lang, key, &[(var, &n.to_string())])
 }
 
 /// Width the icons are decoded at (ProjectIcon's `cacheWidth`: 40 on screen × 2).

@@ -110,7 +110,10 @@ impl Core {
 
     /// Latest stable of the loader of `game` for its Minecraft version. With an error next to it,
     /// it is only a guess (see `forge::latest_stable`).
-    async fn latest_loader(&self, game: &GameVersion) -> Result<(String, Option<Error>)> {
+    pub(crate) async fn latest_loader(
+        &self,
+        game: &GameVersion,
+    ) -> Result<(String, Option<Error>)> {
         match game.loader {
             LoaderKind::Fabric | LoaderKind::Quilt => {
                 let flavor = fabric::Flavor::from(game.loader);

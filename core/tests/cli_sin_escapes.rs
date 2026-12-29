@@ -188,3 +188,203 @@ async fn las_notas_de_la_release_no_imprimen_escapes() {
     );
     assert!(!stdout.contains("pwned"), "{stdout:?}");
 }
+
+/// A name with characters that are not text, and a line break.
+fn odd(name: &str) -> String {
+    format!("{name}{TITULO}{PORTAPAPELES}{BORRAR}\u{9b}31m\r\nsecond-line")
+}
+
+/// The least a `level.dat` needs: `Data.LevelName`.
+fn level_dat(name: &str) -> Vec<u8> {
+    let text = |s: &str| [&u16::try_from(s.len()).unwrap().to_be_bytes(), s.as_bytes()].concat();
+    let nbt = [
+        vec![10, 0, 0, 10],
+        text("Data"),
+        vec![8],
+        text("LevelName"),
+        text(name),
+        vec![0, 0],
+    ]
+    .concat();
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    gz.write_all(&nbt).unwrap();
+    gz.finish().unwrap()
+}
+
+fn mrpack(path: &Path, game: &str, file: &str) {
+    let index = json!({
+        "formatVersion": 1, "game": game, "versionId": "1", "name": odd("Pack"),
+        "files": [{
+            "path": format!("mods/{file}.jar"),
+            "hashes": {"sha1": "a".repeat(40), "sha512": "b".repeat(128)},
+            "downloads": ["https://example.test/x"], "fileSize": 1,
+        }],
+        "dependencies": {"minecraft": "1.21.1"},
+    });
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    let options = zip::write::SimpleFileOptions::default();
+    zip.start_file("modrinth.index.json", options).unwrap();
+    zip.write_all(index.to_string().as_bytes()).unwrap();
+    zip.finish().unwrap();
+}
+
+/// An instance with those names in everything that has one.
+fn seed_names(data: &Path) {
+    let instance = data.join("instances/base");
+    let write = |path: std::path::PathBuf, bytes: &[u8]| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    };
+    // As an earlier Shard saved it, with the name of the modpack as it came.
+    let record = json!({
+        "schema": 1, "id": "base", "name": odd("Base"), "created_at": 1,
+        "game": {"mc": "1.21.1", "loader": "fabric", "loader_version": odd("0.16")},
+    });
+    write(
+        instance.join("instance.json"),
+        record.to_string().as_bytes(),
+    );
+    let game = instance.join("game");
+    write(game.join("saves/w/level.dat"), &level_dat(&odd("World")));
+    write(game.join("saves/other/level.dat"), &level_dat("Other"));
+    // Windows does not take these names.
+    if cfg!(unix) {
+        let folder = game.join("saves").join(odd("Folder"));
+        write(folder.join("level.dat"), &level_dat("In a folder"));
+        let pack = game.join("saves/w/datapacks").join(odd("Datapack"));
+        write(pack.join("pack.mcmeta"), b"{}");
+        write(game.join("screenshots").join(odd("Shot") + ".png"), b"x");
+        write(game.join("mods").join(odd("Jar") + ".jar"), b"x");
+    }
+    write(
+        game.join("crash-reports/crash-1.txt"),
+        format!(
+            "---- Minecraft Crash Report ----\nDescription: {}\n\tat made.Up(Up.java:1)",
+            odd("Crash")
+        )
+        .as_bytes(),
+    );
+}
+
+/// Names in every order that shows them, and in both outputs.
+#[test]
+fn names_are_shown_as_one_clean_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let copy = dir.path().join("json");
+    seed_names(&data);
+    seed_names(&copy);
+    let modpack = |name: &str, game: &str, file: &str| {
+        let path = dir.path().join(name);
+        mrpack(&path, game, file);
+        path.to_str().unwrap().to_owned()
+    };
+    let pack = &modpack("p.mrpack", "minecraft", "sodium");
+    let bad = &modpack("b.mrpack", "minecraft", &odd("Mod"));
+    let other = &modpack("o.mrpack", &odd("Tetris"), "sodium");
+
+    // What each order has to show, and whether that name is in Windows too.
+    let orders: &[(&[&str], &str, bool)] = &[
+        (&["instance", "list"], "Base", true),
+        (&["instance", "show", "base"], "Base", true),
+        (&["world", "list", "base"], "World", true),
+        (&["world", "list", "base"], "Folder", false),
+        (
+            &["world", "set", "base", "w", "--cheats", "true"],
+            "World",
+            true,
+        ),
+        (
+            &["world", "rename", "base", "other", &odd("Renamed")],
+            "Renamed",
+            true,
+        ),
+        (&["datapack", "list", "base", "w"], "Datapack", false),
+        (
+            &["datapack", "disable", "base", "w", &odd("Datapack")],
+            "Datapack",
+            false,
+        ),
+        (
+            &["datapack", "remove", "base", "w", &odd("Datapack")],
+            "Datapack",
+            false,
+        ),
+        (&["screenshot", "list", "base"], "Shot", false),
+        (&["content", "list", "base"], "Jar", false),
+        (&["doctor", "base"], "Jar", false),
+        (&["logs", "base", "--crash"], "Crash", true),
+        (&["logs", "base", "--crash"], "at made.Up(", true),
+        (
+            &["backup", "create", "base", "--label", &odd("Label")],
+            "",
+            true,
+        ),
+        (&["backup", "list", "base"], "Label", true),
+        (&["modpack", "install", pack, "--dry-run"], "Pack", true),
+        (&["modpack", "install", bad], "Mod", true),
+        (&["modpack", "install", other], "Tetris", true),
+        (
+            &["world", "delete", "base", &odd("Folder")],
+            "Folder",
+            false,
+        ),
+        (
+            &["world", "delete", "base", &odd("Folder"), "--yes"],
+            "Folder",
+            false,
+        ),
+        (
+            &["world", "delete", "base", &odd("Gone"), "--yes"],
+            "Gone",
+            true,
+        ),
+        (&["instance", "delete", "base"], "Base", true),
+        (&["instance", "trash"], "Base", true),
+    ];
+    let mut wrong = Vec::new();
+    for (args, shown, everywhere) in orders {
+        if cfg!(windows) && !everywhere {
+            continue;
+        }
+        for json in [false, true] {
+            let mut all = vec!["--offline"];
+            if json {
+                all.push("--json");
+            }
+            all.extend(*args);
+            let out = shard(if json { &copy } else { &data }, &all, &[]);
+            let (stdout, stderr) = (
+                String::from_utf8(out.stdout).expect("UTF-8"),
+                // The progress is written over itself, with texts of Shard.
+                String::from_utf8(out.stderr)
+                    .expect("UTF-8")
+                    .replace("\rbackup: ", "backup: "),
+            );
+            let both = format!("{stdout}{stderr}");
+            if both
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+            {
+                wrong.push(format!("{all:?}: {both:?}"));
+            }
+            if !both.contains(shown) {
+                wrong.push(format!("{all:?} does not show {shown}: {both}"));
+            }
+            if both.contains("at made.Up(") && !json && args.contains(&"logs") {
+                assert!(
+                    both.contains("\n\tat made.Up("),
+                    "the tab is lost: {both:?}"
+                );
+            }
+            let row = args.contains(&"list") && !json;
+            if row && both.lines().any(|l| l.starts_with("second-line")) {
+                wrong.push(format!("{all:?} shows a row that is not there: {both:?}"));
+            }
+            if json && !stdout.is_empty() {
+                serde_json::from_str::<Value>(&stdout).unwrap_or_else(|e| panic!("{all:?}: {e}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

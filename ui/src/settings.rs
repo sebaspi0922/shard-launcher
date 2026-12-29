@@ -359,11 +359,7 @@ impl Settings {
         st.set_autostart_supported(me.actions.autostart_supported());
 
         on!(me, st, on_language_changed, |s, i| s.edit(false, |v| {
-            v.language = match i {
-                1 => Some("es".into()),
-                2 => Some("en".into()),
-                _ => None,
-            }
+            v.language = (!i.is_empty()).then(|| i.to_string())
         }));
         on!(me, st, on_close_changed, |s, i| s.edit(false, |v| {
             v.close = match i {
@@ -553,7 +549,7 @@ impl Settings {
     /// What outside this screen follows the values: the language is seen right away and the
     /// window applies "on close".
     fn sync_outside(&self, next: &Values) {
-        let lang = i18n::resolve(next.language.as_deref(), i18n::system_locale().as_deref());
+        let lang = i18n::resolve(next.language.as_deref(), &i18n::system_locales());
         if lang != self.shell.lang() {
             self.shell.set_language(lang);
             self.refresh_prefs();
@@ -671,11 +667,9 @@ impl Settings {
             return;
         };
         self.set_state(|st| {
-            st.set_language(match v.language.as_deref() {
-                Some("es") => 1,
-                Some("en") => 2,
-                _ => 0,
-            });
+            let languages = i18n::options(&self.shell.lang(), "languageSystem");
+            st.set_languages(ModelRc::new(VecModel::from(languages)));
+            st.set_language(i18n::option_of(v.language.as_deref()).into());
             st.set_close_behavior(match v.close {
                 CloseBehavior::Ask => 0,
                 CloseBehavior::Tray => 1,

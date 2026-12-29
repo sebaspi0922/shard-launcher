@@ -66,7 +66,7 @@ The Doctor runs on your computer, with fixed rules and no AI.
 
 In **Explore** you search Modrinth and install mods, modpacks, resource packs, shaders and datapacks. Shard picks the version that fits your instance and adds the other mods it requires. For modpacks, open Explore without choosing an instance: each one creates its own.
 
-When your Modrinth mods have updates, the instance shows them. You install them one by one or all together, and Shard makes a backup first.
+When your Modrinth mods have updates, the instance shows them. You install them one by one or all together, and Shard makes a backup first. When a new Minecraft comes out, **Upgrade to the new version** moves the instance with its modpack and the mods you added, and tells you first which ones are not ready.
 
 <p align="center"><img src="docs/screenshots/explore.webp" alt="Explore: mods from Modrinth, ready to install in the chosen instance" width="860"></p>
 
@@ -77,7 +77,7 @@ When your Modrinth mods have updates, the instance shows them. You install them 
 
 The first time you open it, Shard looks for the official launcher, TLauncher, SKlauncher and Roxy Launcher and offers to bring over your worlds, mods and settings. It copies them: your old launcher stays as it was.
 
-Instances from **Prism Launcher, PolyMC, MultiMC and ATLauncher** can't be imported from the window yet: you bring them over [with one command in the terminal](docs/guide.md#import-from-prism-polymc-multimc-or-atlauncher).
+It also brings your instances from **CurseForge, Modrinth App, Prism Launcher, PolyMC, MultiMC and ATLauncher**, there or later in **Instances › Import**. You can do it [from the terminal](docs/guide.md#import-from-curseforge-modrinth-app-prism-polymc-multimc-or-atlauncher) too.
 
 ## Fast and light
 
@@ -86,6 +86,8 @@ Shard is written in Rust and has no web browser inside. In our test on Linux, th
 The Windows installer and the Linux AppImage take less than 50 MB each. The macOS disk image takes less than 100, because it includes both the Intel and the Apple Silicon versions.
 
 ## Make it yours
+
+The app is in English, Spanish, German, French, Italian, Polish, Brazilian Portuguese and Russian.
 
 Shard comes with five styles. You can also use your own picture as the background and choose how much to blur or darken it.
 

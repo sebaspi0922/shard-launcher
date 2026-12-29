@@ -126,6 +126,7 @@
   "errPackFileGone": "Este modpack necesita un archivo que ya no está en CurseForge. Puede que otra versión del modpack funcione.",
   "errInstanceIdCase": "Ya hay una carpeta en instances con el mismo nombre salvo por las mayúsculas: en Windows y macOS serían la misma carpeta. Usa otro nombre o cambia el nombre de esa carpeta.",
   "errImportRunning": "Ya hay otra importación en marcha. Espera a que termine y vuelve a intentarlo.",
+  "errUpgradeChanged": "La instancia cambió desde que viste el plan. Míralo de nuevo antes de actualizar.",
   "instancesCaseConflict": "Hay instancias cuyo id solo se diferencia en las mayúsculas ({ids}): en Windows y macOS serían la misma carpeta. Cambia el nombre de una de sus carpetas en instances.",
   "@instancesCaseConflict": {
     "placeholders": {
@@ -155,7 +156,7 @@
     }
   },
   "homeLastPlayedNow": "última partida ahora mismo",
-  "playedHours": "{n, plural, one{1 h jugada} other{{n} h jugadas}}",
+  "playedHours": "{n, plural, =1{1 h jugada} other{{n} h jugadas}}",
   "@playedHours": {
     "placeholders": {
       "n": {
@@ -163,7 +164,7 @@
       }
     }
   },
-  "playedMinutes": "{n, plural, one{1 min jugado} other{{n} min jugados}}",
+  "playedMinutes": "{n, plural, =1{1 min jugado} other{{n} min jugados}}",
   "@playedMinutes": {
     "placeholders": {
       "n": {
@@ -317,7 +318,7 @@
   "playtimeNone": "0 min",
   "lastPlayedNever": "Nunca",
   "relJustNow": "Ahora mismo",
-  "relMinutes": "{n, plural, one{hace 1 minuto} other{hace {n} minutos}}",
+  "relMinutes": "{n, plural, =1{hace 1 minuto} other{hace {n} minutos}}",
   "@relMinutes": {
     "placeholders": {
       "n": {
@@ -325,7 +326,7 @@
       }
     }
   },
-  "relHours": "{n, plural, one{hace 1 hora} other{hace {n} horas}}",
+  "relHours": "{n, plural, =1{hace 1 hora} other{hace {n} horas}}",
   "@relHours": {
     "placeholders": {
       "n": {
@@ -333,7 +334,7 @@
       }
     }
   },
-  "relDays": "{n, plural, one{ayer} other{hace {n} días}}",
+  "relDays": "{n, plural, =1{ayer} other{hace {n} días}}",
   "@relDays": {
     "placeholders": {
       "n": {
@@ -341,7 +342,7 @@
       }
     }
   },
-  "relMonths": "{n, plural, one{hace 1 mes} other{hace {n} meses}}",
+  "relMonths": "{n, plural, =1{hace 1 mes} other{hace {n} meses}}",
   "@relMonths": {
     "placeholders": {
       "n": {
@@ -349,7 +350,7 @@
       }
     }
   },
-  "relYears": "{n, plural, one{hace 1 año} other{hace {n} años}}",
+  "relYears": "{n, plural, =1{hace 1 año} other{hace {n} años}}",
   "@relYears": {
     "placeholders": {
       "n": {
@@ -358,7 +359,7 @@
     }
   },
   "instancesTitle": "Instancias",
-  "instancesCount": "{n, plural, =0{Ninguna instancia} one{1 instancia} other{{n} instancias}}",
+  "instancesCount": "{n, plural, =0{Ninguna instancia} =1{1 instancia} other{{n} instancias}}",
   "@instancesCount": {
     "placeholders": {
       "n": {
@@ -534,7 +535,7 @@
   "consoleHandoffTitle": "Aquí no hay registros",
   "consoleHandoffBody": "Minecraft se abre en su propia aplicación y Shard no puede ver lo que escribe.",
   "consoleLinesSkipped": "Shard: puede que aquí falten líneas del juego. Llegaron más rápido de lo que la consola podía mostrarlas.",
-  "consoleCopied": "{n, plural, one{1 línea copiada} other{{n} líneas copiadas}}",
+  "consoleCopied": "{n, plural, =1{1 línea copiada} other{{n} líneas copiadas}}",
   "@consoleCopied": {
     "placeholders": {
       "n": {
@@ -542,7 +543,7 @@
       }
     }
   },
-  "consoleLines": "{n, plural, one{1 línea} other{{n} líneas}}",
+  "consoleLines": "{n, plural, =1{1 línea} other{{n} líneas}}",
   "@consoleLines": {
     "placeholders": {
       "n": {
@@ -937,12 +938,14 @@
     }
   },
   "contentTitle": "Explorar",
-  "contentSearchHint": "Buscar {kind}…",
-  "@contentSearchHint": {
-    "placeholders": {
-      "kind": {}
-    }
-  },
+  "searchMods": "Buscar mods…",
+  "searchResourcepacks": "Buscar paquetes de recursos…",
+  "searchShaders": "Buscar shaders…",
+  "searchDatapacks": "Buscar datapacks…",
+  "searchModpacks": "Buscar modpacks…",
+  "searchAddons": "Buscar add-ons…",
+  "searchTextures": "Buscar texturas…",
+  "searchWorlds": "Buscar mundos…",
   "contentResults": "{count, plural, =1{1 resultado} other{{count} resultados}}",
   "@contentResults": {
     "placeholders": {
@@ -1389,6 +1392,205 @@
       "version": {}
     }
   },
+  "changeVersionModsOld": "Tus mods se quedan en su versión y pueden no abrir en la nueva.",
+  "changeVersionWithMods": "Actualizar también los mods",
+  "upgradeOffer": "Ya salió Minecraft {mc}.",
+  "@upgradeOffer": {
+    "placeholders": {
+      "mc": {}
+    }
+  },
+  "upgradeOfferMods": "Hay versiones nuevas para tus mods.",
+  "upgradeOpen": "Actualizar a la nueva versión",
+  "upgradeTitle": "Actualizar «{name}»",
+  "@upgradeTitle": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "upgradePlanning": "Buscando la versión nueva de cada mod…",
+  "upgradeChecking": "Revisando los mods: {done} de {total}",
+  "@upgradeChecking": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "upgradeReady": "Todo está listo.",
+  "upgradeNothing": "Ya está todo al día.",
+  "upgradeMissing": "{n, plural, =1{Falta 1 mod.} other{Faltan {n} mods.}}",
+  "@upgradeMissing": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "upgradeMissingAdvice": "Puedes esperar o seguir sin lo que falta: se queda apagado, no se borra.",
+  "upgradePackLate": "{pack} todavía no tiene versión para Minecraft {mc}.",
+  "@upgradePackLate": {
+    "placeholders": {
+      "pack": {},
+      "mc": {}
+    }
+  },
+  "upgradePackLateAdvice": "Lo mejor es esperar. Si sigues ahora, sus mods se actualizan uno por uno, y este mismo botón te pasa al pack cuando salga.",
+  "upgradePackLateOther": "Sí la tiene para Minecraft {mc}. Lo mejor es pasar a ese ahora, y al nuevo cuando salga.",
+  "@upgradePackLateOther": {
+    "placeholders": {
+      "mc": {}
+    }
+  },
+  "upgradePackUnknown": "No se encontró la página de {pack}: sus mods se actualizan uno por uno.",
+  "@upgradePackUnknown": {
+    "placeholders": {
+      "pack": {}
+    }
+  },
+  "upgradePackDetected": "Se reconoció {pack} por sus archivos.",
+  "@upgradePackDetected": {
+    "placeholders": {
+      "pack": {}
+    }
+  },
+  "upgradeNoPack": "No se reconoció ningún modpack: todos los mods cuentan como tuyos.",
+  "upgradeOther": "Pasar a Minecraft {mc}",
+  "@upgradeOther": {
+    "placeholders": {
+      "mc": {}
+    }
+  },
+  "upgradeYours": "Los tuyos",
+  "upgradeKept": "{n, plural, =1{Se conserva 1 archivo de ajustes que cambiaste.} other{Se conservan {n} archivos de ajustes que cambiaste.}}",
+  "@upgradeKept": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "upgradeBackupFirst": "Antes se hace una copia de la instancia.",
+  "upgradeCountUpdate": "{n, plural, =1{1 se actualiza} other{{n} se actualizan}}",
+  "@upgradeCountUpdate": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "upgradeCountAdd": "{n, plural, =1{1 nuevo} other{{n} nuevos}}",
+  "@upgradeCountAdd": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "upgradeCountRemove": "{n, plural, =1{1 se quita} other{{n} se quitan}}",
+  "@upgradeCountRemove": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "upgradeCountKeep": "{n, plural, =1{1 se queda igual} other{{n} se quedan igual}}",
+  "@upgradeCountKeep": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "upgradeUpdated": "Se actualiza",
+  "upgradeAdded": "Nuevo",
+  "upgradeRemoved": "Se quita",
+  "upgradeStays": "Se queda igual",
+  "upgradeStaysOff": "Sigue apagado",
+  "upgradeNoVersion": "Todavía sin versión",
+  "upgradeOnlyBeta": "Solo hay una beta",
+  "upgradeOtherMinecraft": "Pide Minecraft {version}",
+  "@upgradeOtherMinecraft": {
+    "placeholders": {
+      "version": {}
+    }
+  },
+  "upgradeUndeclared": "No dice para qué Minecraft es",
+  "upgradeOtherLoader": "Es para otro loader",
+  "upgradeLoaderTooOld": "Pide un loader más nuevo",
+  "upgradeNeeds": "Necesita {name}",
+  "@upgradeNeeds": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "upgradeClash": "No funciona con {name}",
+  "@upgradeClash": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "upgradeInPack": "Se quita: el pack ya lo trae",
+  "upgradeNotInPack": "Se quita: el pack ya no lo trae",
+  "upgradeDependencyOf": "Nuevo: lo necesita {name}",
+  "@upgradeDependencyOf": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "upgradeWait": "Esperar",
+  "upgradeApply": "Actualizar",
+  "upgradeGoOn": "Actualizar de todos modos",
+  "upgradeGoOnWithout": "{n, plural, =1{Seguir con 1 apagado} other{Seguir con {n} apagados}}",
+  "@upgradeGoOnWithout": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "upgradeStarting": "Preparando el cambio…",
+  "upgradeDownloading": "Descargando: {done} de {total}",
+  "@upgradeDownloading": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "upgradeBackingUp": "Haciendo la copia…",
+  "upgradeStopping": "Cancelando…",
+  "upgradeCancelled": "Actualización cancelada. La instancia sigue como estaba.",
+  "upgradeDoneTitle": "Instancia actualizada",
+  "upgradeDone": "«{name}» ya está en {version}.",
+  "@upgradeDone": {
+    "placeholders": {
+      "name": {},
+      "version": {}
+    }
+  },
+  "upgradeDoneOff": "{n, plural, =1{1 mod quedó apagado. Cuando salga su versión, este mismo botón lo enciende.} other{{n} mods quedaron apagados. Cuando salgan sus versiones, este mismo botón los enciende.}}",
+  "@upgradeDoneOff": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "upgradeGoBack": "Si algo va mal, vuelve atrás con la copia «{label}».",
+  "@upgradeGoBack": {
+    "placeholders": {
+      "label": {}
+    }
+  },
+  "upgradeShowBackups": "Ver copias",
   "instanceUpdateLoader": "Actualizar loader a {version}",
   "@instanceUpdateLoader": {
     "placeholders": {
@@ -1831,9 +2033,9 @@
   "importTitle": "Importar de otro launcher",
   "importRestartLater": "Se están importando instancias. Reinicia cuando termine.",
   "importPickFolder": "Elegir carpeta",
-  "importPickHint": "¿Falta alguno? Elige la carpeta de Prism, PolyMC, MultiMC o ATLauncher.",
-  "importNoneBody": "Si usas Prism, PolyMC, MultiMC o ATLauncher, elige su carpeta. También puedes hacerlo más tarde, desde Instancias.",
-  "importNotALauncher": "Ahí no hay instancias de Prism, PolyMC, MultiMC ni ATLauncher. Elige la carpeta del launcher o la de sus instancias.",
+  "importPickHint": "¿Falta alguno? Elige la carpeta de CurseForge, Modrinth App, Prism, PolyMC, MultiMC o ATLauncher.",
+  "importNoneBody": "Si usas CurseForge, Modrinth App, Prism, PolyMC, MultiMC o ATLauncher, elige su carpeta. También puedes hacerlo más tarde, desde Instancias.",
+  "importNotALauncher": "Ahí no hay instancias de CurseForge, Modrinth App, Prism, PolyMC, MultiMC ni ATLauncher. Elige la carpeta del launcher o la de sus instancias.",
   "importOtherSummary": "{count, plural, =0{Nada nuevo que importar} =1{1 instancia · {size}} other{{count} instancias · {size}}}",
   "@importOtherSummary": {
     "placeholders": {
@@ -2137,6 +2339,24 @@
       "folder": {}
     }
   },
+  "noticeCurseforgeNoInstanceJson": "{folder}: no tiene minecraftinstance.json; se omite",
+  "@noticeCurseforgeNoInstanceJson": {
+    "placeholders": {
+      "folder": {}
+    }
+  },
+  "noticeModrinthAppUnlisted": "{folder}: Modrinth App no la tiene entre sus instancias; se omite",
+  "@noticeModrinthAppUnlisted": {
+    "placeholders": {
+      "folder": {}
+    }
+  },
+  "noticeLaunchCommandsLeftOut": "{name}: no se importan sus variables de entorno ni sus comandos de inicio",
+  "@noticeLaunchCommandsLeftOut": {
+    "placeholders": {
+      "name": {}
+    }
+  },
   "noticeRoxyNoInstanceJson": "{folder}: no tiene instance.json; se omite",
   "@noticeRoxyNoInstanceJson": {
     "placeholders": {
@@ -2224,6 +2444,24 @@
   "@noticeInstanceFileMissing": {
     "placeholders": {
       "file": {}
+    }
+  },
+  "noticeInstanceFolderMissing": "Su carpeta {path} no existe",
+  "@noticeInstanceFolderMissing": {
+    "placeholders": {
+      "path": {}
+    }
+  },
+  "noticeInstanceNotFinished": "A medio instalar: termínala en {launcher} y vuelve a importarla",
+  "@noticeInstanceNotFinished": {
+    "placeholders": {
+      "launcher": {}
+    }
+  },
+  "noticeInstanceQuarantined": "{launcher} la bloqueó por no ser segura",
+  "@noticeInstanceQuarantined": {
+    "placeholders": {
+      "launcher": {}
     }
   },
   "noticeInstanceNoMinecraft": "{file} no dice la versión de Minecraft",

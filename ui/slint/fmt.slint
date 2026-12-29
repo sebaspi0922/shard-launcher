@@ -59,6 +59,10 @@ export global Fmt {
         if days < 1 {
             return @tr("relHours" | "relHours" % hours);
         }
+        // «ayer», and not the form of 21 in Russian.
+        if days == 1 {
+            return @tr("relDays.one");
+        }
         if days < 30 {
             return @tr("relDays" | "relDays" % days);
         }
@@ -97,6 +101,12 @@ export global Fmt {
     // Last session without its own label: "hace 2 horas" or "Sin jugar todavía".
     public pure function last-session(ago: int) -> string {
         return ago < 0 ? @tr("homeNeverPlayed") : relative(ago);
+    }
+
+    // The same after another piece of the line. Only «Sin jugar todavía» and «Ahora mismo» start
+    // with a capital; the rest already comes as it goes («vor 2 Stunden», with its noun).
+    public pure function last-session-after(ago: int) -> string {
+        return ago < 60 ? last-session(ago).to-lowercase() : last-session(ago);
     }
 
     // loaderName.

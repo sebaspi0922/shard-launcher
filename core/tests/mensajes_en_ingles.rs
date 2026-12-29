@@ -110,6 +110,7 @@ fn muestras() -> Vec<Error> {
             existing: "A".into(),
         },
         Error::ImportRunning,
+        Error::UpgradeChanged("a".into()),
         Error::AccountNotFound("a".into()),
         Error::CurseForgeKeyMissing,
         Error::UpdateRejected("r".into()),
@@ -202,6 +203,7 @@ fn sin_variantes_olvidadas(e: &Error, a: &AuthError) {
         | Error::UpdateRejected(_)
         | Error::InvalidInput(_)
         | Error::AlreadyExists(_)
+        | Error::UpgradeChanged(_)
         | Error::SignatureInvalid { .. }
         | Error::HorizonIncompatible(_)
         | Error::HorizonPrepareFailed(_)
@@ -263,6 +265,13 @@ const EXCLUIDOS: &[&str] = &[
 
 /// Literals with Spanish that are data and not messages: (file, exact text).
 const PERMITIDOS: &[(&str, &str, &str)] = &[
+    (
+        "languages.rs",
+        "Español",
+        "name of the language in its own tongue, for the selector",
+    ),
+    ("languages.rs", "févr.", "a month in French"),
+    ("languages.rs", "déc.", "a month in French"),
     (
         "bedrock/bol.rs",
         "versión",

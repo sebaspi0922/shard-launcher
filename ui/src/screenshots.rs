@@ -57,13 +57,11 @@ pub fn format_datetime(lang: &str, local_secs: i64) -> String {
     let (y, m, d) = i18n::civil_from_days(local_secs.div_euclid(86_400));
     let s = local_secs.rem_euclid(86_400);
     let (hh, mm) = (s / 3600, s % 3600 / 60);
+    let date = i18n::date(lang, y, m, d);
     if lang == "es" {
-        format!("{d} {} {y} {hh}:{mm:02}", i18n::MONTHS_ES[m as usize - 1])
+        format!("{date} {hh}:{mm:02}")
     } else {
-        format!(
-            "{} {d}, {y} {hh:02}:{mm:02}",
-            i18n::MONTHS_EN[m as usize - 1]
-        )
+        format!("{date} {hh:02}:{mm:02}")
     }
 }
 

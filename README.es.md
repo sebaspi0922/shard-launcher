@@ -66,7 +66,7 @@ El Doctor funciona en tu computadora, con reglas fijas y sin IA.
 
 En **Explorar** buscas en Modrinth e instalas mods, modpacks, paquetes de recursos, shaders y datapacks. Shard elige la versión que va con tu instancia y añade los otros mods que hagan falta. Para los modpacks, entra en Explorar sin elegir una instancia: cada uno crea la suya.
 
-Cuando tus mods de Modrinth tienen actualizaciones, las ves en la instancia. Las instalas una por una o todas juntas, y Shard hace antes una copia de seguridad.
+Cuando tus mods de Modrinth tienen actualizaciones, las ves en la instancia. Las instalas una por una o todas juntas, y Shard hace antes una copia de seguridad. Cuando sale un Minecraft nuevo, **Actualizar a la nueva versión** pasa la instancia con su modpack y los mods que añadiste, y antes te dice cuáles todavía no están listos.
 
 <p align="center"><img src="docs/screenshots/es/explore.webp" alt="Explorar: mods de Modrinth, listos para instalar en la instancia elegida" width="860"></p>
 
@@ -77,7 +77,7 @@ Cuando tus mods de Modrinth tienen actualizaciones, las ves en la instancia. Las
 
 La primera vez que lo abres, Shard busca el launcher oficial, TLauncher, SKlauncher y Roxy Launcher, y te ofrece traer tus mundos, mods y ajustes. Los copia: tu launcher de antes se queda como estaba.
 
-Las instancias de **Prism Launcher, PolyMC, MultiMC y ATLauncher** todavía no se importan desde la ventana: las traes [con un comando en la terminal](docs/guide.md#import-from-prism-polymc-multimc-or-atlauncher) (en inglés).
+También trae tus instancias de **CurseForge, Modrinth App, Prism Launcher, PolyMC, MultiMC y ATLauncher**, ahí mismo o más tarde en **Instancias › Importar**. También puedes hacerlo [desde la terminal](docs/guide.md#import-from-curseforge-modrinth-app-prism-polymc-multimc-or-atlauncher) (en inglés).
 
 ## Rápido y ligero
 
@@ -86,6 +86,8 @@ Shard está hecho en Rust y no lleva un navegador web dentro. En nuestra prueba 
 El instalador de Windows y el AppImage de Linux pesan menos de 50 MB cada uno. La imagen de disco de macOS pesa menos de 100, porque incluye la versión de Intel y la de Apple Silicon.
 
 ## Hazlo tuyo
+
+La app está en español, inglés, alemán, francés, italiano, polaco, portugués de Brasil y ruso.
 
 Shard trae cinco estilos. También puedes poner tu propia imagen de fondo y elegir cuánto desenfocarla u oscurecerla.
 

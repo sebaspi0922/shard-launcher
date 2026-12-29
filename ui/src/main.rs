@@ -254,10 +254,7 @@ fn main() {
             (None, Some(e))
         }
     };
-    let lang = i18n::resolve(
-        settings.language.as_deref(),
-        i18n::system_locale().as_deref(),
-    );
+    let lang = i18n::resolve(settings.language.as_deref(), &i18n::system_locales());
     // Without a core, the real error (permission, full disk...) goes to Home and Settings.
     let open_failure = open_error.map(|e| shard_ui::errors::Failure::new(lang, &e));
     let backend = core.map(|core| Backend::new(core, rt.handle().clone()));
@@ -384,6 +381,11 @@ fn main() {
     let trash = shard_ui::trash::Trash::new(&ui, ctl.clone(), trash_actions, Box::new(now));
     shard_ui::create_instance::dialog_hooks(&ctl, &create, &trash);
     let _change = shard_ui::change_version::ChangeVersion::new(&ui, detail.clone(), change_actions);
+    let upgrade_actions: Box<dyn shard_ui::upgrade::UpgradeActions> = match &backend {
+        Some(b) => Box::new(shard_ui::upgrade::CoreUpgrade::new(b.clone())),
+        None => Box::new(NoCore),
+    };
+    let _upgrade = shard_ui::upgrade::Upgrade::new(&ui, detail.clone(), upgrade_actions);
     // (fin de la fase 3)
     // Clave de CurseForge (Contenido y Ajustes).
     let key_actions: Box<dyn shard_ui::curseforge::KeyActions> = match &backend {
@@ -725,6 +727,13 @@ impl shard_ui::change_version::ChangeVersionActions for NoCore {
     }
     fn loader_versions(&self, _: &str, _: &str, _: u64) {}
     fn change(&self, _: &shard_ui::change_version::Change, _: u64) {}
+}
+
+// Without a core nothing says that there is something to upgrade.
+impl shard_ui::upgrade::UpgradeActions for NoCore {
+    fn plan(&self, _: &str, _: Option<&str>, _: u64) {}
+    fn apply(&self, _: &str, _: &str, _: u64) {}
+    fn stop(&self, _: &str, _: u64) {}
 }
 
 impl shard_ui::trash::TrashActions for NoCore {

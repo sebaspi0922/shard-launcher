@@ -58,7 +58,7 @@ pub struct Sources {
     /// That `.minecraft` is already in the library (the wizard was closed before the end): again
     /// would be a second instance.
     pub minecraft_in: bool,
-    /// Prism, PolyMC, MultiMC and ATLauncher.
+    /// CurseForge, Modrinth App, Prism, PolyMC, MultiMC and ATLauncher.
     pub others: Vec<OtherSource>,
 }
 
@@ -272,11 +272,7 @@ impl FirstRun {
         let weak = Rc::downgrade(&me);
         st.on_language_changed(move |i| {
             if let Some(f) = weak.upgrade() {
-                f.set_language(match i {
-                    1 => Some("es".into()),
-                    2 => Some("en".into()),
-                    _ => None,
-                });
+                f.set_language((!i.is_empty()).then(|| i.to_string()));
             }
         });
         let weak = Rc::downgrade(&me);
@@ -465,7 +461,7 @@ impl FirstRun {
             return;
         }
         *self.language.borrow_mut() = language.clone();
-        let lang = i18n::resolve(language.as_deref(), i18n::system_locale().as_deref());
+        let lang = i18n::resolve(language.as_deref(), &i18n::system_locales());
         if lang != self.shell.lang() {
             self.shell.set_language(lang);
         }
@@ -748,11 +744,9 @@ impl FirstRun {
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<FirstRunState>();
         let lang = self.shell.lang();
-        st.set_language(match self.language.borrow().as_deref() {
-            Some("es") => 1,
-            Some("en") => 2,
-            _ => 0,
-        });
+        let languages = i18n::options(&lang, "firstRunLanguageSystem");
+        st.set_languages(ModelRc::new(VecModel::from(languages)));
+        st.set_language(i18n::option_of(self.language.borrow().as_deref()).into());
         let s = self.sources.borrow().clone().unwrap_or_default();
         st.set_roxy_path(s.roxy.clone().unwrap_or_default().into());
         st.set_minecraft_path(s.minecraft.clone().unwrap_or_default().into());

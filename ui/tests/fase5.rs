@@ -8,7 +8,7 @@
 //! proceso.
 
 mod comun;
-use comun::{by_id, by_label, teclado};
+use comun::{by_id, by_label, pick_language, teclado};
 
 use std::rc::Rc;
 
@@ -398,15 +398,17 @@ fn ajustes(a: &App) {
     open_settings(a);
     let st = a.ui.global::<SettingsState>();
     assert_eq!(st.get_state(), LoadState::Ready);
-    assert_eq!(st.get_language(), 1);
+    assert_eq!(st.get_language(), "es");
 
     // Idioma: clic en «English» → se guarda y la UI cambia al momento.
-    click(&by_label(&a.ui, "English"));
+    pick_language(&a.ui, "English");
+    settle();
     assert!(last_save(&a.rec).contains("language: Some(\"en\")"));
     assert_eq!(a.ctl.lang(), "en");
     // Los nombres de los estilos siguen al idioma.
     assert_eq!(st.get_styles().row_data(3).unwrap().name, "Landscape");
-    click(&by_label(&a.ui, "Español"));
+    pick_language(&a.ui, "Español");
+    settle();
     assert!(last_save(&a.rec).contains("language: Some(\"es\")"));
     assert_eq!(a.ctl.lang(), "es");
 
@@ -1318,11 +1320,13 @@ fn primer_arranque(a: &App) {
     let st = a.ui.global::<FirstRunState>();
 
     // Idioma: «English» se guarda y cambia la UI; «Del sistema» = None.
-    click(&by_label(&a.ui, "English"));
+    pick_language(&a.ui, "English");
+    settle();
     assert_eq!(a.rec.take(), ["language Some(\"en\")"]);
     assert_eq!(a.ctl.lang(), "en");
-    assert_eq!(st.get_language(), 2);
-    click(&by_label(&a.ui, "Español"));
+    assert_eq!(st.get_language(), "en");
+    pick_language(&a.ui, "Español");
+    settle();
     assert_eq!(a.rec.take(), ["language Some(\"es\")"]);
 
     // Empezar → importar.
@@ -1928,14 +1932,22 @@ fn asistente_con_teclado() {
     settle();
     a.rec.take();
 
-    // The languages are one stop, and the arrows choose.
-    teclado::tab_hasta(ui, 10, |f| f.etiqueta == "Español").expect("Tab reaches the languages");
-    assert_eq!(focus(), on("RadioButton", "Español"));
-    teclado::abajo(ui, &[]);
-    assert_eq!(a.rec.take(), ["language Some(\"en\")"]);
-    assert_eq!(focus(), on("RadioButton", "English"));
-    teclado::arriba(ui, &[]);
+    // The languages are one stop: Enter opens the list, the arrows and End go through it.
+    teclado::tab_hasta(ui, 10, |f| f.id == "choice").expect("Tab reaches the languages");
+    assert_eq!(focus(), on("Combobox", "Idioma"));
+    teclado::enter(ui);
+    teclado::pulsar(ui, &[], slint::platform::Key::End);
+    teclado::enter(ui);
+    assert_eq!(a.rec.take(), ["language Some(\"ru\")"]);
+    assert_eq!(st.get_language(), "ru");
+    assert_eq!(a.ctl.lang(), "ru");
+    teclado::enter(ui);
+    for _ in 0..5 {
+        teclado::arriba(ui, &[]);
+    }
+    teclado::enter(ui);
     assert_eq!(a.rec.take(), ["language Some(\"es\")"]);
+    assert_eq!(focus(), on("Combobox", "Idioma"));
 
     // Enter goes on, and the focus stays on the main button.
     teclado::tab(ui);
@@ -2243,7 +2255,7 @@ fn the_java_description_follows_the_language() {
     let st = a.ui.global::<SettingsState>();
     let text = |lang| shard_ui::i18n::text(lang, "javaInstallDesc");
     assert_eq!(st.get_install_description(), text("es").as_str());
-    st.invoke_language_changed(2);
+    st.invoke_language_changed("en".into());
     settle();
     assert_eq!(a.ctl.lang(), "en");
     assert_eq!(st.get_install_description(), text("en").as_str());
@@ -2266,7 +2278,8 @@ fn the_import_error_follows_the_language() {
     settle();
     click(&by_label(&a.ui, "Volver"));
     assert_eq!(st.get_step(), 0);
-    click(&by_label(&a.ui, "English"));
+    pick_language(&a.ui, "English");
+    settle();
     assert_eq!(a.ctl.lang(), "en");
     click(&primary(&a.ui));
     assert_eq!(st.get_step(), 1);

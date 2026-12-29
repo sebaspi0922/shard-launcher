@@ -99,6 +99,15 @@ pub fn downgrade(from: &str, to: &str, p: &Picker) -> bool {
     }
 }
 
+/// Going to a newer Minecraft with the same loader: the mods of the old one stay, and most do not
+/// open in the new one. There «Actualizar a la nueva versión» (Upgrade) does what is missing here.
+pub fn leaves_mods_behind(cur: &Current, p: &Picker) -> bool {
+    let newer = p.mc.as_deref().and_then(release_number) > release_number(&cur.mc);
+    let moddable = LoaderKind::parse(&cur.loader).is_some_and(lcore::content::can_upgrade);
+    let release = p.mc.as_deref().is_some_and(|mc| !mc.contains('-'));
+    moddable && newer && release && p.loader == cur.loader
+}
+
 /// Can the mods that loaded with `from` stop loading with `to`? Changing the loader does not
 /// touch the mods folder (`Core::change_instance_version`): the jars stay and the new loader
 /// skips the ones that are not for it. Vanilla loads none, so leaving it does not lose any.
@@ -136,6 +145,8 @@ pub trait ChangeVersionActions {
     /// The version on disk when the dialog opens → [`ChangeVersion::current_read`], through
     /// [`ChangeVersion::answer`] with the same `attempt`. Without a core there is nothing to read.
     fn read_current(&self, _id: &str, _attempt: u64) {}
+    /// Whether it has mods → [`ChangeVersion::mods_read`], like [`Self::read_current`].
+    fn read_mods(&self, _id: &str, _attempt: u64) {}
     /// Backs up (if requested), changes, reloads the list and → [`ChangeVersion::done`].
     fn change(&self, change: &Change, attempt: u64);
 }
@@ -158,6 +169,7 @@ struct Session {
     current: Current,
     picker: Picker,
     backup: bool,
+    has_mods: bool,
     busy: bool,
     error: Option<Failure>,
 }
@@ -197,6 +209,7 @@ impl ChangeVersion {
         let st = ui.global::<ChangeVersionState>();
         on!(me, st, on_cancel, |c| c.close());
         on!(me, st, on_apply, |c| c.apply());
+        on!(me, st, on_with_mods, |c| c.with_mods());
         on!(me, st, on_backup_toggled, |c, v| c.update(|s| s.backup = v));
         on!(me, st, on_search_edited, |c, t| c
             .update(|s| s.picker.query = t.to_string()));
@@ -230,6 +243,7 @@ impl ChangeVersion {
             current,
             picker,
             backup: true,
+            has_mods: false,
             busy: false,
             error: None,
         });
@@ -240,6 +254,21 @@ impl ChangeVersion {
         }
         self.update(|_| {});
         self.actions.read_current(&id, self.attempt.get());
+        self.actions.read_mods(&id, self.attempt.get());
+    }
+
+    pub fn mods_read(&self, has_mods: bool) {
+        self.update(|s| s.has_mods = has_mods);
+    }
+
+    /// The other way, that takes the mods too, to the version that was chosen here.
+    fn with_mods(&self) {
+        let mc = match self.session.borrow().as_ref() {
+            Some(s) if !s.busy => s.picker.mc.clone(),
+            _ => return,
+        };
+        self.close();
+        self.detail.upgrade(mc.as_deref());
     }
 
     /// The CLI or an agent may have changed the version since the instance was opened: the dialog
@@ -318,6 +347,7 @@ impl ChangeVersion {
             (&s.current.loader, &s.current.mc),
             (&s.picker.loader, s.picker.mc.as_deref().unwrap_or_default()),
         ));
+        st.set_mods_left_behind(s.has_mods && leaves_mods_behind(&s.current, &s.picker));
         st.set_picker(keep_rows(st.get_picker(), s.picker.view(&lang)));
         st.set_backup(s.backup);
         st.set_busy(s.busy);
@@ -460,6 +490,15 @@ impl ChangeVersionActions for CoreChangeVersion {
                 let current = Current::from_instance(&i);
                 post(move |c| c.answer(attempt, |c| c.current_read(current)));
             }
+        });
+    }
+
+    fn read_mods(&self, id: &str, attempt: u64) {
+        let (core, id) = (self.0.core.clone(), id.to_owned());
+        self.0.rt.spawn(async move {
+            let list = core.list_content(&id).await.unwrap_or_default();
+            let has = (list.iter()).any(|c| c.kind == lcore::content::ContentKind::Mod);
+            post(move |c| c.answer(attempt, |c| c.mods_read(has)));
         });
     }
 
@@ -666,6 +705,24 @@ mod tests {
         // NeoForge loads the Forge ones on 1.20.1.
         assert!(!at_risk("forge", "neoforge", "1.20.1"));
         assert!(mods_at_risk(("forge", "1.20.1"), ("neoforge", "1.21.1")));
+    }
+
+    #[test]
+    fn going_up_leaves_the_mods_behind() {
+        let left = |loader: &str, mc: &str, to_loader: &str| {
+            let c = current(loader, None);
+            let mut p = c.picker();
+            p.select_mc(mc);
+            p.select_loader(to_loader);
+            leaves_mods_behind(&c, &p)
+        };
+        assert!(left("fabric", "1.21.5", "fabric"));
+        assert!(left("neoforge", "26.1", "neoforge"));
+        assert!(!left("fabric", "1.21.4", "fabric"), "the same Minecraft");
+        assert!(!left("fabric", "1.21.3", "fabric"), "an older one");
+        assert!(!left("fabric", "1.21.5", "neoforge"), "another loader");
+        assert!(!left("fabric", "26.1-rc-1", "fabric"), "not a release");
+        assert!(!left("vanilla", "1.21.5", "vanilla"), "without mods");
     }
 
     #[test]

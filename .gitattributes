@@ -16,3 +16,6 @@ core/fuzz/corpus_semilla/** -text
 
 # Respuestas reales de Horizon: las firmas cubren los bytes exactos de SHA256SUMS.
 core/tests/fixtures/horizon/nightly-* -text
+
+# Databases of Modrinth App made for the tests.
+core/tests/fixtures/modrinth_app/*.db* binary

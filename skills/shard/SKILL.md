@@ -59,6 +59,7 @@ tools that change a Java or Horizon instance back it up first and return that
 | `doctor --fix` | `apply_fix` |
 | `content search`, `content install` | `search_content`, `install_content` |
 | `content updates [--apply]` | `check_updates`, `update_content` |
+| `instance upgrade` | `upgrade_instance` |
 | `content enable/disable`, `content remove`, `content import` | `set_content_enabled`, `remove_content`, `import_content` |
 | `modpack install` | `install_modpack` |
 | `backup create`, `backup restore` | `create_backup`, `restore_backup` |
@@ -81,18 +82,19 @@ CurseForge key, the Java path of an instance, `horizon import`, `doctor --bisect
 
 Tools and commands that delete, replace or install something
 (`remove_content`, `restore_backup`, `stop_instance`, `import_content`,
-`install_content`, `update_content`, `apply_fix`, and in `run_command` deleting an
+`install_content`, `update_content`, `upgrade_instance`, `apply_fix`, and in `run_command` deleting an
 instance, world, backup or datapack, purging the trash, JVM args, importing from
-Prism, ATLauncher or Roxy...) need
+Prism, ATLauncher, CurseForge, Modrinth App or Roxy...) need
 `confirm: true`; a dry run never does. Set it only after the user agreed to that
 exact action; without it nothing changes.
 
 ## Rules
 
 1. **Look before you change.** Every command that changes content has
-   `--dry-run`: `content install`, `content updates --apply` and
-   `modpack install`. Run it first, show the plan, then change.
-2. **Back up before you change.** `content updates --apply` makes its own. Before
+   `--dry-run`: `content install`, `content updates --apply`,
+   `instance upgrade` and `modpack install`. Run it first, show the plan, then change.
+2. **Back up before you change.** `content updates --apply` and `instance upgrade`
+   make their own. Before
    any other change to an existing instance (installing or removing mods,
    `doctor --fix`, `instance set`) run
    `shard --json backup create <id> --label "<what you are about to do>"` and keep
@@ -146,6 +148,13 @@ exact action; without it nothing changes.
 4. `shard --json doctor <id>` to check that nothing new shows up.
 5. If something breaks: `shard --json backup restore <id> <backup.id>` (with the
    game closed) and tell them which update failed.
+
+To go to a new Minecraft, do not use `instance set mc`: it leaves the mods
+of the old one. `shard --json instance upgrade <id> --dry-run` says what happens
+to each mod of the modpack and of the user. If something has `turn_off`, or
+`pack.state` is `not_yet`, tell them that waiting is the safe choice, and use
+`--turn-off-missing` only if they choose to go on. Then run it with `--plan <id of the
+plan>`; `backup.id` undoes it.
 
 ## Workflow 3: build a modpack from a description
 

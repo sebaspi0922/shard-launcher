@@ -86,6 +86,7 @@
   "errPackFileGone": "This modpack needs a file that is no longer on CurseForge. Another version of the modpack may work.",
   "errInstanceIdCase": "There’s already a folder in instances with the same name except for letter case: on Windows and macOS they would be the same folder. Use another name or rename that folder.",
   "errImportRunning": "Another import is already running. Wait for it to finish and try again.",
+  "errUpgradeChanged": "The instance changed since you saw the plan. Look at it again before upgrading.",
   "instancesCaseConflict": "Some instance ids differ only in letter case ({ids}): on Windows and macOS they would be the same folder. Rename one of their folders in instances.",
   "errGeneric": "Something went wrong.",
   "errNetCerts": "Couldn’t load the system certificates, so Shard can’t use HTTPS. Install the ca-certificates package and reopen Shard.",
@@ -105,8 +106,8 @@
   "homeNeverPlayed": "Not played yet",
   "homeLastPlayed": "last played {ago}",
   "homeLastPlayedNow": "last played just now",
-  "playedHours": "{n, plural, one{1 h played} other{{n} h played}}",
-  "playedMinutes": "{n, plural, one{1 min played} other{{n} min played}}",
+  "playedHours": "{n, plural, =1{1 h played} other{{n} h played}}",
+  "playedMinutes": "{n, plural, =1{1 min played} other{{n} min played}}",
   "homeChangeInstance": "Switch instance",
   "homeRecent": "Recent",
   "homeSeeAll": "See all",
@@ -145,13 +146,13 @@
   "playtimeNone": "0 min",
   "lastPlayedNever": "Never",
   "relJustNow": "Just now",
-  "relMinutes": "{n, plural, one{1 minute ago} other{{n} minutes ago}}",
-  "relHours": "{n, plural, one{1 hour ago} other{{n} hours ago}}",
-  "relDays": "{n, plural, one{yesterday} other{{n} days ago}}",
-  "relMonths": "{n, plural, one{1 month ago} other{{n} months ago}}",
-  "relYears": "{n, plural, one{1 year ago} other{{n} years ago}}",
+  "relMinutes": "{n, plural, =1{1 minute ago} other{{n} minutes ago}}",
+  "relHours": "{n, plural, =1{1 hour ago} other{{n} hours ago}}",
+  "relDays": "{n, plural, =1{yesterday} other{{n} days ago}}",
+  "relMonths": "{n, plural, =1{1 month ago} other{{n} months ago}}",
+  "relYears": "{n, plural, =1{1 year ago} other{{n} years ago}}",
   "instancesTitle": "Instances",
-  "instancesCount": "{n, plural, =0{No instances} one{1 instance} other{{n} instances}}",
+  "instancesCount": "{n, plural, =0{No instances} =1{1 instance} other{{n} instances}}",
   "instancesSearch": "Search by name, version or loader",
   "instancesCountFiltered": "{shown} of {total}",
   "instancesNew": "New instance",
@@ -253,8 +254,8 @@
   "consoleHandoffTitle": "No logs here",
   "consoleHandoffBody": "Minecraft opens in its own app, and Shard can’t see what it writes.",
   "consoleLinesSkipped": "Shard: some game lines may be missing here. They arrived faster than the console could show them.",
-  "consoleCopied": "{n, plural, one{1 line copied} other{{n} lines copied}}",
-  "consoleLines": "{n, plural, one{1 line} other{{n} lines}}",
+  "consoleCopied": "{n, plural, =1{1 line copied} other{{n} lines copied}}",
+  "consoleLines": "{n, plural, =1{1 line} other{{n} lines}}",
   "consoleNoMatches": "No lines match the filter.",
   "logLevelError": "Errors",
   "logLevelWarn": "Warnings",
@@ -453,7 +454,14 @@
   "backupRestoring": "Restoring…",
   "backupRestored": "Backup “{name}” restored",
   "contentTitle": "Explore",
-  "contentSearchHint": "Search {kind}…",
+  "searchMods": "Search mods…",
+  "searchResourcepacks": "Search resource packs…",
+  "searchShaders": "Search shaders…",
+  "searchDatapacks": "Search datapacks…",
+  "searchModpacks": "Search modpacks…",
+  "searchAddons": "Search add-ons…",
+  "searchTextures": "Search textures…",
+  "searchWorlds": "Search worlds…",
   "contentResults": "{count, plural, =1{1 result} other{{count} results}}",
   "contentNoResultsTitle": "No results",
   "contentNoResultsBody": "Try other words or remove a filter.",
@@ -626,6 +634,62 @@
   "changeVersionBackup": "Back up first",
   "changeVersionBackupLabel": "Before changing from {version}",
   "changeVersionDone": "Version changed to {version}",
+  "changeVersionModsOld": "Your mods stay at their version and may not open in the new one.",
+  "changeVersionWithMods": "Update the mods too",
+  "upgradeOffer": "Minecraft {mc} is out.",
+  "upgradeOfferMods": "There are new versions of your mods.",
+  "upgradeOpen": "Upgrade to the new version",
+  "upgradeTitle": "Upgrade “{name}”",
+  "upgradePlanning": "Looking for the new version of each mod…",
+  "upgradeChecking": "Checking the mods: {done} of {total}",
+  "upgradeReady": "Everything is ready.",
+  "upgradeNothing": "Everything is already up to date.",
+  "upgradeMissing": "{n, plural, =1{1 mod is missing.} other{{n} mods are missing.}}",
+  "upgradeMissingAdvice": "You can wait or go on without what is missing: it stays turned off, it is not deleted.",
+  "upgradePackLate": "{pack} has no version for Minecraft {mc} yet.",
+  "upgradePackLateAdvice": "It is best to wait. If you go on now, its mods are updated one by one, and this same button moves you to the pack when it is out.",
+  "upgradePackLateOther": "It does for Minecraft {mc}. It is best to go to that one now, and to the new one when it is out.",
+  "upgradePackUnknown": "The page of {pack} was not found: its mods are updated one by one.",
+  "upgradePackDetected": "{pack} was recognized by its files.",
+  "upgradeNoPack": "No modpack was recognized: all the mods count as yours.",
+  "upgradeOther": "Go to Minecraft {mc}",
+  "upgradeYours": "Yours",
+  "upgradeKept": "{n, plural, =1{1 settings file that you changed is kept.} other{{n} settings files that you changed are kept.}}",
+  "upgradeBackupFirst": "The instance is backed up first.",
+  "upgradeCountUpdate": "{n, plural, =1{1 is updated} other{{n} are updated}}",
+  "upgradeCountAdd": "{n, plural, =1{1 new} other{{n} new}}",
+  "upgradeCountRemove": "{n, plural, =1{1 is removed} other{{n} are removed}}",
+  "upgradeCountKeep": "{n, plural, =1{1 stays the same} other{{n} stay the same}}",
+  "upgradeUpdated": "Updated",
+  "upgradeAdded": "New",
+  "upgradeRemoved": "Removed",
+  "upgradeStays": "Stays the same",
+  "upgradeStaysOff": "Stays turned off",
+  "upgradeNoVersion": "No version yet",
+  "upgradeOnlyBeta": "Only a beta",
+  "upgradeOtherMinecraft": "Asks for Minecraft {version}",
+  "upgradeUndeclared": "Does not say its Minecraft",
+  "upgradeOtherLoader": "For another loader",
+  "upgradeLoaderTooOld": "Asks for a newer loader",
+  "upgradeNeeds": "Needs {name}",
+  "upgradeClash": "Does not work with {name}",
+  "upgradeInPack": "Removed: the pack brings it",
+  "upgradeNotInPack": "Removed: no longer in the pack",
+  "upgradeDependencyOf": "New: needed by {name}",
+  "upgradeWait": "Wait",
+  "upgradeApply": "Upgrade",
+  "upgradeGoOn": "Upgrade anyway",
+  "upgradeGoOnWithout": "{n, plural, =1{Go on with 1 turned off} other{Go on with {n} turned off}}",
+  "upgradeStarting": "Getting ready…",
+  "upgradeDownloading": "Downloading: {done} of {total}",
+  "upgradeBackingUp": "Backing up…",
+  "upgradeStopping": "Cancelling…",
+  "upgradeCancelled": "Upgrade cancelled. The instance is as it was.",
+  "upgradeDoneTitle": "Instance upgraded",
+  "upgradeDone": "“{name}” is now on {version}.",
+  "upgradeDoneOff": "{n, plural, =1{1 mod was turned off. When its version is out, this same button turns it on.} other{{n} mods were turned off. When their versions are out, this same button turns them on.}}",
+  "upgradeGoBack": "If something goes wrong, go back with the backup “{label}”.",
+  "upgradeShowBackups": "See backups",
   "instanceUpdateLoader": "Update loader to {version}",
   "instanceLoaderUpdated": "Loader updated to {version}",
   "trashTitle": "Trash",
@@ -906,9 +970,9 @@
   "importTitle": "Import from another launcher",
   "importRestartLater": "Instances are being imported. Restart when it finishes.",
   "importPickFolder": "Choose folder",
-  "importPickHint": "Is one missing? Choose the folder of Prism, PolyMC, MultiMC or ATLauncher.",
-  "importNoneBody": "If you use Prism, PolyMC, MultiMC or ATLauncher, choose its folder. You can also do it later, from Instances.",
-  "importNotALauncher": "There are no Prism, PolyMC, MultiMC or ATLauncher instances there. Choose the launcher folder or the one with its instances.",
+  "importPickHint": "Is one missing? Choose the folder of CurseForge, Modrinth App, Prism, PolyMC, MultiMC or ATLauncher.",
+  "importNoneBody": "If you use CurseForge, Modrinth App, Prism, PolyMC, MultiMC or ATLauncher, choose its folder. You can also do it later, from Instances.",
+  "importNotALauncher": "There are no CurseForge, Modrinth App, Prism, PolyMC, MultiMC or ATLauncher instances there. Choose the launcher folder or the one with its instances.",
   "importOtherSummary": "{count, plural, =0{Nothing new to import} =1{1 instance · {size}} other{{count} instances · {size}}}",
   "@importOtherSummary": {
     "placeholders": {
@@ -1178,6 +1242,24 @@
       "folder": {}
     }
   },
+  "noticeCurseforgeNoInstanceJson": "{folder}: no minecraftinstance.json; skipped",
+  "@noticeCurseforgeNoInstanceJson": {
+    "placeholders": {
+      "folder": {}
+    }
+  },
+  "noticeModrinthAppUnlisted": "{folder}: Modrinth App does not have it among its instances; skipped",
+  "@noticeModrinthAppUnlisted": {
+    "placeholders": {
+      "folder": {}
+    }
+  },
+  "noticeLaunchCommandsLeftOut": "{name}: its environment variables and launch commands are not imported",
+  "@noticeLaunchCommandsLeftOut": {
+    "placeholders": {
+      "name": {}
+    }
+  },
   "noticeRoxyNoInstanceJson": "{folder}: no instance.json; skipped",
   "@noticeRoxyNoInstanceJson": {
     "placeholders": {
@@ -1265,6 +1347,24 @@
   "@noticeInstanceFileMissing": {
     "placeholders": {
       "file": {}
+    }
+  },
+  "noticeInstanceFolderMissing": "Its folder {path} does not exist",
+  "@noticeInstanceFolderMissing": {
+    "placeholders": {
+      "path": {}
+    }
+  },
+  "noticeInstanceNotFinished": "Not fully installed: finish it in {launcher} and import it again",
+  "@noticeInstanceNotFinished": {
+    "placeholders": {
+      "launcher": {}
+    }
+  },
+  "noticeInstanceQuarantined": "{launcher} blocked it for being unsafe",
+  "@noticeInstanceQuarantined": {
+    "placeholders": {
+      "launcher": {}
     }
   },
   "noticeInstanceNoMinecraft": "{file} does not say the Minecraft version",

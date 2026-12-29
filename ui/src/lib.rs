@@ -17,6 +17,8 @@ macro_rules! on {
     }};
 }
 
+pub use lcore::languages;
+
 pub mod accent;
 pub mod accounts;
 pub mod accounts_backend;
@@ -81,4 +83,5 @@ pub mod inst_settings;
 pub mod instance;
 pub mod screenshots;
 pub mod trash;
+pub mod upgrade;
 pub mod worlds;

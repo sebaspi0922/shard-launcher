@@ -166,6 +166,9 @@ jobs:
           python-version: "3.12"
       - name: Herramientas de medición (tools/medir)
         run: python3 -m unittest discover -s tools/medir
+      # Only warns: es and en are what a PR must bring. release.yml asks for all of them.
+      - name: Textos por traducir
+        run: python3 tools/translations.py --ci
       - name: Dependencias del comparador
         run: pip install numpy==2.5.5 pillow==13.0.0 scikit-image==0.26.0
       - name: Paridad (escenas contra tools/paridad/ref)

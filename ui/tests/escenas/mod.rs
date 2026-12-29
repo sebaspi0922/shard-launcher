@@ -31,10 +31,17 @@ use shard_ui::settings::Settings;
 use shard_ui::skins::Skins;
 use shard_ui::theme::Style;
 use shard_ui::{AccountsState, Backdrop, HomeState, InstContentState, InstanceTab, InstancesState};
-use shard_ui::{Chrome, change_version, create_instance, trash};
+use shard_ui::{Chrome, change_version, create_instance, trash, upgrade};
 use shard_ui::{MainWindow, Route, Theme};
 use slint::ComponentHandle;
 use slint::platform::{PointerEventButton, WindowEvent};
+
+/// The upgrade dialog of an instance with that plan.
+fn upgrade_plan(c: &Ctx, plan: upgrade::Preview) {
+    detail(c, "survival-amigos", InstanceTab::Settings);
+    c.detail.upgrade(None);
+    upgrade::with(|u| u.planned(Ok(plan)));
+}
 
 /// What a scene can touch.
 pub struct Ctx<'a> {
@@ -124,6 +131,13 @@ pub struct Scene {
     pub setup: fn(&Ctx),
 }
 
+impl Ctx<'_> {
+    /// A text of the app, in the language the scene is painted in.
+    pub fn texto(&self, key: &str) -> String {
+        shard_ui::i18n::text(&self.ctl.lang(), key)
+    }
+}
+
 /// Sample profile with its textures already downloaded.
 pub fn sample_skins(c: &Ctx) {
     c.skins
@@ -211,13 +225,13 @@ pub fn servers_ready(c: &Ctx) {
 }
 
 /// Ajustes with the data from fake_bridge.dart, at the reference's scroll position.
-pub fn settings(c: &Ctx, language: Option<&str>) {
+pub fn settings(c: &Ctx) {
     c.ui.set_route(Route::Settings);
     // As when arriving through the rail: opening Ajustes prepares cards and values.
     c.ui.invoke_route_changed(Route::Settings);
     c.settings.loaded(
         c.settings.last_load(),
-        Ok(fixtures::sample_values(language)),
+        Ok(fixtures::sample_values(Some(&c.ctl.lang()))),
     );
     c.settings.java_listed(Ok(fixtures::sample_javas()));
     c.settings.autostart_loaded(false);
@@ -590,7 +604,7 @@ pub const SCENES: &[Scene] = &[
                 "Mundo de verano",
                 Ok(fixtures::worlds::sample_datapacks()),
             );
-            by_label(c.ui, "Más opciones").mock_single_click(PointerEventButton::Left);
+            by_label(c.ui, &c.texto("instanceMore")).mock_single_click(PointerEventButton::Left);
         },
     },
     // F3 content
@@ -860,8 +874,9 @@ pub const SCENES: &[Scene] = &[
         language: Some("es"),
         setup: |c| {
             detail(c, "survival-amigos", InstanceTab::Settings);
-            by_label(c.ui, "Más opciones").mock_single_click(PointerEventButton::Left);
-            by_label(c.ui, "Cambiar versión").mock_single_click(PointerEventButton::Left);
+            by_label(c.ui, &c.texto("instanceMore")).mock_single_click(PointerEventButton::Left);
+            by_label(c.ui, &c.texto("instanceChangeVersion"))
+                .mock_single_click(PointerEventButton::Left);
             change_version::with(|d| {
                 d.versions_loaded(false, Ok(fixtures::versions::sample_versions(false)))
             });
@@ -875,6 +890,58 @@ pub const SCENES: &[Scene] = &[
                     Ok(fixtures::versions::sample_loader_versions()),
                 )
             });
+        },
+    },
+    // A new Minecraft for the pack and the mods: the button, and each answer of the dialog.
+    Scene {
+        name: "upgrade_offer_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            detail(c, "survival-amigos", InstanceTab::Settings);
+            c.detail.upgrade_checked("survival-amigos", "1.21.8");
+        },
+    },
+    Scene {
+        name: "upgrade_ready_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| upgrade_plan(c, fixtures::upgrade::ready()),
+    },
+    Scene {
+        name: "upgrade_missing_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            upgrade_plan(c, fixtures::upgrade::missing());
+            // The list of the person's mods, open.
+            by_id(c.ui, "upgrade-more")[1].mock_single_click(PointerEventButton::Left);
+        },
+    },
+    Scene {
+        name: "upgrade_pack_late_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| upgrade_plan(c, fixtures::upgrade::pack_late()),
+    },
+    Scene {
+        name: "upgrade_working_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            upgrade_plan(c, fixtures::upgrade::ready());
+            by_id(c.ui, "filled")[0].mock_single_click(PointerEventButton::Left);
+            upgrade::with(|u| u.progress("upgrade", 21, 34));
+        },
+    },
+    Scene {
+        name: "upgrade_done_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            upgrade_plan(c, fixtures::upgrade::missing());
+            by_id(c.ui, "filled")[0].mock_single_click(PointerEventButton::Left);
+            upgrade::with(|u| u.applied(Ok(())));
         },
     },
     // F3 trash
@@ -1160,13 +1227,13 @@ pub const SCENES: &[Scene] = &[
         name: "settings_es",
         lang: "es",
         language: Some("es"),
-        setup: |c| settings(c, Some("es")),
+        setup: |c| settings(c),
     },
     Scene {
         name: "settings_appearance_es",
         lang: "es",
         language: Some("es"),
-        setup: |c| settings(c, Some("es")),
+        setup: |c| settings(c),
     },
     // The sliders of the background and the accent row, which Shard does not have.
     Scene {
@@ -1174,7 +1241,7 @@ pub const SCENES: &[Scene] = &[
         lang: "en",
         language: Some("en"),
         setup: |c| {
-            settings(c, Some("en"));
+            settings(c);
             c.ui.global::<shard_ui::SettingsState>()
                 .invoke_style_changed(3);
             c.settings.scroll_to(c.scroll);
@@ -1184,7 +1251,7 @@ pub const SCENES: &[Scene] = &[
         name: "settings_java_es",
         lang: "es",
         language: Some("es"),
-        setup: |c| settings(c, Some("es")),
+        setup: |c| settings(c),
     },
     Scene {
         name: "settings_integrations_es",
@@ -1192,7 +1259,7 @@ pub const SCENES: &[Scene] = &[
         language: Some("es"),
         setup: |c| {
             c.ui.global::<shard_ui::CurseforgeKey>().set_has_key(true);
-            settings(c, Some("es"));
+            settings(c);
         },
     },
     // The dialog of a single field: its name above and its help below.
@@ -1201,7 +1268,7 @@ pub const SCENES: &[Scene] = &[
         lang: "en",
         language: Some("en"),
         setup: |c| {
-            settings(c, Some("en"));
+            settings(c);
             c.ui.global::<shard_ui::CurseforgeKey>()
                 .set_dialog_open(true);
         },
@@ -1215,7 +1282,7 @@ pub const SCENES: &[Scene] = &[
                 .update_checked(Some(fixtures::flatpak_update()), false);
             c.ctl.update.borrow_mut().dismissed = true;
             c.ctl.refresh_notices();
-            settings(c, Some("en"));
+            settings(c);
         },
     },
 ];
@@ -1383,6 +1450,7 @@ pub fn montar(scene: &Scene, refs: &Path, viewport: Option<(u32, u32, f32)>) -> 
     );
     create_instance::dialog_hooks(&ctl, &create, &trash_ctl);
     change_version::ChangeVersion::new(&ui, detail.clone(), Box::new(rec.clone()));
+    upgrade::Upgrade::new(&ui, detail.clone(), Box::new(rec.clone()));
     // (fin de la fase 3)
     ui.set_route(Route::Instances);
     ui.show().unwrap();

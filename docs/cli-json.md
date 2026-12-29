@@ -115,7 +115,7 @@ TLS and certificate errors are not retried: repeating does not fix them.
 | 4 | ambiguous | `ambiguous_instance` |
 | 5 | network or download | `network`, `http_status`, `offline`, `hash_mismatch`, `java_download_failed`, `signature_invalid`, `invite_unreachable` |
 | 6 | account or credentials | `auth` errors (also `microsoft_required`), `curseforge_key_missing`, `secrets` |
-| 7 | requirement or state | `java_required`, `game_already_running`, `instance_running`, `horizon_incompatible`, `instance_id_case_conflict`, `import_running`, `lan_unsupported`, `invite_world_closed`, `invite_unknown_version`, `consent_required`, `server_running`, `server_not_running` |
+| 7 | requirement or state | `java_required`, `game_already_running`, `instance_running`, `horizon_incompatible`, `instance_id_case_conflict`, `import_running`, `upgrade_changed`, `lan_unsupported`, `invite_world_closed`, `invite_unknown_version`, `consent_required`, `server_running`, `server_not_running` |
 
 ### `--offline`
 
@@ -192,8 +192,8 @@ An instance's id is the name of its folder in `instances/`. Creating or
 importing one whose id differs only in letter case from a folder that already
 exists (`survival` and `Survival`) fails with `instance_id_case_conflict` (7):
 on Windows and macOS they would be the same folder. When importing
-`.minecraft` (also with `--dry-run`) nothing is imported; from Roxy, Prism or
-ATLauncher, only that one is left out. If two like that are already on disk (copied by hand),
+`.minecraft` (also with `--dry-run`) nothing is imported; from Roxy, Prism,
+ATLauncher, CurseForge or Modrinth App, only that one is left out. If two like that are already on disk (copied by hand),
 `instance list` lists them and warns in `warnings`.
 
 An instance whose `instance.json` cannot be read (cut by a full disk, edited by
@@ -219,7 +219,7 @@ it. The tools of `shard mcp` say it in a block of their own,
 `{"warnings": [...]}`; if the file is damaged while the server is open, it keeps
 the settings it had.
 
-`import roxy|prism|atlauncher` brings what it can and then fails with the first error if
+`import roxy|prism|atlauncher|curseforge|modrinth-app` brings what it can and then fails with the first error if
 something did not come in. With `--json`, the `warnings` of the error say what
 was left out and why, and which instances did come in (`imported: …`).
 `backup run-scheduler` does the same when a backup fails: the `warnings` say how
@@ -228,13 +228,32 @@ folder of the instances cannot be read, the command fails.
 Only one import at a time works in a data folder: the second one fails with
 `import_running` (7).
 
-`import prism` and `import atlauncher` do not follow a link in the folder of the
+`import prism`, `import atlauncher` and `import curseforge` do not follow a link in the folder of the
 instances, and do not take a folder there whose name is not valid text or looks
 like one of the launcher's own (`.tmp`, `_LAUNCHER_TEMP`). When an instance is
 behind one of those, or the link is broken, that instance is not imported and
 `warnings` says so, also with `--dry-run`.
 
-The warnings of importing (`import roxy|dot-minecraft|prism|atlauncher`) and of
+`import curseforge` and `import modrinth-app` answer with the same document as
+`import prism`: `instances` (`source_dir`, `folder`, `name`, `new_id`, `game`, `files`,
+`bytes`, `skipped_reason`, `skipped_notice`), `imported`, `copied_files` and `warnings`.
+Without a path they look for the app on this machine, also in the folder the person moved
+the instances to. These are the kinds only they use:
+
+| Kind | Meaning | Where |
+|---|---|---|
+| `instance_not_finished` | The app had not finished installing it. | `skipped_notice` |
+| `instance_quarantined` | Modrinth App blocked it for being unsafe. | `skipped_notice` |
+| `instance_folder_missing` | Modrinth App lists it, but its folder is gone. | `skipped_notice` |
+| `curseforge_no_instance_json` | A folder with no `minecraftinstance.json`. | `warnings` |
+| `modrinth_app_unlisted` | A folder with worlds or mods that Modrinth App does not list. | `warnings` |
+| `launch_commands_left_out` | It has environment variables or launch commands, which are not brought. | `warnings` |
+
+A damaged `app.db`, or one from a version Shard does not know, fails with `io` (1) and
+nothing is imported. The accounts in that database are not read. `import curseforge` does
+not need the CurseForge key.
+
+The warnings of importing (`import roxy|dot-minecraft|prism|atlauncher|curseforge|modrinth-app`) and of
 installing a modpack (`modpack install`, also with `--dry-run`) also carry a
 stable kind, so an interface can show them in its own language. Next to
 `warnings` (which stays the list of strings, in English) comes
@@ -541,6 +560,65 @@ Horizon (use `horizon update`) and imported versions taken as they are give
  "updated": true, "backup": {"id": "…", "label": "antes de actualizar el loader desde 0.16.10", "...": "..."}}
 ```
 
+### `instance upgrade <inst> [--mc V] [--dry-run] [--turn-off-missing] [--plan <id>]`
+
+Moves an instance with Fabric, Quilt, Forge or NeoForge to a newer Minecraft together
+with its modpack, its mods, its resource packs and its shaders. By default it goes to the
+newest stable Minecraft that its loader has; an older one than the current gives
+`invalid_input`. If the instance is already there, it brings what was left behind: a
+newer version of the pack, or of a mod that an earlier upgrade turned off.
+
+`--dry-run` returns the plan and does not change the instance. It downloads the new mods
+to a cache, to read what each one asks for.
+
+```json
+{"id": "5d0c…", "instance_id": "mi-pack",
+ "from": {"mc": "1.21.4", "loader": "fabric", "loader_version": "0.16.10"},
+ "to": {"mc": "1.21.8", "loader": "fabric", "loader_version": "0.17.2"},
+ "pack": {"name": "Fabulously Optimized", "source": "modrinth", "from_version": "7.1.2",
+          "to_version": "10.0.0", "state": "ready", "detected": false, "newest_mc": null},
+ "items": [
+   {"kind": "mod", "file": "one.jar", "name": "One", "from_pack": false, "action": "turn_off",
+    "enabled": false, "from_version": "1.0", "to_version": null, "new_file": null,
+    "reason": {"kind": "no_version"}},
+   {"kind": "mod", "file": "sodium.jar", "name": "Sodium", "from_pack": true, "action": "update",
+    "enabled": true, "from_version": "0.6.9", "to_version": "0.7.0", "new_file": "sodium-0.7.0.jar",
+    "reason": null}],
+ "settings": {"updated": 3, "added": 1, "removed": 0, "kept": ["config/sodium-options.json"]},
+ "warnings": [], "warning_details": []}
+```
+
+- `pack` is `null` if the instance is not known to come from a modpack; then everything in
+  it counts as the person's (`from_pack: false`). Shard writes down the pack when it installs
+  it. For an older instance it looks for one with a similar name on Modrinth, and accepts it only if
+  most of its files are the installed ones (`detected: true`).
+- `pack.state`: `ready` (it has a version for the new Minecraft), `current` (the installed one
+  is already the one), `not_yet` (it has none: its mods are updated one by one; `newest_mc` is the
+  newest Minecraft that it does have) or `unknown` (its page was not found; like `not_yet`).
+- `action`: `update`, `add`, `remove`, `keep` or `turn_off`. `turn_off` is a mod that has no
+  version, or that would not let the game open; it comes first and `reason` says why: `no_version`,
+  `only_beta`, `other_minecraft` (`asks`), `undeclared_minecraft`, `other_loader`,
+  `loader_too_old`, `needs` (`name`) or `clash` (`name`). `add` and `remove` carry
+  `dependency_of` (`name`), `in_pack` (`name`) or `not_in_pack`. What the person turned off stays
+  off, and what they removed from the pack does not come back. Resource packs and shaders without a
+  version stay as they are. Datapacks are not touched.
+- `settings` counts the other files of the pack. The ones that the person changed stay
+  (`kept`, if the pack changed them too). Worlds, screenshots, `options.txt` and
+  `servers.dat` are never removed.
+
+Without `--dry-run` it makes the plan and applies it. If something has `turn_off`, it gives
+`invalid_input` and changes nothing, unless `--turn-off-missing` goes on without them: they stay
+in `mods/`, turned off, and the next upgrade turns them on when they have a version. With `--plan` it
+only applies the plan with that `id`; if it would be another one now, it gives
+`upgrade_changed` (7).
+
+Everything is downloaded and its hash checked first; then comes the backup, and only then do the files
+change place, all or none. If anything fails, or if Shard is closed halfway, the instance stays as it
+was (what was left halfway is put back the next time). With the game open it gives
+`instance_running` (7). It returns the plan plus `backup`; `backup restore` undoes it. With nothing to
+do it returns only the plan. If `mods/` or `game/` is a link to another folder it gives
+`invalid_input`.
+
 ### `instance stop <inst>`
 
 Closes the running game of the instance, including one opened by another Shard
@@ -568,7 +646,7 @@ fails with `instance_running` (7), and while a bisection is testing the instance
 ### `instance duplicate <inst> [--name N]`
 
 Copies the instance into a new one with its own id: `game/` (worlds, mods,
-config), `content.json` and the settings. It does not copy its backups, the
+config), `content.json`, the record of its modpack (`upgrade.json`) and the settings. It does not copy its backups, the
 record of its game, Doctor's undo, a half-done bisection or symbolic links (as
 when importing), and the play time starts from zero. The default name is
 «<name> (copia)» (in the code it is Spanish, "<name> (copy)"); the id comes from the name as on create (`-2`,
@@ -1245,6 +1323,7 @@ extension get the same guidance from the tools and `shard://skill/SKILL.md`.
 | `install_modpack` | installs a modpack into a **new** instance (`dry_run`) | writes, not destructive |
 | `install_content` | installs projects and dependencies (`dry_run`); on a Horizon instance, from the Horizon registry; a datapack needs `world` (its folder in `saves/`) and nothing else takes it; with a Bedrock instance, CurseForge projects (`world` enables them in that world); without `dry_run` it asks for `confirm: true` | backup first (not on Bedrock), destructive |
 | `update_content` | applies all the updates (`dry_run`); without `dry_run` it asks for `confirm: true` | backup first, destructive |
+| `upgrade_instance` | moves an instance to a newer Minecraft with its modpack and its mods, like `instance upgrade`; with `dry_run`, the plan; without it, it asks for `confirm: true` and for the `plan` (its `id`) that the user saw, and for `turn_off_missing` if mods have no version | backup first, destructive, network |
 | `import_content` | installs a local file (`world` enables the packs in a Bedrock world); asks for `confirm: true` | writes; destructive because on Bedrock it replaces a pack with the same uuid |
 | `set_content_enabled` | enables or disables a file (Bedrock: a pack in the `world` world) | backup first if something changes (not on Bedrock), destructive |
 | `remove_content` | deletes a content file (on Bedrock, packs and templates); asks for `confirm: true` | backup first (not on Bedrock), destructive |
@@ -1259,8 +1338,8 @@ extension get the same guidance from the tools and `shard://skill/SKILL.md`.
 | `run_command` | runs a command from the catalog in the process and returns its `--json` JSON; destructive ones ask for `confirm: true` | worst-case annotations: destructive, not idempotent, network |
 
 `confirm` is new in `remove_content`, `restore_backup`, `import_content`,
-`apply_fix` and, except with `dry_run: true`, `install_content` and
-`update_content` (a contract change): without `confirm: true` they give
+`apply_fix` and, except with `dry_run: true`, `install_content`,
+`update_content` and `upgrade_instance` (a contract change): without `confirm: true` they give
 `invalid_input` and touch nothing. The ones that delete, replace or install
 something ask for it; the same operation through `run_command` asks for it
 just the same (a test compares each tool with its catalog command).
@@ -1337,7 +1416,8 @@ diagnoses, like `diagnose`), `content updates --apply` (like `update_content`), 
 code with `-javaagent`). Also, with `confirm_required` and `confirm_reason` (except
 `--dry-run`):
 
-- `import prism`, `import atlauncher` and `import roxy`: they bring in, from a folder
+- `import prism`, `import atlauncher`, `import curseforge`, `import modrinth-app` and
+  `import roxy`: they bring in, from a folder
   outside Shard, the instances' JVM arguments, and Roxy also its Javas (without
   `--no-link`), which `launch_instance` then runs.
 - `lan join`: it opens the game and connects it to the address in the code.

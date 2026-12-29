@@ -1,11 +1,11 @@
-//! Prism, PolyMC, MultiMC and ATLauncher as sources of the import (`first_run.rs`): where they
-//! are, what each one would bring and the card of each folder. The copy is the core's
-//! (`lcore::import::prism` and `atlauncher`).
+//! CurseForge, Modrinth App, Prism, PolyMC, MultiMC and ATLauncher as sources of the import
+//! (`first_run.rs`): where they are, what each one would bring and the card of each folder. The
+//! copy is the core's (`lcore::import`).
 
 use std::path::{Path, PathBuf};
 
 use lcore::Core;
-use lcore::import::{PrismImport, PrismReport, atlauncher, prism};
+use lcore::import::{PrismImport, PrismInfo, PrismReport, atlauncher, curseforge, modrinth, prism};
 
 use crate::first_run::{Planned, RoxyPlan};
 
@@ -18,6 +18,8 @@ pub enum Launcher {
     /// One of the three above: its folder does not say which.
     PrismLike,
     Atlauncher,
+    Curseforge,
+    ModrinthApp,
 }
 
 impl Launcher {
@@ -29,6 +31,8 @@ impl Launcher {
             Self::MultiMc => "MultiMC",
             Self::PrismLike => "Prism / PolyMC / MultiMC",
             Self::Atlauncher => "ATLauncher",
+            Self::Curseforge => "CurseForge",
+            Self::ModrinthApp => "Modrinth App",
         }
     }
 }
@@ -106,20 +110,23 @@ fn family(path: &Path) -> Launcher {
 
 /// The launchers of this machine with something to import.
 pub async fn detect() -> Vec<OtherSource> {
-    let roots = tokio::task::spawn_blocking(|| (prism::detect_roots(), atlauncher::detect_roots()));
-    let (prism_roots, at_roots) = roots.await.unwrap_or_default();
-    with_instances(prism_roots, at_roots).await
+    let roots = tokio::task::spawn_blocking(|| {
+        let of = |launcher, roots: Vec<PathBuf>| roots.into_iter().map(move |r| (launcher, r));
+        let prism = prism::detect_roots();
+        of(Launcher::Curseforge, curseforge::detect_roots())
+            .chain(of(Launcher::ModrinthApp, modrinth::detect_roots()))
+            .chain(prism.into_iter().map(|root| (family(&root), root)))
+            .chain(of(Launcher::Atlauncher, atlauncher::detect_roots()))
+            .collect()
+    });
+    with_instances(roots.await.unwrap_or_default()).await
 }
 
-async fn with_instances(prism_roots: Vec<PathBuf>, at_roots: Vec<PathBuf>) -> Vec<OtherSource> {
-    let prism_roots = prism_roots.into_iter().map(|path| (family(&path), path));
-    let at_roots = at_roots
-        .into_iter()
-        .map(|path| (Launcher::Atlauncher, path));
+async fn with_instances(roots: Vec<(Launcher, PathBuf)>) -> Vec<OtherSource> {
     let mut found = Vec::new();
-    for (launcher, path) in prism_roots.chain(at_roots) {
-        match identify(&path).await {
-            Ok(source) => found.push(source),
+    for (launcher, path) in roots {
+        match inspect(launcher, &path).await {
+            Ok(_) => found.push(OtherSource { launcher, path }),
             // Installed and without instances: nothing to offer.
             Err(lcore::Error::InvalidInput(_)) => {}
             // It is there and cannot be read: its card says why.
@@ -131,16 +138,44 @@ async fn with_instances(prism_roots: Vec<PathBuf>, at_roots: Vec<PathBuf>) -> Ve
 
 /// Whose folder `path` is, or why nothing can be imported from it.
 pub async fn identify(path: &Path) -> lcore::Result<OtherSource> {
-    let source = |launcher| OtherSource {
-        launcher,
-        path: path.to_path_buf(),
-    };
-    match prism::inspect_prism(path).await {
-        Ok(_) => Ok(source(family(path))),
-        Err(e) => match atlauncher::inspect_atlauncher(path).await {
-            Ok(_) => Ok(source(Launcher::Atlauncher)),
-            Err(_) => Err(e),
-        },
+    let mut without_instances = None;
+    let mut failed: Option<lcore::Error> = None;
+    for launcher in [
+        family(path),
+        Launcher::Atlauncher,
+        Launcher::Curseforge,
+        Launcher::ModrinthApp,
+    ] {
+        let source = OtherSource {
+            launcher,
+            path: path.to_path_buf(),
+        };
+        match inspect(launcher, path).await {
+            Ok(info) if !info.instances.is_empty() => return Ok(source),
+            // Only warnings, of links that could be anyone's: maybe it is another one's.
+            Ok(_) => without_instances = without_instances.or(Some(source)),
+            // One that is there and cannot be read says more than one that is not there.
+            Err(e) => match &failed {
+                Some(f) if !matches!(f, lcore::Error::InvalidInput(_)) => {}
+                _ => failed = Some(e),
+            },
+        }
+    }
+    match (without_instances, failed) {
+        (Some(source), _) => Ok(source),
+        (None, Some(e)) => Err(e),
+        (None, None) => unreachable!("each launcher gives one of the two"),
+    }
+}
+
+async fn inspect(launcher: Launcher, path: &Path) -> lcore::Result<PrismInfo> {
+    match launcher {
+        Launcher::Atlauncher => atlauncher::inspect_atlauncher(path).await,
+        Launcher::Curseforge => curseforge::inspect_curseforge(path).await,
+        Launcher::ModrinthApp => modrinth::inspect_modrinth_app(path).await,
+        Launcher::Prism | Launcher::PolyMc | Launcher::MultiMc | Launcher::PrismLike => {
+            prism::inspect_prism(path).await
+        }
     }
 }
 
@@ -157,7 +192,11 @@ pub async fn import(
     };
     match source.launcher {
         Launcher::Atlauncher => core.import_atlauncher(&opts).await,
-        _ => core.import_prism(&opts).await,
+        Launcher::Curseforge => core.import_curseforge(&opts).await,
+        Launcher::ModrinthApp => core.import_modrinth_app(&opts).await,
+        Launcher::Prism | Launcher::PolyMc | Launcher::MultiMc | Launcher::PrismLike => {
+            core.import_prism(&opts).await
+        }
     }
 }
 
@@ -180,6 +219,9 @@ mod tests {
         write(&at("PolyMC/instances/Uno/instance.cfg"), "name=Uno\n");
         write(&at("copia/Uno/instance.cfg"), "name=Uno\n");
         write(&at("at/instances/Uno/instance.json"), r#"{"id":"1.20.1"}"#);
+        let cf = "cf/minecraft/Instances/Uno/minecraftinstance.json";
+        write(&at(cf), r#"{"gameVersion":"1.20.1"}"#);
+        write(&at("modrinth/app.db"), "not a database");
         write(&at("vacia/instances/nada.txt"), "");
         for (path, launcher) in [
             ("MultiMC", Launcher::MultiMc),
@@ -189,6 +231,10 @@ mod tests {
             ("copia", Launcher::PrismLike),
             ("at", Launcher::Atlauncher),
             ("at/instances/Uno", Launcher::Atlauncher),
+            ("cf", Launcher::Curseforge),
+            ("cf/minecraft", Launcher::Curseforge),
+            ("cf/minecraft/Instances", Launcher::Curseforge),
+            ("cf/minecraft/Instances/Uno", Launcher::Curseforge),
         ] {
             assert_eq!(
                 identify(&at(path)).await.unwrap().launcher,
@@ -199,6 +245,9 @@ mod tests {
         for none in ["vacia", "no-existe"] {
             assert!(identify(&at(none)).await.is_err(), "{none}");
         }
+        // Damaged: that is the reason, not that there is no launcher.
+        let damaged = identify(&at("modrinth")).await.unwrap_err();
+        assert!(matches!(damaged, lcore::Error::Io { .. }), "{damaged:?}");
     }
 
     /// One that is there and cannot be read keeps its launcher: with the permissions fixed, it is
@@ -221,7 +270,8 @@ mod tests {
         mode(0);
         let shut = std::fs::read_dir(roots[0].join("instances")).is_err();
         let [prism, at] = roots.clone();
-        let found = with_instances(vec![prism], vec![at]).await;
+        let roots = vec![(family(&prism), prism), (Launcher::Atlauncher, at)];
+        let found = with_instances(roots).await;
         mode(0o755);
         // Root reads everything.
         if shut {

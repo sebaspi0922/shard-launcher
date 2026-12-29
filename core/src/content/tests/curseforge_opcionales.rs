@@ -337,3 +337,35 @@ async fn actualizar_y_reinstalar_respetan_lo_que_cambio_la_persona() {
     assert_eq!(lista(&env, inst).await, cambiado);
     assert_eq!(std::fs::read(&mundo).unwrap(), b"jugado");
 }
+
+/// What the pack brought is written down, as with those of Modrinth: each file with its project.
+#[tokio::test]
+async fn the_pack_is_recorded() {
+    use crate::content::upgrade::record::UpgradeRecord;
+    let env = env().await;
+    let entries = [(1, MOD, "uno.jar", None), (2, MOD, "dos.jar", Some(false))];
+    let zip = pack(&env, &entries, &["overrides/config/a.txt"]).await;
+    let out = env
+        .content
+        .install_curseforge_pack(&zip, None)
+        .await
+        .unwrap();
+    let dir = env.core.instance_dir(&out.instance.id).unwrap();
+    let record = UpgradeRecord::load(&dir).await.pack.unwrap();
+    assert_eq!(record.name, "Pack CF");
+    assert_eq!(record.sha1, sha1_hex(&std::fs::read(&zip).unwrap()));
+    let mut files: Vec<_> = (record.files.iter())
+        .map(|f| (f.path.as_str(), f.sha1.clone(), f.project.clone()))
+        .collect();
+    files.sort();
+    let project = |id: &str| Some(("curseforge".to_owned(), id.to_owned()));
+    assert_eq!(
+        files,
+        [
+            ("config/a.txt", sha1_hex(b"del pack"), None),
+            // As the pack leaves it: an optional mod, turned off.
+            ("mods/dos.jar.disabled", sha1_hex(b"dos.jar"), project("2"),),
+            ("mods/uno.jar", sha1_hex(b"uno.jar"), project("1")),
+        ]
+    );
+}
