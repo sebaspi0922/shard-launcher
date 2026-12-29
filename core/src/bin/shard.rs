@@ -6250,6 +6250,7 @@ mod codigos_de_salida {
                 candidates: vec!["a".into(), "b".into()],
             },
             Error::ImportRunning,
+            Error::UpgradeChanged("x".into()),
             Error::AccountNotFound("x".into()),
             Error::CurseForgeKeyMissing,
             Error::UpdateRejected("x".into()),

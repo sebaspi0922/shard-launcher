@@ -2586,6 +2586,8 @@ const SKILL_WORDS: &[&str] = &[
     "reinstall_loader",
     "update_loader",
     "install_java",
+    "not_yet",
+    "upgrade_changed",
 ];
 
 /// The server announces the skills extension, lists one skill per folder of `skills/mcp`,

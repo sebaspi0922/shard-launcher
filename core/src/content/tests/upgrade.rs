@@ -650,6 +650,7 @@ async fn a_hash_that_is_a_path_reaches_no_other_file() {
             r.data = b"de fuera".to_vec();
             r.says = Some(path.to_owned());
         });
+        world.seed(&world.env.core).await;
         let plan = world.plan(inst).await;
         assert!(missing(&plan).contains(&"zoom"), "{:?}", missing(&plan));
         assert!(!target.exists());
@@ -668,6 +669,7 @@ async fn a_hash_that_is_a_path_reaches_no_other_file() {
             &serde_json::to_vec(&index).unwrap()[..],
         )]);
         let pack = world.site.publish("modpack", "muy-rapido", NEW, zip);
+        world.seed(&world.env.core).await;
         let e = world.env.content.plan_upgrade(id, None).await;
         assert_eq!(e.unwrap_err().kind(), "invalid_input", "{path}");
         assert!(world.tree(inst) == before);

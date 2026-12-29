@@ -363,7 +363,8 @@ async fn the_pack_is_recorded() {
         files,
         [
             ("config/a.txt", sha1_hex(b"del pack"), None),
-            ("mods/dos.jar", sha1_hex(b"dos.jar"), project("2")),
+            // As the pack leaves it: an optional mod, turned off.
+            ("mods/dos.jar.disabled", sha1_hex(b"dos.jar"), project("2"),),
             ("mods/uno.jar", sha1_hex(b"uno.jar"), project("1")),
         ]
     );
