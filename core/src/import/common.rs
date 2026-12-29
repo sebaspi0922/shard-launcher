@@ -219,6 +219,40 @@ pub(crate) fn read_capped(path: &Path, max: u64) -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
+/// Largest icon that is copied.
+const MAX_ICON_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Whether the file another launcher gives as an icon is an image and is on this computer. On
+/// Windows, just opening a path of another one sends it the person's session.
+pub(crate) fn local_image(path: &Path) -> io::Result<()> {
+    use std::path::{Component, Prefix};
+    let local = match path.components().next() {
+        Some(Component::Prefix(p)) => {
+            matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        }
+        _ => true,
+    };
+    if !local || !path.is_absolute() {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    let meta = fs::metadata(path)?;
+    // A pipe would wait for ever.
+    if !meta.is_file() || meta.len() > MAX_ICON_BYTES {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut head = Vec::new();
+    fs::File::open(path)?.take(12).read_to_end(&mut head)?;
+    let image = head.starts_with(b"\x89PNG\r\n\x1a\n")
+        || head.starts_with(b"\xff\xd8\xff")
+        || head.starts_with(b"GIF8")
+        || (head.starts_with(b"RIFF") && head.ends_with(b"WEBP"));
+    if image {
+        Ok(())
+    } else {
+        Err(io::ErrorKind::InvalidData.into())
+    }
+}
+
 /// The origin and the destination cannot contain each other.
 pub(crate) fn guard_overlap(source: &Path, dest: &Path) -> Result<()> {
     let s = fs::canonicalize(source).map_err(|e| Error::io(source, e))?;

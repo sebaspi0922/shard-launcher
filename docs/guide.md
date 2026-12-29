@@ -31,7 +31,7 @@ To uninstall it, run `sudo apt remove shard-launcher`. Your instances, worlds an
 3. Open **Instances → New instance** and choose **Java**. Type a name, for example `Forest`, and pick the Minecraft version.
 4. To start without mods, choose **Vanilla** under **Loader** and press **Create**. On the instance card, press **Play**.
 
-To bring the instances you have in Prism Launcher, PolyMC, MultiMC, ATLauncher or Roxy, use the same assistant or **Instances → Import**. You see what would be copied first, and the originals stay as they are.
+To bring the instances you have in CurseForge, Modrinth App, Prism Launcher, PolyMC, MultiMC, ATLauncher or Roxy, use the same assistant or **Instances → Import**. You see what would be copied first, and the originals stay as they are.
 
 To use **Fabric**, select it under **Loader**, as in this example.
 
@@ -78,14 +78,26 @@ In **New instance**, choose **Horizon**. Under **Build**, choose an installed bu
 
 The build decides the version of Minecraft. When there is a newer one, open the instance and choose **… → Update loader to …**. Shard makes a backup first.
 
-## Import from Prism, PolyMC, MultiMC or ATLauncher
+## Import from CurseForge, Modrinth App, Prism, PolyMC, MultiMC or ATLauncher
+
+In the window, open **Instances → Import**. Shard shows the launchers it finds. If yours is missing, press the button to choose its folder. From the terminal:
 
 ```sh
+shard import curseforge
+shard import modrinth-app
 shard import prism                          # Prism, PolyMC or MultiMC
 shard import atlauncher /path/to/ATLauncher
 ```
 
-Shard copies your instances: the other launcher stays as it was. They keep the memory and Java arguments you set on each one, and the ones from Prism also keep their playtime.
+Shard copies your instances: the other launcher stays as it was. They keep the memory and Java arguments you set on each one, and the ones from CurseForge, Modrinth App and Prism also keep their playtime.
+
+From CurseForge and Modrinth App:
+
+- You don't need a CurseForge key or an internet connection to import: the mods are already on your computer. Minecraft itself is downloaded when you press **Play**.
+- An instance that was still installing is listed and not copied. Finish it in its app and import again.
+- The memory and Java arguments come only if you set them on that instance. The ones you set for the whole app don't.
+- Shard doesn't bring the Java you chose, environment variables, launch commands or your accounts. For the variables and commands of Modrinth App, it tells you which instance had them.
+- Both apps can be open while you import, but close the game: a world that is being saved could be copied halfway.
 
 The `shard` command comes with every download, but you have to [add it to the PATH or use its full path](releases.md#the-cli). With the AppImage it is `./Shard-….AppImage --cli import prism`. If it doesn't find your launcher, add its folder at the end. With `--dry-run` it only shows what it would copy.
 

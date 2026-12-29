@@ -63,7 +63,7 @@ Dependency rule: `core` knows nothing about Flutter or frb. `app/rust` depends o
 | `content::modpack` | `.mrpack` and CurseForge zip: download and `overrides` in a hidden folder, placed as an instance when complete |
 | `backup` | Instance zip, retention with pinned ones, restore, scheduler |
 | `world` | `level.dat` (fastnbt + flate2), rename, edit, delete, datapacks |
-| `import` | Roxy (D4), official `.minecraft`, Prism/MultiMC, loose folder |
+| `import` | Roxy (D4), official `.minecraft`, Prism/MultiMC, ATLauncher, CurseForge, Modrinth App (its SQLite database is read by our own read-only reader, `sqlite.rs`) |
 | `servers` | Editable local list of quick servers; Server List Ping (TCP, handshake + status) with TTL cache |
 | `events` | Event bus (`tokio::sync::broadcast`) |
 
