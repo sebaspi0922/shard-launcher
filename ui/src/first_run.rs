@@ -461,7 +461,7 @@ impl FirstRun {
             return;
         }
         *self.language.borrow_mut() = language.clone();
-        let lang = i18n::resolve(language.as_deref(), i18n::system_locale().as_deref());
+        let lang = i18n::resolve(language.as_deref(), &i18n::system_locales());
         if lang != self.shell.lang() {
             self.shell.set_language(lang);
         }

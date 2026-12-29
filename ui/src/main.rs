@@ -252,10 +252,7 @@ fn main() {
             (None, Some(e))
         }
     };
-    let lang = i18n::resolve(
-        settings.language.as_deref(),
-        i18n::system_locale().as_deref(),
-    );
+    let lang = i18n::resolve(settings.language.as_deref(), &i18n::system_locales());
     // Without a core, the real error (permission, full disk...) goes to Home and Settings.
     let open_failure = open_error.map(|e| shard_ui::errors::Failure::new(lang, &e));
     let backend = core.map(|core| Backend::new(core, rt.handle().clone()));

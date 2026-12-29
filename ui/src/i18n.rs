@@ -43,21 +43,73 @@ impl From<&str> for Lang {
     }
 }
 
-/// A code of [`LANGS`] from the core's setting or the system language.
-pub fn resolve(setting: Option<&str>, system: Option<&str>) -> &'static str {
+/// A code of [`LANGS`] from the core's setting or, without one, the first of the system's languages
+/// that has a translation.
+pub fn resolve(setting: Option<&str>, system: &[String]) -> &'static str {
     let pick = |s: &str| languages::find(s).map(|l| l.code);
     setting
         .and_then(pick)
-        .or_else(|| system.and_then(pick))
+        .or_else(|| system.iter().find_map(|s| pick(s)))
         .unwrap_or(FALLBACK)
 }
 
-/// System language according to the POSIX variables (on Windows/macOS, `LANG` is usually
-/// not set: the fallback stays until the platform phase).
-pub fn system_locale() -> Option<String> {
+/// Languages of the system, the preferred one first. The POSIX variables go before what Windows and
+/// macOS say: they are rarely set there, and whoever sets them asks this process for that language.
+pub fn system_locales() -> Vec<String> {
     ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
         .find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty()))
+        .into_iter()
+        .chain(interface_languages())
+        .collect()
+}
+
+/// The languages Windows shows its interface in (not the regional format); empty if it fails.
+#[cfg(windows)]
+fn interface_languages() -> Vec<String> {
+    use windows_sys::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+    let (mut count, mut len) = (0, 0);
+    // SAFETY: without a buffer and with `len` at 0, it only writes the length it needs.
+    let sized = unsafe {
+        GetUserPreferredUILanguages(
+            MUI_LANGUAGE_NAME,
+            &mut count,
+            std::ptr::null_mut(),
+            &mut len,
+        )
+    };
+    if sized == 0 {
+        return Vec::new();
+    }
+    let mut names = vec![0u16; len as usize];
+    // SAFETY: `len` is the size of `names`; if the list no longer fits, it returns 0.
+    let read = unsafe {
+        GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, names.as_mut_ptr(), &mut len)
+    };
+    if read == 0 {
+        return Vec::new();
+    }
+    // Each name ends in zero, and the list in another one.
+    names
+        .split(|c| *c == 0)
+        .filter(|name| !name.is_empty())
+        .map(String::from_utf16_lossy)
+        .collect()
+}
+
+/// The preferred languages of macOS (not the region).
+#[cfg(target_os = "macos")]
+fn interface_languages() -> Vec<String> {
+    objc2_foundation::NSLocale::preferredLanguages()
+        .iter()
+        .map(|name| name.to_string())
+        .collect()
+}
+
+/// On Linux the variables already are the language of the desktop.
+#[cfg(target_os = "linux")]
+fn interface_languages() -> Vec<String> {
+    Vec::new()
 }
 
 /// Changes the language of all the UI's `@tr`.
@@ -259,16 +311,39 @@ mod tests {
 
     #[test]
     fn idioma_del_ajuste_luego_sistema_luego_espanol() {
-        assert_eq!(resolve(Some("en"), Some("es_ES.UTF-8")), "en");
-        assert_eq!(resolve(None, Some("en_US.UTF-8")), "en");
-        assert_eq!(resolve(None, Some("fr_FR.UTF-8")), "fr");
-        assert_eq!(resolve(None, Some("pt_PT.UTF-8")), "pt");
-        assert_eq!(resolve(Some("de"), None), "de");
-        assert_eq!(resolve(None, Some("ja_JP.UTF-8")), "es");
+        let resolve = |setting, system: &[&str]| {
+            let system: Vec<String> = system.iter().map(|s| s.to_string()).collect();
+            super::resolve(setting, &system)
+        };
+        assert_eq!(resolve(Some("en"), &["es_ES.UTF-8"]), "en");
+        assert_eq!(resolve(Some("es"), &["en-US"]), "es");
+        assert_eq!(resolve(Some("de"), &[]), "de");
+        assert_eq!(resolve(None, &["en_US.UTF-8"]), "en");
+        assert_eq!(resolve(None, &["en-US"]), "en");
+        assert_eq!(resolve(None, &["EN_us"]), "en");
+        assert_eq!(resolve(None, &["es-419", "en-US"]), "es");
+        assert_eq!(resolve(None, &["fr-FR", "en-US", "es-ES"]), "fr");
+        assert_eq!(resolve(None, &["fr_FR.UTF-8"]), "fr");
+        assert_eq!(resolve(None, &["pt_PT.UTF-8"]), "pt");
+        assert_eq!(resolve(None, &["ja-JP", "en-US", "es-ES"]), "en");
+        assert_eq!(resolve(None, &["ja_JP.UTF-8"]), "es");
+        assert_eq!(resolve(None, &["", "ja"]), "es");
+        assert_eq!(resolve(None, &[]), "es");
         // A language of a newer Shard: the setting is not one of ours, and the system decides.
-        assert_eq!(resolve(Some("ja"), Some("en_US.UTF-8")), "en");
+        assert_eq!(resolve(Some("ja"), &["en_US.UTF-8"]), "en");
         assert_eq!(option_of(Some("ja")), "");
-        assert_eq!(resolve(None, None), "es");
+    }
+
+    /// Windows and macOS always have an interface language, also without the POSIX variables.
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn the_system_says_its_interface_languages() {
+        let found = interface_languages();
+        assert!(!found.is_empty());
+        assert!(
+            found.iter().all(|l| l.starts_with(char::is_alphabetic)),
+            "{found:?}"
+        );
     }
 
     /// `(file:line, key)` of each `@tr("…")` in the .slint files (plural ones appear twice with
