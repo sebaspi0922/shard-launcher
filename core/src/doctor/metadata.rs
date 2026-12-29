@@ -996,7 +996,14 @@ pub(crate) fn described_mods(path: &Path, file: &str) -> Vec<ModMeta> {
 /// Changes in `jars` what `config/fabric_loader_dependencies.json` changes in Fabric: a pack uses
 /// it so that a mod does not ask for another one, or goes with one that it rejects.
 pub(crate) fn override_dependencies(jars: &mut [JarMeta], game_dir: &Path) {
-    let path = game_dir.join("config/fabric_loader_dependencies.json");
+    override_dependencies_from(
+        jars,
+        &game_dir.join("config/fabric_loader_dependencies.json"),
+    );
+}
+
+/// Like [`override_dependencies`], with that file in another place.
+pub(crate) fn override_dependencies_from(jars: &mut [JarMeta], path: &Path) {
     let mut text = String::new();
     let read =
         std::fs::File::open(path).and_then(|f| f.take(MAX_ENTRY_BYTES).read_to_string(&mut text));

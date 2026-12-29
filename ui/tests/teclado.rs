@@ -38,6 +38,7 @@ use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
 use shard_ui::theme::Style;
 use shard_ui::trash::Trash;
+use shard_ui::upgrade::Upgrade;
 use shard_ui::{
     AccountsState, CapeItem, ChangeVersionState, ContentState, CreateInstanceState, CurseforgeKey,
     DoctorState, FirstRunState, InstanceState, InstanceTab, JoinState, MainWindow, ModpackNotice,
@@ -58,6 +59,7 @@ struct App {
     create: Rc<CreateInstance>,
     trash: Rc<Trash>,
     change: Rc<ChangeVersion>,
+    upgrade: Rc<Upgrade>,
     doctor: Rc<Doctor>,
     keys: Rc<Keys>,
     content: Rc<Content>,
@@ -113,6 +115,7 @@ fn app(route: Route) -> App {
     );
     shard_ui::create_instance::dialog_hooks(&ctl, &create, &trash);
     let change = ChangeVersion::new(&ui, detail.clone(), Box::new(rec.clone()));
+    let upgrade = Upgrade::new(&ui, detail.clone(), Box::new(rec.clone()));
     let doctor = Doctor::new(&ui, ctl.clone(), Box::new(rec.clone()));
     ui.set_route(route);
     ui.invoke_route_changed(route);
@@ -131,6 +134,7 @@ fn app(route: Route) -> App {
         create,
         trash,
         change,
+        upgrade,
         doctor,
         keys,
         content,
@@ -1491,6 +1495,15 @@ fn esc_cierra_dialogos_y_menus() {
                 .open(Current::from_detail(&a.detail.detail().unwrap()))
         },
         |a| a.ui.global::<ChangeVersionState>().get_open(),
+    ));
+    f(esc_cierra(
+        &a,
+        "upgrade",
+        |a| {
+            a.detail.upgrade(None);
+            a.upgrade.planned(Ok(fixtures::upgrade::missing()));
+        },
+        |a| a.ui.global::<shard_ui::UpgradeState>().get_open(),
     ));
     f(esc_cierra(
         &a,

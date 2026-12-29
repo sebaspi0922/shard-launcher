@@ -66,7 +66,7 @@ The Doctor runs on your computer, with fixed rules and no AI.
 
 In **Explore** you search Modrinth and install mods, modpacks, resource packs, shaders and datapacks. Shard picks the version that fits your instance and adds the other mods it requires. For modpacks, open Explore without choosing an instance: each one creates its own.
 
-When your Modrinth mods have updates, the instance shows them. You install them one by one or all together, and Shard makes a backup first.
+When your Modrinth mods have updates, the instance shows them. You install them one by one or all together, and Shard makes a backup first. When a new Minecraft comes out, **Upgrade to the new version** moves the instance with its modpack and the mods you added, and tells you first which ones are not ready.
 
 <p align="center"><img src="docs/screenshots/explore.webp" alt="Explore: mods from Modrinth, ready to install in the chosen instance" width="860"></p>
 

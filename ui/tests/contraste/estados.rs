@@ -1309,6 +1309,36 @@ pub const ESTADOS: &[Estado] = &[
         st.set_error_detail(detalle());
         st.set_backup(false);
     }),
+    est("change_version_es", "going up with mods", |c| {
+        let st = c.ui.global::<ChangeVersionState>();
+        st.set_downgrade(false);
+        st.set_mods_at_risk(false);
+        st.set_mods_left_behind(true);
+    }),
+    est("upgrade_offer_es", "only its mods are old", |c| {
+        c.ui.global::<InstanceState>().set_upgrade_same_mc(true);
+    }),
+    est("upgrade_ready_es", "planning", |c| {
+        let st = c.ui.global::<UpgradeState>();
+        st.set_phase(UpgradePhase::Planning);
+    }),
+    est("upgrade_ready_es", "without a plan", |c| {
+        let st = c.ui.global::<UpgradeState>();
+        st.set_error(que());
+        st.set_error_detail(detalle());
+        st.set_phase(UpgradePhase::Failed);
+    }),
+    est("upgrade_ready_es", "not applied", |c| {
+        let st = c.ui.global::<UpgradeState>();
+        st.set_error(que());
+        st.set_error_detail(detalle());
+    }),
+    est("upgrade_ready_es", "nothing to do", |c| {
+        c.ui.global::<UpgradeState>().set_nothing(true);
+    }),
+    est("upgrade_working_es", "cancelling", |c| {
+        c.ui.global::<UpgradeState>().set_cancelling(true);
+    }),
     // Papelera.
     est("trash_en", "cargando", |c| {
         c.ui.global::<TrashState>().set_state(0)

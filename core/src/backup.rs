@@ -1,7 +1,7 @@
 //! Instance backups.
 //!
 //! Disk: `backups/<instancia>/backup-<epoch>.zip` + `backups.json`.
-//! Content of a new backup: `instance.json`, `content.json` (if it exists) and `game/**`,
+//! Content of a new backup: `instance.json`, `content.json` and `upgrade.json` (if they exist) and `game/**`,
 //! without `game/logs/`, `game/crash-reports/` or `*.tmp`. Of the symbolic links, those
 //! that go to folders outside the game are followed (e.g. `saves` linked to another disk),
 //! and they enter as normal folders, and so are those to files inside the game; those to
@@ -22,6 +22,7 @@ use tokio::sync::{Mutex, MutexGuard};
 use zip::CompressionMethod;
 use zip::write::SimpleFileOptions;
 
+use crate::content::upgrade::record::RECORD_FILE;
 use crate::events::{Event, EventBus, ProgressUnit, TaskGuard};
 use crate::file_lock::{Busy, Turn, take_turn};
 use crate::fsutil::{mtime_secs, now_secs, read_json, sync_tree, write_json};
@@ -772,6 +773,12 @@ impl Core {
                 write_atomic_std(&path, &bytes)?;
             }
         }
+        if let Some((from, to)) = &plan.upgrade {
+            let path = dir.join(RECORD_FILE);
+            if fs::read(&path).ok().as_deref().map(to_text) == *from {
+                put_or_remove(&path, to.as_deref().map(str::as_bytes))?;
+            }
+        }
         if plan.game.is_some() || plan.java.is_some() {
             self.update_instance_checking(instance_id, false, |i| {
                 if let Some((_, to)) = plan.game.filter(|(from, _)| *from == i.game) {
@@ -1346,7 +1353,7 @@ impl ZipJob {
     fn build(&self) -> Result<()> {
         let mut items = Vec::new();
         // Metadatos de la instancia.
-        for file in ["instance.json", "content.json"] {
+        for file in ["instance.json", "content.json", RECORD_FILE] {
             let abs = self.instance_dir.join(file);
             match fs::metadata(&abs) {
                 Ok(meta) if meta.is_file() => items.push(Item {
@@ -1358,7 +1365,7 @@ impl ZipJob {
                     },
                 }),
                 Ok(_) => {}
-                Err(e) if e.kind() == io::ErrorKind::NotFound && file == "content.json" => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound && file != "instance.json" => {}
                 Err(e) => return Err(Error::io(&abs, e)),
             }
         }
@@ -1653,6 +1660,7 @@ impl RestoreJob {
         let mut layout = BackupLayout::LegacyRoxy;
         let mut has_instance_json = false;
         let mut has_content = false;
+        let mut has_record = false;
         let mut total = 0u64;
         for i in 0..zip.len() {
             let entry = zip
@@ -1670,6 +1678,7 @@ impl RestoreJob {
             }
             has_instance_json |= rel == "instance.json";
             has_content |= rel == "content.json";
+            has_record |= rel == RECORD_FILE;
             total += 1;
         }
         drop(zip);
@@ -1712,8 +1721,10 @@ impl RestoreJob {
         remove_any(&staging)?;
         fs::create_dir_all(&staging).map_err(|e| Error::io(&staging, e))?;
 
-        // What was extracted, plus the backup's `content.json` and `instance.json`.
-        type Extras = (Extracted, Option<Vec<u8>>, Option<Vec<u8>>);
+        // What was extracted, plus the backup's `content.json`, `instance.json` and record of the
+        // pack. That record goes with the mods: `Some(None)` is that the backup had none.
+        type Bytes = Option<Vec<u8>>;
+        type Extras = (Extracted, Bytes, Bytes, Option<Bytes>);
         let extracted = (|| -> Result<Extras> {
             let mut zip = open()?;
             let extracted = extract_filtered(
@@ -1751,9 +1762,14 @@ impl RestoreJob {
             } else {
                 None
             };
-            Ok((extracted, content, instance))
+            let record = match (full, has_record) {
+                (true, true) => Some(Some(read(RECORD_FILE)?)),
+                (true, false) => Some(None),
+                (false, _) => None,
+            };
+            Ok((extracted, content, instance, record))
         })();
-        let (extracted, content, instance_json) = match extracted {
+        let (extracted, content, instance_json, record) = match extracted {
             Ok(v) => v,
             Err(e) => {
                 let _ = fs::remove_dir_all(&staging);
@@ -1825,6 +1841,10 @@ impl RestoreJob {
                 content: content.as_deref().map(|to| {
                     let from = fs::read(self.instance_dir.join("content.json")).ok();
                     (from.as_deref().map(to_text), to_text(to))
+                }),
+                upgrade: record.as_ref().map(|to| {
+                    let from = fs::read(self.instance_dir.join(RECORD_FILE)).ok();
+                    (from.as_deref().map(to_text), to.as_deref().map(to_text))
                 }),
                 game: self.game.clone().map(|to| (now.game, to)),
                 java: match &java {
@@ -1898,6 +1918,21 @@ impl RestoreJob {
             }
             content_restored = true;
         }
+        let record_json = self.instance_dir.join(RECORD_FILE);
+        let previous_record = fs::read(&record_json).ok();
+        let put_records_back = || {
+            if content_restored {
+                let _ = put_or_remove(&content_json, previous_content.as_deref());
+            }
+            let _ = put_or_remove(&record_json, previous_record.as_deref());
+        };
+        if let Some(record) = &record
+            && let Err(e) = put_or_remove(&record_json, record.as_deref())
+        {
+            put_records_back();
+            rollback();
+            return Err(e);
+        }
         drop(content_turn);
         // The version and the loader come back with the files: the copy's mods are no good on
         // another Minecraft. They are saved here, and before deleting the previous files, so that
@@ -1920,12 +1955,7 @@ impl RestoreJob {
                 core.update_instance_checking(&self.instance_id, false, update),
             );
             if let Err(e) = saved {
-                if content_restored {
-                    let _ = match &previous_content {
-                        Some(bytes) => write_atomic_std(&content_json, bytes),
-                        None => remove_any(&content_json),
-                    };
-                }
+                put_records_back();
                 rollback();
                 return Err(e);
             }
@@ -2319,6 +2349,14 @@ fn swap_in(current: &Path, new: &Path, epoch: i64) -> Result<Option<PathBuf>> {
         return Err(Error::io(current, e));
     }
     Ok(old)
+}
+
+/// Leaves `path` with `bytes`, or without a file if there are none.
+fn put_or_remove(path: &Path, bytes: Option<&[u8]>) -> Result<()> {
+    match bytes {
+        Some(bytes) => write_atomic_std(path, bytes),
+        None => remove_any(path),
+    }
 }
 
 /// The `content.json` for "mods and settings": the `mod` records of the backup's and every

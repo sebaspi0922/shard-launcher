@@ -81,4 +81,5 @@ pub mod inst_settings;
 pub mod instance;
 pub mod screenshots;
 pub mod trash;
+pub mod upgrade;
 pub mod worlds;

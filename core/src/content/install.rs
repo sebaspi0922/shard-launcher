@@ -646,7 +646,7 @@ fn drop_installed_meanwhile(
 }
 
 /// File name suitable to write into a content folder.
-fn validate_filename(name: &str) -> Result<()> {
+pub(super) fn validate_filename(name: &str) -> Result<()> {
     single_segment(name)?;
     let lower = name.to_ascii_lowercase();
     if lower.ends_with(".jar") || lower.ends_with(".zip") || lower.ends_with(".litemod") {
@@ -1622,7 +1622,7 @@ impl Content {
         self.modrinth.latest_by_hashes(&hashes, loaders, mc).await
     }
 
-    async fn updates_for(
+    pub(super) async fn updates_for(
         &self,
         inst: &Instance,
         items: Vec<InstalledContent>,

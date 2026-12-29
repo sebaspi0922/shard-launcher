@@ -737,6 +737,15 @@ fn capas() -> Vec<Capa> {
             },
             |a| a.ui.global::<ChangeVersionState>().get_open(),
         ),
+        c(
+            "upgrade",
+            |a| {
+                detalle(a);
+                a.detail.upgrade(None);
+                a.upgrade.planned(Ok(fixtures::upgrade::pack_late()));
+            },
+            |a| a.ui.global::<shard_ui::UpgradeState>().get_open(),
+        ),
         borrar(
             "borrar instancia",
             |a| {

@@ -4844,4 +4844,5 @@ mod unavailable_dependency;
 mod update_changes_only_case;
 mod update_followed_choice;
 mod update_new_dependency;
+mod upgrade;
 mod while_updating;
