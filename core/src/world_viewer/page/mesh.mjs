@@ -118,15 +118,6 @@ const QUEUE_LENGTH = 1 << 22;
 const QUEUE_MASK = QUEUE_LENGTH - 1;
 let queue = new Int32Array(0);
 
-/** Gives back the memory between two tiles. */
-export function releaseMesher() {
-  blocks = new Uint16Array(0);
-  skyLight = lampLight = reached = null;
-  queue = new Int32Array(0);
-  tintsOf = [];
-  solid = water = undefined;
-}
-
 function resize() {
   size = height * LAYER;
   if (!queue.length) queue = new Int32Array(QUEUE_LENGTH);

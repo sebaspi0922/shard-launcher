@@ -32,7 +32,7 @@ export class Viewer {
     /** How far the blocks reach; further away there is only the terrain. */
     this.radius = coarse ? 128 : 224;
     this.renderer = new Renderer(canvas, gl, { coarse, still: this.still });
-    this.tiles = new Tiles(world.regions, this.renderer, coarse ? 20 : 40);
+    this.tiles = new Tiles(world.regions, this.renderer, coarse ? 12 : 24);
     this.camera = new Camera(canvas);
     this.controls = new Controls(canvas, this.camera, {
       onMove: () => this.taken(),

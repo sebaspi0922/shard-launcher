@@ -3,18 +3,35 @@
 /** Jobs that a worker has at once: the one it is doing and the next one. */
 const JOBS_AT_ONCE = 2;
 
+/** ms without work after which they are closed: it is the only way to get their memory back. */
+const REST_AFTER = 8000;
+
 export class Workers {
   /** `onAnswer` gets what they make; `onFailure` hears that they could not even start. */
   constructor(count, onAnswer, onFailure) {
-    this.workers = Array.from({ length: count }, () => {
-      const worker = { thread: new Worker('worker.mjs', { type: 'module' }), jobs: 0 };
-      worker.thread.onmessage = ({ data }) => {
-        worker.jobs--;
-        onAnswer(data);
-      };
-      worker.thread.onerror = onFailure;
-      return worker;
-    });
+    this.onAnswer = onAnswer;
+    this.onFailure = onFailure;
+    /** A thread is opened with its first job. */
+    this.workers = Array.from({ length: count }, () => ({ thread: null, jobs: 0 }));
+    this.resting = 0;
+  }
+
+  open(worker) {
+    const thread = new Worker('worker.mjs', { type: 'module' });
+    thread.onmessage = ({ data }) => {
+      worker.jobs--;
+      if (!this.pending) this.resting = setTimeout(() => this.close(), REST_AFTER);
+      this.onAnswer(data);
+    };
+    thread.onerror = this.onFailure;
+    return thread;
+  }
+
+  close() {
+    for (const worker of this.workers) {
+      worker.thread?.terminate();
+      worker.thread = null;
+    }
   }
 
   /** How many jobs have no answer yet. */
@@ -48,6 +65,8 @@ export class Workers {
 
   send(worker, job, asked) {
     const { task, fresh, tile: { tx, tz } } = job;
+    clearTimeout(this.resting);
+    worker.thread ??= this.open(worker);
     worker.jobs++;
     worker.thread.postMessage({ task, tx, tz, fresh });
     asked(job);

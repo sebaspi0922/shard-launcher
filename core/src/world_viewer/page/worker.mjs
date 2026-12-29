@@ -3,15 +3,11 @@
 
 import { ChunkStore, DAMAGED } from './chunks.mjs';
 import { TILE, buildMap } from './map.mjs';
-import { CHUNKS_PER_SIDE, buildMesh, releaseMesher } from './mesh.mjs';
+import { CHUNKS_PER_SIDE, buildMesh } from './mesh.mjs';
 
 const CHUNKS_PER_TILE = TILE / 16;
-/** Without work for this long, it gives back its memory. */
-const REST_AFTER = 8000;
 
 const store = new ChunkStore(fetchRegion, 260);
-let working = 0;
-let resting;
 
 /** Bytes of a region file. Null if it is not there: the world may be gone, or trimmed. */
 async function fetchRegion(rx, rz) {
@@ -46,14 +42,7 @@ function buffersOf(result) {
   return arrays.map((array) => array.buffer);
 }
 
-function rest() {
-  store.clear();
-  releaseMesher();
-}
-
 self.onmessage = async ({ data }) => {
-  clearTimeout(resting);
-  working++;
   let answer;
   try {
     answer = await run(data);
@@ -63,6 +52,4 @@ self.onmessage = async ({ data }) => {
   }
   const { task, tx, tz } = data;
   self.postMessage({ task, tx, tz, ...answer }, buffersOf(answer.result));
-  working--;
-  if (!working) resting = setTimeout(rest, REST_AFTER);
 };

@@ -64,7 +64,7 @@ class Region {
 export class Tiles {
   static RETRY_AFTER = RETRY_AFTER;
 
-  /** `index` is [[rx, rz, tiles], …]; `maxRegions`, how many maps stay when not in view. */
+  /** `index` is [[rx, rz, tiles], …]; `maxRegions`, how many regions stay out of view. */
   constructor(index, renderer, maxRegions) {
     this.renderer = renderer;
     this.maxRegions = maxRegions;
@@ -226,13 +226,14 @@ export class Tiles {
       this.dropMesh(tile);
       tile.states.mesh = STATE.NONE;
     }
-    const open = [...this.regions.values()].filter((region) => region.tiles);
-    if (open.length <= this.maxRegions) return;
-    open.sort((a, b) => a.wantedAt - b.wantedAt);
-    for (const region of open.slice(0, open.length - this.maxRegions)) {
-      if (region.wantedAt === now) break;
-      this.close(region);
+    const unseen = [];
+    for (const region of this.regions.values()) {
+      if (!region.tiles || region.wantedAt === now) continue;
+      if (region.map) unseen.push(region);
+      else this.close(region);
     }
+    unseen.sort((a, b) => b.wantedAt - a.wantedAt);
+    for (const region of unseen.slice(this.maxRegions)) this.close(region);
   }
 
   close(region) {

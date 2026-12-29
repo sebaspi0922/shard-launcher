@@ -130,11 +130,6 @@ class Recent {
     this.items.delete(key);
     this.size -= item.size;
   }
-
-  clear() {
-    this.items.clear();
-    this.size = 0;
-  }
 }
 
 /** Chunks of a world. `fetchRegion(rx, rz)` gives the bytes of a file, or null if it is gone. */
@@ -193,10 +188,5 @@ export class ChunkStore {
         this.regions.delete(`${cx >> 5},${cz >> 5}`);
       }
     }
-  }
-
-  clear() {
-    this.regions.clear();
-    this.chunks.clear();
   }
 }
