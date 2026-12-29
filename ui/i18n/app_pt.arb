@@ -450,7 +450,7 @@
   "contentVersionInstalled": "Instalada",
   "contentUpToDate": "Atualizado",
   "contentChangeTo": "Mudar para {version}",
-  "contentDownloads": "{count, plural, one{downloads: {short}} other{downloads: {short}}}",
+  "contentDownloads": "{count, plural, one{Downloads: {short}} other{Downloads: {short}}}",
   "contentFollows": "{count, plural, one{seguidores: {short}} other{seguidores: {short}}}",
   "contentNoInstance": "Sem instância",
   "contentTargetWorld": "mundo “{world}”",
