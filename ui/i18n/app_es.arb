@@ -1394,7 +1394,7 @@
   },
   "upgradeReady": "Todo está listo.",
   "upgradeNothing": "Ya está todo al día.",
-  "upgradeMissing": "{n, plural, one{Falta 1 mod.} other{Faltan {n} mods.}}",
+  "upgradeMissing": "{n, plural, =1{Falta 1 mod.} other{Faltan {n} mods.}}",
   "@upgradeMissing": {
     "placeholders": {
       "n": {
@@ -1437,7 +1437,7 @@
     }
   },
   "upgradeYours": "Los tuyos",
-  "upgradeKept": "{n, plural, one{Se conserva 1 archivo de ajustes que cambiaste.} other{Se conservan {n} archivos de ajustes que cambiaste.}}",
+  "upgradeKept": "{n, plural, =1{Se conserva 1 archivo de ajustes que cambiaste.} other{Se conservan {n} archivos de ajustes que cambiaste.}}",
   "@upgradeKept": {
     "placeholders": {
       "n": {
@@ -1446,7 +1446,7 @@
     }
   },
   "upgradeBackupFirst": "Antes se hace una copia de la instancia.",
-  "upgradeCountUpdate": "{n, plural, one{1 se actualiza} other{{n} se actualizan}}",
+  "upgradeCountUpdate": "{n, plural, =1{1 se actualiza} other{{n} se actualizan}}",
   "@upgradeCountUpdate": {
     "placeholders": {
       "n": {
@@ -1454,7 +1454,7 @@
       }
     }
   },
-  "upgradeCountAdd": "{n, plural, one{1 nuevo} other{{n} nuevos}}",
+  "upgradeCountAdd": "{n, plural, =1{1 nuevo} other{{n} nuevos}}",
   "@upgradeCountAdd": {
     "placeholders": {
       "n": {
@@ -1462,7 +1462,7 @@
       }
     }
   },
-  "upgradeCountRemove": "{n, plural, one{1 se quita} other{{n} se quitan}}",
+  "upgradeCountRemove": "{n, plural, =1{1 se quita} other{{n} se quitan}}",
   "@upgradeCountRemove": {
     "placeholders": {
       "n": {
@@ -1470,7 +1470,7 @@
       }
     }
   },
-  "upgradeCountKeep": "{n, plural, one{1 se queda igual} other{{n} se quedan igual}}",
+  "upgradeCountKeep": "{n, plural, =1{1 se queda igual} other{{n} se quedan igual}}",
   "@upgradeCountKeep": {
     "placeholders": {
       "n": {
@@ -1517,7 +1517,7 @@
   "upgradeWait": "Esperar",
   "upgradeApply": "Actualizar",
   "upgradeGoOn": "Actualizar de todos modos",
-  "upgradeGoOnWithout": "{n, plural, one{Seguir con 1 apagado} other{Seguir con {n} apagados}}",
+  "upgradeGoOnWithout": "{n, plural, =1{Seguir con 1 apagado} other{Seguir con {n} apagados}}",
   "@upgradeGoOnWithout": {
     "placeholders": {
       "n": {
@@ -1548,7 +1548,7 @@
       "version": {}
     }
   },
-  "upgradeDoneOff": "{n, plural, one{1 mod quedó apagado. Cuando salga su versión, este mismo botón lo enciende.} other{{n} mods quedaron apagados. Cuando salgan sus versiones, este mismo botón los enciende.}}",
+  "upgradeDoneOff": "{n, plural, =1{1 mod quedó apagado. Cuando salga su versión, este mismo botón lo enciende.} other{{n} mods quedaron apagados. Cuando salgan sus versiones, este mismo botón los enciende.}}",
   "@upgradeDoneOff": {
     "placeholders": {
       "n": {
