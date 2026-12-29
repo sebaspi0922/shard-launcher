@@ -50,7 +50,6 @@ export global FirstRunState {
     // Landscape of the left column, painted by Rust at the size of `art-size`.
     in property <image> art;
     callback art-size(length, length);
-    // 0 the system's, 1 Spanish, 2 English.
     // Code of the language ("" = the system's) and what there is to choose.
     in-out property <string> language;
     in property <[SelectOption]> languages;
