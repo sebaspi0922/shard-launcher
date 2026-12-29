@@ -249,7 +249,7 @@ impl Friends {
                 }
             }
             DetailEvent::Closed => self.reset(None),
-            DetailEvent::ChangeVersion(_) => {}
+            DetailEvent::ChangeVersion(_) | DetailEvent::Upgrade(..) => {}
         }
     }
 

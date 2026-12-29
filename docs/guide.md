@@ -44,6 +44,12 @@ For **Bedrock**, choose that card instead. Shard opens it with another program, 
 - **Tab** moves to the active option of the rail or the tabs. **↑** and **↓** switch sections in the rail. **←** and **→** switch tabs. **Home** and **End** go to the first and last one.
 - In lists, press **Tab** to enter and use the arrows to move through the cards or rows. **Enter** opens the selection. In **Instances**, press **Tab** from a card to reach **Play**.
 
+## Go to a new Minecraft with your mods
+
+When there is a new Minecraft for an instance with mods, its page shows **Upgrade to the new version**. Before it changes anything, Shard lists what happens to the mods of the modpack and to the ones you added, starting with those that have no version yet. You can wait, or go on without them: they stay in the instance, turned off, and the same button turns them on when their version is out. If the modpack itself is not out yet, it is better to wait.
+
+Then Shard downloads everything, makes a backup and changes it all at once. The settings you changed stay. If something goes wrong, restore that backup in **Backups**. **Change version** only changes Minecraft and the loader.
+
 ## Use the Doctor when the game closes
 
 When a Java game crashes, press **Diagnose** in the notice. You can also open the instance and choose **More options (…) → Diagnose**. The Doctor reads the logs, the mods and the settings. Read the proposal before you press **Apply**. In the screenshot, for example, a mod needs `fabric-language-kotlin` and the Doctor would install it.

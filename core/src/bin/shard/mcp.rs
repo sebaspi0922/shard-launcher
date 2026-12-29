@@ -536,6 +536,33 @@ pub struct DryRunArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct UpgradeArgs {
+    #[doc = instance_doc!()]
+    pub instance: String,
+    /// Minecraft version to move to, e.g. "1.21.4"; defaults to the newest one that the
+    /// instance's loader has. Never an older one.
+    #[serde(default)]
+    pub mc: Option<String>,
+    /// Return the plan without changing the instance.
+    #[serde(default)]
+    #[schemars(extend("default" = false))]
+    pub dry_run: bool,
+    /// `id` of the plan that the user saw (from `dry_run: true`); required to upgrade. If the
+    /// instance or the available versions changed since, the call fails with upgrade_changed.
+    #[serde(default)]
+    pub plan: Option<String>,
+    /// Go on without the mods that have no version: they are turned off, not deleted. Only if
+    /// the user chose that instead of waiting.
+    #[serde(default)]
+    #[schemars(extend("default" = false))]
+    pub turn_off_missing: bool,
+    #[doc = confirm_doc_dry_run!()]
+    #[serde(default)]
+    #[schemars(extend("default" = false))]
+    pub confirm: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct ModpackArgs {
     /// Local path or https URL of a Modrinth .mrpack or a CurseForge modpack zip, e.g.
     /// "/home/me/Downloads/pack.mrpack".
@@ -1542,6 +1569,55 @@ impl Shard {
     }
 
     #[tool(
+        title = "Upgrade to a newer Minecraft",
+        description = "Moves a Java instance with mods to a newer Minecraft (or to the newest \
+                       version of its modpack) with everything in it: the loader, the \
+                       modpack's mods and settings and the mods the user added. Use it instead \
+                       of `instance set mc`, which leaves the mods of the old version. Call it \
+                       with `dry_run: true` and show the user the plan {id, from, to, pack: \
+                       {name, state: ready | current | not_yet | unknown, newest_mc}, items: \
+                       [{name, from_pack, action: turn_off | update | add | remove | keep, \
+                       reason}], settings}. Items with turn_off have no version yet: ask the \
+                       user to wait or to go on without them (`turn_off_missing: true`; a later \
+                       upgrade turns them on again); if the pack is not_yet, recommend waiting. \
+                       Then call it with `plan` = the plan's id and `confirm: true`. It \
+                       downloads and checks everything, backs up the instance and changes all of \
+                       it or nothing; returns the plan with `backup` (undo with \
+                       restore_backup). Needs network and a closed game.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
+    )]
+    async fn upgrade_instance(&self, Parameters(a): Parameters<UpgradeArgs>) -> ToolResult {
+        let r = async {
+            if !a.dry_run {
+                if !a.confirm {
+                    sin_confirmar("upgrade_instance")?;
+                }
+                if a.plan.is_none() {
+                    return Err(Error::InvalidInput(
+                        "nothing was done: call upgrade_instance with \"dry_run\": true, show \
+                         the plan to the user and pass its id in \"plan\""
+                            .into(),
+                    ));
+                }
+            }
+            let (mc, shown) = (a.mc.as_deref(), a.plan.as_deref());
+            let plan = super::upgrade_plan(&self.core, &a.instance, mc, shown).await?;
+            if a.dry_run || plan.is_empty() {
+                return Ok(serde_json::json!(plan));
+            }
+            let done = self.core.apply_upgrade(&plan, a.turn_off_missing, None);
+            Ok(serde_json::json!(done.await?))
+        }
+        .await;
+        done(r)
+    }
+
+    #[tool(
         title = "Install a modpack",
         description = "Creates a NEW instance from a modpack: a Modrinth .mrpack or a \
                        CurseForge zip, by local path or https URL. Use install_content \
@@ -2217,7 +2293,7 @@ impl ServerHandler for Shard {
             "Shard is a Minecraft launcher for Java, Bedrock and Horizon instances. Read the \
              resource shard://skill/SKILL.md before changing anything. Take instance ids from \
              list_instances. Preview changes with dry_run where a tool has it (install_content, \
-             update_content, install_modpack). Most tools that change a Java or Horizon \
+             update_content, install_modpack, upgrade_instance). Most tools that change a Java or Horizon \
              instance back it up first and return that `backup`, which restore_backup undoes; \
              import_content and the Bedrock side of install_content, remove_content and \
              set_content_enabled make none, and no backup covers Bedrock packs and worlds. Before a risky change no tool \
@@ -2229,7 +2305,7 @@ impl ServerHandler for Shard {
              the user's own servers for friends (experimental), imports, Java, trash) use find_command, then \
              run_command; the person accepts a server's Minecraft EULA with `shard host eula` in a terminal, never you. Calls that delete, \
              replace or install something (remove_content, restore_backup, stop_instance, \
-             import_content, install_content, update_content, apply_fix and the catalog \
+             import_content, install_content, update_content, upgrade_instance, apply_fix and the catalog \
              commands with confirm_required) need `confirm: true`, given only after the user \
              agreed; a dry run never needs it.",
         )

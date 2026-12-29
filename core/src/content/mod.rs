@@ -13,6 +13,7 @@ pub(crate) use manage::disabled_path;
 pub mod modpack;
 pub mod modrinth;
 pub mod types;
+pub(crate) mod upgrade;
 
 #[cfg(test)]
 mod tests;
@@ -35,6 +36,10 @@ pub use modpack::{ModpackInstall, ModpackPreview, PackFormat};
 pub use types::{
     ContentKind, ContentQuery, ContentVersion, Dependency, DependencyKind, Page, ProjectHit,
     ReleaseType, SortOrder, Source, VersionFile,
+};
+pub use upgrade::{
+    PackState, PackUpgrade, SettingsUpgrade, UpgradeAction, UpgradeItem, UpgradePlan,
+    UpgradeReason, UpgradeReport, can_upgrade,
 };
 
 use crate::fsutil::{now_secs, read_json, write_json};

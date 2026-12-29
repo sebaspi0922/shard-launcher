@@ -126,6 +126,7 @@
   "errPackFileGone": "Este modpack necesita un archivo que ya no está en CurseForge. Puede que otra versión del modpack funcione.",
   "errInstanceIdCase": "Ya hay una carpeta en instances con el mismo nombre salvo por las mayúsculas: en Windows y macOS serían la misma carpeta. Usa otro nombre o cambia el nombre de esa carpeta.",
   "errImportRunning": "Ya hay otra importación en marcha. Espera a que termine y vuelve a intentarlo.",
+  "errUpgradeChanged": "La instancia cambió desde que viste el plan. Míralo de nuevo antes de actualizar.",
   "instancesCaseConflict": "Hay instancias cuyo id solo se diferencia en las mayúsculas ({ids}): en Windows y macOS serían la misma carpeta. Cambia el nombre de una de sus carpetas en instances.",
   "@instancesCaseConflict": {
     "placeholders": {
@@ -1363,6 +1364,205 @@
       "version": {}
     }
   },
+  "changeVersionModsOld": "Tus mods se quedan en su versión y pueden no abrir en la nueva.",
+  "changeVersionWithMods": "Actualizar también los mods",
+  "upgradeOffer": "Ya salió Minecraft {mc}.",
+  "@upgradeOffer": {
+    "placeholders": {
+      "mc": {}
+    }
+  },
+  "upgradeOfferMods": "Hay versiones nuevas para tus mods.",
+  "upgradeOpen": "Actualizar a la nueva versión",
+  "upgradeTitle": "Actualizar «{name}»",
+  "@upgradeTitle": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "upgradePlanning": "Buscando la versión nueva de cada mod…",
+  "upgradeChecking": "Revisando los mods: {done} de {total}",
+  "@upgradeChecking": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "upgradeReady": "Todo está listo.",
+  "upgradeNothing": "Ya está todo al día.",
+  "upgradeMissing": "{n, plural, one{Falta 1 mod.} other{Faltan {n} mods.}}",
+  "@upgradeMissing": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "upgradeMissingAdvice": "Puedes esperar o seguir sin lo que falta: se queda apagado, no se borra.",
+  "upgradePackLate": "{pack} todavía no tiene versión para Minecraft {mc}.",
+  "@upgradePackLate": {
+    "placeholders": {
+      "pack": {},
+      "mc": {}
+    }
+  },
+  "upgradePackLateAdvice": "Lo mejor es esperar. Si sigues ahora, sus mods se actualizan uno por uno, y este mismo botón te pasa al pack cuando salga.",
+  "upgradePackLateOther": "Sí la tiene para Minecraft {mc}. Lo mejor es pasar a ese ahora, y al nuevo cuando salga.",
+  "@upgradePackLateOther": {
+    "placeholders": {
+      "mc": {}
+    }
+  },
+  "upgradePackUnknown": "No se encontró la página de {pack}: sus mods se actualizan uno por uno.",
+  "@upgradePackUnknown": {
+    "placeholders": {
+      "pack": {}
+    }
+  },
+  "upgradePackDetected": "Se reconoció {pack} por sus archivos.",
+  "@upgradePackDetected": {
+    "placeholders": {
+      "pack": {}
+    }
+  },
+  "upgradeNoPack": "No se reconoció ningún modpack: todos los mods cuentan como tuyos.",
+  "upgradeOther": "Pasar a Minecraft {mc}",
+  "@upgradeOther": {
+    "placeholders": {
+      "mc": {}
+    }
+  },
+  "upgradeYours": "Los tuyos",
+  "upgradeKept": "{n, plural, one{Se conserva 1 archivo de ajustes que cambiaste.} other{Se conservan {n} archivos de ajustes que cambiaste.}}",
+  "@upgradeKept": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "upgradeBackupFirst": "Antes se hace una copia de la instancia.",
+  "upgradeCountUpdate": "{n, plural, one{1 se actualiza} other{{n} se actualizan}}",
+  "@upgradeCountUpdate": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "upgradeCountAdd": "{n, plural, one{1 nuevo} other{{n} nuevos}}",
+  "@upgradeCountAdd": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "upgradeCountRemove": "{n, plural, one{1 se quita} other{{n} se quitan}}",
+  "@upgradeCountRemove": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "upgradeCountKeep": "{n, plural, one{1 se queda igual} other{{n} se quedan igual}}",
+  "@upgradeCountKeep": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "upgradeUpdated": "Se actualiza",
+  "upgradeAdded": "Nuevo",
+  "upgradeRemoved": "Se quita",
+  "upgradeStays": "Se queda igual",
+  "upgradeStaysOff": "Sigue apagado",
+  "upgradeNoVersion": "Todavía sin versión",
+  "upgradeOnlyBeta": "Solo hay una beta",
+  "upgradeOtherMinecraft": "Pide Minecraft {version}",
+  "@upgradeOtherMinecraft": {
+    "placeholders": {
+      "version": {}
+    }
+  },
+  "upgradeUndeclared": "No dice para qué Minecraft es",
+  "upgradeOtherLoader": "Es para otro loader",
+  "upgradeLoaderTooOld": "Pide un loader más nuevo",
+  "upgradeNeeds": "Necesita {name}",
+  "@upgradeNeeds": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "upgradeClash": "No funciona con {name}",
+  "@upgradeClash": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "upgradeInPack": "Se quita: el pack ya lo trae",
+  "upgradeNotInPack": "Se quita: el pack ya no lo trae",
+  "upgradeDependencyOf": "Nuevo: lo necesita {name}",
+  "@upgradeDependencyOf": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "upgradeWait": "Esperar",
+  "upgradeApply": "Actualizar",
+  "upgradeGoOn": "Actualizar de todos modos",
+  "upgradeGoOnWithout": "{n, plural, one{Seguir con 1 apagado} other{Seguir con {n} apagados}}",
+  "@upgradeGoOnWithout": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "upgradeStarting": "Preparando el cambio…",
+  "upgradeDownloading": "Descargando: {done} de {total}",
+  "@upgradeDownloading": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "upgradeBackingUp": "Haciendo la copia…",
+  "upgradeStopping": "Cancelando…",
+  "upgradeCancelled": "Actualización cancelada. La instancia sigue como estaba.",
+  "upgradeDoneTitle": "Instancia actualizada",
+  "upgradeDone": "«{name}» ya está en {version}.",
+  "@upgradeDone": {
+    "placeholders": {
+      "name": {},
+      "version": {}
+    }
+  },
+  "upgradeDoneOff": "{n, plural, one{1 mod quedó apagado. Cuando salga su versión, este mismo botón lo enciende.} other{{n} mods quedaron apagados. Cuando salgan sus versiones, este mismo botón los enciende.}}",
+  "@upgradeDoneOff": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "upgradeGoBack": "Si algo va mal, vuelve atrás con la copia «{label}».",
+  "@upgradeGoBack": {
+    "placeholders": {
+      "label": {}
+    }
+  },
+  "upgradeShowBackups": "Ver copias",
   "instanceUpdateLoader": "Actualizar loader a {version}",
   "@instanceUpdateLoader": {
     "placeholders": {

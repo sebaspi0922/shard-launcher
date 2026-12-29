@@ -31,10 +31,17 @@ use shard_ui::settings::Settings;
 use shard_ui::skins::Skins;
 use shard_ui::theme::Style;
 use shard_ui::{AccountsState, Backdrop, HomeState, InstContentState, InstanceTab, InstancesState};
-use shard_ui::{Chrome, change_version, create_instance, trash};
+use shard_ui::{Chrome, change_version, create_instance, trash, upgrade};
 use shard_ui::{MainWindow, Route, Theme};
 use slint::ComponentHandle;
 use slint::platform::{PointerEventButton, WindowEvent};
+
+/// The upgrade dialog of an instance with that plan.
+fn upgrade_plan(c: &Ctx, plan: upgrade::Preview) {
+    detail(c, "survival-amigos", InstanceTab::Settings);
+    c.detail.upgrade(None);
+    upgrade::with(|u| u.planned(Ok(plan)));
+}
 
 /// What a scene can touch.
 pub struct Ctx<'a> {
@@ -885,6 +892,58 @@ pub const SCENES: &[Scene] = &[
             });
         },
     },
+    // A new Minecraft for the pack and the mods: the button, and each answer of the dialog.
+    Scene {
+        name: "upgrade_offer_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            detail(c, "survival-amigos", InstanceTab::Settings);
+            c.detail.upgrade_checked("survival-amigos", "1.21.8");
+        },
+    },
+    Scene {
+        name: "upgrade_ready_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| upgrade_plan(c, fixtures::upgrade::ready()),
+    },
+    Scene {
+        name: "upgrade_missing_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            upgrade_plan(c, fixtures::upgrade::missing());
+            // The list of the person's mods, open.
+            by_id(c.ui, "upgrade-more")[1].mock_single_click(PointerEventButton::Left);
+        },
+    },
+    Scene {
+        name: "upgrade_pack_late_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| upgrade_plan(c, fixtures::upgrade::pack_late()),
+    },
+    Scene {
+        name: "upgrade_working_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            upgrade_plan(c, fixtures::upgrade::ready());
+            by_id(c.ui, "filled")[0].mock_single_click(PointerEventButton::Left);
+            upgrade::with(|u| u.progress("upgrade", 21, 34));
+        },
+    },
+    Scene {
+        name: "upgrade_done_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            upgrade_plan(c, fixtures::upgrade::missing());
+            by_id(c.ui, "filled")[0].mock_single_click(PointerEventButton::Left);
+            upgrade::with(|u| u.applied(Ok(())));
+        },
+    },
     // F3 trash
     Scene {
         name: "trash_en",
@@ -1391,6 +1450,7 @@ pub fn montar(scene: &Scene, refs: &Path, viewport: Option<(u32, u32, f32)>) -> 
     );
     create_instance::dialog_hooks(&ctl, &create, &trash_ctl);
     change_version::ChangeVersion::new(&ui, detail.clone(), Box::new(rec.clone()));
+    upgrade::Upgrade::new(&ui, detail.clone(), Box::new(rec.clone()));
     // (fin de la fase 3)
     ui.set_route(Route::Instances);
     ui.show().unwrap();

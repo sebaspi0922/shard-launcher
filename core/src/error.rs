@@ -129,6 +129,10 @@ pub enum Error {
     #[error("{0}")]
     InvalidInput(String),
 
+    /// The instance changed after the plan that was shown: applying it would do something else.
+    #[error("{0} changed since the plan was made: look at the new plan before upgrading")]
+    UpgradeChanged(String),
+
     /// What was going to be added or renamed would take the name of another one. Same `kind` as
     /// `InvalidInput`.
     #[error("{0}")]
@@ -203,6 +207,7 @@ impl Error {
             Error::CurseForgeKeyMissing => "curseforge_key_missing",
             Error::UpdateRejected(_) => "update_rejected",
             Error::InvalidInput(_) | Error::AlreadyExists(_) => "invalid_input",
+            Error::UpgradeChanged(_) => "upgrade_changed",
             Error::SignatureInvalid { .. } => "signature_invalid",
             Error::HorizonIncompatible(_) => "horizon_incompatible",
             Error::HorizonPrepareFailed(_) => "horizon_prepare_failed",
