@@ -34,6 +34,7 @@ El detalle está en las notas de las versiones de prueba: [beta 1](https://githu
 - Si tu amigo pierde la conexión, Shard le sigue mostrando el link viejo. Tiene que volver a abrir el mundo y mandarte el nuevo.
 - Restaurar varias veces seguidas puede borrar copias automáticas viejas.
 - Shard todavía no hace copias de los mundos de Bedrock.
+- En Windows, si sales de Shard con un juego abierto, su ventana se queda quieta hasta que cierres el juego. No se pierde nada.
 - Si instalaste ATLauncher como paquete de Linux, elige su carpeta: `~/.local/share/atlauncher`.
 
 Shard está en beta. Si algo te falla, abre un issue.
@@ -85,6 +86,7 @@ The details are in the notes of the test versions: [beta 1](https://github.com/s
 - If your friend loses the connection, Shard still shows them the old link. They have to open the world again and send you the new one.
 - Restoring several times in a row can delete old automatic backups.
 - Shard doesn't back up Bedrock worlds yet.
+- On Windows, if you quit Shard with a game open, its window stays still until you close the game. Nothing is lost.
 - If you installed ATLauncher as a Linux package, choose its folder: `~/.local/share/atlauncher`.
 
 Shard is in beta. If something fails for you, please open an issue.
